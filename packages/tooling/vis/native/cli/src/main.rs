@@ -112,6 +112,7 @@ mod term;
 mod text;
 mod toolchain;
 mod typosquat;
+mod update;
 mod vis_config;
 mod width_tables;
 mod workspace;

@@ -1,0 +1,475 @@
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
+
+/**
+ * `vis update` with package names, `--dry-run` and `--no-catalog` exists twice: the Node handler (`src/commands/update/handler.ts`,
+ * with the plugins that run around it) and the native path (`native/cli/src/update.rs`). For every fixture below the
+ * two get the same arguments and the same environment, with stub package managers on `PATH` that write their name,
+ * arguments and working directory to a log. The log (which holds the `--version` call both sides make), vis's own
+ * stdout and stderr and the exit code must match. The native run's Node is a stub that prints a marker and fails,
+ * so a run that quietly delegated is caught: the marker must be absent exactly when the native path is expected to
+ * answer, and present, with no package-manager command run, for every shape it must leave to Node.
+ *
+ * The environment is built from scratch, not filtered from the parent's: the runner's colour, CI and
+ * package-manager variables change which path answers and what Node prints, so none of them may reach either side.
+ * Nothing here reaches the network or a real package manager: the dry run asks only the stub for its version.
+ *
+ * Needs the native `vis` binary and the built CLI (`dist/bin.js`); skipped otherwise.
+ */
+
+const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const binary = resolveNativeBinary(packageRoot);
+const nodeEntry = join(packageRoot, "dist", "bin.js");
+const marker = "NATIVE-DELEGATED";
+const { version } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { version: string };
+
+const ready = Boolean(binary) && process.platform !== "win32" && existsSync(nodeEntry);
+
+const PACKAGE = { name: "app", version: "1.0.0" };
+
+/** Fixtures: a lockfile of one manager, and a workspace marker (a root) or not. */
+const FIXTURES: Record<string, { files: Record<string, string> }> = {
+    "bun-root": { files: { "bun.lock": "{}\n", "package.json": JSON.stringify({ ...PACKAGE, workspaces: ["packages/*"] }) } },
+    "npm-root": { files: { "package-lock.json": "{}\n", "package.json": JSON.stringify({ ...PACKAGE, workspaces: ["packages/*"] }) } },
+    "npm-single": { files: { "package-lock.json": "{}\n", "package.json": JSON.stringify(PACKAGE) } },
+    "pnpm-bare": { files: { "package.json": JSON.stringify(PACKAGE) } },
+    "pnpm-root": { files: { "package.json": JSON.stringify(PACKAGE), "pnpm-lock.yaml": "lockfileVersion: 9\n", "pnpm-workspace.yaml": "packages: []\n" } },
+    "pnpm-single": { files: { "package.json": JSON.stringify(PACKAGE), "pnpm-lock.yaml": "lockfileVersion: 9\n" } },
+    "yarn-berry-root": {
+        files: { ".yarnrc.yml": "nodeLinker: node-modules\n", "package.json": JSON.stringify({ ...PACKAGE, workspaces: ["packages/*"] }), "yarn.lock": "# yarn lockfile\n" },
+    },
+    "yarn-root": { files: { "package.json": JSON.stringify({ ...PACKAGE, workspaces: ["packages/*"] }), "yarn.lock": "# yarn lockfile\n" } },
+};
+
+let scratch = "";
+let nativeBinary = "";
+let counter = 0;
+
+const STUBS = ["bun", "npm", "pnpm", "yarn"] as const;
+
+// Appends `<name>:<arguments>` and the working directory to the log the case names. Asked for its version, it prints
+// `STUB_VERSION` (9.9.9 by default), writes `STUB_STDERR` on stderr when set and exits with `STUB_EXIT`; the
+// environment Node's startup adds is logged when `STUB_ENV` is set.
+const stubSource = (name: string): string =>
+    [
+        "#!/bin/sh",
+        `echo "${name}:$*" >> "$STUB_LOG"`,
+        'echo "cwd:$PWD" >> "$STUB_LOG"',
+        'if [ -n "$STUB_ENV" ]; then env | grep -E "^(CEREBRO_|VIS_MONOREPO_ROOT)" | sort >> "$STUB_LOG"; fi',
+        'if [ -n "$STUB_STDERR" ]; then echo "$STUB_STDERR" >&2; fi',
+        'if [ "$1" = "--version" ]; then echo "${STUB_VERSION:-9.9.9}"; fi',
+        'exit "${STUB_EXIT:-0}"',
+        "",
+    ].join("\n");
+
+interface Setup {
+    bindir: string;
+    cwd: string;
+    home: string;
+}
+
+/** A fresh project from a fixture, plus a bin directory with a stub for each manager. */
+const project = (fixture: string, extra: Record<string, string> = {}, directory?: string): Setup => {
+    const root = join(scratch, `${fixture}-${String(counter++)}`);
+    const base = join(root, "project");
+    const bindir = join(root, "bin");
+    const home = join(root, "home");
+    const cwd = directory === undefined ? base : join(base, directory);
+
+    for (const folder of [base, bindir, home, cwd]) {
+        mkdirSync(folder, { recursive: true });
+    }
+
+    for (const [name, content] of Object.entries({ ...(FIXTURES[fixture] as (typeof FIXTURES)[string]).files, ...extra })) {
+        mkdirSync(dirname(join(base, name)), { recursive: true });
+        writeFileSync(join(base, name), content);
+    }
+
+    for (const name of STUBS) {
+        writeFileSync(join(bindir, name), stubSource(name));
+        chmodSync(join(bindir, name), 0o755);
+    }
+
+    // The native side hands what it declines to this one.
+    writeFileSync(join(bindir, "node"), `#!/bin/sh\necho ${marker}\nexit 99\n`);
+    chmodSync(join(bindir, "node"), 0o755);
+
+    return { bindir, cwd, home };
+};
+
+/** The whole environment of a run: nothing is inherited. */
+const environment = (setup: Setup, extra: Record<string, string> = {}, ci = true): Record<string, string> => {
+    return {
+        COLUMNS: "80",
+        HOME: setup.home,
+        PATH: `${setup.bindir}:/usr/bin:/bin`,
+        VIS_NO_UPDATE_CHECK: "1",
+        ...(ci ? { CI: "1" } : {}),
+        ...extra,
+    };
+};
+
+/** The clock in pail's header differs between runs. */
+const normalize = (text: string): string => text.replaceAll(/\d{2}:\d{2}:\d{2}/g, "HH:MM:SS");
+
+interface Run {
+    /** What the stub package managers logged: one `name:arguments` line and one `cwd:` line per run. */
+    log: string;
+    status: number | null;
+    stderr: string;
+    stdout: string;
+}
+
+const capture = (command: string, args: string[], cwd: string, env: Record<string, string>): Run => {
+    const name = randomUUID();
+    const out = join(scratch, `${name}.out`);
+    const err = join(scratch, `${name}.err`);
+    const log = join(scratch, `${name}.log`);
+    const outFd = openSync(out, "w");
+    const errFd = openSync(err, "w");
+
+    try {
+        const { status } = spawnSync(command, args, { cwd, env: { ...env, STUB_LOG: log }, stdio: ["ignore", outFd, errFd] });
+
+        return { log: existsSync(log) ? readFileSync(log, "utf8") : "", status, stderr: normalize(readFileSync(err, "utf8")), stdout: normalize(readFileSync(out, "utf8")) };
+    } finally {
+        closeSync(outFd);
+        closeSync(errFd);
+    }
+};
+
+const runNode = (setup: Setup, args: string[], extra: Record<string, string> = {}, ci = true): Run => capture(process.execPath, [nodeEntry, ...args], setup.cwd, environment(setup, extra, ci));
+
+const runNative = (setup: Setup, args: string[], extra: Record<string, string> = {}, ci = true): Run =>
+    capture(nativeBinary, args, setup.cwd, {
+        ...environment(setup, extra, ci),
+        VIS_FALLBACK_ENTRY: join(scratch, "no-such-entry.js"),
+        VIS_NODE: join(setup.bindir, "node"),
+        VIS_VERSION: version,
+    });
+
+/** Both sides run the same call. */
+const both = (setup: Setup, args: string[], extra: Record<string, string> = {}): { native: Run; node: Run } => {
+    return { native: runNative(setup, args, extra), node: runNode(setup, args, extra) };
+};
+
+const PREVIEW = ["--dry-run", "--no-catalog"];
+
+/** The shapes the native side answers, typed `update` and `up`. */
+const SHAPES: string[][] = [
+    ["react", ...PREVIEW],
+    [...PREVIEW, "react", "lodash@4.17.21"],
+    ["react", "-d", "--no-catalog"],
+    ["react", ...PREVIEW, "-L"],
+    ["react", ...PREVIEW, "--latest"],
+    ["react", ...PREVIEW, "-r"],
+    ["react", ...PREVIEW, "-w"],
+    ["react", ...PREVIEW, "-D"],
+    ["react", ...PREVIEW, "--prod"],
+    ["react", ...PREVIEW, "-g"],
+    ["react", ...PREVIEW, "--no-optional", "--no-save"],
+    ["react", ...PREVIEW, "--filter", "app"],
+    ["react", ...PREVIEW, "--filter=app"],
+    ["--filter", "app", "react", ...PREVIEW, "lodash"],
+    ["react", ...PREVIEW, "-L", "-r", "-w", "-D", "--no-optional", "--no-save", "--filter", "@scope/app"],
+    ["@scope/pkg@^1.2.0", "alias@npm:real@1", "tag@latest", "range@>=1.0.0", ...PREVIEW],
+    ["react", ...PREVIEW, "--no-typosquat-check"],
+    ["react", ...PREVIEW, "-g", "-L", "-r", "-w", "-P", "--filter", "app"],
+    ["react", "lodash", "@scope/some-long-package-name-here@^1.2.3", "another-very-long-package-name-here", ...PREVIEW, "-L", "-r", "-w", "-D", "--no-save"],
+];
+
+/** A case the native side must answer with exactly what Node prints. */
+interface ParityCase {
+    args: string[];
+    /** Environment added to both sides. */
+    env?: Record<string, string>;
+    /** Files written over the fixture's. */
+    files?: Record<string, string>;
+    fixture: string;
+    label?: string;
+}
+
+/** A case the native side must hand to Node. */
+interface DelegatedCase {
+    args: string[];
+    /** Executables added to the bin directory, which is first on PATH. */
+    bin?: string[];
+    ci?: boolean;
+    directory?: string;
+    env?: Record<string, string>;
+    files?: Record<string, string>;
+    fixture: string;
+    label: string;
+}
+
+const ROOTS = ["npm-root", "pnpm-root", "yarn-berry-root", "yarn-root"];
+
+const PARITY_CASES: ParityCase[] = [
+    ...ROOTS.flatMap((fixture) => ["update", "up"].flatMap((command) => SHAPES.map((shape) => { return { args: [command, ...shape], fixture }; }))),
+    // yarn tells classic from berry by the version it prints.
+    ...["update", "up"].flatMap((command) =>
+        ["yarn-root", "yarn-berry-root"].flatMap((fixture) =>
+            ["1.22.19", "1.0.0", "2.4.3", "4.1.0", "x.y"].flatMap((stubVersion) =>
+                [
+                    ["react", ...PREVIEW, "-L"],
+                    ["react", ...PREVIEW, "-r", "--filter", "app"],
+                    ["react", ...PREVIEW, "--filter", "app"],
+                ].map((shape) => { return { args: [command, ...shape], env: { STUB_VERSION: stubVersion }, fixture, label: `vis ${command} ${shape.join(" ")} with yarn ${stubVersion}` }; }),
+            ),
+        ),
+    ),
+    // The version is read as `execFileSync(...).trim()`.
+    { args: ["update", "react", ...PREVIEW], env: { STUB_VERSION: "  1.22.19  " }, fixture: "yarn-root", label: "a version with surrounding whitespace" },
+    // What Node's startup adds to the environment the manager runs in.
+    ...["update", "up"].map((command) => { return { args: [command, "react", ...PREVIEW], env: { STUB_ENV: "1" }, fixture: "pnpm-root", label: `the environment the manager runs in (${command})` }; }),
+    // A config literal in the root that holds no key Node evaluates, and the config keys the dry run never reads.
+    { args: ["update", "react", ...PREVIEW], files: { "vis.config.ts": 'export default { update: { target: "minor" } };\n' }, fixture: "pnpm-root", label: "a config literal" },
+    { args: ["update", "react", ...PREVIEW], files: { "vis.config.json": "{}\n" }, fixture: "pnpm-root", label: "a json config, which Node never loads" },
+    { args: ["update", "react", ...PREVIEW], files: { ".npmrc": "registry=https://registry.example.test/\n" }, fixture: "npm-root", label: "an .npmrc without ignore-scripts" },
+    // Settings the manager reads from its own config: the plugin's drift check only runs against a `security` block of vis's config.
+    {
+        args: ["update", "react", ...PREVIEW],
+        files: { "pnpm-workspace.yaml": "packages: []\nminimumReleaseAge: 1440\nonlyBuiltDependencies:\n  - esbuild\n" },
+        fixture: "pnpm-root",
+        label: "pnpm-workspace.yaml settings",
+    },
+    // A user agent in the environment names a manager without a version; neither side lets it pick the manager.
+    { args: ["update", "react", ...PREVIEW], env: { npm_config_user_agent: "yarn/1.22.19 npm/? node/v22.23.4 darwin arm64" }, fixture: "pnpm-root", label: "a yarn user agent" },
+    // A yarn.lock with the classic header names yarn 1, but the manager's own answer decides.
+    {
+        args: ["update", "react", ...PREVIEW, "--filter", "a"],
+        env: { STUB_VERSION: "4.1.0" },
+        files: { "yarn.lock": "# THIS IS AN AUTOGENERATED FILE. DO NOT EDIT THIS FILE DIRECTLY.\n# yarn lockfile v1\n" },
+        fixture: "yarn-root",
+        label: "a yarn classic lockfile with a berry yarn",
+    },
+    // `--no-typosquat-check` lets a typosquat through, in the native path as in Node.
+    { args: ["update", "lodas", ...PREVIEW, "--no-typosquat-check"], fixture: "pnpm-root", label: "a typosquat with --no-typosquat-check" },
+    { args: ["update", "@scope/pkg@1.0.0", "react@18.0.0", "zzz-not-a-package-name", ...PREVIEW], fixture: "pnpm-root", label: "names that match no typosquat" },
+    // A package.json the dry run does not read for its dependencies: the typosquat scan only runs without package names.
+    { args: ["update", "react", ...PREVIEW], files: { "package.json": JSON.stringify({ ...PACKAGE, dependencies: { lodas: "1.0.0" }, workspaces: ["packages/*"] }) }, fixture: "pnpm-root", label: "a typosquat already in package.json" },
+    // Output that is no pail block does not change with the colour environment.
+    ...[{ FORCE_COLOR: "1" }, { GITHUB_ACTIONS: "true" }, { TERM: "xterm-256color" }].map((env) => {
+        return { args: ["update", "react", "-L", ...PREVIEW], env, fixture: "npm-root", label: `environment ${JSON.stringify(env)}` };
+    }),
+];
+
+const DELEGATED_CASES: DelegatedCase[] = [
+    // Typosquat hits by bare, scoped and versioned name, in each position: Node asks, or aborts without a terminal.
+    ...[
+        ["update", "lodas", ...PREVIEW],
+        ["update", "@scope/lodas", ...PREVIEW],
+        ["update", "lodas@1.0.0", ...PREVIEW],
+        ["update", "react", "lodas", ...PREVIEW],
+        ["up", "reaact@^18", ...PREVIEW],
+    ].map((args) => { return { args, fixture: "pnpm-root", label: `vis ${args.join(" ")}` }; }),
+    // Shapes of the command line.
+    ...[
+        ["update", ...PREVIEW],
+        ["update"],
+        ["update", "react"],
+        ["update", "react", "--dry-run"],
+        ["update", "react", "--no-catalog"],
+        ["update", "react", "--dry-run", "--no-catalog", "-i"],
+        ["update", "react", "--dry-run", "--no-catalog", "--interactive"],
+        ["update", "react", "--dry-run", "--no-catalog", "-D", "-P"],
+        ["update", "react", "--dry-run", "--no-catalog", "-L", "-L"],
+        ["update", "react", "--dry-run", "--no-catalog", "-L", "--latest"],
+        ["update", "react", "--dry-run", "--no-catalog", "--filter", "a", "--filter=b"],
+        ["update", "react", "--dry-run", "--no-catalog", "-F", "app"],
+        ["update", "react", "--dry-run", "--no-catalog", "--filter"],
+        ["update", "react", "--dry-run", "--no-catalog", "--filter", "-D"],
+        ["update", "react", "--dry-run", "--no-catalog", "--filter="],
+        ["update", "react", "--dry-run", "--no-catalog", "--target", "minor"],
+        ["update", "react", "--dry-run", "--no-catalog", "--rollback"],
+        ["update", "react", "--dry-run", "--no-catalog", "--ignore-release-age"],
+        ["update", "react", "--dry-run", "--no-catalog", "--format", "json"],
+        ["update", "react", "--dry-run", "--no-catalog", "-y"],
+        ["update", "react", "--dry-run", "--no-catalog", "--no-install"],
+        ["update", "react", "--dry-run", "--no-catalog", "--"],
+        ["update", "react", "--dry-run", "--no-catalog", "-Dg"],
+        ["update", "react", "--dry-run", "--no-catalog", "--latest=true"],
+        ["update", "react", "--dry-run", "--no-catalog", "--runtime", "node"],
+        ["update", "./local", ...PREVIEW],
+        ["update", "react@", ...PREVIEW],
+        ["update", "@scope", ...PREVIEW],
+        ["update", "git+https://example.test/a.git", ...PREVIEW],
+        ["update", "réact", ...PREVIEW],
+        ["install", "react", ...PREVIEW],
+        // The plugin acts on the typed command name, and a leading flag is no command to either side.
+        ["--no-color", "update", "react", ...PREVIEW],
+        ["update", "react", ...PREVIEW, "--no-color"],
+        ["--cwd", ".", "update", "react", ...PREVIEW],
+    ].map((args) => { return { args, fixture: "pnpm-root", label: `vis ${args.join(" ")}` }; }),
+    // Where Node finds no monorepo root it stops with an error. Bun workspaces are no root for Node without a `lerna.json`,
+    // which the binary leaves to Node as well, so bun never gets a native answer.
+    ...["pnpm-single", "npm-single", "pnpm-bare", "bun-root"].map((fixture) => { return { args: ["update", "react", ...PREVIEW], fixture, label: "no monorepo root" }; }),
+    // Contexts: outside CI, Node's output settings, the environment that picks the installer.
+    { args: ["update", "react", ...PREVIEW], ci: false, fixture: "pnpm-root", label: "outside CI" },
+    ...[
+        { NODE_ENV: "test" },
+        { DEBUG: "*" },
+        { PAIL_LOG_LEVEL: "error" },
+        { CEREBRO_OUTPUT_LEVEL: "1" },
+        { MARSHALL_DISABLE_ALL: "1" },
+        { MARSHALL_DISABLE_TYPOSQUATS: "1" },
+        { VIS_SECURITY_WARNINGS: "1" },
+        { VIS_INSTALLER: "npm" },
+        { VIS_RUNTIME: "node" },
+        { VIS_MONOREPO_ROOT: "/elsewhere" },
+        // A width below pail's header: the binary does not read what Node would print there.
+        { COLUMNS: "20" },
+    ].map((env) => { return { args: ["update", "react", ...PREVIEW], env, fixture: "pnpm-root", label: `environment ${JSON.stringify(env)}` }; }),
+    // Configs, pins and markers Node reads.
+    ...[
+        "export default { security: {} };\n",
+        'export default { security: { typosquatAllowlist: ["lodas"] } };\n',
+        'export default { install: { backend: "npm" } };\n',
+        'export default { runtime: "node" };\n',
+    ].map((config) => { return { args: ["update", "react", ...PREVIEW], files: { "vis.config.ts": config }, fixture: "pnpm-root", label: `the config ${config.trim()}` }; }),
+    { args: ["update", "react", ...PREVIEW], files: { ".npmrc": "ignore-scripts=true\n" }, fixture: "npm-root", label: "an .npmrc that mentions ignore-scripts" },
+    { args: ["update", "react", ...PREVIEW], files: { "package.json": JSON.stringify({ ...PACKAGE, packageManager: "pnpm@9.0.0", workspaces: ["packages/*"] }) }, fixture: "pnpm-root", label: "a packageManager pin" },
+    { args: ["update", "react", ...PREVIEW], files: { "bun.lock": "{}\n" }, fixture: "pnpm-root", label: "a bun lockfile beside another manager" },
+    { args: ["update", "react", ...PREVIEW], files: { "package-lock.json": "{}\n" }, fixture: "pnpm-root", label: "two lockfile managers" },
+    { args: ["update", "react", ...PREVIEW], bin: ["aube"], fixture: "pnpm-root", label: "aube on PATH" },
+    { args: ["update", "react", ...PREVIEW], directory: "packages/app", fixture: "pnpm-root", label: "a directory below the monorepo root" },
+    { args: ["update", "react", ...PREVIEW], files: { "lerna.json": '{ "packages": [] }\n' }, fixture: "pnpm-root", label: "lerna.json" },
+    { args: ["update", "react", ...PREVIEW], files: { "turbo.json": "{}\n" }, fixture: "pnpm-root", label: "turbo.json" },
+    { args: ["update", "react", ...PREVIEW], files: { "deno.json": "{}\n" }, fixture: "pnpm-root", label: "a deno file" },
+    // The manager's own version call fails or says something on stderr: Node's output then depends on it.
+    { args: ["update", "react", ...PREVIEW], env: { STUB_EXIT: "1" }, fixture: "pnpm-root", label: "a manager whose --version fails" },
+    { args: ["update", "react", ...PREVIEW], env: { STUB_STDERR: "warn" }, fixture: "pnpm-root", label: "a manager whose --version prints on stderr" },
+    { args: ["update", "react", ...PREVIEW], env: { STUB_EXIT: "2", STUB_STDERR: "warn" }, fixture: "npm-root", label: "a manager whose --version prints on stderr and fails" },
+];
+
+/** What a delegating run may have left in the log: only the manager's version, which changes nothing. */
+const VERSION_ONLY = /^(?:(?:bun|npm|pnpm|yarn):--version\ncwd:[^\n]*\n)?$/;
+
+describe.skipIf(!ready)("vis update --dry-run --no-catalog: native vs Node", () => {
+    beforeAll(() => {
+        scratch = realpathSync(mkdtempSync(join(tmpdir(), "vis-update-parity-")));
+        nativeBinary = join(scratch, "vis");
+
+        // A binary inside the package reads its own location and delegates to `dist/bin.js` itself, which
+        // would make a delegation look like a native answer; a copy outside it keeps the stub in charge.
+        writeFileSync(nativeBinary, readFileSync(binary as string), { mode: 0o755 });
+    });
+
+    afterAll(() => {
+        rmSync(scratch, { force: true, recursive: true });
+    });
+
+    it.each(PARITY_CASES.map((parity) => [`${parity.fixture}: ${parity.label ?? `vis ${parity.args.join(" ")}`}`, parity] as const))("%s", (_label: string, parity: ParityCase) => {
+        expect.assertions(4);
+
+        const { native, node } = both(project(parity.fixture, parity.files), parity.args, parity.env);
+
+        // The native side answered, with what Node prints, and the comparison is about a manager that was asked its version.
+        expect(native.stdout).not.toContain(marker);
+        expect(native).toStrictEqual(node);
+        expect(node.log).toMatch(/^(bun|npm|pnpm|yarn):--version$/m);
+        expect(node.stdout).toMatch(/^Would run: /);
+    });
+
+    it.each(DELEGATED_CASES.map((delegated) => [`${delegated.fixture}: ${delegated.label}`, delegated] as const))("hands %s to Node", (_label: string, delegated: DelegatedCase) => {
+        expect.assertions(2);
+
+        const setup = project(delegated.fixture, delegated.files, delegated.directory);
+
+        for (const name of delegated.bin ?? []) {
+            writeFileSync(join(setup.bindir, name), "#!/bin/sh\nexit 0\n");
+            chmodSync(join(setup.bindir, name), 0o755);
+        }
+
+        const native = runNative(setup, delegated.args, delegated.env, delegated.ci ?? true);
+
+        // Delegated before anything is printed, and before any manager command ran: only the version may have been asked.
+        expect(native.stdout).toContain(marker);
+        expect(native.log).toMatch(VERSION_ONLY);
+    });
+
+    it("prints the security line of each manager's enforcement for `update`, and none for `up`", () => {
+        expect.assertions(8);
+
+        const preview = ["react", ...PREVIEW];
+
+        expect(runNative(project("pnpm-root"), ["update", ...preview]).stderr).toContain("security: pnpm blocks build scripts by default.");
+        expect(runNative(project("npm-root"), ["update", ...preview]).stderr).toContain("security: npm does not block lifecycle scripts.");
+        expect(runNative(project("yarn-root"), ["update", ...preview]).stderr).toContain("security: yarn classic does not support blocking lifecycle scripts.");
+        expect(runNative(project("yarn-berry-root"), ["update", ...preview]).stderr).toContain("security: yarn berry supports enableScripts.");
+        expect(runNative(project("pnpm-root"), ["up", ...preview]).stderr).toBe("");
+        expect(runNative(project("npm-root"), ["up", ...preview]).stderr).toBe("");
+        // npm's resolver warning is a plain line after the notice.
+        expect(runNative(project("npm-root"), ["up", "react", "-L", ...PREVIEW]).stderr).toBe("npm does not support --latest flag. Packages will be updated within their semver range.\n");
+        expect(runNative(project("npm-root"), ["update", "react", "-L", ...PREVIEW]).stderr).toMatch(/^security: .*\nnpm does not support --latest flag\./);
+    });
+
+    it("asks the manager for its version and runs nothing else, and answers with an exit code of 0", () => {
+        expect.assertions(4);
+
+        const setup = project("pnpm-root");
+        const run = runNative(setup, ["update", "react", ...PREVIEW]);
+
+        expect(run.stdout).toBe("Would run: pnpm update react\n");
+        expect(run.status).toBe(0);
+        expect(run.log).toBe(`pnpm:--version\ncwd:${setup.cwd}\n`);
+        expect(runNative(project("yarn-root"), ["up", "react", ...PREVIEW], { STUB_VERSION: "1.22.19" }).stdout).toBe("Would run: yarn upgrade react\n");
+    });
+
+    it("hands the call to Node when the package manager is not on PATH, where Node reports the failure", () => {
+        expect.assertions(1);
+
+        const setup = project("pnpm-root");
+
+        rmSync(join(setup.bindir, "pnpm"));
+
+        expect(runNative(setup, ["update", "react", ...PREVIEW]).stdout).toContain(marker);
+    });
+
+    it("leaves the same files behind as Node, in the project and in HOME", () => {
+        expect.assertions(1);
+
+        const nodeSide = project("npm-root");
+        const nativeSide = project("npm-root");
+        const files = (setup: Setup): string[] => spawnSync("find", [dirname(setup.cwd), "-not", "-path", "*/bin*"], { encoding: "utf8" }).stdout.split("\n").map((path) => path.replace(dirname(setup.cwd), "")).toSorted();
+
+        runNode(nodeSide, ["update", "react", ...PREVIEW]);
+        runNative(nativeSide, ["update", "react", ...PREVIEW]);
+
+        expect(files(nativeSide)).toStrictEqual(files(nodeSide));
+    });
+
+    it("does not depend on the environment it runs in", () => {
+        expect.assertions(2);
+
+        const setup = project("pnpm-root");
+        const clean = runNative(setup, ["update", "react", ...PREVIEW]);
+        const parent = { ...process.env };
+
+        // Variables of the parent that would change the answer must not reach either side: the runs are built from scratch.
+        process.env["FORCE_COLOR"] = "1";
+        process.env["MARSHALL_DISABLE_ALL"] = "1";
+        process.env["VIS_INSTALLER"] = "npm";
+
+        try {
+            expect(runNative(setup, ["update", "react", ...PREVIEW])).toStrictEqual(clean);
+            expect(runNode(setup, ["update", "react", ...PREVIEW])).toStrictEqual(clean);
+        } finally {
+            for (const key of ["FORCE_COLOR", "MARSHALL_DISABLE_ALL", "VIS_INSTALLER"]) {
+                if (parent[key] === undefined) {
+                    delete process.env[key];
+                } else {
+                    process.env[key] = parent[key];
+                }
+            }
+        }
+    });
+});

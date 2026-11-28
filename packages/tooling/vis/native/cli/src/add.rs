@@ -299,7 +299,7 @@ fn name_chars(segment: &str) -> bool {
 }
 
 /// Whether the typosquat check flags the package's name.
-fn is_typosquat(argument: &str) -> bool {
+pub(crate) fn is_typosquat(argument: &str) -> bool {
     parse_package_argument(argument).is_none_or(|(name, _)| typosquat::is_typosquat(name))
 }
 

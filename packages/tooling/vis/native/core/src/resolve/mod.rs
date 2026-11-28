@@ -17,6 +17,7 @@ mod link;
 mod outdated;
 mod pm_command;
 mod remove;
+mod update;
 mod why;
 
 pub use add::{resolve_add, AddOptions};
@@ -28,6 +29,7 @@ pub use link::{resolve_link, resolve_unlink};
 pub use outdated::{resolve_outdated, OutdatedFormat, OutdatedOptions};
 pub use pm_command::resolve_pm_command;
 pub use remove::{resolve_remove, RemoveOptions};
+pub use update::{resolve_update, UpdateOptions};
 pub use why::{resolve_why, WhyOptions};
 
 /// The resolved command to spawn, plus any non-fatal warnings to surface.
