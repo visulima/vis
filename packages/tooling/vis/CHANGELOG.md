@@ -1,3 +1,9 @@
+## @visulima/vis [8.0.0-next.7](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.6...@visulima/vis@8.0.0-next.7) (2026-11-28)
+
+### Performance Improvements
+
+* **vis:** skip the heap-tuning re-exec for read-only release commands ([872cf3e](https://github.com/visulima/vis/commit/872cf3eb679f6c10313b4aa1a36f785d1cd77f90))
+
 ## @visulima/vis [8.0.0-next.6](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.5...@visulima/vis@8.0.0-next.6) (2026-11-28)
 
 ### Features
