@@ -562,7 +562,10 @@ fn the_change_files_directory_is_read_like_the_reader_does() {
     let files = read_change_files(&workspace.0, ".vis/release").expect("two files");
 
     assert_eq!(
-        files.iter().map(|file| file.path.rsplit('/').next().unwrap_or_default().to_owned()).collect::<Vec<_>>(),
+        files
+            .iter()
+            .map(|file| Path::new(&file.path).file_name().and_then(|name| name.to_str()).unwrap_or_default().to_owned())
+            .collect::<Vec<_>>(),
         ["first.md", "second.md"]
     );
     assert_eq!(files[0].payload, Payload::Bumps(vec![("pkg-a".into(), Bump::Minor)]));
