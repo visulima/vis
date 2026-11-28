@@ -1,3 +1,10 @@
+## @visulima/vis-mcp [3.1.1-next.22](https://github.com/visulima/vis/compare/@visulima/vis-mcp@3.1.1-next.21...@visulima/vis-mcp@3.1.1-next.22) (2026-11-28)
+
+
+### Dependencies
+
+* **@visulima/vis:** upgraded to 8.0.0-next.8
+
 ## @visulima/vis-mcp [3.1.1-next.21](https://github.com/visulima/vis/compare/@visulima/vis-mcp@3.1.1-next.20...@visulima/vis-mcp@3.1.1-next.21) (2026-11-28)
 
 
