@@ -5,18 +5,20 @@
 import enableCompileCache from "@visulima/cerebro/compile-cache";
 import { applyHeapTuning } from "@visulima/cerebro/heap-tuning";
 
+import { skipsHeapTuning } from "./heap-tuning-skip";
 import { injectVersion } from "./io/terminal";
 
 // `applyHeapTuning()` re-execs Node with a bumped --max-old-space-size (~290ms,
 // a full extra process boot). Skip it for commands that do no heavy in-process
 // work (version/help/completion, the pure dispatchers dlx/exec, and the lean
 // file runner x, and fmt, which resolves a config and hands the files to a child
-// oxfmt process); heavy commands (run, cache, audit, sbom, graph, …) keep the
-// bump. Deny-list, so any unlisted/new command defaults to tuned — safe.
-const HEAP_TUNING_SKIP = new Set(["", "--help", "--version", "-h", "-v", "__emit-config", "completion", "dlx", "exec", "fmt", "x"]);
+// oxfmt process, and the read-only `release` plan commands); heavy commands
+// (run, cache, audit, sbom, graph, …) keep the bump. Deny-list, so any
+// unlisted/new command defaults to tuned — safe. The list lives in
+// `heap-tuning-skip.ts` so a test can reach it without running this entry.
 const firstArgument = process.argv[2] ?? "";
 
-if (!HEAP_TUNING_SKIP.has(firstArgument) && !process.argv.includes("--help") && !process.argv.includes("-h")) {
+if (!skipsHeapTuning(process.argv.slice(2))) {
     applyHeapTuning();
 }
 
