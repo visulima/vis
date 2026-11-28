@@ -83,6 +83,7 @@ mod pm_run;
 mod pm_shim;
 mod pnpm_lock;
 mod process;
+mod release;
 #[cfg(unix)]
 mod removal;
 mod replay;

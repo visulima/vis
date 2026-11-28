@@ -21,7 +21,7 @@
 mod bom;
 mod json;
 mod meta;
-mod semver;
+pub(crate) mod semver;
 mod xml;
 
 use std::env;
