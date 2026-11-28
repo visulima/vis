@@ -23,6 +23,7 @@
 #![allow(dead_code)]
 
 pub(crate) mod change_file;
+pub(crate) mod changelog;
 pub(crate) mod channels;
 pub(crate) mod config;
 pub(crate) mod glob;
