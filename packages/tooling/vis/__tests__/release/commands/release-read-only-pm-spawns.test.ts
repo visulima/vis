@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import checkHandler from "../../../src/commands/release/check/handler";
 import ciPlanHandler from "../../../src/commands/release/ci/plan/handler";
 import nextVersionHandler from "../../../src/commands/release/next-version/handler";
+import planHandler from "../../../src/commands/release/plan/handler";
 import statusHandler from "../../../src/commands/release/status/handler";
 import { releaseChangelog } from "../../../src/release/api";
 import { buildContext } from "../../../src/release/core/orchestrator";
@@ -158,6 +159,8 @@ describe("read-only vis release commands and the package manager", () => {
     describe.each([
         ["next-version", () => nextVersionHandler({ logger, options: {}, workspaceRoot: cwd }), "@scope/b 2.5.0 -> 2.5.1"],
         ["status --json", () => statusHandler({ logger, options: { json: true }, workspaceRoot: cwd }), "\"@scope/b\""],
+        // Without `--interactive`, `plan` is `status --json`: the same read-only context, so no manager spawn either.
+        ["plan", () => planHandler({ logger, options: {}, workspaceRoot: cwd }), "\"@scope/b\""],
         ["ci plan", () => ciPlanHandler({ logger, options: {}, workspaceRoot: cwd }), "\"@scope/b\""],
         ["check", () => checkHandler({ logger, options: {}, workspaceRoot: cwd }), "1 change file(s) present"],
         ["changelog", async () => JSON.stringify(await releaseChangelog({ cwd })), "@scope/b"],
