@@ -1,3 +1,55 @@
+## @visulima/vis [8.0.0-next.6](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.5...@visulima/vis@8.0.0-next.6) (2026-11-28)
+
+### Features
+
+* **vis:** answer `migrate verify` natively ([cdde91d](https://github.com/visulima/vis/commit/cdde91d44c0fd73883f33cf346c42f34bd5944c1))
+* **vis:** answer `vis audit --format csaf` natively for an empty report ([84c0ee2](https://github.com/visulima/vis/commit/84c0ee20391333e7bd75a7406297071fc4e73945))
+* **vis:** answer `vis audit --format gitlab` natively for an empty report ([a9bd354](https://github.com/visulima/vis/commit/a9bd3549d1af4370a9b4d8555d444b363cfa9be3))
+* **vis:** answer `vis audit --format json` natively when OSV lists only ids ([f2a1c61](https://github.com/visulima/vis/commit/f2a1c61ad1f5a7c7b0a57a8081d7e8fe26e98a48))
+* **vis:** answer `vis audit --format junit` natively for an empty report ([f9453e7](https://github.com/visulima/vis/commit/f9453e782d9844acbc3cadf2866cb0a4da8cb845))
+* **vis:** answer `vis audit --format sarif` natively for an empty report ([c79a1fc](https://github.com/visulima/vis/commit/c79a1fc47ac90530a06469b7791777ba0d0876c9))
+* **vis:** answer `vis check` natively for a workspace of plain version ranges ([3a810ce](https://github.com/visulima/vis/commit/3a810ce0f236d22c65e3b84d9f0e241857ea3c14))
+* **vis:** answer `vis init` natively for the flags that ask nothing ([707d3ba](https://github.com/visulima/vis/commit/707d3bae18b46d0ecb3e5aac91b897d94c24f874))
+* **vis:** answer `vis optimize` natively for a workspace with a literal vis.config ([345d62d](https://github.com/visulima/vis/commit/345d62d0394c38d285856befa945ac27a49bfbdb))
+* **vis:** answer `vis optimize` natively for npm and yarn workspaces ([c02292a](https://github.com/visulima/vis/commit/c02292af304374eba5acf75722e1f0a9a46d87fc))
+* **vis:** answer `vis optimize` natively from a directory below the workspace root ([bf660c8](https://github.com/visulima/vis/commit/bf660c8388f68d0371fa06926fabf1e30f26290c))
+* **vis:** answer `vis sbom --format xml` natively ([9e0edb2](https://github.com/visulima/vis/commit/9e0edb24be399ca37ee9502ef320a4425a35385e))
+* **vis:** answer `vis sbom` natively beside a lock file of a gated ecosystem ([c5bf07a](https://github.com/visulima/vis/commit/c5bf07a63d6088173e74828853f49583a6a005e8))
+* **vis:** answer `vis sbom` natively for a workspace with a literal `vis.config` ([bb56b2f](https://github.com/visulima/vis/commit/bb56b2f3a0d694c445258758c17ee9603e627632))
+* **vis:** answer `vis staged` natively for a git range and for a quiet run ([a78b746](https://github.com/visulima/vis/commit/a78b746ed34d7ed9cbcc71421fd4c6d1c6d5d1e8))
+
+### Bug Fixes
+
+* **vis:** hand `vis optimize` configs Node cannot load as ES modules to Node ([96746e0](https://github.com/visulima/vis/commit/96746e071e05453afb55854e20e7ae724bc722be))
+* **vis:** hand a `vis optimize` script config to a Node that has no module.registerHooks ([5007f6c](https://github.com/visulima/vis/commit/5007f6c31abb39c126bea0f57f187784b323c97e))
+* **vis:** keep the mode of a git hook that migrate rewrites ([192a0e7](https://github.com/visulima/vis/commit/192a0e7fb2eeaa917b9a28ae20a0a1766c847692))
+
+### Performance Improvements
+
+* **vis:** list a pnpm workspace from its files in read-only release commands ([22f5980](https://github.com/visulima/vis/commit/22f5980e71f816c2ab2d01ee805c3322115bb992))
+* **vis:** skip the package manager's version gate for read-only release commands ([fc44cbc](https://github.com/visulima/vis/commit/fc44cbcf49180f1f3547179e83fb867f3d9c3c96))
+
+### Styles
+
+* **vis:** run cargo fmt over the optimize shapes ([c9b04ae](https://github.com/visulima/vis/commit/c9b04aefea50ef373f5a7c727ac2dad0501bdca5))
+* **vis:** satisfy the lint rules in the optimize parity test ([4bfaa58](https://github.com/visulima/vis/commit/4bfaa58eaa9c82acb5502fd9b514bedb0d784e5e))
+* **vis:** satisfy the lint rules in the sbom parity test ([d60c8cf](https://github.com/visulima/vis/commit/d60c8cf4e03aa948004f25bbecff21516969da08))
+* **vis:** wrap the audit test case that cargo fmt reflowed ([9682057](https://github.com/visulima/vis/commit/9682057cd5c62d45ef8ccf00651cc578eeab1276))
+
+### Code Refactoring
+
+* **vis:** drop a single-use alias in the sbom context ([77d935e](https://github.com/visulima/vis/commit/77d935e913b2f8e7202c0861bc344be46c91bd21))
+* **vis:** drop the audit scan that only the tests called ([f21f647](https://github.com/visulima/vis/commit/f21f64782fbec774819b3e90253e3dc1c784993c))
+
+### Tests
+
+* **vis:** cover `vis sbom` configuration beside the XML format and in the routing fixture ([a9eee0d](https://github.com/visulima/vis/commit/a9eee0d5d560b9253f120d26541854a09a0a72e1))
+* **vis:** make the staged parity case with side-by-side patterns deterministic ([8ad1534](https://github.com/visulima/vis/commit/8ad15340292a8bfa807b4755c44d0d390dd004f6))
+* **vis:** make the staged parity case with side-by-side patterns deterministic ([838921f](https://github.com/visulima/vis/commit/838921fe7ae1895f8a26e8bfe0eb71d6ec631f18))
+* **vis:** make the staged parity case with side-by-side patterns deterministic ([70a1913](https://github.com/visulima/vis/commit/70a1913e5750092837f3a25f28994770a7e59ecb))
+* **vis:** make the staged parity case with side-by-side patterns deterministic ([18deeca](https://github.com/visulima/vis/commit/18deeca71ad05d7498f945a92ae25a1c242b4120))
+* **vis:** make the staged parity case with side-by-side patterns deterministic ([114ea94](https://github.com/visulima/vis/commit/114ea94d8d5497ea63b97179d72216eb19ff2bd2))
+
 ## @visulima/vis [8.0.0-next.5](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.4...@visulima/vis@8.0.0-next.5) (2026-11-28)
 
 ### Features
