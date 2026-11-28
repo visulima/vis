@@ -12,18 +12,18 @@ use std::cmp::Ordering;
 
 /// The input is outside the grammar this module reproduces.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Unsupported;
+pub(crate) struct Unsupported;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Ident {
+pub(crate) enum Ident {
     Num(u64),
     Str(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Version {
-    main: [u64; 3],
-    pre: Vec<Ident>,
+pub(crate) struct Version {
+    pub(crate) main: [u64; 3],
+    pub(crate) pre: Vec<Ident>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,7 +79,7 @@ fn is_numeric_identifier(text: &str) -> bool {
         || (text.starts_with(|c: char| c.is_ascii_digit() && c != '0') && text.bytes().all(|b| b.is_ascii_digit()))
 }
 
-enum Parsed<T> {
+pub(crate) enum Parsed<T> {
     Valid(T),
     /// node-semver throws (a range) or skips the entry (a version).
     Invalid,
@@ -124,7 +124,7 @@ fn pre_release(text: &str) -> Parsed<Vec<Ident>> {
 }
 
 /// `new SemVer(text)` for the plain `major.minor.patch[-pre][+build]` form.
-fn parse_version(text: &str) -> Parsed<Version> {
+pub(crate) fn parse_version(text: &str) -> Parsed<Version> {
     if text.len() > 256 {
         return Parsed::Invalid;
     }
@@ -519,7 +519,7 @@ fn satisfies(comparator: &Comparator, candidate: &Version) -> bool {
 /// The index in `versions` of `maxSatisfying(versions, range, { includePrerelease: true })`: the greatest
 /// version in the range, the first of equal ones, with entries that are not versions skipped. `Ok(None)` is
 /// node-semver's `null`, also for a range it rejects.
-pub(super) fn max_satisfying(versions: &[String], range: &str) -> Result<Option<usize>, Unsupported> {
+pub(crate) fn max_satisfying(versions: &[String], range: &str) -> Result<Option<usize>, Unsupported> {
     let sets = match parse_range(range) {
         Parsed::Valid(sets) => sets,
         Parsed::Invalid => return Ok(None),
