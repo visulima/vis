@@ -1,3 +1,17 @@
+## @visulima/vis [8.0.0-next.8](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.7...@visulima/vis@8.0.0-next.8) (2026-11-28)
+
+### Features
+
+* **vis:** add the release plan engine in Rust, not routed ([f8854f5](https://github.com/visulima/vis/commit/f8854f519427ed91805fc42a4cb6a4e12247082f))
+
+### Miscellaneous Chores
+
+* **vis:** leave the generated release plan corpus out of eslint ([e7eae2b](https://github.com/visulima/vis/commit/e7eae2b57c4ab6427f7516241c9c3ec5ff6ea798))
+
+### Tests
+
+* **vis:** read the file name of a change file without assuming a slash ([b092e82](https://github.com/visulima/vis/commit/b092e82050d219d239b5c763b6e75726b964c972))
+
 ## @visulima/vis [8.0.0-next.7](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.6...@visulima/vis@8.0.0-next.7) (2026-11-28)
 
 ### Performance Improvements
