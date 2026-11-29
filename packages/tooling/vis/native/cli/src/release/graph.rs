@@ -3,6 +3,7 @@
 //! `optionalDependencies`, then the order of the keys within a block).
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use super::HandOver;
 
@@ -43,6 +44,8 @@ impl Kind {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Package {
     pub(crate) blocks: [Vec<(String, String)>; 4],
+    /// The package directory as Node's `pkg.dir`: the real path of the workspace root joined with the listed segments.
+    pub(crate) dir: PathBuf,
     pub(crate) name: String,
     pub(crate) version: String,
 }

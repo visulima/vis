@@ -130,7 +130,7 @@ fn answer(args: &[String]) -> Result<(String, String), String> {
     let root = context::quiet_workspace_root()?;
     let request = Request {
         channel: options.channel.as_deref(),
-        shape: Shape { skip_registry_lookup: true, strict: false },
+        shape: Shape { skip_registry_lookup: true, strict: false, reads_changelog: false },
         wants_branch: false,
     };
     let context = context::build(&root, &request).map_err(|decline: Decline| decline.code())?;

@@ -42,7 +42,7 @@ fn parse(args: &[String]) -> Option<()> {
 }
 
 /// Whether the OIDC gate of `buildContext` may apply: one of the variables that can make `npmUsesOidc` true is set.
-fn oidc_may_apply() -> bool {
+pub(super) fn oidc_may_apply() -> bool {
     OIDC_VARIABLES.iter().any(|name| env::var_os(name).is_some())
 }
 
@@ -65,8 +65,11 @@ fn answer(args: &[String]) -> Result<(String, String, String), String> {
 
     let root = context::quiet_workspace_root()?;
     // `check` does not pass `skipRegistryLookup`: the resolver of the release block runs, so class 2 keys must be inert for it.
-    let request =
-        Request { channel: None, shape: Shape { skip_registry_lookup: false, strict: false }, wants_branch: false };
+    let request = Request {
+        channel: None,
+        shape: Shape { skip_registry_lookup: false, strict: false, reads_changelog: false },
+        wants_branch: false,
+    };
     let context = context::build(&root, &request).map_err(|decline| decline.code())?;
     let (stderr, stdout) = lines(context.change_file_count)?;
 

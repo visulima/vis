@@ -160,6 +160,65 @@ describe("launcher routing (bin/route.mjs)", () => {
         });
     });
 
+    describe("`vis release changelog` gate (answer in release/changelog/command.rs)", () => {
+        const ci = { CI: "1" };
+
+        it.each([
+            [["release", "changelog"]],
+            [["release", "changelog", "--json"]],
+            [["release", "changelog", "--filter", "@ws/a,b"]],
+            [["release", "changelog", "--filter=@ws/*", "--channel=feature/x"]],
+            [["release", "changelog", "--channel", "next", "--json", "--filter", "a"]],
+        ])("routes `vis %j` in CI, also with the static npm token set", (args: string[]) => {
+            expect.assertions(2);
+
+            expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(true);
+            expect(routesToNative(args, "linux", { ...ci, NPM_TOKEN: "secret" }, "/work/app", false)).toBe(true);
+        });
+
+        it.each([
+            [["release", "changelog", "--print-config"]],
+            [["release", "changelog", "--print-config=debug"]],
+            [["release", "changelog", "--json", "--json"]],
+            [["release", "changelog", "--json=true"]],
+            [["release", "changelog", "--filter"]],
+            [["release", "changelog", "--filter", "a", "--filter", "b"]],
+            [["release", "changelog", "--channel"]],
+            [["release", "changelog", "--channel", "a", "--channel=b"]],
+            [["release", "changelog", "--bump", "major"]],
+            [["release", "changelog", "extra"]],
+            [["release", "changelog", "--color"]],
+        ])("keeps `vis %j` in Node: a shape the binary does not take", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(false);
+        });
+
+        it.each([
+            ["ACTIONS_ID_TOKEN_REQUEST_URL", { ACTIONS_ID_TOKEN_REQUEST_URL: "https://token.example.test/" }],
+            ["NPM_ID_TOKEN", { NPM_ID_TOKEN: "id-token" }],
+            ["NPM_ID_TOKEN beside NPM_TOKEN", { NPM_ID_TOKEN: "id-token", NPM_TOKEN: "secret" }],
+            ["an empty ACTIONS_ID_TOKEN_REQUEST_URL", { ACTIONS_ID_TOKEN_REQUEST_URL: "" }],
+        ])("keeps `vis release changelog` in Node when the OIDC gate may apply: %s", (_label: string, environment: Record<string, string>) => {
+            expect.assertions(1);
+
+            expect(routesToNative(["release", "changelog"], "linux", { ...ci, ...environment }, "/work/app", false)).toBe(false);
+        });
+
+        it.each([[["release", "changelog"]], [["release", "changelog", "--json"]]])("keeps `vis %j` in Node on Windows, on a terminal, outside CI and where output settings or colour variables are unusual", (args: string[]) => {
+            expect.assertions(8);
+
+            expect(routesToNative(args, "win32", ci, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", ci, "/work/app", true)).toBe(false);
+            expect(routesToNative(args, "linux", {}, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", { CI: "0" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", { ...ci, NODE_ENV: "test" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", { ...ci, DEBUG: "vis" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", { ...ci, FORCE_COLOR: "1", NO_COLOR: "1" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", { ...ci, TERM: "ansi-weird" }, "/work/app", false)).toBe(false);
+        });
+    });
+
     describe("`vis release next-version` gate (answer in release/next_version.rs)", () => {
         const ci = { CI: "1" };
 
