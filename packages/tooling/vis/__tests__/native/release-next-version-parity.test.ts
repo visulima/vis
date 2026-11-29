@@ -1,4 +1,5 @@
 /* eslint-disable perfectionist/sort-objects -- the key order of the fixtures is what the tests are about */
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -21,11 +22,25 @@ const harness = new Harness(["release", "next-version"], { branch: "main" });
 
 const PIN = "pnpm@10.4.1";
 
-/** Whether the Node that runs the suite has `module.registerHooks`: without it Node prints a notice while it loads a script config. */
-const hasRegisterHooks = ((): boolean => {
-    const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
+/** Whether a Node of this version has `module.registerHooks`: without it Node prints a notice while it loads a script config. */
+const supportsRegisterHooks = (version: string): boolean => {
+    const [major = 0, minor = 0] = version.replace(/^v/u, "").split(".").map(Number);
 
     return major >= 24 || (major === 22 && minor >= 15) || (major === 23 && minor >= 5);
+};
+
+const hasRegisterHooks = supportsRegisterHooks(process.versions.node);
+
+/**
+ * The binary asks the `node` on `PATH` for its version, the Node side of the harness runs `process.execPath`. When the two
+ * straddle the `registerHooks` boundary they would take different routes for a script config, so the suite does not run.
+ */
+const nodesAgree = ((): boolean => {
+    try {
+        return supportsRegisterHooks(execFileSync("node", ["--version"], { encoding: "utf8" }).trim()) === hasRegisterHooks;
+    } catch {
+        return false;
+    }
 })();
 
 const holdsScriptConfig = (files: Files): boolean => Object.keys(files).some((name) => /^vis\.config\.[cm]?[jt]s$/u.test(name));
@@ -75,7 +90,8 @@ const changes = (levels: Record<string, string>, name = "x.md"): Files => {
 /** The baseline of the delegation cases: Node answers it and so does the binary. */
 const baseline = (extra: Files = {}, configText: string | null = MANAGED): Files => workspace(CHAIN, { ...changes({ "@ws/a": "major" }), ...extra }, PIN, configText);
 
-describe.skipIf(!binary || !existsSync(nodeEntry))("release next-version parity (native vs Node)", () => {
+// Windows hands every release command to Node (`release/next_version.rs` answers on unix only), as `optimize` does.
+describe.skipIf(!binary || process.platform === "win32" || !nodesAgree || !existsSync(nodeEntry))("release next-version parity (native vs Node)", () => {
     beforeAll(() => {
         harness.setup("vis-release-next-version-");
     });
