@@ -104,6 +104,8 @@ pub(crate) struct Request<'a> {
 pub(crate) struct Context {
     pub(crate) branch: Option<String>,
     pub(crate) channel: Option<ResolvedChannel>,
+    /// How many change files the directory holds (`readChangeFiles(...).files.length`), which `release check` prints.
+    pub(crate) change_file_count: usize,
     pub(crate) packages: Vec<Package>,
     pub(crate) plan: Plan,
     pub(crate) pre_mode: Option<PreMode>,
@@ -459,6 +461,7 @@ fn build_with(
     let prerelease =
         effective_prerelease(pre_mode.as_ref(), channel.as_ref().and_then(|channel| channel.prerelease.as_deref()));
 
+    let change_file_count = change_files.len();
     let input = Input {
         change_files,
         config: settings.plan.clone(),
@@ -476,7 +479,7 @@ fn build_with(
 
     plan.warnings.extend(context_warnings(pre_mode.as_ref(), branch.as_deref(), channel.as_ref()));
 
-    Ok(Context { branch, channel, packages: input.packages, plan, pre_mode, settings })
+    Ok(Context { branch, change_file_count, channel, packages: input.packages, plan, pre_mode, settings })
 }
 
 /// The warnings `buildContext` appends after the plan is assembled, in its order: the pre-mode notice, then the channel overlap.

@@ -399,8 +399,6 @@ describe.skipIf(!binary || !existsSync(nodeEntry))("release status --json and re
 
     describe("what it hands to Node before printing", () => {
         it.each([
-            ["the human output (no --json)", []],
-            ["a --bump with no --json", ["--bump", "major"]],
             ["--print-config", ["--json", "--print-config"]],
             ["--print-config=debug", ["--json", "--print-config=debug"]],
             ["a repeated --json", ["--json", "--json"]],

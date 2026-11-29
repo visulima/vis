@@ -1268,11 +1268,11 @@ const releaseNextVersionMayRunNatively = (platform, environment, args, interacti
     return outputSettingsAreDefault(environment) && releaseNextVersionShapeIsNative(args.slice(2));
 };
 
-// The flags `vis release status --json` and `vis release plan` take natively (`parse` in `release/status.rs`): `--json` (status
-// only, and required there) and the value options of `values`, each at most once, with the value after a space or an `=`. Human
-// `status`, `--print-config`, `--interactive`, `--write` and every other flag stay in Node.
-const releasePlanFlagAt = (flags, index, values, jsonRequired) => {
-    if (jsonRequired && flags[index] === "--json") {
+// The flags `vis release status` and `vis release plan` take natively (`parse` in `release/status.rs`): `--json` (status
+// only) and the value options of `values`, each at most once, with the value after a space or an `=`. `--print-config`,
+// `--interactive`, `--write` and every other flag stay in Node.
+const releasePlanFlagAt = (flags, index, values, jsonAllowed) => {
+    if (jsonAllowed && flags[index] === "--json") {
         return ["--json", index + 1];
     }
 
@@ -1287,12 +1287,12 @@ const releasePlanFlagAt = (flags, index, values, jsonRequired) => {
     return undefined;
 };
 
-const releasePlanShapeIsNative = (flags, values, jsonRequired) => {
+const releasePlanShapeIsNative = (flags, values, jsonAllowed) => {
     const seen = new Set();
     let index = 0;
 
     while (index < flags.length) {
-        const flag = releasePlanFlagAt(flags, index, values, jsonRequired);
+        const flag = releasePlanFlagAt(flags, index, values, jsonAllowed);
 
         if (flag === undefined || seen.has(flag[0])) {
             return false;
@@ -1302,7 +1302,7 @@ const releasePlanShapeIsNative = (flags, values, jsonRequired) => {
         [, index] = flag;
     }
 
-    return !jsonRequired || seen.has("--json");
+    return true;
 };
 
 // Whether a `release` command that prints the pending plan can pass the binary's native gate (`answer` in `release/status.rs` and
@@ -1316,6 +1316,24 @@ const releasePlanMayRunNatively = (platform, environment, args, interactive, sha
     }
 
     return outputSettingsAreDefault(environment) && shapeIsNative;
+};
+
+// The variables that can make `npmUsesOidc` true (`version-actions/auth.ts`): `buildContext` then runs `npm --version` for a
+// `check` that does not skip the registry lookup, and may fail the run. `release/check.rs` keeps the same list.
+const RELEASE_OIDC_VARIABLES = ["ACTIONS_ID_TOKEN_REQUEST_URL", "NPM_ID_TOKEN"];
+
+// Whether `vis release check` (not `--strict`) can pass the binary's native gate (`answer` in `release/check.rs`): no flag or one
+// `--no-fail`, a pnpm workspace in a CI context off a terminal, none of the variables that change what pail prints, no colour
+// flag, and none of the OIDC variables. The binary re-checks everything, the `release` keys of the resolver and the catalog
+// included; this only skips the extra process when it would delegate anyway. It stays in Node on Windows.
+const releaseCheckMayRunNatively = (platform, environment, args, interactive) => {
+    if (platform === "win32" || interactive || !inCi(environment) || !pailOutputIsDecidable(environment, args)) {
+        return false;
+    }
+
+    const flags = args.slice(2);
+
+    return outputSettingsAreDefault(environment) && !RELEASE_OIDC_VARIABLES.some((name) => environment[name] !== undefined) && (flags.length === 0 || (flags.length === 1 && flags[0] === "--no-fail"));
 };
 
 // Bare `vis release` prints the help of the command, like `vis help release`; the binary answers it for no flag or the two colour
@@ -1973,8 +1991,8 @@ const NATIVE_SHAPE_GATES = new Map([
     ],
     // The report without a terminal (`--dry-run`, `--format`, `--pin`, `--prod`); a terminal is the interactive picker, which stays in Node.
     ["optimize", ({ args, environment, interactive, platform }) => helpOrNative(args, () => optimizeMayRunNatively(platform, environment, args, interactive))],
-    // `release next-version` (`release/next_version.rs`), `release status --json`, `release plan` (`release/status.rs`), `release ci plan`
-    // (`release/ci_plan.rs`) and bare `release`, which is its help; every other `release` subcommand publishes, writes files or runs
+    // `release next-version` (`release/next_version.rs`), `release status`, `release plan` (`release/status.rs`), `release check`
+    // without `--strict` (`release/check.rs`), `release ci plan` (`release/ci_plan.rs`) and bare `release`, which is its help; every other `release` subcommand publishes, writes files or runs
     // user code, and follows the help rule below.
     [
         "release",
@@ -1989,6 +2007,10 @@ const NATIVE_SHAPE_GATES = new Map([
 
             if (subcommand === "plan") {
                 return helpOrNative(args, () => releasePlanMayRunNatively(platform, environment, args, interactive, releasePlanShapeIsNative(args.slice(2), ["--channel", "--filter"], false)));
+            }
+
+            if (subcommand === "check") {
+                return helpOrNative(args, () => releaseCheckMayRunNatively(platform, environment, args, interactive));
             }
 
             if (subcommand === "ci" && args[2] === "plan") {
