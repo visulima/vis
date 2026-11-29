@@ -16,7 +16,7 @@
 //!   empty lockfile, and a lockfile this crate does not read exactly (see [`crate::pnpm_lock`]);
 //! - without `--offline`, everything [`crate::security_verify_online`] and [`crate::inspect`] name as Node's: a proxy, CA
 //!   or Node-option variable, a registry credential, a request that fails, an answer other than 200 and 404, a packument
-//!   it cannot read, a name or version outside the plain forms, and a line that would not fit one pail line;
+//!   it cannot read, a name or version outside the plain forms, and a report longer than Node delivers whole to a pipe;
 //! - another package manager, and a `packageManager` pin in this directory or above it;
 //! - a config Node must evaluate, a `security` block with `blockExoticSubdeps`, `exoticSubdepsAllow`, `acceptedRisks` or a
 //!   `publisherChange` policy (they decide which checks run, or which findings gate), a `firstSeen` that is not
@@ -41,7 +41,7 @@ use vis_core::detect::detect_package_manager;
 use crate::js::trim;
 use crate::json::{stringify, Json};
 use crate::node_context::{any_ancestor_has, ci_root_context, DENO_FILES};
-use crate::output::{write_stdout, Output};
+use crate::output::{node_may_cut_short, write_stdout, Output, STREAM_LIMIT};
 use crate::pail::{Layout, Level};
 use crate::pm_detect::ancestor_pins_package_manager;
 use crate::pnpm_lock::{self, DependencyMap};
@@ -363,6 +363,17 @@ fn answer(args: &[String]) -> Result<Answer, String> {
         }
         Some(layout) => Answer::Text(text(layout, locked.len(), milliseconds, &verdict.decisions, flags.offline)?),
     };
+
+    // Node's stdout is asynchronous into a pipe and the process exits right after writing, so a report longer than the
+    // pipe's buffer arrives cut short there: that is Node's to print.
+    let cut_short = match &answer {
+        Answer::Json(document, _) => node_may_cut_short(document.len()),
+        Answer::Text(output) => node_may_cut_short(output.stdout.len()) || output.stderr.len() > STREAM_LIMIT,
+    };
+
+    if cut_short {
+        return Err("the report is longer than Node reliably delivers to a pipe".to_owned());
+    }
 
     crate::inspect::commit(&verdict.cache)?;
 

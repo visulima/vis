@@ -437,6 +437,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
         const SIGNED_THEN_DROPPED = { "1.0.0": { provenance: true }, "2.0.0": { time: ago(120) } };
         const MANY = Array.from({ length: 40 }, (_, index) => `many-${String(index).padStart(2, "0")}`);
+        const BULK = Array.from({ length: 300 }, (_, index) => `bulk-${String(index).padStart(3, "0")}`);
 
         /** Every package the cases use, by registry path (a scoped name has its slash as `%2f`). A package that is not here is a 404. */
         const ANSWERS: Record<string, Answer> = {
@@ -465,6 +466,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             "/timeless": answer(packument("timeless", { "1.0.0": { provenance: true }, "2.0.0": {} })),
             "/two-priors": answer(packument("two-priors", { "1.0.0": { provenance: true }, "1.1.0": { provenance: true }, "1.2.0": { time: ago(300) }, "2.0.0": { time: ago(10) } })),
             ...Object.fromEntries(MANY.map((name) => [`/${name}`, answer(packument(name, { "1.0.0": { provenance: true } }))])),
+            ...Object.fromEntries(BULK.map((name) => [`/${name}`, answer(packument(name, SIGNED_THEN_DROPPED))])),
         };
 
         const STUB = String.raw`
@@ -587,12 +589,8 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
             return { requests: await binaryRequests(), result: native };
         };
 
-        /** The binary declines before printing or writing anything, and the delegated run prints and leaves what Node does. */
-        const declined = (files: Files, args: string[] = [], { ages = false, ci = true, extra = {}, home }: Options = {}): Result => {
-            const [nodeRoot, nativeRoot] = harness.pair(files);
-            const nodeHome = makeHome(home);
-            const nativeHome = makeHome(home);
-            const node = harness.runNode(args, nodeRoot, { HOME: nodeHome, ...extra }, ci);
+        /** The binary declines before printing or writing anything: exit 70 with no output, and the files and the home as they were. */
+        const refusedOnly = (files: Files, args: string[] = [], { ci = true, extra = {}, home }: Options = {}): void => {
             const probe = harness.materialize("native", files);
             const probeHome = makeHome(home);
             const before = { files: Harness.snapshot(probe), home: homeState(probeHome) };
@@ -602,6 +600,16 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
             expect(refused.stdout, "a declined run prints nothing").toBe("");
             expect(refused.stderr, "the run was declined by a gate, not by a failure").toMatch(/^vis: handing the run to Node: /);
             expect({ files: Harness.snapshot(probe), home: homeState(probeHome) }, "a declined run must not touch anything").toStrictEqual(before);
+        };
+
+        /** The binary declines before printing or writing anything, and the delegated run prints and leaves what Node does. */
+        const declined = (files: Files, args: string[] = [], { ages = false, ci = true, extra = {}, home }: Options = {}): Result => {
+            const [nodeRoot, nativeRoot] = harness.pair(files);
+            const nodeHome = makeHome(home);
+            const nativeHome = makeHome(home);
+            const node = harness.runNode(args, nodeRoot, { HOME: nodeHome, ...extra }, ci);
+
+            refusedOnly(files, args, { ci, extra, home });
 
             const delegated = harness.runNative(args, nativeRoot, { HOME: nativeHome, ...extra, VIS_FALLBACK_ENTRY: nodeEntry, VIS_NODE: process.execPath }, ci);
 
@@ -866,7 +874,9 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
 
                 const name = path.slice(1);
 
-                declined(lockOf([{ name: "clean", version: "1.1.0" }, { name, version: "1.0.0" }]));
+                // Node stops at the failing package, and whether it has written the others' cache files by then is a race, so
+                // the run with a neighbour is compared on the binary's half only.
+                refusedOnly(lockOf([{ name: "clean", version: "1.1.0" }, { name, version: "1.0.0" }]));
                 declined(lockOf([{ name, version: "1.0.0" }]), ["--json"]);
             });
 
@@ -937,6 +947,21 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
                 expect.hasAssertions();
 
                 declined(lockOf(CLEAN), [], { extra });
+            });
+
+            // Node's stdout is asynchronous into a pipe and it exits right after writing, so a long report arrives cut short at a length
+            // that depends on the reader: the binary leaves it to Node instead of printing it whole.
+            it("hands over a report that is longer than Node delivers whole to a pipe", () => {
+                expect.hasAssertions();
+
+                refusedOnly(
+                    lockOf(
+                        BULK.map((name) => {
+                            return { name, version: "2.0.0" };
+                        }),
+                    ),
+                    ["--json"],
+                );
             });
 
             it("hands a run outside CI to Node", () => {

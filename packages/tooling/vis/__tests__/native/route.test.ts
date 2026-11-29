@@ -337,6 +337,15 @@ describe("launcher routing (bin/route.mjs)", () => {
 
             expect(route([], ci, "/work/app/packages/a")).toBe(false);
         });
+
+        it("delegates on Windows and in a terminal, whatever the flags", () => {
+            expect.assertions(4);
+
+            for (const args of [[], ["--json"]]) {
+                expect(routesToNative(["security", "verify-lockfile", ...args], "win32", ci, root, false, (directory: string) => directory === root)).toBe(false);
+                expect(routesToNative(["security", "verify-lockfile", ...args], "linux", ci, root, true, (directory: string) => directory === root)).toBe(false);
+            }
+        });
     });
 
     describe("`vis security keys-refresh` flag shapes (parse in keys_refresh.rs)", () => {
@@ -364,6 +373,15 @@ describe("launcher routing (bin/route.mjs)", () => {
             expect(route(["--clear"], { ...ci, TERM: "xterm-ghostty-wide" })).toBe(false);
             expect(route(["--json"], { ...ci, TERM: "xterm-ghostty-wide" })).toBe(true);
             expect(route([], { ...ci, TERM: "xterm-256color" })).toBe(true);
+        });
+
+        it("delegates on Windows and in a terminal, whatever the flags", () => {
+            expect.assertions(6);
+
+            for (const args of [[], ["--clear"], ["--json"]]) {
+                expect(routesToNative(["security", "keys-refresh", ...args], "win32", ci, root, false, (directory: string) => directory === root)).toBe(false);
+                expect(routesToNative(["security", "keys-refresh", ...args], "linux", ci, root, true, (directory: string) => directory === root)).toBe(false);
+            }
         });
 
         it.each([{ HTTPS_PROXY: "x" }, { NODE_EXTRA_CA_CERTS: "x" }, { NODE_OPTIONS: "--no-warnings" }])("delegates every form under %j", (extra: Record<string, string>) => {
