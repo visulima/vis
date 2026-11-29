@@ -53,6 +53,17 @@ globalThis.fetch = async (url, init) => {
 };
 `;
 
+/** The values that differ between two Node runs of the recorded documents, masked. */
+const maskStderr = (text: string): string => text.replaceAll(/· \d+(?:\.\d)?m?s/g, "· <TIME>");
+const maskStdout = (text: string, root: string): string =>
+    text
+        .replaceAll(root, "{root}")
+        .replaceAll(/^\d\d:\d\d:\d\d INFO/gm, "<CLOCK> INFO")
+        .replaceAll(/Scan completed in \d+(?:\.\d)?m?s/g, "Scan completed in <TIME>")
+        .replaceAll(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g, "{now}")
+        .replaceAll(/vis-audit-\d{4}-\d\d-\d\d/g, "vis-audit-{date}")
+        .replaceAll(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/g, "{seconds}");
+
 let scratch: string;
 let preload: string;
 let answerPreload: string;
@@ -334,16 +345,6 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         const FOUND = [{ vulns: [{ id: "GHSA-aaaa-bbbb-cccc", ...stamp }, { id: "MAL-2024-1", ...stamp }] }, {}, { vulns: [{ id: "CVE-2020-1", ...stamp }] }];
         const FORMATS = ["json", "sarif", "junit", "gitlab", "csaf"] as const;
 
-        const maskStderr = (text: string): string => text.replaceAll(/· \d+(?:\.\d)?m?s/g, "· <TIME>");
-        const maskStdout = (text: string, root: string): string =>
-            text
-                .replaceAll(root, "{root}")
-                .replaceAll(/^\d\d:\d\d:\d\d INFO/gm, "<CLOCK> INFO")
-                .replaceAll(/Scan completed in \d+(?:\.\d)?m?s/g, "Scan completed in <TIME>")
-                .replaceAll(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g, "{now}")
-                .replaceAll(/vis-audit-\d{4}-\d\d-\d\d/g, "vis-audit-{date}")
-                .replaceAll(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/g, "{seconds}");
-
         const runNodeOn = (format: string, answer: unknown[], extra: Record<string, string> = {}, flags: string[] = []): { result: Result; root: string } => {
             const root = harness.materialize("node", workspaceFiles({ "pnpm-lock.yaml": recorded("basic.pnpm-lock.yaml") }));
             const result = spawnSync(process.execPath, ["--import", answerPreload, nodeEntry, "audit", "--format", format, "--policies", "none", ...flags], {
@@ -401,5 +402,96 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(gated.result.status, gated.result.stderr).toBe(Number.parseInt(recorded("found.gates.exit"), 10));
             expect(maskStdout(gated.result.stdout, gated.root)).toBe(maskStdout(plain.result.stdout, plain.root));
         });
+    });
+    // Findings with a severity, a fix or a summary. The inputs are `native/cli/tests/fixtures/audit/detailed.*` (a lockfile with a
+    // dependency graph, the manifests of a root and a workspace package, and OSV's answer for its seven packages); the expected files
+    // are what this Node handler printed, which `native/cli/src/audit/tests.rs` compares the binary with byte for byte. Set
+    // `VIS_UPDATE_AUDIT_FIXTURES=1` to record them again from Node.
+    describe("what Node prints for findings the binary maps", () => {
+        const fixtures = join(packageRoot, "native", "cli", "tests", "fixtures", "audit");
+        const input = (name: string): string => readFileSync(join(fixtures, name), "utf8");
+        const recording = process.env["VIS_UPDATE_AUDIT_FIXTURES"] === "1";
+        const FORMATS = ["json", "sarif", "junit", "gitlab", "csaf"] as const;
+        const files = (): Files =>
+            workspaceFiles(
+                {
+                    "packages/app/package.json": input("detailed.app.package.json"),
+                    "pnpm-lock.yaml": input("detailed.pnpm-lock.yaml"),
+                },
+                {},
+            );
+        const rootFiles = (): Files => { return { ...files(), "package.json": input("detailed.package.json") }; };
+
+        const runDetailed = (format: string, flags: string[] = [], answer = "detailed.osv-answer.json"): { result: Result; root: string } => {
+            const root = harness.materialize("node", rootFiles());
+            const result = spawnSync(process.execPath, ["--import", answerPreload, nodeEntry, "audit", "--format", format, "--policies", "none", ...flags], {
+                cwd: root,
+                encoding: "utf8",
+                env: Harness.environment({ OSV_ANSWER: input(answer) }),
+            });
+
+            return { result, root: realpathSync(root) };
+        };
+
+        const check = (name: string, actual: string): void => {
+            if (recording) {
+                writeFileSync(join(fixtures, name), actual);
+            }
+
+            expect(actual).toBe(readFileSync(join(fixtures, name), "utf8"));
+        };
+
+        it.each(FORMATS)("prints the report of the findings in %s, with the row that counts them", (format) => {
+            expect.hasAssertions();
+
+            const { result, root } = runDetailed(format);
+
+            expect(result.status, result.stderr).toBe(0);
+
+            check(`detailed.${format}.stdout`, maskStdout(result.stdout, root));
+            check("detailed.stderr", maskStderr(result.stderr));
+        });
+
+        it.each(["medium", "high", "critical"])("keeps the packages with a finding at --severity %s (json)", (level) => {
+            expect.hasAssertions();
+
+            const { result, root } = runDetailed("json", ["--severity", level]);
+
+            expect(result.status, result.stderr).toBe(0);
+
+            check(`detailed.json.${level}.stdout`, maskStdout(result.stdout, root));
+        });
+
+        // `--exit-code` fails a run that reports a package, `--fail-on` one with a finding at or above the level in any reported package,
+        // however `--severity` filters; both are read from the exit status of the handler.
+        it("exits as the gates say", () => {
+            expect.hasAssertions();
+
+            const flagSets = [
+                [],
+                ["--exit-code"],
+                ["--severity", "critical", "--exit-code"],
+                ["--severity", "high", "--exit-code"],
+                ["--severity", "critical", "--fail-on", "low"],
+                ["--severity", "high", "--fail-on", "low"],
+                ["--severity", "high", "--fail-on", "critical"],
+                ["--severity", "critical", "--fail-on", "critical"],
+                ["--fail-on", "critical"],
+                ["--fail-on", "high"],
+                ["--fail-on", "medium"],
+                ["--fail-on", "low"],
+                ["--severity", "medium", "--fail-on", "high"],
+            ];
+            // The first answer has a critical finding; the second nothing above medium, so the gates also have to say no.
+            const gates = ["detailed.osv-answer.json", "detailed.mild-answer.json"].map((answer) => flagSets.map((flags) => {
+                const exits = FORMATS.map((format) => runDetailed(format, flags, answer).result.status);
+
+                expect(new Set(exits).size, `${answer} ${flags.join(" ")}: ${exits.join(",")}`).toBe(1);
+
+                return { exit: exits[0], flags };
+            }));
+
+            check("detailed.gates.json", `${JSON.stringify(gates, undefined, 2)}\n`);
+        }, 600_000);
     });
 });

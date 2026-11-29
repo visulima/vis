@@ -684,7 +684,11 @@ mod tests {
 
     /// Whether the config rule accepts a root holding `files` (name and content).
     fn accepts(name: &str, files: &[(&str, &str)]) -> bool {
-        let dir = std::env::temp_dir().join(format!("vis-optimize-config-{}-{name}", std::process::id()));
+        // Two tests can use the same `name` at once, so the directory is told apart by a counter as well.
+        static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+        let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("vis-optimize-config-{}-{run}-{name}", std::process::id()));
 
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();

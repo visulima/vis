@@ -1,0 +1,12 @@
+{
+  "name": "root",
+  "private": true,
+  "dependencies": {
+    "wrapper": "^1.0.0",
+    "zod": "^3.22.0",
+    "is-odd": "3.0.1"
+  },
+  "devDependencies": {
+    "@scope/b": "^1.0.0"
+  }
+}
