@@ -2049,6 +2049,25 @@
         { "args": ["migrate", "secretlint"], "launcher": "node", "env": {"CI": "1"}, "interactive": true },
         { "args": ["migrate", "secretlint", "--yes"], "launcher": "node", "platform": "win32", "env": {"CI": "1"} },
         { "args": ["migrate", "secretlint", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1"}, "directory": "packages/a" },
-        { "args": ["migrate", "secretlint", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1", "NODE_ENV": "debug"} }
+        { "args": ["migrate", "secretlint", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1", "NODE_ENV": "debug"} },
+        { "args": ["migrate", "sherif"], "launcher": "native", "binary": "native", "env": {"CI": "1"} },
+        { "args": ["migrate", "sherif", "--dry-run"], "launcher": "native", "binary": "native", "env": {"CI": "1"} },
+        { "args": ["migrate", "sherif", "-y"], "launcher": "native", "binary": "native", "env": {"CI": "1", "GITHUB_ACTIONS": "true"} },
+        { "args": ["migrate", "sherif", "--yes", "--dry-run"], "launcher": "native", "binary": "native", "env": {"CI": "1", "FORCE_COLOR": "1", "TERM": "dumb", "COLUMNS": "20"} },
+        { "args": ["migrate", "sherif", "--yes"], "launcher": "native", "binary": "native", "env": {"CI": "1"}, "files": {"package.json": "{\"name\": \"t\", \"sherif\": {\"ignore-rules\": [\"empty-dependencies\"]}, \"scripts\": {\"lint:deps\": \"sherif\"}, \"devDependencies\": {\"sherif\": \"1.0.0\"}}", ".husky/pre-commit": "sherif\n", ".github/workflows/ci.yml": "run: sherif\n"} },
+        { "args": ["migrate", "sherif", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {"package.json": "{\"name\": \"t\", \"version\": 1.5, \"devDependencies\": {\"sherif\": \"1\"}}"}, "note": "a fraction JSON.parse may print differently" },
+        { "args": ["migrate", "sherif", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {"package.json": "{\"name\": \"t\", \"sherif\": {\"ignore-rules\": [\"constructor\"]}}"}, "note": "a rule that names a member of Object.prototype resolves through the lookup table" },
+        { "args": ["migrate", "sherif", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {"package.json": "{\"name\": \"t\", \"scripts\": \"sherif\", \"devDependencies\": {\"sherif\": \"1\"}}"}, "note": "scripts that are no object are indexed by position" },
+        { "args": ["migrate", "sherif", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {"package.json": "{\"name\": \"t\", \"devDependencies\": {\"sherif\": \"1\"}}", "vis.config.ts": "export default { x: process.env.CI };\n"}, "note": "a config only Node can evaluate" },
+        { "args": ["migrate", "sherif", "--help"], "launcher": "native", "binary": "native" },
+        { "args": ["migrate", "sherif", "--dry-run", "--dry-run"], "launcher": "node", "binary": "node", "env": {"CI": "1"} },
+        { "args": ["migrate", "sherif", "--yes", "-y"], "launcher": "node", "binary": "node", "env": {"CI": "1"} },
+        { "args": ["migrate", "sherif", "--force"], "launcher": "node", "binary": "node", "env": {"CI": "1"} },
+        { "args": ["migrate", "sherif", "extra"], "launcher": "node", "binary": "node", "env": {"CI": "1"} },
+        { "args": ["migrate", "sherif"], "launcher": "node", "binary": "node" },
+        { "args": ["migrate", "sherif"], "launcher": "node", "env": {"CI": "1"}, "interactive": true },
+        { "args": ["migrate", "sherif", "--yes"], "launcher": "node", "platform": "win32", "env": {"CI": "1"} },
+        { "args": ["migrate", "sherif", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1"}, "directory": "packages/a" },
+        { "args": ["migrate", "sherif", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1", "NODE_ENV": "debug"} }
     ]
 }
