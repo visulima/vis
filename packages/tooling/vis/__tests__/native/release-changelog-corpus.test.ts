@@ -116,10 +116,11 @@ vi.mock(import("../../src/release/core/changelog/conventional-header"), async (i
 await import("../release/core/changelog-default.test");
 await import("../release/core/changelog-conventional.test");
 await import("../release/core/changelog-workspace.test");
-await import("../release/core/changelog-resolve.test");
 await import("../release/core/changelog-github.test");
 await import("../release/core/generate-multi-scope.test");
-// Not imported: `changelog-keep-a-changelog.test` (that formatter calls none of the recorded functions) and
+// Not imported: `changelog-resolve.test` (its formatters detect the repository through a real `git` in `/tmp`, so the
+// `{compareUrl}` inputs it records follow the machine's git configuration: CI recorded `visulima/vis`, a sandbox none),
+// `changelog-keep-a-changelog.test` (that formatter calls none of the recorded functions) and
 // `generate-per-package-changelog.test` (it plans releases in temporary repositories, and the package names in its
 // fixtures belong to a downstream project that has no place in this file; its default-formatter calls are the same
 // shapes the files above make).
