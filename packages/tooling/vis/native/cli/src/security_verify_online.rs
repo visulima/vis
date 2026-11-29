@@ -273,16 +273,38 @@ pub(crate) fn verify(
 ) -> Result<Verdict, String> {
     let groups = groups(locked)?;
     let registry = Packuments::new(cwd.to_path_buf(), FETCH_TIMEOUT)?;
-    // Node reads the clock once per policy, before its first request.
+    // Node reads the clock once per policy, before that policy's first request.
     let now = clock()?;
     let mut hits: Vec<Hit> = Vec::new();
     let mut cache = Vec::new();
 
-    for found in read_all(&registry, &groups, now, first_seen)? {
+    // `firstSeen` skips an excluded version before it asks for the packument, so a package whose versions are all excluded
+    // is first fetched by the `publisherChange` pass, which reads the clock again once the first pass is over.
+    let (first_pass, second_pass): (Vec<_>, Vec<_>) = match first_seen {
+        Some(policy) => groups.into_iter().partition(|group| {
+            group.versions.iter().any(|(_, version)| !is_excluded(group.name, version, &policy.exclude))
+        }),
+        None => (groups, Vec::new()),
+    };
+
+    for found in read_all(&registry, &first_pass, now, first_seen)? {
         let (found, changes) = found?;
 
         hits.extend(found);
         cache.extend(changes);
+    }
+
+    if first_seen.is_some() {
+        let later = clock()?;
+
+        drop_expired_publisher_hits(&mut hits, later);
+
+        for found in read_all(&registry, &second_pass, later, first_seen)? {
+            let (found, changes) = found?;
+
+            hits.extend(found);
+            cache.extend(changes);
+        }
     }
 
     hits.sort_by_key(|hit| hit.index);
