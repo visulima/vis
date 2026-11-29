@@ -25,13 +25,16 @@
 pub(crate) mod change_file;
 pub(crate) mod channels;
 pub(crate) mod config;
+pub(crate) mod context;
 pub(crate) mod glob;
 pub(crate) mod graph;
+pub(crate) mod next_version;
 pub(crate) mod plan;
 pub(crate) mod pre_mode;
 pub(crate) mod semver;
 #[cfg(test)]
 mod tests;
+pub(crate) mod workspace_files;
 
 use std::fmt;
 

@@ -257,8 +257,20 @@ fn channel(key: &str, value: &Value) -> Result<ChannelConfig, HandOver> {
 
 impl ReleaseSettings {
     /// Reads the plan's keys of a literal `release` block. `channels` is an object whose key order a parsed value does
-    /// not keep, so a block with more than one channel is a hand-over until the caller supplies them in file order.
+    /// not keep, so a block with more than one channel is a hand-over until the caller supplies them in file order
+    /// ([`Self::from_value_in_order`]).
     pub(crate) fn from_value(release: &Value, shape: Shape) -> Result<Self, HandOver> {
+        Self::from_value_in_order(release, shape, None)
+    }
+
+    /// [`Self::from_value`] with the keys of `channels` in the order the config file lists them, which `resolveChannel`
+    /// depends on. A caller that has read the file (the parsed value cannot say) passes them; `None` keeps the
+    /// hand-over of a block with several channels.
+    pub(crate) fn from_value_in_order(
+        release: &Value,
+        shape: Shape,
+        channel_order: Option<&[String]>,
+    ) -> Result<Self, HandOver> {
         check_keys(release, shape)?;
 
         let mut settings = Self::default();
@@ -284,16 +296,24 @@ impl ReleaseSettings {
                         return bad(key);
                     };
 
-                    if channels.len() > 1 {
-                        return Err(HandOver::ChannelOrder);
-                    }
+                    let order: Vec<&String> = match channel_order {
+                        Some(order)
+                            if order.len() == channels.len()
+                                && order.iter().all(|name| channels.contains_key(name)) =>
+                        {
+                            order.iter().collect()
+                        }
+                        Some(_) => return Err(HandOver::ChannelOrder),
+                        None if channels.len() > 1 => return Err(HandOver::ChannelOrder),
+                        None => channels.keys().collect(),
+                    };
 
-                    for (branch, entry) in channels {
+                    for branch in order {
                         if crate::js::is_index_like(branch) {
                             return Err(HandOver::IntegerKey);
                         }
 
-                        settings.channels.push((branch.clone(), channel(key, entry)?));
+                        settings.channels.push((branch.clone(), channel(key, &channels[branch])?));
                     }
                 }
                 "defaultManaged" => settings.default_managed = boolean(key, value)?,

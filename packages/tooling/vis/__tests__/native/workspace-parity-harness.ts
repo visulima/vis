@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect } from "vitest";
@@ -71,6 +71,11 @@ export class Harness {
         for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
             const path = join(entry.parentPath, entry.name);
 
+            // The repository of a suite that asks for one (`branch`): its objects carry the clock and the index the file times.
+            if (relative(root, path).split(sep)[0] === ".git") {
+                continue;
+            }
+
             if (lstatSync(path).isSymbolicLink()) {
                 tree[relative(root, path)] = `link:${readlinkSync(path)}`;
             } else if (entry.isFile()) {
@@ -99,6 +104,32 @@ export class Harness {
         return { status: result.status, stderr: Harness.normalize(result.stderr, root), stdout: Harness.normalize(result.stdout, root), tree: Harness.snapshot(root) };
     }
 
+    /** `git init` on the named branch and one commit of everything, with an identity and a date that do not depend on the machine. */
+    public static initRepository(root: string, branch: string): void {
+        const environment = {
+            ...process.env,
+            GIT_AUTHOR_DATE: "2020-01-01T00:00:00Z",
+            GIT_AUTHOR_EMAIL: "vis@example.test",
+            GIT_AUTHOR_NAME: "vis",
+            GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z",
+            GIT_COMMITTER_EMAIL: "vis@example.test",
+            GIT_COMMITTER_NAME: "vis",
+            GIT_CONFIG_GLOBAL: "/dev/null",
+            GIT_CONFIG_NOSYSTEM: "1",
+        };
+
+        for (const args of [["init", "-q", "-b", branch], ["add", "-A", "--force"], ["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "fixture"]]) {
+            const result = spawnSync("git", args, { cwd: root, encoding: "utf8", env: environment });
+
+            if (result.status !== 0) {
+                throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
+            }
+        }
+    }
+
+    /** The branch of the git repository every fixture gets (one commit, a fixed identity), or `undefined` for none. */
+    public branch: string | undefined;
+
     private scratch = "";
 
     private nativeBinary = "";
@@ -107,8 +138,9 @@ export class Harness {
 
     private readonly command: string[];
 
-    public constructor(command: string[]) {
+    public constructor(command: string[], options: { branch?: string } = {}) {
         this.command = command;
+        this.branch = options.branch;
     }
 
     public setup(prefix: string): void {
@@ -138,6 +170,10 @@ export class Harness {
             } else {
                 writeFileSync(join(root, name), content);
             }
+        }
+
+        if (this.branch !== undefined) {
+            Harness.initRepository(root, this.branch);
         }
 
         return realpathSync(root);

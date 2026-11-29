@@ -1218,6 +1218,60 @@ const optimizeMayRunNatively = (platform, environment, args, interactive) => {
     return outputSettingsAreDefault(environment) && optimizeShapeIsNative(args.slice(1));
 };
 
+// The flags `vis release next-version` takes natively (`parse` in `release/next_version.rs`): `--json`, `--package <name>` and
+// `--channel <branch>`, each at most once, with the value after a space or an `=`. `--print-config`, `--first-release` and
+// every other flag stay in Node.
+const releaseNextVersionFlagAt = (flags, index) => {
+    if (flags[index] === "--json") {
+        return ["--json", index + 1];
+    }
+
+    for (const name of ["--channel", "--package"]) {
+        const given = optionValue(flags, index, name);
+
+        if (given !== undefined) {
+            return given === false ? undefined : [name, given[1]];
+        }
+    }
+
+    return undefined;
+};
+
+const releaseNextVersionShapeIsNative = (flags) => {
+    const seen = new Set();
+    let index = 0;
+
+    while (index < flags.length) {
+        const flag = releaseNextVersionFlagAt(flags, index);
+
+        if (flag === undefined || seen.has(flag[0])) {
+            return false;
+        }
+
+        seen.add(flag[0]);
+        [, index] = flag;
+    }
+
+    return true;
+};
+
+// Whether `vis release next-version` can pass the binary's native gate (`answer` in `release/next_version.rs`): the printer of the
+// pending plan, for a pnpm workspace in a CI context off a terminal, none of the variables that change what pail prints and no
+// colour flag. The binary re-checks everything (the root, the `vis.config` and its `release` keys, the workspace files, the
+// manifests, the change files and `pre.json`, the collation) and hands every other shape to Node before it prints a byte; this only
+// skips the extra process when it would delegate anyway. It stays in Node on Windows.
+const releaseNextVersionMayRunNatively = (platform, environment, args, interactive) => {
+    if (platform === "win32" || interactive || !inCi(environment) || !pailOutputIsDecidable(environment, args)) {
+        return false;
+    }
+
+    return outputSettingsAreDefault(environment) && releaseNextVersionShapeIsNative(args.slice(2));
+};
+
+// Bare `vis release` prints the help of the command, like `vis help release`; the binary answers it for no flag or the two colour
+// flags and hands every other argument to Node.
+const releaseIsBare = (args) => args.slice(1).every((argument) => argument === "--color" || argument === "--no-color");
+
 // Whether `vis security list` can pass the binary's native gate (`args_are_native` and `context` in `security_list/mod.rs`):
 // `--json` and nothing else, for a pnpm workspace whose root is the working directory, in a CI context. The command prints no
 // pail line in this form, so the colour and width of pail do not matter, but the Node runtime's own colour warning does. The
@@ -1869,6 +1923,19 @@ const NATIVE_SHAPE_GATES = new Map([
     ],
     // The report without a terminal (`--dry-run`, `--format`, `--pin`, `--prod`); a terminal is the interactive picker, which stays in Node.
     ["optimize", ({ args, environment, interactive, platform }) => helpOrNative(args, () => optimizeMayRunNatively(platform, environment, args, interactive))],
+    // `release next-version` (`release/next_version.rs`) and bare `release`, which is its help; every other `release` subcommand
+    // publishes, writes files or runs user code, and follows the help rule below.
+    [
+        "release",
+        ({ args, environment, interactive, platform, subcommand }) => {
+            if (subcommand === "next-version") {
+                return helpOrNative(args, () => releaseNextVersionMayRunNatively(platform, environment, args, interactive));
+            }
+
+            // The help of any `release` subcommand is the binary's (it hands the odd flag spellings to Node itself).
+            return helpOrNative(args, () => releaseIsBare(args) || undefined);
+        },
+    ],
     // A recorded run, a task of it, or the list of runs.
     ["replay", ({ args, environment, interactive, platform }) => helpOrNative(args, () => replayMayRunNatively(platform, environment, args, interactive))],
     // `run <target>`, answered only when every task is a cache hit; the binary hands every other run to Node.

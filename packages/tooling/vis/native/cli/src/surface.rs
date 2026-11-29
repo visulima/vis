@@ -48,6 +48,8 @@ enum Intent {
 
 /// What an invocation asks for, once leading global flags are set aside.
 pub(crate) struct Request<'a> {
+    /// How many valueless global flags led the command.
+    leading_globals: usize,
     /// Leading non-flag words: the command path, then any positionals.
     pub(crate) words: Vec<&'a str>,
     /// Everything from the first flag on.
@@ -60,7 +62,7 @@ impl<'a> Request<'a> {
         let words: Vec<&str> =
             rest.iter().take_while(|argument| !argument.starts_with('-')).map(String::as_str).collect();
 
-        Self { flags: &rest[words.len()..], words }
+        Self { flags: &rest[words.len()..], leading_globals: args.len() - rest.len(), words }
     }
 
     /// What the surface prints for the invocation, or `None` when it is not the surface's to answer.
@@ -73,10 +75,27 @@ impl<'a> Request<'a> {
         } else if self.is_group_listing() {
             Some(Intent::GroupListing)
         } else if self.wants_help() && !self.words.is_empty() {
+            // `release` is a command with a handler of its own, and cerebro rejects every option it does not
+            // declare, even beside `--help` (`--colors`, `-color`, `--foo`: "Found unknown option", exit 1), where
+            // `vis help release --colors` still prints the help. Only the plain flags are answered here.
+            if self.words.first() == Some(&"release") && !self.flags_are_plain() {
+                None
+            } else {
+                Some(Intent::CommandHelp)
+            }
+        } else if self.is_bare_release() {
             Some(Intent::CommandHelp)
         } else {
             None
         }
+    }
+
+    /// `vis release` alone, or with the two colour flags: the handler of the `release` command prints what `vis help
+    /// release` prints (`root-handler.ts`), and reads no config. Any other flag is the handler's option parser's.
+    fn is_bare_release(&self) -> bool {
+        self.words == ["release"]
+            && self.leading_globals == 0
+            && self.flags.iter().all(|flag| matches!(flag.as_str(), "--color" | "--no-color"))
     }
 
     /// A listed group with nothing but help and valueless global flags after it.

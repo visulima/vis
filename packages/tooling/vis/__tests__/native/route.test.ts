@@ -42,6 +42,81 @@ describe("launcher routing (bin/route.mjs)", () => {
         });
     });
 
+    describe("`vis release next-version` gate (answer in release/next_version.rs)", () => {
+        const ci = { CI: "1" };
+
+        it.each([
+            [["release", "next-version"]],
+            [["release", "next-version", "--json"]],
+            [["release", "next-version", "--package", "@ws/a"]],
+            [["release", "next-version", "--package=@ws/a", "--json"]],
+            [["release", "next-version", "--channel", "next"]],
+            [["release", "next-version", "--channel=feature/x", "--package", "a", "--json"]],
+        ])("routes `vis %j` in CI", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(true);
+        });
+
+        it.each([
+            [["release", "next-version", "--print-config"]],
+            [["release", "next-version", "--print-config=debug"]],
+            [["release", "next-version", "--first-release"]],
+            [["release", "next-version", "--json", "--json"]],
+            [["release", "next-version", "--json=true"]],
+            [["release", "next-version", "--package"]],
+            [["release", "next-version", "--package", "--json"]],
+            [["release", "next-version", "--package", "a", "--package", "b"]],
+            [["release", "next-version", "--channel"]],
+            [["release", "next-version", "--channel", "a", "--channel", "b"]],
+            [["release", "next-version", "--no-color"]],
+            [["release", "next-version", "--colors"]],
+            [["release", "next-version", "extra"]],
+        ])("keeps `vis %j` in Node: a shape the binary does not take", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(false);
+        });
+
+        it("keeps `release next-version` in Node on Windows, on a terminal, outside CI and where output settings or colour variables are unusual", () => {
+            expect.assertions(8);
+
+            const args = ["release", "next-version", "--json"];
+
+            expect(routesToNative(args, "win32", ci, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", ci, "/work/app", true)).toBe(false);
+            expect(routesToNative(args, "linux", {}, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", { CI: "0" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", { ...ci, NODE_ENV: "test" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", { ...ci, DEBUG: "vis" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", { ...ci, FORCE_COLOR: "1", NO_COLOR: "1" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", { ...ci, TERM: "ansi-weird" }, "/work/app", false)).toBe(false);
+        });
+
+        it("answers the help of every `release` subcommand through the binary and leaves the other shapes to Node", () => {
+            expect.assertions(6);
+
+            expect(routesToNative(["release", "--help"], "linux", {}, "/work/app", false)).toBe(true);
+            expect(routesToNative(["release", "status", "--help"], "linux", {}, "/work/app", false)).toBe(true);
+            expect(routesToNative(["release", "next-version", "--help"], "win32", {}, "/work/app", true)).toBe(true);
+            expect(routesToNative(["release", "status"], "linux", ci, "/work/app", false)).toBe(false);
+            expect(routesToNative(["release", "version"], "linux", ci, "/work/app", false)).toBe(false);
+            expect(routesToNative(["release", "ci", "plan"], "linux", ci, "/work/app", false)).toBe(false);
+        });
+
+        it.each([[["release"]], [["release", "--color"]], [["release", "--no-color"]], [["release", "--color", "--no-color"]]])("routes bare `vis %j`: the binary prints the help of the command", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(routesToNative(args, "linux", {}, "/work/app", false)).toBe(true);
+        });
+
+        it.each([[["release", "--colors"]], [["release", "-color"]], [["release", "--verbose"]], [["release", "--json"]], [["--no-color", "release"]]])("keeps bare `vis %j` in Node: Node reads that argument", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(routesToNative(args, "linux", {}, "/work/app", false)).toBe(false);
+        });
+    });
+
     describe("`vis install` flag shapes (plan in install.rs)", () => {
         const ci = { CI: "1" };
 
@@ -833,9 +908,9 @@ describe("launcher routing (bin/route.mjs)", () => {
             });
 
             it("keeps the other commands that wait for their Windows capture in Node", () => {
-                expect.assertions(4);
+                expect.assertions(5);
 
-                for (const args of [["shim", "status"], ["inspect", "left-pad"], ["audit", "--format", "json"], ["optimize"]]) {
+                for (const args of [["shim", "status"], ["inspect", "left-pad"], ["audit", "--format", "json"], ["optimize"], ["release", "next-version"]]) {
                     expect(routesToNative(args, "win32", ci, root, false, holdsMarker)).toBe(false);
                 }
             });
