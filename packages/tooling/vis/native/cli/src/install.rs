@@ -332,7 +332,7 @@ fn parse(args: &[String]) -> Option<Flags> {
 
 /// The typosquat scan of `package.json` in `cwd`. A file Node cannot parse stops the command in Node
 /// with an error, so it is delegated like a hit.
-fn typosquat_scan(cwd: &Path) -> Scan {
+pub(crate) fn typosquat_scan(cwd: &Path) -> Scan {
     let path = cwd.join("package.json");
 
     match fs::read_to_string(&path) {

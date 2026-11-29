@@ -2017,6 +2017,22 @@
         { "args": ["update", "react", "--dry-run", "--no-catalog", "--target", "minor", "-L"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
         { "args": ["update", "react", "--dry-run", "--no-catalog", "--install", "--no-install"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
         { "args": ["update", "react", "--dry-run", "--no-catalog", "-y", "--yes"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
-        { "args": ["update", "react", "--dry-run", "--no-catalog", "--target"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true }
+        { "args": ["update", "react", "--dry-run", "--no-catalog", "--target"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "-L"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["up", "--target", "latest", "-r", "--filter", "app"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "-t", "latest", "--no-catalog", "--format", "json"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "-L"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80", "FORCE_COLOR": "1" }, "stubPackageManagers": true },
+        { "args": ["update", "-L"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80", "GITHUB_ACTIONS": "true" }, "stubPackageManagers": true },
+        { "args": ["update", "-L"], "launcher": "node", "binary": "native", "env": { "CI": "1", "COLUMNS": "80", "COLORTERM": "truecolor" }, "stubPackageManagers": true, "note": "the launcher keeps every variable that can turn colour on in Node; Node does not colour here without a terminal" },
+        { "args": ["update", "-L", "-y"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "-L", "--dry-run"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--target", "minor"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "-L", "-i"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "react", "-L"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "-L"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true, "files": { "package.json": "{\"name\":\"t\",\"dependencies\":{\"lodas\":\"1.0.0\"}}" }, "note": "a typosquat dependency in package.json needs Node's prompt" },
+        { "args": ["update", "-L"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80", "VIS_INSTALLER": "npm" }, "stubPackageManagers": true },
+        { "args": ["update", "-L"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "platform": "win32" },
+        { "args": ["update", "-L"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "interactive": true, "stubPackageManagers": true }
     ]
 }

@@ -22,13 +22,12 @@
 //! once the run is sure to answer. A manager that is not on `PATH` is Node's to report, so it is looked up before
 //! anything is printed.
 
-use std::env;
 use std::ffi::OsString;
 
 use vis_core::resolve::{resolve_add, AddOptions};
 
 use crate::inspect::commit;
-use crate::pm_run::{filter_value, on_path, security_notices, setup_allowing, ManagerRun, Root};
+use crate::pm_run::{filter_value, on_path, security_notices, setup_allowing, term_is_plain, ManagerRun, Root};
 use crate::typosquat;
 
 /// What the flags asked for.
@@ -89,13 +88,7 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
     let setup = setup_allowing(args, raw, &crate::marshall_check::disable_variables())?;
 
     // Its output has only been compared with Node's where no colour is on and `TERM` leaves the terminal unknown.
-    let plain_term = env::var("TERM").map_or(true, |term| {
-        let term = term.to_lowercase();
-
-        term.contains("dumb") || term.contains("mono")
-    });
-
-    if setup.layout.colour || !plain_term {
+    if setup.layout.colour || !term_is_plain() {
         return None;
     }
 

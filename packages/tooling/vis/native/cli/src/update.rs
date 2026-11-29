@@ -1,5 +1,5 @@
-//! `vis update <packages...> --dry-run --no-catalog` — the native fast path for the preview of the package
-//! manager's own update.
+//! `vis update` — the native fast path for the preview of the package manager's own update
+//! (`<packages...> --dry-run --no-catalog`) and for the refusal of a blanket `--latest` without a terminal.
 //!
 //! The Node handler (`src/commands/update/handler.ts`) checks the package names for typosquats, asks the
 //! manager for its version (`<manager> --version`, whose output only tells yarn classic from berry), maps the flags
@@ -13,6 +13,10 @@
 //!   `-l`, `--no-marshall-check`, `--no-actions`, `--no-docker`, `--no-gitlab`). Packages are plain `name[@spec]` or
 //!   `@scope/name[@spec]`, at least one, none of them a typosquat of the blocklist. `-D` with `-P` is a usage error in
 //!   Node;
+//! - the refusal: `update -L` (or `--target latest`) without packages, `--dry-run`, `--yes` or `--interactive` (the same
+//!   flags as above, except `--no-catalog` is not needed): Node checks `package.json` for typosquats, prints the
+//!   security notice and then, in a context without a terminal, two lines on stderr and exits with 1. It never asks the
+//!   manager for its version, and its first line is coloured, so it is only answered where no colour is on;
 //! - context, workspace root and config: the gates of `vis install` (`pm_run::setup`), and the working directory is
 //!   the monorepo root: without one Node stops with an error;
 //! - the manager's version: `<manager> --version` runs last, with Node's environment. A manager that is not found,
@@ -28,7 +32,9 @@ use std::process::{exit, Stdio};
 use vis_core::resolve::{resolve_update, UpdateOptions};
 
 use crate::add::{is_typosquat, parse_package_argument};
-use crate::pm_run::{filter_value, security_notices, setup, ManagerRun, Root};
+use crate::install::typosquat_scan;
+use crate::pm_run::{filter_value, security_notices, setup, term_is_plain, ManagerRun, Root};
+use crate::typosquat::Scan;
 
 /// What the flags asked for.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -45,14 +51,26 @@ struct Flags {
     packages: Vec<String>,
     prod: bool,
     recursive: bool,
+    shape: Shape,
     target: Option<String>,
     workspace_root: bool,
 }
 
-/// The line to print, and the lines for stderr before it.
+/// What the invocation asks for, decided from the flags alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Shape {
+    /// `Would run: <the manager's update>` (`--dry-run` and `--no-catalog`).
+    #[default]
+    Preview,
+    /// A blanket `--latest` without `--dry-run` or `--yes`, which Node refuses in a context without a terminal.
+    Refusal,
+}
+
+/// What to print and how to end: the lines for stderr, the line for stdout and the exit code.
 struct Plan {
-    notices: Vec<String>,
-    line: String,
+    code: i32,
+    stderr: Vec<String>,
+    stdout: Option<String>,
 }
 
 /// Answer `vis update` natively, or delegate to Node. Never returns.
@@ -65,20 +83,22 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
 
     let mut stderr = io::stderr().lock();
 
-    for notice in &plan.notices {
-        let _ = writeln!(stderr, "{notice}");
+    for line in &plan.stderr {
+        let _ = writeln!(stderr, "{line}");
     }
 
     let _ = stderr.flush();
 
     drop(stderr);
 
-    let mut stdout = io::stdout().lock();
+    if let Some(line) = &plan.stdout {
+        let mut stdout = io::stdout().lock();
 
-    let _ = writeln!(stdout, "{}", plan.line);
-    let _ = stdout.flush();
+        let _ = writeln!(stdout, "{line}");
+        let _ = stdout.flush();
+    }
 
-    exit(0)
+    exit(plan.code)
 }
 
 /// The plan for this invocation, or `None` to delegate.
@@ -91,7 +111,7 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
         return None;
     }
 
-    if !flags.no_typosquat_check && flags.packages.iter().any(|package| is_typosquat(package)) {
+    if !flags.no_typosquat_check && typosquat_hit(&flags, &setup.cwd) {
         return None;
     }
 
@@ -100,6 +120,19 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
     // The security-enforcement plugin acts on the typed command name `update`, not on its alias.
     if !flags.alias {
         notices.extend(security_notices(&setup.manager, &setup.cwd)?);
+    }
+
+    if flags.shape == Shape::Refusal {
+        // The first line is coloured by Node's logger; it has only been compared with no colour on.
+        if setup.layout.colour || !term_is_plain() {
+            return None;
+        }
+
+        notices.push("\u{2716} Refusing to run blanket --latest update in a non-interactive context.".to_owned());
+        notices
+            .push("  Re-run with --yes to confirm, --dry-run to preview, or pass explicit package names.".to_owned());
+
+        return Some(Plan { code: 1, stderr: notices, stdout: None });
     }
 
     let run = ManagerRun {
@@ -135,7 +168,17 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
 
     let line = format!("Would run: {} {}", resolved.bin, resolved.args.join(" "));
 
-    Some(Plan { notices, line: line.trim_end().to_owned() })
+    Some(Plan { code: 0, stderr: notices, stdout: Some(line.trim_end().to_owned()) })
+}
+
+/// Whether the typosquat check stops Node: a package argument that matches the blocklist, or, without package
+/// arguments, a dependency of `package.json` that does (or a `package.json` that cannot be read).
+fn typosquat_hit(flags: &Flags, cwd: &std::path::Path) -> bool {
+    if flags.packages.is_empty() {
+        typosquat_scan(cwd) != Scan::Clean
+    } else {
+        flags.packages.iter().any(|package| is_typosquat(package))
+    }
 }
 
 /// What `<manager> --version` printed, as `getPackageManagerVersion` reads it (`execFileSync`, trimmed). `None` where
@@ -263,19 +306,28 @@ fn parse(args: &[String]) -> Option<Flags> {
         index += 1;
     }
 
-    // Without the preview Node runs the manager; without `--no-catalog` it may take the catalog path; without a
-    // package it scans the ecosystems; `--dev` with `--prod` is a usage error.
-    // `--target` replaces `-L`, which Node's option parser rejects together with it.
-    if !seen.contains(&"dry-run")
-        || !seen.contains(&"no-catalog")
-        || flags.packages.is_empty()
-        || (flags.dev && flags.prod)
-        || (flags.latest && flags.target.is_some())
-    {
+    flags.shape = shape(&flags, &seen)?;
+
+    Some(flags)
+}
+
+/// The shape the flags ask for, or `None` for what Node answers: without the preview Node runs the manager; without
+/// `--no-catalog` it may take the catalog path; without a package it scans the ecosystems; `--dev` with `--prod` and
+/// `--target` with `-L` (which `--target latest` replaces) are usage errors.
+fn shape(flags: &Flags, seen: &[&str]) -> Option<Shape> {
+    if (flags.dev && flags.prod) || (flags.latest && flags.target.is_some()) {
         return None;
     }
 
-    Some(flags)
+    if seen.contains(&"dry-run") {
+        return (seen.contains(&"no-catalog") && !flags.packages.is_empty()).then_some(Shape::Preview);
+    }
+
+    // Node confirms a blanket `--latest` (or `--target latest`) before it does anything else, and without a terminal
+    // refuses it unless `--yes` was given.
+    let blanket_latest = flags.latest || flags.target.as_deref() == Some("latest");
+
+    (flags.packages.is_empty() && blanket_latest && !seen.contains(&"yes")).then_some(Shape::Refusal)
 }
 
 /// The value of `--format` (any of its three, which only the catalog path reads) or `--target`, each at most once. A
@@ -312,7 +364,7 @@ fn set_filter(flags: &mut Flags, value: &str) -> Option<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, Flags};
+    use super::{parse, Flags, Shape};
 
     fn tokens(list: &[&str]) -> Vec<String> {
         list.iter().map(|item| (*item).to_owned()).collect()
@@ -343,6 +395,32 @@ mod tests {
         assert!(parse(&tokens(&["update", "-d", "--no-catalog", "-g", "-w", "--no-optional", "--no-save", "react"]))
             .is_some());
         assert!(parse(&with_base(&["update", "--filter", "app", "react"], &[])).is_some());
+    }
+
+    #[test]
+    fn a_blanket_latest_without_the_preview_is_the_refusal() {
+        let shape = |list: &[&str]| parse(&tokens(list)).map(|flags| flags.shape);
+
+        assert_eq!(shape(&["update", "-L"]), Some(Shape::Refusal));
+        assert_eq!(shape(&["up", "--latest", "--no-catalog", "-r", "--filter", "app"]), Some(Shape::Refusal));
+        assert_eq!(shape(&["update", "--target", "latest", "--format", "json"]), Some(Shape::Refusal));
+        assert_eq!(shape(&["update", "--dry-run", "--no-catalog", "react"]), Some(Shape::Preview));
+        // A package, the preview, `--yes` or a target other than `latest` lead elsewhere; so do conflicts.
+        for odd in [
+            &["update", "react", "-L"][..],
+            &["update", "-L", "--dry-run"],
+            &["update", "-L", "-y"],
+            &["update", "-L", "--yes"],
+            &["update", "-L", "-i"],
+            &["update", "--target", "minor"],
+            &["update", "--target", "latest", "-L"],
+            &["update", "-L", "-D", "-P"],
+            &["update", "-L", "-L"],
+            &["update"],
+            &["update", "-r"],
+        ] {
+            assert!(parse(&tokens(odd)).is_none(), "{odd:?}");
+        }
     }
 
     #[test]

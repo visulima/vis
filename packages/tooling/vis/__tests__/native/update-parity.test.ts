@@ -279,6 +279,37 @@ const PARITY_CASES: ParityCase[] = [
     }),
 ];
 
+/** A blanket `--latest` without a preview or `--yes`: Node refuses it, with exit 1, before it asks the manager anything. */
+const REFUSAL_SHAPES: string[][] = [
+    ["-L"],
+    ["--latest"],
+    ["--target", "latest"],
+    ["--target=latest"],
+    ["-t", "latest"],
+    ["-L", "--no-catalog"],
+    ["-L", "-r", "-g", "-w", "-D", "--no-optional", "--no-save", "--filter", "app"],
+    ["-L", "-P"],
+    ["-L", "--format", "json", "--no-install", "--security", "--peer"],
+    ["-L", "--no-typosquat-check"],
+    ["--no-actions", "--no-docker", "--no-gitlab", "-L"],
+];
+
+const REFUSAL_CASES: ParityCase[] = [
+    ...ROOTS.flatMap((fixture) => ["update", "up"].flatMap((command) => REFUSAL_SHAPES.map((shape) => { return { args: [command, ...shape], fixture }; }))),
+    // The scan of `package.json` finds nothing to stop on, or is skipped.
+    { args: ["update", "-L"], files: { "package.json": JSON.stringify({ ...PACKAGE, dependencies: { react: "^18.0.0" }, devDependencies: { vitest: "^3.0.0" }, workspaces: ["packages/*"] }) }, fixture: "pnpm-root", label: "dependencies that match no typosquat" },
+    { args: ["update", "-L", "--no-typosquat-check"], files: { "package.json": JSON.stringify({ ...PACKAGE, dependencies: { lodas: "1.0.0" }, workspaces: ["packages/*"] }) }, fixture: "pnpm-root", label: "a typosquat already in package.json with --no-typosquat-check" },
+    { args: ["update", "-L"], files: { "package.json": JSON.stringify({ ...PACKAGE, workspaces: ["packages/*"] }) }, fixture: "npm-root", label: "a package.json without dependencies" },
+    { args: ["update", "-L"], files: { "vis.config.ts": 'export default { update: { target: "minor" } };\n' }, fixture: "pnpm-root", label: "a config literal" },
+    { args: ["update", "-L"], files: { ".npmrc": "registry=https://registry.example.test/\n" }, fixture: "npm-root", label: "an .npmrc without ignore-scripts" },
+    { args: ["update", "-L"], env: { COLUMNS: "120" }, fixture: "pnpm-root", label: "a wide terminal" },
+    { args: ["update", "-L"], env: { TERM: "dumb" }, fixture: "pnpm-root", label: "TERM=dumb" },
+    { args: ["update", "-L"], env: { NO_COLOR: "1" }, fixture: "pnpm-root", label: "NO_COLOR" },
+    // Variables that name a colour level without a terminal: Node prints no colour, and neither does the binary (the launcher keeps them in Node).
+    { args: ["update", "-L"], env: { COLORTERM: "truecolor" }, fixture: "npm-root", label: "COLORTERM" },
+    { args: ["update", "-L"], env: { CLICOLOR_FORCE: "1" }, fixture: "npm-root", label: "CLICOLOR_FORCE" },
+];
+
 const DELEGATED_CASES: DelegatedCase[] = [
     // Typosquat hits by bare, scoped and versioned name, in each position: Node asks, or aborts without a terminal.
     ...[
@@ -332,9 +363,44 @@ const DELEGATED_CASES: DelegatedCase[] = [
         ["update", "react", ...PREVIEW, "--no-color"],
         ["--cwd", ".", "update", "react", ...PREVIEW],
     ].map((args) => { return { args, fixture: "pnpm-root", label: `vis ${args.join(" ")}` }; }),
+    // A blanket `--latest` that leads elsewhere: a package, the preview (which scans the ecosystems), `--yes`, the picker,
+    // a target other than `latest`, a conflict, or no flag at all.
+    ...[
+        ["update", "react", "-L"],
+        ["update", "-L", "--dry-run"],
+        ["update", "-L", "--dry-run", "--no-catalog"],
+        ["update", "-L", "-y"],
+        ["update", "-L", "--yes"],
+        ["update", "-L", "-i"],
+        ["update", "-L", "--rollback"],
+        ["update", "-L", "--ignore-release-age"],
+        ["update", "--target", "minor"],
+        ["update", "-t", "patch"],
+        ["update", "--target", "major"],
+        ["update", "--target", "latest", "-L"],
+        ["update", "-L", "-D", "-P"],
+        ["update", "-L", "-L"],
+        ["update", "-r"],
+        ["update", "--no-catalog"],
+        ["update", "-L", "--filter"],
+        ["update", "-L", "--style", "preserve"],
+        ["up", "-L", "-F", "app"],
+    ].map((args) => { return { args, fixture: "pnpm-root", label: `vis ${args.join(" ")}` }; }),
+    // The refusal is coloured, and Node scans `package.json` first: a typosquat dependency, a file Node cannot read, and
+    // the colour environments.
+    { args: ["update", "-L"], files: { "package.json": JSON.stringify({ ...PACKAGE, dependencies: { lodas: "1.0.0" }, workspaces: ["packages/*"] }) }, fixture: "pnpm-root", label: "a typosquat already in package.json" },
+    { args: ["update", "-L"], files: { "package.json": JSON.stringify({ ...PACKAGE, devDependencies: { "my-alias": "npm:reaact@^18" }, workspaces: ["packages/*"] }) }, fixture: "pnpm-root", label: "a typosquat behind an alias in package.json" },
+    { args: ["update", "-L"], files: { "package.json": '{ "name": "app", ' }, fixture: "pnpm-root", label: "a package.json Node cannot parse" },
+    ...[{ FORCE_COLOR: "1" }, { GITHUB_ACTIONS: "true" }, { TERM: "xterm-256color" }].map((env) => {
+        return { args: ["update", "-L"], env, fixture: "npm-root", label: `the refusal under ${JSON.stringify(env)}` };
+    }),
+    { args: ["update", "-L"], ci: false, fixture: "pnpm-root", label: "the refusal outside CI" },
     // Where Node finds no monorepo root it stops with an error. Bun workspaces are no root for Node without a `lerna.json`,
     // which the binary leaves to Node as well, so bun never gets a native answer.
-    ...["pnpm-single", "npm-single", "pnpm-bare", "bun-root"].map((fixture) => { return { args: ["update", "react", ...PREVIEW], fixture, label: "no monorepo root" }; }),
+    ...["pnpm-single", "npm-single", "pnpm-bare", "bun-root"].flatMap((fixture) => [
+        { args: ["update", "react", ...PREVIEW], fixture, label: "no monorepo root" },
+        { args: ["update", "-L"], fixture, label: "no monorepo root for a blanket --latest" },
+    ]),
     // Contexts: outside CI, Node's output settings, the environment that picks the installer.
     { args: ["update", "react", ...PREVIEW], ci: false, fixture: "pnpm-root", label: "outside CI" },
     ...[
@@ -400,6 +466,19 @@ describe.skipIf(!ready)("vis update --dry-run --no-catalog: native vs Node", () 
         expect(native).toStrictEqual(node);
         expect(node.log).toMatch(/^(bun|npm|pnpm|yarn):--version$/m);
         expect(node.stdout).toMatch(/^Would run: /);
+    });
+
+    it.each(REFUSAL_CASES.map((parity) => [`${parity.fixture}: ${parity.label ?? `vis ${parity.args.join(" ")}`}`, parity] as const))("refuses %s as Node does", (_label: string, parity: ParityCase) => {
+        expect.assertions(5);
+
+        const { native, node } = both(project(parity.fixture, parity.files), parity.args, parity.env);
+
+        // The native side answered with Node's exit code, stderr and (empty) stdout; the manager was never asked its version.
+        expect(native.stdout).not.toContain(marker);
+        expect(native).toStrictEqual(node);
+        expect(node.status).toBe(1);
+        expect(node.stderr).toContain("Refusing to run blanket --latest update in a non-interactive context.\n  Re-run with --yes");
+        expect(node.log).toBe("");
     });
 
     it.each(DELEGATED_CASES.map((delegated) => [`${delegated.fixture}: ${delegated.label}`, delegated] as const))("hands %s to Node", (_label: string, delegated: DelegatedCase) => {

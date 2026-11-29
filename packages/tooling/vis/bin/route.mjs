@@ -540,6 +540,9 @@ const INSTALL_FLAGS = [
     ["-w", "--workspace-root"],
 ];
 
+// Kept in `seen` when `--target latest` was read, which is `--latest`.
+const TARGET_LATEST = "--target latest";
+
 // Where the arguments continue after the `--filter` option at `flags[index]`: `undefined` when it is another
 // argument, `-1` when its value is missing or looks like a flag.
 const afterFilter = (flags, index) => {
@@ -851,6 +854,9 @@ const UPDATE_FLAGS = [
     ["--no-gitlab"],
 ];
 
+// The group a flag belongs to, by one of its names.
+const updateFlag = (name) => UPDATE_FLAGS.find((names) => names.includes(name));
+
 // The options with a value (`set_value` in `update.rs`): the names that take it as the next word or after `=`, and the
 // values the binary reads.
 const UPDATE_VALUES = new Map([
@@ -898,15 +904,11 @@ const afterUpdateValue = (rest, index, seen) => {
 
     seen.add(group);
 
+    if (group === "--target" && value === "latest") {
+        seen.add(TARGET_LATEST);
+    }
+
     return equals === -1 ? index + 2 : index + 1;
-};
-
-// Whether the flags `update` was given hold the preview and `--no-catalog`, and not `--dev` with `--prod` or `--target` with
-// `--latest` (usage errors in Node).
-const updateFlagsAreNative = (seen) => {
-    const [preview, noCatalog, dev, production, , latest] = UPDATE_FLAGS;
-
-    return seen.has(preview) && seen.has(noCatalog) && !(seen.has(dev) && seen.has(production)) && !(seen.has(latest) && seen.has("--target"));
 };
 
 // One token of `update`'s arguments: where to go on from and whether it was a package, or `undefined` when the token is
@@ -931,7 +933,7 @@ const updateStep = (rest, index, seen) => {
     }
 
     const word = rest[index];
-    const group = UPDATE_FLAGS.find((names) => names.includes(word));
+    const group = updateFlag(word);
 
     if (group === undefined) {
         return word.startsWith("-") || !ADD_PACKAGE.test(word) ? undefined : { next: index + 1, package: true };
@@ -966,19 +968,36 @@ const readUpdateArguments = (rest) => {
     return { packages, seen };
 };
 
-// Whether the arguments after `update` / `up` are a shape the binary answers: plain packages (at least one), the flags
-// above and at most one `--filter` with a value.
-const updateShapeIsNative = (rest) => {
+// Whether the arguments after `update` / `up` are a shape the binary answers (`shape` in `update.rs`): at most one
+// `--filter` with a value, the flags above and plain packages, and then either the preview with `--no-catalog` and at
+// least one package, or a blanket `--latest` (no packages, no preview, no `--yes`), whose refusal is coloured and so needs
+// an environment without colour.
+const updateShapeIsNative = (rest, environment) => {
     const read = readUpdateArguments(rest);
 
-    return read !== undefined && read.packages > 0 && updateFlagsAreNative(read.seen);
+    if (read === undefined) {
+        return false;
+    }
+
+    const { packages, seen } = read;
+    const has = (name) => seen.has(updateFlag(name));
+
+    if ((has("--dev") && has("--prod")) || (has("--latest") && seen.has("--target"))) {
+        return false;
+    }
+
+    if (has("--dry-run")) {
+        return has("--no-catalog") && packages > 0;
+    }
+
+    return packages === 0 && (has("--latest") || seen.has(TARGET_LATEST)) && !has("--yes") && addColourIsPlain(environment);
 };
 
-// Whether `vis update` / `vis up` can pass the binary's native gate (`plan` in `update.rs`): the preview shape above in
-// the context `vis install` needs. The binary re-checks everything, including the workspace root, the config, the
-// packages against the typosquat blocklist and the manager's version.
+// Whether `vis update` / `vis up` can pass the binary's native gate (`plan` in `update.rs`): a shape above in the context
+// `vis install` needs. The binary re-checks everything, including the workspace root, the config, the packages (or
+// `package.json`) against the typosquat blocklist and the manager's version.
 const updateMayRunNatively = (platform, environment, args, interactive) =>
-    installContextIsNative(platform, environment, args, interactive) && updateShapeIsNative(args.slice(1));
+    installContextIsNative(platform, environment, args, interactive) && updateShapeIsNative(args.slice(1), environment);
 
 // A word of `vis info` the binary passes through (`is_plain_word` in `native/cli/src/info.rs`): the package, then the fields.
 const INFO_WORD = /^[a-z@][\w@/.~^<>=*|+:#,-]*$/i;

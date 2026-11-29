@@ -3381,6 +3381,7 @@
 ["up","--format","json"] => up
 ["up","--help"] => surface
 ["up","--no-color","-h"] => surface
+["up","--target","latest","-r","--filter","app"] => up
 ["up","--version"] => up
 ["up","--version","--help"] => surface
 ["up","-h"] => surface
@@ -3400,9 +3401,15 @@
 ["update","--format","json"] => update
 ["update","--help"] => surface
 ["update","--no-color","-h"] => surface
+["update","--target","minor"] => update
 ["update","--version"] => update
 ["update","--version","--help"] => surface
+["update","-L"] => update
+["update","-L","--dry-run"] => update
+["update","-L","-i"] => update
+["update","-L","-y"] => update
 ["update","-h"] => surface
+["update","-t","latest","--no-catalog","--format","json"] => update
 ["update","./local","--dry-run","--no-catalog"] => update
 ["update","bloom","status"] => update
 ["update","bloom","status","--help"] => surface
@@ -3437,6 +3444,7 @@
 ["update","react","--dry-run","--no-catalog","-y"] => update
 ["update","react","--dry-run","--no-catalog","-y","--yes"] => update
 ["update","react","--no-catalog"] => update
+["update","react","-L"] => update
 ["update","react","lodash@^4","@scope/pkg","--dry-run","--no-catalog","-g","-D","-w","--no-save","--no-optional","--filter","app"] => update
 ["update","react@","--dry-run","--no-catalog"] => update
 ["update","status","--help"] => surface
