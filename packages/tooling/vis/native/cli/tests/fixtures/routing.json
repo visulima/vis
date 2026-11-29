@@ -2030,6 +2030,25 @@
         { "args": ["migrate", "gitleaks", "--yes"], "launcher": "node", "platform": "win32", "env": {"CI": "1"} },
         { "args": ["migrate", "gitleaks", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1"}, "directory": "packages/a" },
         { "args": ["migrate", "gitleaks", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1", "NODE_ENV": "debug"} },
-        { "args": ["migrate", "gitleaks", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1", "DEBUG": "*"} }
+        { "args": ["migrate", "gitleaks", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1", "DEBUG": "*"} },
+        { "args": ["migrate", "secretlint"], "launcher": "native", "binary": "native", "env": {"CI": "1"} },
+        { "args": ["migrate", "secretlint", "--dry-run"], "launcher": "native", "binary": "native", "env": {"CI": "1"} },
+        { "args": ["migrate", "secretlint", "-y"], "launcher": "native", "binary": "native", "env": {"CI": "1", "GITHUB_ACTIONS": "true"} },
+        { "args": ["migrate", "secretlint", "--yes", "--dry-run"], "launcher": "native", "binary": "native", "env": {"CI": "1", "FORCE_COLOR": "1", "TERM": "dumb", "COLUMNS": "20"} },
+        { "args": ["migrate", "secretlint", "--yes"], "launcher": "native", "binary": "native", "env": {"CI": "1"}, "files": {"package.json": "{\"name\": \"t\", \"scripts\": {\"scan\": \"secretlint **/*\"}, \"devDependencies\": {\"secretlint\": \"1.0.0\", \"@secretlint/secretlint-rule-preset-recommend\": \"1.0.0\"}}", ".husky/pre-commit": "secretlint --staged\n", ".secretlintrc.json": "{\"rules\": [{\"id\": \"@secretlint/secretlint-rule-preset-recommend\"}]}", ".secretlintignore": "dist\n"} },
+        { "args": ["migrate", "secretlint", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {".secretlintrc.json": "{\"rules\": [{\"id\": \"a\", \"options\": {\"n\": 1.5}}]}"}, "note": "a config with a fraction: JavaScript reads it its own way, so Node answers" },
+        { "args": ["migrate", "secretlint", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {".secretlintrc.json": "{\"rules\": [null]}"}, "note": "a null rule makes Node throw" },
+        { "args": ["migrate", "secretlint", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {".secretlintignore": "dist\n", "package.json": "{\"name\": \"t\", \"scripts\": {\"scan\": \"secretlint caf\u00e9\"}}"}, "note": "a script that mentions the tool and is not ASCII: JavaScript's \\s and \\b differ there" },
+        { "args": ["migrate", "secretlint", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {".secretlintrc": "{}", "vis.config.ts": "export default { x: process.env.CI };\n"}, "note": "a config only Node can evaluate" },
+        { "args": ["migrate", "secretlint", "--help"], "launcher": "native", "binary": "native" },
+        { "args": ["migrate", "secretlint", "--dry-run", "--dry-run"], "launcher": "node", "binary": "node", "env": {"CI": "1"} },
+        { "args": ["migrate", "secretlint", "--yes", "-y"], "launcher": "node", "binary": "node", "env": {"CI": "1"} },
+        { "args": ["migrate", "secretlint", "--force"], "launcher": "node", "binary": "node", "env": {"CI": "1"} },
+        { "args": ["migrate", "secretlint", "extra"], "launcher": "node", "binary": "node", "env": {"CI": "1"} },
+        { "args": ["migrate", "secretlint"], "launcher": "node", "binary": "node" },
+        { "args": ["migrate", "secretlint"], "launcher": "node", "env": {"CI": "1"}, "interactive": true },
+        { "args": ["migrate", "secretlint", "--yes"], "launcher": "node", "platform": "win32", "env": {"CI": "1"} },
+        { "args": ["migrate", "secretlint", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1"}, "directory": "packages/a" },
+        { "args": ["migrate", "secretlint", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1", "NODE_ENV": "debug"} }
     ]
 }

@@ -9,8 +9,8 @@
 //!
 //! 1. it reads every file it needs and builds a [`Plan`]: the text of the run and the list of [`Effect`]s, in the order
 //!    Node performs them (a `.bak` first, then the write, then the delete);
-//! 2. [`apply`] proves that every effect can happen (the sources of a backup can be read, and every new file can be staged
-//!    next to its target, which also proves that the directory of a `.bak` takes a new file) and stages every new file;
+//! 2. [`apply`] proves that every effect can happen (every directory an effect touches takes a new file and lets it go, the
+//!    sources of a backup can be read) and stages every new file next to its target;
 //! 3. the effects are carried out in order, and the text is printed.
 //!
 //! The run goes to Node, before anything is printed or written, whenever a flow cannot prove that Node ends in the same
@@ -20,7 +20,7 @@
 //! - a context that is not the one the other read-only commands answer ([`ci_root_context`]: a unix CI run off a terminal
 //!   at the root of a pnpm workspace, no Deno file), a `vis.config` that is not a literal Node reads the same way, a
 //!   working directory that is not text, and an apply with no `--yes` while stdin is a terminal (Node asks first);
-//! - a file the flow would read, back up or rewrite that is not a plain file (a link, a directory), a text file
+//! - a file the flow would read, back up, rewrite or delete that is not a plain file (a link, a directory), a text file
 //!   that is not UTF-8, a `package.json` that [`crate::json`] does not read exactly as `JSON.parse` does (that includes
 //!   one that is not valid JSON, where Node finds nothing to do), and a `scripts` or `devDependencies` value that is
 //!   neither absent, nor falsy, nor an object;
@@ -142,17 +142,21 @@ pub(super) enum Effect {
     /// `writeFileSync` of `@visulima/fs`: a sibling file is staged and renamed over the target, so the target is a new
     /// file with the default mode, or with `mode` when the writer was asked to keep one.
     Write { path: PathBuf, contents: String, mode: Option<u32> },
+    /// `unlinkSync`.
+    Remove { path: PathBuf },
 }
 
 /// The counters of `bumpPerMigration`.
 #[derive(Clone, Copy)]
 pub(super) enum Counter {
+    RemovedConfig,
     RemovedPackage,
     RewrittenScript,
 }
 
 #[derive(Default)]
 struct Counts {
+    removed_config: usize,
     removed_package: usize,
     rewritten_script: usize,
 }
@@ -213,6 +217,7 @@ impl Plan {
         let counts = &mut self.per_migration[index].1;
 
         match counter {
+            Counter::RemovedConfig => counts.removed_config += delta,
             Counter::RemovedPackage => counts.removed_package += delta,
             Counter::RewrittenScript => counts.rewritten_script += delta,
         }
@@ -277,6 +282,11 @@ impl Plan {
         Ok(())
     }
 
+    /// `unlinkSync(path)` of a file that exists: it is a plain file, which the backup before it has checked.
+    pub(super) fn remove(&mut self, path: PathBuf) {
+        self.effects.push(Effect::Remove { path });
+    }
+
     /// `printSummary`.
     fn summary(&mut self) {
         self.info("\u{2500}\u{2500} Migration Summary \u{2500}\u{2500}");
@@ -284,6 +294,7 @@ impl Plan {
         let total =
             |pick: fn(&Counts) -> usize| self.per_migration.iter().map(|(_, counts)| pick(counts)).sum::<usize>();
         let counts = [
+            ("Config files removed", total(|counts| counts.removed_config)),
             ("Packages removed", total(|counts| counts.removed_package)),
             ("Scripts rewritten", total(|counts| counts.rewritten_script)),
         ];
@@ -307,6 +318,10 @@ impl Plan {
                 .iter()
                 .map(|(name, counts)| {
                     let mut parts = Vec::new();
+
+                    if counts.removed_config > 0 {
+                        parts.push(format!("{} config(s) removed", counts.removed_config));
+                    }
 
                     if counts.removed_package > 0 {
                         parts.push(format!("{} package(s) removed", counts.removed_package));
@@ -362,6 +377,7 @@ impl Plan {
             .map(|effect| match effect {
                 Effect::Backup { source } => format!("backup {}", file_name(source)),
                 Effect::Write { path, .. } => format!("write {}", file_name(path)),
+                Effect::Remove { path } => format!("remove {}", file_name(path)),
             })
             .collect()
     }
@@ -516,6 +532,18 @@ fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
+/// `text.split(/\r?\n/)`.
+pub(super) fn split_lines(text: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    let last = lines.len() - 1;
+
+    for line in &mut lines[..last] {
+        *line = line.strip_suffix('\r').unwrap_or(line);
+    }
+
+    lines
+}
+
 /// The whitespace `\s` matches in ASCII text.
 fn is_space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
@@ -612,6 +640,20 @@ fn temporary(target: &Path) -> PathBuf {
     with_suffix(target, &format!(".{:x}.{nanos:x}.tmp", std::process::id()))
 }
 
+/// The directory that holds `path`.
+fn parent(path: &Path) -> &Path {
+    path.parent().unwrap_or(Path::new("."))
+}
+
+/// Proves that `directory` takes a new file and lets one go: creates a file exclusively and removes it. A staged file proves
+/// it for its own directory, but a `.bak` or a delete happens in the directory of a file that no new file is staged next to.
+fn probe_directory(directory: &Path) -> io::Result<()> {
+    let probe = temporary(&directory.join(".vis-migrate-probe"));
+
+    OpenOptions::new().write(true).create_new(true).open(&probe)?;
+    fs::remove_file(&probe)
+}
+
 /// What [`apply`] prepared for an effect.
 enum Prepared {
     Nothing,
@@ -646,6 +688,22 @@ fn discard(prepared: &[Prepared]) {
 
 /// Checks every effect and stages every new file; nothing the run changes is touched until this has succeeded.
 fn prepare(effects: &[Effect]) -> Result<Vec<Prepared>, Declined> {
+    let mut directories: Vec<&Path> = Vec::new();
+
+    for effect in effects {
+        let path = match effect {
+            Effect::Backup { source: path } | Effect::Write { path, .. } | Effect::Remove { path } => path,
+        };
+
+        if !directories.contains(&parent(path)) {
+            directories.push(parent(path));
+        }
+    }
+
+    for directory in directories {
+        probe_directory(directory).map_err(|_| "a directory that refuses a new file")?;
+    }
+
     let mut prepared: Vec<Prepared> = Vec::new();
 
     for effect in effects {
@@ -653,6 +711,7 @@ fn prepare(effects: &[Effect]) -> Result<Vec<Prepared>, Declined> {
             Effect::Backup { source } => {
                 File::open(source).map(|_| Prepared::Nothing).map_err(|_| "a file that cannot be read")
             }
+            Effect::Remove { .. } => Ok(Prepared::Nothing),
             Effect::Write { path, contents, mode } => {
                 stage(path, contents, *mode).map(Prepared::Staged).map_err(|_| "a file that cannot be staged")
             }
@@ -680,6 +739,7 @@ fn apply(effects: Vec<Effect>) -> Result<(), Declined> {
         let result = match (effect, &mut prepared[index]) {
             (Effect::Backup { source }, _) => fs::copy(source, with_suffix(source, ".bak")).map(|_| ()),
             (Effect::Write { path, .. }, Prepared::Staged(temp)) => fs::rename(&*temp, path),
+            (Effect::Remove { path }, _) => fs::remove_file(path),
             _ => unreachable!("every effect was prepared with its own kind"),
         };
 
