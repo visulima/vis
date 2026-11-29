@@ -129,6 +129,12 @@ static ROUTES: &[Route] = &[
     answers(&["why"], crate::pm_family::run),
     #[cfg(unix)]
     answers(&["migrate", "gitleaks"], crate::migrate::gitleaks::run),
+    #[cfg(unix)]
+    answers(&["migrate", "secretlint"], crate::migrate::secretlint::run),
+    #[cfg(unix)]
+    answers(&["migrate", "sherif"], crate::migrate::sherif::run),
+    #[cfg(unix)]
+    answers(&["migrate", "kingfisher"], crate::migrate::kingfisher::run),
 ];
 
 /// Who takes an invocation.
@@ -244,6 +250,9 @@ mod tests {
         &["outdated"],
         &["why"],
         &["migrate", "gitleaks"],
+        &["migrate", "secretlint"],
+        &["migrate", "sherif"],
+        &["migrate", "kingfisher"],
     ];
 
     #[cfg(unix)]
