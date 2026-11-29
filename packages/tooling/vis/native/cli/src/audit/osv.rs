@@ -3,14 +3,15 @@
 //!
 //! Node sends one `POST` with a query per package, waits at most 10 seconds and treats every failure as "no
 //! findings": a status outside 2xx, a connection that fails, a body that is not JSON. This module reproduces the
-//! status case and the answer that lists nothing. Everything else is the reason to hand the run to Node, which then
-//! asks again and prints whatever it finds: a failed request is no evidence, and a finding needs the rest of
-//! the report (severity, resolution paths, exit gates) that this module does not have.
+//! status case, the answer that lists nothing and the answer whose records [`super::finding::map_record`] maps exactly.
+//! Everything else is the reason to hand the run to Node, which then asks again and prints whatever it finds: a failed
+//! request is no evidence, and a record of another shape may map to an error that empties the whole scan.
 
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::finding::{map_record, Vuln};
 use super::report::Package;
 use crate::http::{node_fetch, HttpClient, HttpConfig, HttpError};
 use crate::js::json_string;
@@ -36,47 +37,29 @@ pub(super) fn query_body(packages: &[Package<'_>]) -> String {
     format!("{{\"queries\":[{}]}}", queries.join(","))
 }
 
-/// Whether a 2xx body is the answer of a scan that found nothing: an object whose `results` array holds only objects
-/// without `vulns` (or with a null or empty one). Anything else is for Node to read: it may hold findings, and
-/// a body `response.json()` reads differently (a byte-order mark) or rejects must end the way Node ends it.
-pub(super) fn lists_nothing(text: &str) -> bool {
-    let Ok(Value::Object(answer)) = serde_json::from_str::<Value>(text) else {
-        return false;
-    };
-    let Some(Value::Array(results)) = answer.get("results") else {
-        return false;
-    };
-
-    results.iter().all(|result| match result {
-        Value::Object(result) => match result.get("vulns") {
-            None | Some(Value::Null) => true,
-            Some(Value::Array(vulns)) => vulns.is_empty(),
-            Some(_) => false,
-        },
-        _ => false,
-    })
+/// What an OSV answer lists for the packages asked about, mapped as the handler maps it.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Answer {
+    /// How many findings the answer lists in all: the number of the progress row, whatever the severity.
+    pub(super) count: usize,
+    /// The findings of each package that has any, by its position in the request.
+    pub(super) found: Vec<(usize, Vec<Vuln>)>,
 }
 
-/// The keys of an OSV record that `mapOsvVuln` reads to give a finding a severity, a fix or a summary. The batch
-/// endpoint documents `id` and `modified` only (https://google.github.io/osv.dev/post-v1-querybatch/), so an answer in
-/// that shape has none of these; one that carries any of them is for Node to map.
-const DETAIL_KEYS: [&str; 5] = ["severity", "database_specific", "affected", "aliases", "summary"];
-
-/// How many findings an answer lists for the first `scanned` packages when it is the documented shape of the batch
-/// endpoint (`{"results":[{"vulns":[{"id":"…","modified":"…"}]}]}`), or `None` for any other body.
+/// What the answer `text` lists for the first `scanned` packages, or `None` when it is not the JSON object Node reads
+/// the same way, or a record in it is one [`map_record`] does not map exactly (see [`super::finding`]).
 ///
-/// A record with only an `id` maps to the severity `UNKNOWN`, which no `--severity` level lets through, so Node drops it
-/// from the results, the exit gates and the summary and counts it only in the progress row. A record with a field
-/// `mapOsvVuln` reads (see [`DETAIL_KEYS`]) may reach the report, and one of an unexpected type makes Node's `catch`
-/// print an error row instead: both are Node's.
-pub(super) fn documented_findings(text: &str, scanned: usize) -> Option<usize> {
+/// A record the batch endpoint documents (an `id` and a `modified`) maps to the severity `UNKNOWN`, which no
+/// `--severity` level lets through. A record with a CVSS score, a `database_specific` severity, aliases, fixed versions
+/// or a summary may reach the report.
+pub(super) fn read_answer(text: &str, scanned: usize) -> Option<Answer> {
     let Ok(Value::Object(answer)) = serde_json::from_str::<Value>(text) else {
         return None;
     };
     let Some(Value::Array(results)) = answer.get("results") else {
         return None;
     };
-    let mut count = 0;
+    let mut read = Answer::default();
 
     for (index, result) in results.iter().enumerate() {
         let Value::Object(result) = result else {
@@ -88,30 +71,24 @@ pub(super) fn documented_findings(text: &str, scanned: usize) -> Option<usize> {
             Some(_) => return None,
         };
 
-        for vuln in vulns {
-            let Value::Object(vuln) = vuln else {
-                return None;
-            };
-
-            if !matches!(vuln.get("id"), Some(Value::String(_)))
-                || DETAIL_KEYS.iter().any(|key| !matches!(vuln.get(*key), None | Some(Value::Null)))
-            {
-                return None;
-            }
+        // Node reads the answer for the packages it asked about and ignores a longer list.
+        if index >= scanned {
+            continue;
         }
 
-        // Node reads the answer for the packages it asked about and ignores a longer list.
-        if index < scanned {
-            count += vulns.len();
+        let mapped = vulns.iter().map(map_record).collect::<Option<Vec<_>>>()?;
+
+        if !mapped.is_empty() {
+            read.count += mapped.len();
+            read.found.push((index, mapped));
         }
     }
 
-    Some(count)
+    Some(read)
 }
 
-/// Asks OSV about `packages` and returns how many findings it lists and how long it took, or the reason to hand the run
-/// to Node. A clean answer lists none; see [`documented_findings`] for the only shape that lists some.
-pub(super) fn scan(url: &str, packages: &[Package<'_>]) -> Result<(usize, Duration), String> {
+/// Asks OSV about `packages` and returns what it lists and how long it took, or the reason to hand the run to Node.
+pub(super) fn scan(url: &str, packages: &[Package<'_>]) -> Result<(Answer, Duration), String> {
     let client = HttpClient::new(node_fetch::fetch_config(HttpConfig::from_env(TIMEOUT, TIMEOUT), TIMEOUT));
     let started = Instant::now();
     let answer = client.post_json(url, &[], &query_body(packages));
@@ -119,17 +96,13 @@ pub(super) fn scan(url: &str, packages: &[Package<'_>]) -> Result<(usize, Durati
 
     match answer {
         // `!response.ok` is an empty result in Node.
-        Err(HttpError::Status { .. }) => Ok((0, took)),
+        Err(HttpError::Status { .. }) => Ok((Answer::default(), took)),
         Err(error) => Err(format!("the request to OSV did not end in an answer Node reads the same way: {error}")),
         Ok(response) => {
             let text = response.text().map_err(|error| format!("the answer is not UTF-8 text: {error}"))?;
 
-            if lists_nothing(text) {
-                return Ok((0, took));
-            }
-
-            documented_findings(text, packages.len()).map(|count| (count, took)).ok_or_else(|| {
-                "the answer lists findings with fields Node maps, or is not the JSON object Node reads the same way"
+            read_answer(text, packages.len()).map(|read| (read, took)).ok_or_else(|| {
+                "the answer lists findings Node maps differently, or is not the JSON object Node reads the same way"
                     .to_owned()
             })
         }
@@ -140,7 +113,7 @@ pub(super) fn scan(url: &str, packages: &[Package<'_>]) -> Result<(usize, Durati
 /// or the reason to hand the run to Node.
 pub(crate) fn scan_is_clean(url: &str, packages: &[Package<'_>]) -> Result<Duration, String> {
     match scan(url, packages)? {
-        (0, took) => Ok(took),
+        (read, took) if read.count == 0 => Ok(took),
         _ => Err("the answer lists findings, or is not the JSON object Node reads the same way".to_owned()),
     }
 }

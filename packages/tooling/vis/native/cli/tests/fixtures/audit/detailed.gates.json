@@ -1,0 +1,204 @@
+[
+  [
+    {
+      "exit": 0,
+      "flags": []
+    },
+    {
+      "exit": 1,
+      "flags": [
+        "--exit-code"
+      ]
+    },
+    {
+      "exit": 1,
+      "flags": [
+        "--severity",
+        "critical",
+        "--exit-code"
+      ]
+    },
+    {
+      "exit": 1,
+      "flags": [
+        "--severity",
+        "high",
+        "--exit-code"
+      ]
+    },
+    {
+      "exit": 1,
+      "flags": [
+        "--severity",
+        "critical",
+        "--fail-on",
+        "low"
+      ]
+    },
+    {
+      "exit": 1,
+      "flags": [
+        "--severity",
+        "high",
+        "--fail-on",
+        "low"
+      ]
+    },
+    {
+      "exit": 1,
+      "flags": [
+        "--severity",
+        "high",
+        "--fail-on",
+        "critical"
+      ]
+    },
+    {
+      "exit": 1,
+      "flags": [
+        "--severity",
+        "critical",
+        "--fail-on",
+        "critical"
+      ]
+    },
+    {
+      "exit": 1,
+      "flags": [
+        "--fail-on",
+        "critical"
+      ]
+    },
+    {
+      "exit": 1,
+      "flags": [
+        "--fail-on",
+        "high"
+      ]
+    },
+    {
+      "exit": 1,
+      "flags": [
+        "--fail-on",
+        "medium"
+      ]
+    },
+    {
+      "exit": 1,
+      "flags": [
+        "--fail-on",
+        "low"
+      ]
+    },
+    {
+      "exit": 1,
+      "flags": [
+        "--severity",
+        "medium",
+        "--fail-on",
+        "high"
+      ]
+    }
+  ],
+  [
+    {
+      "exit": 0,
+      "flags": []
+    },
+    {
+      "exit": 1,
+      "flags": [
+        "--exit-code"
+      ]
+    },
+    {
+      "exit": 0,
+      "flags": [
+        "--severity",
+        "critical",
+        "--exit-code"
+      ]
+    },
+    {
+      "exit": 0,
+      "flags": [
+        "--severity",
+        "high",
+        "--exit-code"
+      ]
+    },
+    {
+      "exit": 0,
+      "flags": [
+        "--severity",
+        "critical",
+        "--fail-on",
+        "low"
+      ]
+    },
+    {
+      "exit": 0,
+      "flags": [
+        "--severity",
+        "high",
+        "--fail-on",
+        "low"
+      ]
+    },
+    {
+      "exit": 0,
+      "flags": [
+        "--severity",
+        "high",
+        "--fail-on",
+        "critical"
+      ]
+    },
+    {
+      "exit": 0,
+      "flags": [
+        "--severity",
+        "critical",
+        "--fail-on",
+        "critical"
+      ]
+    },
+    {
+      "exit": 0,
+      "flags": [
+        "--fail-on",
+        "critical"
+      ]
+    },
+    {
+      "exit": 0,
+      "flags": [
+        "--fail-on",
+        "high"
+      ]
+    },
+    {
+      "exit": 1,
+      "flags": [
+        "--fail-on",
+        "medium"
+      ]
+    },
+    {
+      "exit": 1,
+      "flags": [
+        "--fail-on",
+        "low"
+      ]
+    },
+    {
+      "exit": 0,
+      "flags": [
+        "--severity",
+        "medium",
+        "--fail-on",
+        "high"
+      ]
+    }
+  ]
+]

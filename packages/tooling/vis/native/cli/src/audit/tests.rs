@@ -8,11 +8,17 @@ use std::net::TcpListener;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use super::osv::{lists_nothing, query_body, scan};
+use super::osv::{query_body, read_answer, scan};
 use super::parse;
-use super::report::{clean_report, duplicates, elapsed, progress_row, Package};
+use super::report::{duplicates, elapsed, progress_row, report, Package};
 use super::scan_workspace;
 use crate::term::Style;
+use serde_json::Value;
+
+/// Whether an answer lists no finding for the first eight packages.
+fn lists_nothing(text: &str) -> bool {
+    read_answer(text, 8).is_some_and(|answer| answer.count == 0)
+}
 
 fn argv(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|part| (*part).to_owned()).collect()
@@ -70,7 +76,7 @@ fn hands_every_other_shape_to_node() {
 
 #[test]
 fn the_report_of_a_clean_scan_is_json_stringify_with_two_spaces() {
-    let report = clean_report(3, &[], "2026-01-02T03:04:05.678Z", "/work/app");
+    let report = report(3, &[], &[], "2026-01-02T03:04:05.678Z", "/work/app");
 
     assert_eq!(
         report,
@@ -121,7 +127,7 @@ fn duplicates_list_each_version_once_and_sort_like_locale_compare() {
     assert_eq!(names, ["@a/x", "a-b", "zod"]);
     assert_eq!(found[0].versions, ["1.0.0", "2.0.0"]);
 
-    let report = clean_report(list.len(), &found, "T", "/r");
+    let report = report(list.len(), &found, &[], "T", "/r");
 
     assert!(report.contains(
         "  \"duplicates\": [\n    {\n      \"name\": \"@a/x\",\n      \"versionCount\": 2,\n      \"versions\": [\n        \"1.0.0\",\n        \"2.0.0\"\n      ]\n    },\n    {\n      \"name\": \"a-b\","
@@ -132,7 +138,7 @@ fn duplicates_list_each_version_once_and_sort_like_locale_compare() {
 
 #[test]
 fn a_path_with_characters_json_escapes_is_escaped() {
-    assert!(clean_report(1, &[], "T", "/a\"b\\c").contains("\"workspaceRoot\": \"/a\\\"b\\\\c\""));
+    assert!(report(1, &[], &[], "T", "/a\"b\\c").contains("\"workspaceRoot\": \"/a\\\"b\\\\c\""));
 }
 
 #[test]
@@ -294,8 +300,8 @@ fn a_status_outside_2xx_is_an_empty_result_as_in_node() {
 fn every_other_outcome_is_node_s() {
     for (name, reply) in [
         (
-            "a finding with a severity",
-            json_reply("200 OK", r#"{"results":[{"vulns":[{"id":"GHSA-x","severity":[]}]}]}"#),
+            "a finding with a severity of another type",
+            json_reply("200 OK", r#"{"results":[{"vulns":[{"id":"GHSA-x","severity":false}]}]}"#),
         ),
         ("a body that is not JSON", json_reply("200 OK", "{")),
         ("an empty 204", "HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n".to_owned()),
@@ -355,7 +361,7 @@ fn a_whole_run_prints_what_node_printed_in_every_colour_and_terminal() {
 }
 
 #[test]
-fn a_whole_run_reads_a_refused_status_as_clean_and_a_finding_with_fields_node_maps_as_node_s() {
+fn a_whole_run_reads_a_refused_status_as_clean_and_a_record_it_cannot_map_as_node_s() {
     let root = workspace("status");
     let style = Style { colour: false };
     let (url, _seen) = serve(Box::leak(json_reply("400 Bad Request", "{}").into_boxed_str()));
@@ -363,7 +369,7 @@ fn a_whole_run_reads_a_refused_status_as_clean_and_a_finding_with_fields_node_ma
     assert!(scan_workspace(&root, &url, style, false, "T").is_ok());
 
     let (url, _seen) = serve(Box::leak(
-        json_reply("200 OK", r#"{"results":[{"vulns":[{"id":"GHSA-x","summary":"x"}]},{},{},{},{},{}]}"#)
+        json_reply("200 OK", r#"{"results":[{"vulns":[{"id":"GHSA-x","summary":7}]},{},{},{},{},{}]}"#)
             .into_boxed_str(),
     ));
 
@@ -520,9 +526,10 @@ fn a_manifest_with_an_unrelated_escape_does_not_hand_over_but_one_that_is_not_js
 
 // ---- findings that Node drops, and the formats other than `json` -------------------------------------------------
 
+use super::finding::Level;
 use super::formats::{banner, document, found_row, Format};
-use super::osv::documented_findings;
 use super::scan_format;
+use super::Plan;
 use crate::pail::Layout;
 
 const NOW: &str = "2026-01-02T03:04:05.678Z";
@@ -561,7 +568,9 @@ fn run_format(
 ) -> (std::path::PathBuf, Result<(String, String), String>) {
     let root = workspace(name);
     let (url, _seen) = serve(Box::leak(json_reply("200 OK", body).into_boxed_str()));
-    let outcome = scan_format(&root, &url, format, Style { colour: false }, false, &|| NOW.to_owned(), layout);
+    let plan = Plan { format, severity: Level::LOW, fail_on: None, exit_code: false };
+    let outcome = scan_format(&root, &url, plan, Style { colour: false }, false, &|| NOW.to_owned(), layout)
+        .map(|outcome| (outcome.stdout, outcome.stderr));
 
     (root, outcome)
 }
@@ -602,28 +611,111 @@ fn counts_the_findings_of_the_documented_answer_for_the_packages_asked_about() {
         ),
         (r#"{"results":[{"vulns":null},{"vulns":[]},{}]}"#, 3, 0),
     ] {
-        assert_eq!(documented_findings(body, scanned), Some(count), "{body}");
+        assert_eq!(read_answer(body, scanned).map(|answer| answer.count), Some(count), "{body}");
     }
 }
 
 #[test]
-fn a_record_node_maps_or_reads_differently_is_node_s() {
+fn a_record_with_the_fields_node_maps_is_mapped_as_node_maps_it() {
+    let severity = |body: &str| {
+        let answer = read_answer(body, 1).unwrap();
+
+        answer.found[0].1[0].severity.name()
+    };
+
+    assert_eq!(
+        severity(r#"{"results":[{"vulns":[{"id":"a","severity":[{"type":"CVSS_V3","score":"9.8"}]}]}]}"#),
+        "CRITICAL"
+    );
+    assert_eq!(
+        severity(r#"{"results":[{"vulns":[{"id":"a","severity":[{"type":"CVSS_V3","score":"7.0"}]}]}]}"#),
+        "HIGH"
+    );
+    assert_eq!(
+        severity(r#"{"results":[{"vulns":[{"id":"a","severity":[{"type":"CVSS_V3","score":"4"}]}]}]}"#),
+        "MODERATE"
+    );
+    assert_eq!(
+        severity(r#"{"results":[{"vulns":[{"id":"a","severity":[{"type":"CVSS_V3","score":"3.9"}]}]}]}"#),
+        "LOW"
+    );
+    // The vector string of a real record starts with no number: `parseFloat` gives `NaN`, which no comparison lets through.
+    assert_eq!(
+        severity(
+            r#"{"results":[{"vulns":[{"id":"a","severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L"}]}]}]}"#
+        ),
+        "LOW"
+    );
+    // Another kind of score is not read, and an empty one is no score.
+    assert_eq!(
+        severity(r#"{"results":[{"vulns":[{"id":"a","severity":[{"type":"CVSS_V4","score":"9.8"}]}]}]}"#),
+        "UNKNOWN"
+    );
+    assert_eq!(
+        severity(r#"{"results":[{"vulns":[{"id":"a","severity":[{"type":"CVSS_V3","score":""}]}]}]}"#),
+        "UNKNOWN"
+    );
+    // The `database_specific` severity wins, in any case; a word it does not know falls through to the score.
+    assert_eq!(
+        severity(
+            r#"{"results":[{"vulns":[{"id":"a","database_specific":{"severity":"high"},"severity":[{"type":"CVSS_V3","score":"9.8"}]}]}]}"#
+        ),
+        "HIGH"
+    );
+    assert_eq!(
+        severity(r#"{"results":[{"vulns":[{"id":"a","database_specific":{"severity":"Moderate"}}]}]}"#),
+        "MODERATE"
+    );
+    assert_eq!(
+        severity(
+            r#"{"results":[{"vulns":[{"id":"a","database_specific":{"severity":"medium"},"severity":[{"type":"CVSS_V3","score":"9.8"}]}]}]}"#
+        ),
+        "CRITICAL"
+    );
+    assert_eq!(
+        severity(r#"{"results":[{"vulns":[{"id":"a","aliases":["CVE-1"],"summary":"x","affected":[]}]}]}"#),
+        "UNKNOWN"
+    );
+
+    let answer = read_answer(
+        r#"{"results":[{"vulns":[{"id":"a","aliases":[],"summary":"s","affected":[{"ranges":[{"events":[{"introduced":"0"},{"fixed":"1.2.3"},{"fixed":""},{"fixed":"2.0.0"}]}]},{}]}]}]}"#,
+        1,
+    )
+    .unwrap();
+    let vuln = &answer.found[0].1[0];
+
+    assert_eq!(vuln.fixed, ["1.2.3", "2.0.0"]);
+    assert!(vuln.aliases.is_empty());
+    assert_eq!(vuln.summary, "s");
+}
+
+#[test]
+fn a_record_node_maps_differently_or_reads_with_another_type_is_node_s() {
     for body in [
-        // Every field `mapOsvVuln` reads, present: the finding may get a severity and reach the report, or its
-        // type may make the handler's `catch` print an error row.
-        r#"{"results":[{"vulns":[{"id":"a","severity":[{"type":"CVSS_V3","score":"9.8"}]}]}]}"#,
-        r#"{"results":[{"vulns":[{"id":"a","database_specific":{"severity":"HIGH"}}]}]}"#,
-        r#"{"results":[{"vulns":[{"id":"a","affected":[]}]}]}"#,
-        r#"{"results":[{"vulns":[{"id":"a","aliases":["CVE-1"]}]}]}"#,
-        r#"{"results":[{"vulns":[{"id":"a","summary":"x"}]}]}"#,
-        r#"{"results":[{"vulns":[{"id":"a","summary":""}]}]}"#,
-        r#"{"results":[{"vulns":[{"id":"a","aliases":[]}]}]}"#,
+        // A field of another type: Node throws (and an empty scan follows) or passes the value through.
         r#"{"results":[{"vulns":[{"id":"a","severity":false}]}]}"#,
+        r#"{"results":[{"vulns":[{"id":"a","severity":[null]}]}]}"#,
+        r#"{"results":[{"vulns":[{"id":"a","severity":[{"type":"CVSS_V3","score":9.8}]}]}]}"#,
+        r#"{"results":[{"vulns":[{"id":"a","database_specific":"HIGH"}]}]}"#,
+        r#"{"results":[{"vulns":[{"id":"a","database_specific":{"severity":7}}]}]}"#,
+        r#"{"results":[{"vulns":[{"id":"a","affected":{}}]}]}"#,
+        r#"{"results":[{"vulns":[{"id":"a","affected":[null]}]}]}"#,
+        r#"{"results":[{"vulns":[{"id":"a","affected":[{"ranges":[{"events":[{"fixed":7}]}]}]}]}]}"#,
+        r#"{"results":[{"vulns":[{"id":"a","aliases":"CVE-1"}]}]}"#,
+        r#"{"results":[{"vulns":[{"id":"a","aliases":[1]}]}]}"#,
+        r#"{"results":[{"vulns":[{"id":"a","summary":7}]}]}"#,
+        // `toUpperCase` folds a dotless `i` into `I`: `hıgh` is `HIGH` in Node, and not here.
+        "{\"results\":[{\"vulns\":[{\"id\":\"a\",\"database_specific\":{\"severity\":\"h\u{131}gh\"}}]}]}",
+        // `Infinity` and a number past a double.
+        r#"{"results":[{"vulns":[{"id":"a","severity":[{"type":"CVSS_V3","score":"Infinity"}]}]}]}"#,
+        r#"{"results":[{"vulns":[{"id":"a","severity":[{"type":"CVSS_V3","score":"1e999"}]}]}]}"#,
         // A record that is not an object, or has no string id, and a list that is not an array.
         r#"{"results":[{"vulns":[null]}]}"#,
         r#"{"results":[{"vulns":["GHSA-x"]}]}"#,
         r#"{"results":[{"vulns":[{}]}]}"#,
         r#"{"results":[{"vulns":[{"id":7}]}]}"#,
+        r#"{"results":[{"vulns":[{"id":""}]}]}"#,
+        r#"{"results":[{"vulns":[{"id":"a b"}]}]}"#,
         r#"{"results":[{"vulns":{"id":"a"}}]}"#,
         r#"{"results":[{"vulns":"abc"}]}"#,
         // A result that is not an object, past the packages asked about as well.
@@ -634,7 +726,7 @@ fn a_record_node_maps_or_reads_differently_is_node_s() {
         "{",
         "\u{feff}{\"results\":[]}",
     ] {
-        assert_eq!(documented_findings(body, 1), None, "{body}");
+        assert!(read_answer(body, 1).is_none(), "{body}");
     }
 }
 
@@ -742,15 +834,15 @@ format_matches_node!(
 #[test]
 fn the_clocks_of_the_documents_are_the_ones_node_reads() {
     // `toISOString()` without the milliseconds and the zone for JUnit and GitLab, whole for CSAF with the UTC date as id.
-    assert!(document(Format::Junit, NOW).unwrap().contains("timestamp=\"2026-01-02T03:04:05\""));
-    assert!(document(Format::Gitlab, NOW).unwrap().contains("\"start_time\": \"2026-01-02T03:04:05\""));
-    assert!(document(Format::Gitlab, NOW).unwrap().contains("\"end_time\": \"2026-01-02T03:04:05\""));
+    assert!(document(Format::Junit, NOW, &[]).unwrap().unwrap().contains("timestamp=\"2026-01-02T03:04:05\""));
+    assert!(document(Format::Gitlab, NOW, &[]).unwrap().unwrap().contains("\"start_time\": \"2026-01-02T03:04:05\""));
+    assert!(document(Format::Gitlab, NOW, &[]).unwrap().unwrap().contains("\"end_time\": \"2026-01-02T03:04:05\""));
 
-    let csaf = document(Format::Csaf, NOW).unwrap();
+    let csaf = document(Format::Csaf, NOW, &[]).unwrap().unwrap();
 
     assert!(csaf.contains("\"id\": \"vis-audit-2026-01-02\""));
     assert!(csaf.contains("\"current_release_date\": \"2026-01-02T03:04:05.678Z\""));
-    assert!(document(Format::Json, NOW).is_none());
+    assert!(document(Format::Json, NOW, &[]).unwrap().is_none());
 }
 
 #[test]
@@ -781,11 +873,150 @@ fn a_format_that_prints_the_block_needs_pail_s_layout() {
 
 #[test]
 fn a_run_node_would_print_differently_is_node_s_in_every_format() {
-    let detailed: &'static str = r#"{"results":[{"vulns":[{"id":"GHSA-x","database_specific":{"severity":"HIGH"},"summary":"s"}]},{},{},{},{},{}]}"#;
+    let odd: &'static str =
+        r#"{"results":[{"vulns":[{"id":"GHSA-x","database_specific":{"severity":7},"summary":"s"}]},{},{},{},{},{}]}"#;
 
     for format in [Format::Json, Format::Sarif, Format::Junit, Format::Gitlab, Format::Csaf] {
-        let (_root, outcome) = run_format("detailed", format, detailed, Some(PLAIN_LAYOUT));
+        let (_root, outcome) = run_format("odd", format, odd, Some(PLAIN_LAYOUT));
 
-        assert!(outcome.unwrap_err().contains("fields Node maps"), "{format:?}");
+        assert!(outcome.unwrap_err().contains("Node maps differently"), "{format:?}");
     }
+}
+
+// ---- findings with a severity, a fix or a summary, against what the Node handler printed ----------------------------
+
+const DETAILED_ANSWER: &str = include_str!("../../tests/fixtures/audit/detailed.osv-answer.json");
+
+/// A workspace with the recorded lockfile, the manifests of a root and a workspace package, and a `pnpm-workspace.yaml`.
+fn detailed_workspace(name: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("vis-audit-{name}-{}", std::process::id()));
+    let app = root.join("packages").join("app");
+
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(root.join("pnpm-lock.yaml"), include_str!("../../tests/fixtures/audit/detailed.pnpm-lock.yaml"))
+        .unwrap();
+    std::fs::write(root.join("package.json"), include_str!("../../tests/fixtures/audit/detailed.package.json"))
+        .unwrap();
+    std::fs::write(root.join("pnpm-workspace.yaml"), "packages:\n  - \"packages/*\"\n").unwrap();
+    std::fs::write(app.join("package.json"), include_str!("../../tests/fixtures/audit/detailed.app.package.json"))
+        .unwrap();
+
+    root
+}
+
+fn detailed_run(
+    name: &str,
+    flags: &[&str],
+    layout: Option<Layout>,
+) -> (std::path::PathBuf, Result<super::Outcome, String>) {
+    detailed_run_with(name, DETAILED_ANSWER, flags, layout)
+}
+
+fn detailed_run_with(
+    name: &str,
+    answer: &str,
+    flags: &[&str],
+    layout: Option<Layout>,
+) -> (std::path::PathBuf, Result<super::Outcome, String>) {
+    let root = detailed_workspace(name);
+    let body: &'static str = Box::leak(format!("{{\"results\":{answer}}}").into_boxed_str());
+    let (url, _seen) = serve(Box::leak(json_reply("200 OK", body).into_boxed_str()));
+    let mut args = vec!["audit".to_owned()];
+
+    args.extend(flags.iter().map(|flag| (*flag).to_owned()));
+    args.extend(["--policies".to_owned(), "none".to_owned()]);
+
+    let plan = super::parse_format(&args).expect("flags the binary takes");
+    let outcome = scan_format(&root, &url, plan, Style { colour: false }, false, &|| NOW.to_owned(), layout);
+
+    (root, outcome)
+}
+
+#[test]
+fn findings_with_a_severity_print_what_node_printed_in_every_format() {
+    for format in ["json", "sarif", "junit", "gitlab", "csaf"] {
+        let layout = (format != "json").then_some(PLAIN_LAYOUT);
+        let (root, outcome) = detailed_run(&format!("detailed-{format}"), &["--format", format], layout);
+        let outcome = outcome.unwrap();
+        let expected = match format {
+            "json" => include_str!("../../tests/fixtures/audit/detailed.json.stdout"),
+            "sarif" => include_str!("../../tests/fixtures/audit/detailed.sarif.stdout"),
+            "junit" => include_str!("../../tests/fixtures/audit/detailed.junit.stdout"),
+            "gitlab" => include_str!("../../tests/fixtures/audit/detailed.gitlab.stdout"),
+            _ => include_str!("../../tests/fixtures/audit/detailed.csaf.stdout"),
+        };
+
+        assert_eq!(masked(&outcome.stdout), unmasked(expected, &root), "{format}");
+        assert_eq!(
+            timing().replace(&outcome.stderr, "· <TIME>"),
+            include_str!("../../tests/fixtures/audit/detailed.stderr")
+        );
+        assert_eq!(outcome.exit, 0);
+    }
+}
+
+#[test]
+fn the_severity_filter_keeps_the_packages_node_keeps() {
+    for (level, expected) in [
+        ("medium", include_str!("../../tests/fixtures/audit/detailed.json.medium.stdout")),
+        ("high", include_str!("../../tests/fixtures/audit/detailed.json.high.stdout")),
+        ("critical", include_str!("../../tests/fixtures/audit/detailed.json.critical.stdout")),
+    ] {
+        let (root, outcome) =
+            detailed_run(&format!("detailed-{level}"), &["--format", "json", "--severity", level], None);
+
+        assert_eq!(outcome.unwrap().stdout, unmasked(expected, &root), "--severity {level}");
+    }
+}
+
+#[test]
+fn the_gates_end_the_run_with_the_status_node_ends_it_with() {
+    let gates: Value = serde_json::from_str(include_str!("../../tests/fixtures/audit/detailed.gates.json")).unwrap();
+    let answers = [DETAILED_ANSWER, include_str!("../../tests/fixtures/audit/detailed.mild-answer.json")];
+    let mut zeros = 0;
+
+    for (answer, rows) in answers.iter().zip(gates.as_array().unwrap()) {
+        for gate in rows.as_array().unwrap() {
+            let flags: Vec<&str> =
+                gate["flags"].as_array().unwrap().iter().map(|flag| flag.as_str().unwrap()).collect();
+
+            for format in ["json", "sarif", "junit", "gitlab", "csaf"] {
+                let mut all = vec!["--format", format];
+
+                all.extend(&flags);
+
+                let layout = (format != "json").then_some(PLAIN_LAYOUT);
+                let (_root, outcome) = detailed_run_with(&format!("gate-{format}"), answer, &all, layout);
+                let exit = i64::from(outcome.unwrap().exit);
+
+                assert_eq!(exit, gate["exit"].as_i64().unwrap(), "{format} {flags:?}");
+
+                zeros += i32::from(exit == 0);
+            }
+        }
+    }
+
+    // Node says no as well as yes: a gate that always failed would pass the rows above.
+    assert!(zeros >= 30, "{zeros} runs ended with 0");
+}
+
+#[test]
+fn a_workspace_this_crate_cannot_list_the_packages_of_is_node_s_for_the_json_report_only() {
+    let (root, _) = detailed_run("detailed-pre", &["--format", "json"], None);
+
+    std::fs::write(root.join("package.json"), "{ not json").unwrap();
+
+    let body: &'static str = Box::leak(format!("{{\"results\":{DETAILED_ANSWER}}}").into_boxed_str());
+    let (url, _seen) = serve(Box::leak(json_reply("200 OK", body).into_boxed_str()));
+    let plan = super::parse_format(&argv(&["audit", "--format", "json", "--policies", "none"])).unwrap();
+
+    assert!(scan_format(&root, &url, plan, Style { colour: false }, false, &|| NOW.to_owned(), None).is_err());
+
+    // The other formats do not read the manifests.
+    let (url, _seen) = serve(Box::leak(json_reply("200 OK", body).into_boxed_str()));
+    let plan = super::parse_format(&argv(&["audit", "--format", "sarif", "--policies", "none"])).unwrap();
+
+    assert!(
+        scan_format(&root, &url, plan, Style { colour: false }, false, &|| NOW.to_owned(), Some(PLAIN_LAYOUT)).is_ok()
+    );
 }
