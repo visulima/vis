@@ -34,6 +34,9 @@ fn strip_empty_compare_link(template: &str) -> String {
     out
 }
 
+/// The length of the longest token either caller knows (`unscopedName` of a tag pattern).
+const MAX_TOKEN_LEN: usize = "unscopedName".len();
+
 /// One left-to-right pass over `{token}` placeholders; whatever a token stands for is not scanned again, and a
 /// placeholder `lookup` does not know stays as written.
 fn replace_tokens<'a>(template: &str, lookup: impl Fn(&str) -> Option<&'a str>) -> String {
@@ -44,7 +47,10 @@ fn replace_tokens<'a>(template: &str, lookup: impl Fn(&str) -> Option<&'a str>) 
         out.push_str(&rest[..open]);
         rest = &rest[open..];
 
-        let replaced = rest.find('}').and_then(|close| lookup(&rest[1..close]).map(|value| (value, close + 1)));
+        // No token is longer than `MAX_TOKEN_LEN`, so a `}` further away closes nothing: looking only that far keeps a
+        // template of many `{` linear.
+        let close = rest.bytes().take(MAX_TOKEN_LEN + 2).position(|byte| byte == b'}');
+        let replaced = close.and_then(|close| lookup(&rest[1..close]).map(|value| (value, close + 1)));
 
         match replaced {
             Some((value, consumed)) => {

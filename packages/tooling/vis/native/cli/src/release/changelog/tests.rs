@@ -170,6 +170,33 @@ fn the_compare_link_unwrap_loop_finds_a_tail_a_removal_creates() {
 }
 
 #[test]
+fn a_placeholder_that_closes_beyond_the_longest_token_stays_as_written() {
+    let tokens = HeadingTokens { compare_url: Some("u"), date: "d", name: "n", version: "v" };
+
+    assert_eq!(render_release_heading("{compareUrl}{name}", &tokens), "un");
+    assert_eq!(render_release_heading("{compareUrlx}{name}", &tokens), "{compareUrlx}n");
+    assert_eq!(render_release_heading("{name  }{name}", &tokens), "{name  }n");
+
+    // A tag pattern's longest token, `unscopedName`, still closes: its `}` is the 14th byte of the placeholder.
+    let input = CompareUrlInput {
+        compare_url_prefix: Some("p"),
+        name: "@s/x",
+        new_version: "2.0.0",
+        old_version: Some("1.0.0"),
+        provider: None,
+        repo: None,
+        tag_pattern: Some("{unscopedName}-{unscopedNamex}"),
+    };
+
+    assert_eq!(build_compare_url(&input), Ok(Some("p/compare/x-{unscopedNamex}...x-{unscopedNamex}".to_owned())));
+
+    // Many opening braces and one closing brace far away: every brace stays, the pass is linear.
+    let template = format!("{}{{name}}", "{".repeat(200_000));
+
+    assert_eq!(render_release_heading(&template, &tokens), format!("{}n", "{".repeat(200_000)));
+}
+
+#[test]
 fn compare_urls_are_built_as_node_builds_them() {
     let corpus = corpus();
     let section = cases(&corpus, "compareUrl");
