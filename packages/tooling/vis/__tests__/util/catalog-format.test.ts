@@ -125,6 +125,36 @@ describe(fetchVulnerabilities, () => {
         vi.restoreAllMocks();
     });
 
+    it("should leave out a record without a string id", async () => {
+        expect.assertions(3);
+
+        vi.spyOn(globalThis, "fetch").mockImplementation(
+            async () =>
+                ({
+                    json: async () => {
+                        return {
+                            results: [
+                                { vulns: [{ summary: "no id" }, { id: 7, summary: "numeric id" }, null, { id: "GHSA-1", summary: "kept" }] },
+                                { vulns: [{ summary: "only record, no id" }] },
+                            ],
+                        };
+                    },
+                    ok: true,
+                }) as Response,
+        );
+
+        const result = await fetchVulnerabilities([
+            { name: "lodash", version: "4.17.20" },
+            { name: "react", version: "18.2.0" },
+        ]);
+
+        expect(result.get("lodash@4.17.20")?.map((vuln) => vuln.id)).toStrictEqual(["GHSA-1"]);
+        expect(result.has("react@18.2.0")).toBe(false);
+        expect(result.size).toBe(1);
+
+        vi.restoreAllMocks();
+    });
+
     it("should return empty map on API failure", async () => {
         expect.assertions(1);
 

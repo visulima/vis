@@ -212,14 +212,68 @@ const resolveRootNode = (root: DependencyPathNode, versionsByName: Map<string, s
     return undefined;
 };
 
+/** `child key → keys of the entries that list it`, the adjacency read backwards. */
+const buildParents = (adjacency: Map<string, ResolvedEdges>): Map<string, string[]> => {
+    const parents = new Map<string, string[]>();
+
+    for (const [key, edges] of adjacency) {
+        for (const child of edges.children) {
+            const childKey = `${child.name}@${child.version}`;
+            const bucket = parents.get(childKey);
+
+            if (bucket) {
+                bucket.push(key);
+            } else {
+                parents.set(childKey, [key]);
+            }
+        }
+    }
+
+    return parents;
+};
+
+/**
+ * The fewest edges from every node to `targetKey` that do not touch `blocked`,
+ * found by walking the adjacency backwards from the target and not going further
+ * than `limit` edges. A node missing from the result has no such route.
+ */
+const distancesToTarget = (parents: Map<string, string[]>, targetKey: string, blocked: ReadonlySet<string>, limit: number): Map<string, number> => {
+    const distances = new Map<string, number>([[targetKey, 0]]);
+    const queue = [targetKey];
+
+    for (let head = 0; head < queue.length; head += 1) {
+        const key = queue[head]!;
+        const next = distances.get(key)! + 1;
+
+        if (next > limit) {
+            continue;
+        }
+
+        for (const parent of parents.get(key) ?? []) {
+            if (!distances.has(parent) && !blocked.has(parent)) {
+                distances.set(parent, next);
+                queue.push(parent);
+            }
+        }
+    }
+
+    return distances;
+};
+
 /**
  * Enumerate up to `maxPathsPerTarget` paths from `graph.roots` to `target`.
  *
- * BFS — paths are emitted in non-decreasing length order, so the first
- * `maxPaths` records are the shortest available. Cycles are skipped: a node
- * already on the current path's stack will not be re-entered. `maxDepth`
- * caps the longest path length (a frame at depth = maxDepth does not expand
- * children).
+ * Paths come out in non-decreasing length order, so the first `maxPaths`
+ * records are the shortest available; paths of one length come out in the order
+ * of the roots and of each entry's children. Cycles are skipped: a node already
+ * on the current path will not be re-entered, and a path ends at the target.
+ * `maxDepth` caps the longest path length.
+ *
+ * Each length is searched on its own, depth first, and a branch is dropped as
+ * soon as the target cannot be reached from it in the steps that remain without
+ * touching a node of the current path. Memory stays at one path: a queue of
+ * partial paths grows with every path of the graph and ran a worker out of memory
+ * on a few dozen densely linked entries.
  */
 export const buildDependencyPaths = (graph: LockfileGraph, target: DependencyPathNode, options: BuildDependencyPathsOptions = {}): DependencyPath[] => {
     const maxPaths = options.maxPathsPerTarget ?? DEFAULT_MAX_PATHS;
@@ -232,12 +286,6 @@ export const buildDependencyPaths = (graph: LockfileGraph, target: DependencyPat
     const { adjacency, versionsByName } = buildAdjacency(graph);
     const targetKey = `${target.name}@${target.version}`;
     const found: DependencyPath[] = [];
-
-    interface Frame {
-        node: DependencyPathNode;
-        path: DependencyPathNode[];
-        visited: Set<string>;
-    }
 
     const startNodes: DependencyPathNode[] = [];
     const startSeen = new Set<string>();
@@ -259,14 +307,11 @@ export const buildDependencyPaths = (graph: LockfileGraph, target: DependencyPat
         startNodes.push(resolved);
     }
 
-    // Seed the BFS queue with all resolved roots. Length-1 paths (root IS
-    // the target) are recorded directly; everything else queues for expansion.
-    const queue: Frame[] = [];
+    // A root that IS the target is a length-1 path; every other root is searched.
+    const searchRoots: DependencyPathNode[] = [];
 
     for (const start of startNodes) {
-        const startKey = `${start.name}@${start.version}`;
-
-        if (startKey === targetKey) {
+        if (`${start.name}@${start.version}` === targetKey) {
             found.push([start]);
 
             if (found.length >= maxPaths) {
@@ -276,51 +321,81 @@ export const buildDependencyPaths = (graph: LockfileGraph, target: DependencyPat
             continue;
         }
 
-        queue.push({ node: start, path: [start], visited: new Set<string>([startKey]) });
+        searchRoots.push(start);
     }
 
-    // Array-as-queue with a head pointer — `Array.shift()` is O(n), and the
-    // bounded `maxPaths` cap means we never queue an unbounded frontier
-    // anyway, but the pointer makes the loop O(1) per dequeue regardless.
-    let head = 0;
+    const parents = buildParents(adjacency);
+    const reachable = distancesToTarget(parents, targetKey, new Set<string>(), maxDepth);
 
-    while (head < queue.length && found.length < maxPaths) {
-        const frame = queue[head]!;
+    for (let length = 2; length <= maxDepth && found.length < maxPaths; length += 1) {
+        // Set when some branch could still reach the target with a longer path:
+        // only then can a longer length add paths.
+        let cutOff = false;
+        const path: DependencyPathNode[] = [];
+        const onPath = new Set<string>();
 
-        head += 1;
+        const walk = (node: DependencyPathNode, key: string): void => {
+            path.push(node);
+            onPath.add(key);
 
-        // A frame at depth = maxDepth would emit length-(maxDepth+1) paths
-        // for any child, so skip expansion at the boundary.
-        if (frame.path.length >= maxDepth) {
-            continue;
-        }
+            // How far each node is from the target without touching the path.
+            const distances = distancesToTarget(parents, targetKey, onPath, maxDepth - path.length);
 
-        const edges = adjacency.get(`${frame.node.name}@${frame.node.version}`);
-        const children = edges?.children ?? [];
-
-        for (const child of children) {
-            const childKey = `${child.name}@${child.version}`;
-
-            if (frame.visited.has(childKey)) {
-                continue;
-            }
-
-            const nextPath = [...frame.path, child];
-
-            if (childKey === targetKey) {
-                found.push(nextPath);
-
+            for (const child of adjacency.get(key)?.children ?? []) {
                 if (found.length >= maxPaths) {
-                    return found;
+                    break;
                 }
 
-                continue;
+                const childKey = `${child.name}@${child.version}`;
+
+                if (onPath.has(childKey)) {
+                    continue;
+                }
+
+                const childLength = path.length + 1;
+
+                if (childKey === targetKey) {
+                    if (childLength === length) {
+                        found.push([...path, child]);
+                    }
+
+                    continue;
+                }
+
+                const toTarget = distances.get(childKey);
+
+                if (toTarget === undefined) {
+                    continue;
+                }
+
+                if (childLength + toTarget > length) {
+                    // Too far for this length; a longer one may reach it.
+                    cutOff = true;
+
+                    continue;
+                }
+
+                walk(child, childKey);
             }
 
-            const nextVisited = new Set(frame.visited);
+            path.pop();
+            onPath.delete(key);
+        };
 
-            nextVisited.add(childKey);
-            queue.push({ node: child, path: nextPath, visited: nextVisited });
+        for (const start of searchRoots) {
+            const startKey = `${start.name}@${start.version}`;
+
+            if (found.length >= maxPaths) {
+                break;
+            }
+
+            if (reachable.has(startKey)) {
+                walk(start, startKey);
+            }
+        }
+
+        if (!cutOff) {
+            break;
         }
     }
 
