@@ -54,24 +54,9 @@ impl Grouping {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Look {
     pub(super) colour: bool,
-    /// The glyph set: `✓` and `—`, or on a Windows terminal that is not known to draw them `√` and `-`.
+    /// The glyph set: `✓` and `—`, or where the terminal is not known to draw them (`TERM=linux`, most Windows terminals) `√` and `-`.
     pub(super) unicode: bool,
     pub(super) grouping: Grouping,
-}
-
-/// Whether the renderer draws `✓` and `—` (`isUnicodeSupported` of `src/tui/symbols.ts`). On Windows only Windows
-/// Terminal (`WT_SESSION` non-empty), VS Code (`TERM_PROGRAM=vscode`) and `TERM=xterm-256color` do; any other
-/// environment, a CI runner included, gets `√` and `-` (captured from the Node CLI on Windows). Elsewhere this is
-/// always `true`, as before; `symbols.ts` reads `false` for `TERM=linux` on unix, which is left as it was.
-pub(super) fn unicode_symbols() -> bool {
-    unicode_from(cfg!(windows), |name| env::var_os(name))
-}
-
-fn unicode_from(windows: bool, get: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
-    !windows
-        || get("WT_SESSION").is_some_and(|value| !value.is_empty())
-        || get("TERM_PROGRAM").is_some_and(|value| value == "vscode")
-        || get("TERM").is_some_and(|value| value == "xterm-256color")
 }
 
 /// `(durationMs / 1000).toFixed(1)` for a duration below one second: JavaScript rounds an exact tie up,
@@ -312,29 +297,6 @@ mod tests {
         assert_eq!(out, "::group::\u{2713} p:build\nout\n::endgroup::\n##[group]\u{1b}[32m\u{2713}\u{1b}[39m p:build\nout\n##[endgroup]\n");
         assert_eq!(plain.banner("37"), " VIS  \u{2022}");
         assert!(colour.banner("32").starts_with("\u{1b}[1m\u{1b}[7m VIS "));
-    }
-
-    #[test]
-    fn windows_draws_unicode_only_for_the_terminals_that_are_known_to() {
-        let given = |pairs: &'static [(&'static str, &'static str)]| {
-            move |name: &str| {
-                pairs.iter().find(|(key, _)| *key == name).map(|(_, value)| std::ffi::OsString::from(value))
-            }
-        };
-
-        assert!(!unicode_from(true, given(&[])));
-        assert!(!unicode_from(true, given(&[("CI", "1"), ("COLORTERM", "truecolor"), ("FORCE_COLOR", "3")])));
-        assert!(!unicode_from(true, given(&[("TERM", "dumb")])));
-        assert!(!unicode_from(true, given(&[("TERM", "xterm")])));
-        assert!(!unicode_from(true, given(&[("TERM_PROGRAM", "Apple_Terminal")])));
-        // `Boolean("")` is false: an empty `WT_SESSION` is no session.
-        assert!(!unicode_from(true, given(&[("WT_SESSION", "")])));
-
-        assert!(unicode_from(true, given(&[("WT_SESSION", "0")])));
-        assert!(unicode_from(true, given(&[("TERM_PROGRAM", "vscode")])));
-        assert!(unicode_from(true, given(&[("TERM", "xterm-256color")])));
-        // Anywhere else the answer is `true`, as it was before this one existed.
-        assert!(unicode_from(false, given(&[])));
     }
 
     #[test]
