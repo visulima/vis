@@ -24,8 +24,10 @@
 
 pub(crate) mod change_file;
 pub(crate) mod channels;
+pub(crate) mod check;
 pub(crate) mod ci_plan;
 pub(crate) mod config;
+pub(crate) mod console;
 pub(crate) mod context;
 pub(crate) mod glob;
 pub(crate) mod graph;

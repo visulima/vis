@@ -42,10 +42,13 @@ describe("launcher routing (bin/route.mjs)", () => {
         });
     });
 
-    describe("`vis release status --json`, `release plan` and `release ci plan` gates (answers in release/status.rs and release/ci_plan.rs)", () => {
+    describe("`vis release status`, `release plan` and `release ci plan` gates (answers in release/status.rs and release/ci_plan.rs)", () => {
         const ci = { CI: "1" };
 
         it.each([
+            [["release", "status"]],
+            [["release", "status", "--bump", "major"]],
+            [["release", "status", "--filter=@ws/*"]],
             [["release", "status", "--json"]],
             [["release", "status", "--json", "--bump", "major,minor"]],
             [["release", "status", "--bump=patch", "--json", "--filter", "@ws/*", "--channel", "next"]],
@@ -60,8 +63,9 @@ describe("launcher routing (bin/route.mjs)", () => {
         });
 
         it.each([
-            [["release", "status"]],
-            [["release", "status", "--bump", "major"]],
+            [["release", "status", "--print-config"]],
+            [["release", "status", "--bump"]],
+            [["release", "status", "--color"]],
             [["release", "status", "--json", "--json"]],
             [["release", "status", "--json=true"]],
             [["release", "status", "--json", "--print-config"]],
@@ -88,8 +92,62 @@ describe("launcher routing (bin/route.mjs)", () => {
             expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(false);
         });
 
-        it.each([[["release", "status", "--json"]], [["release", "plan"]], [["release", "ci", "plan"]]])("keeps `vis %j` in Node on Windows, on a terminal, outside CI and where output settings or colour variables are unusual", (args: string[]) => {
+        it.each([[["release", "status"]], [["release", "status", "--json"]], [["release", "plan"]], [["release", "ci", "plan"]]])("keeps `vis %j` in Node on Windows, on a terminal, outside CI and where output settings or colour variables are unusual", (args: string[]) => {
             expect.assertions(8);
+
+            expect(routesToNative(args, "win32", ci, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", ci, "/work/app", true)).toBe(false);
+            expect(routesToNative(args, "linux", {}, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", { CI: "0" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", { ...ci, NODE_ENV: "test" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", { ...ci, DEBUG: "vis" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", { ...ci, FORCE_COLOR: "1", NO_COLOR: "1" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", { ...ci, TERM: "ansi-weird" }, "/work/app", false)).toBe(false);
+        });
+    });
+
+    describe("`vis release check` gate (answer in release/check.rs)", () => {
+        const ci = { CI: "1" };
+
+        it.each([[["release", "check"]], [["release", "check", "--no-fail"]]])("routes `vis %j` in CI, also with the static npm token set", (args: string[]) => {
+            expect.assertions(2);
+
+            expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(true);
+            expect(routesToNative(args, "linux", { ...ci, NPM_TOKEN: "secret" }, "/work/app", false)).toBe(true);
+        });
+
+        it.each([
+            [["release", "check", "--strict"]],
+            [["release", "check", "--strict", "--no-fail"]],
+            [["release", "check", "--no-fail", "--strict"]],
+            [["release", "check", "--no-fail", "--no-fail"]],
+            [["release", "check", "--print-config"]],
+            [["release", "check", "--print-config=debug"]],
+            [["release", "check", "--hook", "pre-commit"]],
+            [["release", "check", "--bogus"]],
+            [["release", "check", "extra"]],
+            [["release", "check", "--color"]],
+        ])("keeps `vis %j` in Node: a shape the binary does not take", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(false);
+        });
+
+        it.each([
+            ["ACTIONS_ID_TOKEN_REQUEST_URL", { ACTIONS_ID_TOKEN_REQUEST_URL: "https://token.example.test/" }],
+            ["NPM_ID_TOKEN", { NPM_ID_TOKEN: "id-token" }],
+            ["NPM_ID_TOKEN beside NPM_TOKEN", { NPM_ID_TOKEN: "id-token", NPM_TOKEN: "secret" }],
+            ["an empty ACTIONS_ID_TOKEN_REQUEST_URL", { ACTIONS_ID_TOKEN_REQUEST_URL: "" }],
+        ])("keeps `vis release check` in Node when the OIDC gate may apply: %s", (_label: string, environment: Record<string, string>) => {
+            expect.assertions(1);
+
+            expect(routesToNative(["release", "check"], "linux", { ...ci, ...environment }, "/work/app", false)).toBe(false);
+        });
+
+        it("keeps `vis release check` in Node on Windows, on a terminal, outside CI and where output settings or colour variables are unusual", () => {
+            expect.assertions(8);
+
+            const args = ["release", "check"];
 
             expect(routesToNative(args, "win32", ci, "/work/app", false)).toBe(false);
             expect(routesToNative(args, "linux", ci, "/work/app", true)).toBe(false);
@@ -160,7 +218,7 @@ describe("launcher routing (bin/route.mjs)", () => {
             expect(routesToNative(["release", "status", "--help"], "linux", {}, "/work/app", false)).toBe(true);
             expect(routesToNative(["release", "next-version", "--help"], "win32", {}, "/work/app", true)).toBe(true);
             expect(routesToNative(["release", "ci", "plan", "--help"], "linux", {}, "/work/app", false)).toBe(true);
-            expect(routesToNative(["release", "status"], "linux", ci, "/work/app", false)).toBe(false);
+            expect(routesToNative(["release", "status", "--print-config"], "linux", ci, "/work/app", false)).toBe(false);
             expect(routesToNative(["release", "version"], "linux", ci, "/work/app", false)).toBe(false);
             expect(routesToNative(["release", "ci", "check"], "linux", ci, "/work/app", false)).toBe(false);
         });

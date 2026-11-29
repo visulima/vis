@@ -100,6 +100,7 @@
 ["--color","publish"] => surface
 ["--color","rebase-pr"] => surface
 ["--color","release"] => surface
+["--color","release","check"] => surface
 ["--color","release","ci"] => surface
 ["--color","release","ci","plan"] => surface
 ["--color","release","next-version"] => surface
@@ -270,6 +271,7 @@
 ["--no-color","publish"] => surface
 ["--no-color","rebase-pr"] => surface
 ["--no-color","release"] => surface
+["--no-color","release","check"] => surface
 ["--no-color","release","ci"] => surface
 ["--no-color","release","ci","plan"] => surface
 ["--no-color","release","next-version"] => surface
@@ -432,6 +434,7 @@
 ["--quiet","publish"] => surface
 ["--quiet","rebase-pr"] => surface
 ["--quiet","release"] => surface
+["--quiet","release","check"] => surface
 ["--quiet","release","ci"] => surface
 ["--quiet","release","ci","plan"] => surface
 ["--quiet","release","next-version"] => surface
@@ -2384,6 +2387,31 @@
 ["release","-h"] => surface
 ["release","bloom","status"] => surface
 ["release","bloom","status","--help"] => surface
+["release","check"] => release check
+["release","check","--"] => release check
+["release","check","--","--help"] => release check
+["release","check","--color"] => release check
+["release","check","--format","json"] => release check
+["release","check","--help"] => surface
+["release","check","--hook","pre-commit"] => release check
+["release","check","--no-color","-h"] => surface
+["release","check","--no-fail"] => release check
+["release","check","--no-fail","--no-fail"] => release check
+["release","check","--no-fail","--strict"] => release check
+["release","check","--print-config"] => release check
+["release","check","--print-config=debug"] => release check
+["release","check","--strict"] => release check
+["release","check","--version"] => release check
+["release","check","--version","--help"] => surface
+["release","check","-h"] => surface
+["release","check","bloom","status"] => release check
+["release","check","bloom","status","--help"] => surface
+["release","check","extra"] => release check
+["release","check","list"] => release check
+["release","check","status","--help"] => surface
+["release","check","target"] => release check
+["release","check","target","--help"] => surface
+["release","check","target","other"] => release check
 ["release","ci"] => surface
 ["release","ci","--"] => surface
 ["release","ci","--","--help"] => surface
@@ -2480,7 +2508,12 @@
 ["release","status"] => release status
 ["release","status","--"] => release status
 ["release","status","--","--help"] => release status
+["release","status","--bump"] => release status
+["release","status","--bump","minor","--filter","a"] => release status
 ["release","status","--bump=minor","--json","--channel","next"] => release status
+["release","status","--color"] => release status
+["release","status","--filter","**"] => release status
+["release","status","--filter=a","--channel","next","--bump=minor"] => release status
 ["release","status","--foo","--help"] => surface
 ["release","status","--format","json"] => release status
 ["release","status","--help"] => surface
@@ -2491,6 +2524,7 @@
 ["release","status","--json","--json"] => release status
 ["release","status","--json","--print-config"] => release status
 ["release","status","--no-color","-h"] => surface
+["release","status","--print-config"] => release status
 ["release","status","--version"] => release status
 ["release","status","--version","--help"] => surface
 ["release","status","-h"] => surface

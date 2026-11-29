@@ -198,6 +198,7 @@ mod tests {
     fn context(releases: Vec<Release>, channel: Option<ResolvedChannel>) -> Context {
         Context {
             branch: None,
+            change_file_count: 0,
             channel,
             packages: Vec::new(),
             plan: Plan { consumed_change_files: Vec::new(), releases, warnings: vec!["w".to_owned()] },
