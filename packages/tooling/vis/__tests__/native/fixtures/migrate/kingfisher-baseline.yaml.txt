@@ -1,0 +1,14 @@
+ExactFindings:
+  matches:
+    - filepath: src/config.ts
+      fingerprint: 16a4b0c9d8e7f6a5
+      linenum: 12
+      lastupdated: 2025-01-01T00:00:00Z
+    - filepath: "certs/dev key.pem"
+      fingerprint: 0f1e2d3c4b5a6978
+      linenum: 3
+      lastupdated: 2025-01-02T10:30:00Z
+    - filepath: 'scripts/deploy.sh'
+      fingerprint: ffffffffffffffff
+      linenum: 40 # moved twice
+      lastupdated: 2025-01-03T00:00:00Z

@@ -1224,7 +1224,7 @@ describe("launcher routing (bin/route.mjs)", () => {
     });
 
     // The `migrate <tool>` flows that read and rewrite files (`migrate/tool.rs` and the module of each tool in `native/cli/src/migrate/`).
-    describe.each(["gitleaks", "secretlint"])("`vis migrate %s` flag shapes (parse in migrate/tool.rs)", (tool: string) => {
+    describe.each(["gitleaks", "secretlint", "sherif", "kingfisher"])("`vis migrate %s` flag shapes (parse in migrate/tool.rs)", (tool: string) => {
         const ci = { CI: "1" };
         const root = "/work/app";
         // `root` holds the only root marker, so a working directory below it is not the workspace root.

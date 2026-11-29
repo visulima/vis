@@ -25,8 +25,8 @@
 //!   one that is not valid JSON, where Node finds nothing to do), and a `scripts` or `devDependencies` value that is
 //!   neither absent, nor falsy, nor an object;
 //! - an existing `.bak` that is a link or differs from the file it would back up (Node keeps it and goes on);
-//! - a script or hook that mentions the tool and holds a byte that is not ASCII: JavaScript's `\s` and `\b` differ from
-//!   the ASCII ones there;
+//! - a script or hook that mentions the tool and holds a byte that is not ASCII, in the flows that rewrite it (`sherif` only
+//!   tests for the word): JavaScript's `\s` and `\b` differ from the ASCII ones there;
 //! - a directory that refuses a new file or a source that cannot be read, found before the first effect;
 //! - a run whose text would pass the pipe limit Node delivers reliably.
 //!
@@ -43,6 +43,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
+use crate::fs_write;
 use crate::json::{self, Json};
 use crate::node_context::{any_ancestor_has, ci_root_context, DENO_FILES};
 use crate::output::{node_may_cut_short, write_streams, STREAM_LIMIT};
@@ -142,6 +143,8 @@ pub(super) enum Effect {
     /// `writeFileSync` of `@visulima/fs`: a sibling file is staged and renamed over the target, so the target is a new
     /// file with the default mode, or with `mode` when the writer was asked to keep one.
     Write { path: PathBuf, contents: String, mode: Option<u32> },
+    /// `writeFileSync` of `node:fs`: the file is rewritten in place, keeping its inode, its mode and its hard links.
+    Overwrite { path: PathBuf, contents: String },
     /// `unlinkSync`.
     Remove { path: PathBuf },
 }
@@ -282,6 +285,11 @@ impl Plan {
         Ok(())
     }
 
+    /// `writeFileSync(path, contents, "utf8")` of `node:fs` over a file that exists.
+    pub(super) fn overwrite(&mut self, path: PathBuf, contents: String) {
+        self.effects.push(Effect::Overwrite { path, contents });
+    }
+
     /// `unlinkSync(path)` of a file that exists: it is a plain file, which the backup before it has checked.
     pub(super) fn remove(&mut self, path: PathBuf) {
         self.effects.push(Effect::Remove { path });
@@ -377,6 +385,7 @@ impl Plan {
             .map(|effect| match effect {
                 Effect::Backup { source } => format!("backup {}", file_name(source)),
                 Effect::Write { path, .. } => format!("write {}", file_name(path)),
+                Effect::Overwrite { path, .. } => format!("overwrite {}", file_name(path)),
                 Effect::Remove { path } => format!("remove {}", file_name(path)),
             })
             .collect()
@@ -658,6 +667,7 @@ fn probe_directory(directory: &Path) -> io::Result<()> {
 enum Prepared {
     Nothing,
     Staged(PathBuf),
+    Open(File),
 }
 
 fn stage(path: &Path, contents: &str, mode: Option<u32>) -> io::Result<PathBuf> {
@@ -692,7 +702,10 @@ fn prepare(effects: &[Effect]) -> Result<Vec<Prepared>, Declined> {
 
     for effect in effects {
         let path = match effect {
-            Effect::Backup { source: path } | Effect::Write { path, .. } | Effect::Remove { path } => path,
+            Effect::Backup { source: path }
+            | Effect::Write { path, .. }
+            | Effect::Overwrite { path, .. }
+            | Effect::Remove { path } => path,
         };
 
         if !directories.contains(&parent(path)) {
@@ -711,6 +724,9 @@ fn prepare(effects: &[Effect]) -> Result<Vec<Prepared>, Declined> {
             Effect::Backup { source } => {
                 File::open(source).map(|_| Prepared::Nothing).map_err(|_| "a file that cannot be read")
             }
+            Effect::Overwrite { path, .. } => fs_write::open_for_write(path)
+                .map(Prepared::Open)
+                .map_err(|_| "a file that cannot be opened for writing"),
             Effect::Remove { .. } => Ok(Prepared::Nothing),
             Effect::Write { path, contents, mode } => {
                 stage(path, contents, *mode).map(Prepared::Staged).map_err(|_| "a file that cannot be staged")
@@ -739,6 +755,7 @@ fn apply(effects: Vec<Effect>) -> Result<(), Declined> {
         let result = match (effect, &mut prepared[index]) {
             (Effect::Backup { source }, _) => fs::copy(source, with_suffix(source, ".bak")).map(|_| ()),
             (Effect::Write { path, .. }, Prepared::Staged(temp)) => fs::rename(&*temp, path),
+            (Effect::Overwrite { contents, .. }, Prepared::Open(file)) => fs_write::overwrite(file, contents),
             (Effect::Remove { path }, _) => fs::remove_file(path),
             _ => unreachable!("every effect was prepared with its own kind"),
         };
@@ -935,6 +952,49 @@ mod tests {
         assert_eq!(fs::metadata(&hook).unwrap().permissions().mode() & 0o7777, 0o750);
         assert_eq!(fs::metadata(directory.join("hook.bak")).unwrap().permissions().mode() & 0o7777, 0o750);
 
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_file_rewritten_in_place_keeps_its_inode_and_mode_and_one_that_cannot_be_opened_stops_the_run_before_its_backup(
+    ) {
+        use std::os::unix::fs::MetadataExt;
+
+        let directory = scratch("overwrite");
+        let file = directory.join("package.json");
+
+        fs::write(&file, "old").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+
+        let inode = fs::metadata(&file).unwrap().ino();
+
+        apply(vec![
+            Effect::Backup { source: file.clone() },
+            Effect::Overwrite { path: file.clone(), contents: "new".to_owned() },
+        ])
+        .unwrap();
+
+        assert_eq!(fs::read_to_string(&file).unwrap(), "new");
+        assert_eq!(fs::read_to_string(directory.join("package.json.bak")).unwrap(), "old");
+        assert_eq!(fs::metadata(&file).unwrap().ino(), inode);
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o7777, 0o640);
+
+        fs::remove_file(directory.join("package.json.bak")).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+
+        // Running as root, a read-only file still opens for writing, so the refusal cannot be observed.
+        if fs::OpenOptions::new().write(true).open(&file).is_err() {
+            let result = apply(vec![
+                Effect::Backup { source: file.clone() },
+                Effect::Overwrite { path: file.clone(), contents: "newer".to_owned() },
+            ]);
+
+            assert!(result.is_err());
+            assert_eq!(fs::read_to_string(&file).unwrap(), "new");
+            assert!(!directory.join("package.json.bak").exists(), "no backup is taken for a write that cannot happen");
+        }
+
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
         fs::remove_dir_all(directory).unwrap();
     }
 
