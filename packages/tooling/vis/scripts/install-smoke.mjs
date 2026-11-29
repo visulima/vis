@@ -210,6 +210,8 @@ mkdirSync(registryDirectory);
 writeFileSync(
     join(registryDirectory, "config.yaml"),
     `storage: ./storage
+# A publish carries the tarball as base64 inside JSON, and the default of 10mb refuses the native binding (7.9 MB, 10.5 MB encoded).
+max_body_size: 100mb
 auth:
   htpasswd:
     file: ./htpasswd
