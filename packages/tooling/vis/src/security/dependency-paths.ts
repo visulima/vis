@@ -271,10 +271,9 @@ const distancesToTarget = (parents: Map<string, string[]>, targetKey: string, bl
  *
  * Each length is searched on its own, depth first, and a branch is dropped as
  * soon as the target cannot be reached from it in the steps that remain without
- * touching a node of the current path. Memory therefore stays at one path, where
- * a queue of partial paths grows with every path of the graph and ran a worker out
- * of memory on a graph of a few dozen densely linked entries, and no branch is
- * walked that has no way out.
+ * touching a node of the current path. Memory stays at one path: a queue of
+ * partial paths grows with every path of the graph and ran a worker out of memory
+ * on a few dozen densely linked entries.
  */
 export const buildDependencyPaths = (graph: LockfileGraph, target: DependencyPathNode, options: BuildDependencyPathsOptions = {}): DependencyPath[] => {
     const maxPaths = options.maxPathsPerTarget ?? DEFAULT_MAX_PATHS;
@@ -335,7 +334,6 @@ export const buildDependencyPaths = (graph: LockfileGraph, target: DependencyPat
         const path: DependencyPathNode[] = [];
         const onPath = new Set<string>();
 
-        // `path` holds the nodes so far, `node` is the last of them.
         const walk = (node: DependencyPathNode, key: string): void => {
             path.push(node);
             onPath.add(key);
