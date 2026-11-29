@@ -2012,13 +2012,29 @@ const shimStatusMayRunNatively = (platform, environment, args, cwd, interactive,
 // context off a terminal. The handler prints through the plain `console` of the cerebro toolbox, not through pail, so the colour, the `TERM` and the width of the
 // environment change nothing in its output; only the Node runtime's own colour warning does. The binary re-checks everything, including the config and the
 // files it reads, and hands the shapes it cannot reproduce to Node before it prints anything; this only skips the extra process when it would delegate anyway.
-// Every other `migrate` subcommand, and bare `migrate` (the terminal UI), stays in Node. Windows stays in Node.
+// The tool flows follow below (`MIGRATE_TOOL_FLOWS`); every other `migrate` subcommand, and bare `migrate` (the terminal UI), stays in Node. Windows stays in Node.
 const migrateVerifyMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) => {
     if (platform === "win32" || interactive || !inCi(environment) || !cwdIsRoot(environment, cwd, holdsMarker) || nodeWarnsAboutColour(environment)) {
         return false;
     }
 
     return outputSettingsAreDefault(environment) && args.length === 2 && args[0] === "migrate" && args[1] === "verify";
+};
+
+// The `migrate <tool>` flows that read and rewrite `package.json`, the hooks and the tool's own files (`migrate/tool.rs` and the module of each tool). They take
+// `--dry-run` and `--yes` (`-y`), each once, and nothing else; without `--yes` and `--dry-run` Node asks first on a terminal, so a terminal stays in Node. The binary
+// re-checks everything, including every file it reads and writes, and hands the shapes it cannot reproduce byte for byte to Node before it prints or writes anything.
+const MIGRATE_TOOL_FLOWS = new Set(["gitleaks", "kingfisher", "secretlint", "sherif"]);
+
+const migrateToolMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) => {
+    if (platform === "win32" || interactive || !inCi(environment) || !cwdIsRoot(environment, cwd, holdsMarker) || nodeWarnsAboutColour(environment)) {
+        return false;
+    }
+
+    const flags = args.slice(2);
+    const yes = flags.filter((flag) => flag === "--yes" || flag === "-y").length;
+
+    return outputSettingsAreDefault(environment) && args[0] === "migrate" && MIGRATE_TOOL_FLOWS.has(args[1]) && flags.every((flag) => flag === "--dry-run" || flag === "--yes" || flag === "-y") && flags.filter((flag) => flag === "--dry-run").length <= 1 && yes <= 1;
 };
 
 // The lint selectors of `vis deps`, `--quiet` and `--format`: the flags `deps::parse` (`native/cli/src/deps/mod.rs`) answers, each at most once.
@@ -2188,10 +2204,14 @@ const NATIVE_SHAPE_GATES = new Map([
     ["inspect", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => inspectMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     ["install", ({ args, environment, interactive, platform }) => helpOrNative(args, () => installMayRunNatively(platform, environment, args, interactive))],
     ["list", ({ args, environment, interactive, platform }) => helpOrNative(args, () => listMayRunNatively(platform, environment, args, interactive))],
-    // `migrate verify`; every other `migrate` subcommand edits files, loads user JavaScript or opens the terminal UI, and stays in Node.
+    // `migrate verify` and the tool flows of `MIGRATE_TOOL_FLOWS`; every other `migrate` subcommand edits files, loads user JavaScript or opens the terminal UI, and stays in Node.
     [
         "migrate",
         ({ args, cwd, environment, holdsMarker, interactive, platform, subcommand }) => {
+            if (MIGRATE_TOOL_FLOWS.has(subcommand)) {
+                return helpOrNative(args, () => migrateToolMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker));
+            }
+
             if (subcommand !== "verify") {
                 return undefined;
             }

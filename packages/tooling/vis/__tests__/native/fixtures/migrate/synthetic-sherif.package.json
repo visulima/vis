@@ -1,0 +1,21 @@
+{
+    "name": "synthetic-monorepo",
+    "private": true,
+    "packageManager": "pnpm@10.0.0",
+    "scripts": {
+        "build": "tsc -b",
+        "lint:deps": "sherif -r unsync-similar-dependencies",
+        "lint:deps:fix": "sherif --fix",
+        "test": "vitest run"
+    },
+    "devDependencies": {
+        "sherif": "^1.0.0",
+        "typescript": "^5.0.0"
+    },
+    "sherif": {
+        "ignore-dependencies": ["react", "react-dom", "@types/node"],
+        "ignore-packages": ["docs", "@scope/legacy-*"],
+        "ignore-paths": ["examples/**"],
+        "ignore-rules": ["empty-dependencies", "types-in-dependencies", "unordered-dependencies", "not-a-rule"]
+    }
+}

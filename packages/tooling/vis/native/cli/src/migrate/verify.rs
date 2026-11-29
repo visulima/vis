@@ -42,7 +42,7 @@ use crate::output::{node_may_cut_short, write_streams, STREAM_LIMIT};
 use crate::vis_config::{self, ConfigState};
 
 /// `HOOK_CANDIDATES`.
-const HOOKS: [&str; 3] = [".husky/pre-commit", ".vis/hooks/pre-commit", ".git/hooks/pre-commit"];
+pub(super) const HOOKS: [&str; 3] = [".husky/pre-commit", ".vis/hooks/pre-commit", ".git/hooks/pre-commit"];
 
 /// `SECRETLINT_CONFIG_FILES`.
 const SECRETLINT_CONFIGS: [&str; 7] = [
@@ -136,7 +136,7 @@ fn answer(args: &[String]) -> Result<(String, String, i32), Declined> {
 /// Whether the `vis.config` of the workspace (if any) leaves Node's output as the scan alone makes it: absent, or a
 /// literal in the working directory with no key Node's loader acts on. `security` is not one: the loader only merges it
 /// with the defaults, and the plugin that reads it runs for the install commands.
-fn config_is_readable(cwd: &Path) -> bool {
+pub(super) fn config_is_readable(cwd: &Path) -> bool {
     match vis_config::read(cwd) {
         ConfigState::Absent => true,
         ConfigState::Static(Value::Object(mut config)) => {
@@ -175,7 +175,7 @@ fn accessible(path: &Path) -> bool {
 /// A JavaScript `\bword\b` over text that may hold any bytes: the word as a whole word, where only `[A-Za-z0-9_]` makes
 /// one. A non-ASCII character is no word character in JavaScript (the pattern has no `u` flag and `\w` is ASCII), and
 /// neither is a byte of its UTF-8 form, nor the U+FFFD Node puts in place of a byte that is not UTF-8.
-fn mentions(text: &[u8], word: &str) -> bool {
+pub(super) fn mentions(text: &[u8], word: &str) -> bool {
     let word = word.as_bytes();
     let is_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
 

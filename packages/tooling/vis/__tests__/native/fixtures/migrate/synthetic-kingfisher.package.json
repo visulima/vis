@@ -1,0 +1,16 @@
+{
+    "name": "synthetic-app",
+    "private": true,
+    "scripts": {
+        "build": "tsc -p .",
+        "scan": "kingfisher scan . --no-update-check",
+        "scan:validate": "kingfisher scan --validate . && echo clean",
+        "rules": "kingfisher rules list",
+        "test": "vitest run"
+    },
+    "devDependencies": {
+        "@mongodb/kingfisher": "^1.0.0",
+        "kingfisher-scanner": "^1.0.0",
+        "typescript": "^5.0.0"
+    }
+}
