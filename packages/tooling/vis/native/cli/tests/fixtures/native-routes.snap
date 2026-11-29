@@ -3378,6 +3378,7 @@
 ["up"] => up
 ["up","--"] => up
 ["up","--","--help"] => up
+["up","--dry-run","--no-catalog","-L","-r","--no-gitlab","--no-docker","--no-actions","--filter","app"] => up
 ["up","--format","json"] => up
 ["up","--help"] => surface
 ["up","--no-color","-h"] => surface
@@ -3396,7 +3397,14 @@
 ["update"] => update
 ["update","--"] => update
 ["update","--","--help"] => update
+["update","--dry-run","--no-actions","--no-docker","--no-gitlab"] => update
 ["update","--dry-run","--no-catalog"] => update
+["update","--dry-run","--no-catalog","--no-actions","--no-docker"] => update
+["update","--dry-run","--no-catalog","--no-actions","--no-docker","--no-gitlab"] => update
+["update","--dry-run","--no-catalog","--no-actions","--no-docker","--no-gitlab","--target","latest","--format","json"] => update
+["update","--dry-run","--no-catalog","--no-actions","--no-docker","--no-gitlab","-D","-P"] => update
+["update","--dry-run","--no-catalog","--no-actions","--no-docker","--no-gitlab","-i"] => update
+["update","--dry-run","--no-catalog","--no-gitlab"] => update
 ["update","--filter","app","react","--dry-run","--no-catalog"] => update
 ["update","--format","json"] => update
 ["update","--help"] => surface

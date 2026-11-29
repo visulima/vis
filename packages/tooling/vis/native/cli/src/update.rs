@@ -13,6 +13,9 @@
 //!   `-l`, `--no-marshall-check`, `--no-actions`, `--no-docker`, `--no-gitlab`). Packages are plain `name[@spec]` or
 //!   `@scope/name[@spec]`, at least one, none of them a typosquat of the blocklist. `-D` with `-P` is a usage error in
 //!   Node;
+//!   Without packages the preview is `Would run: <manager> update` and needs `--no-actions --no-docker --no-gitlab`: with
+//!   one of the ecosystems left on Node scans the repository for references and asks the registries about them. The
+//!   typosquat check reads the dependencies in `package.json` instead of the package names;
 //! - the refusal: `update -L` (or `--target latest`) without packages, `--dry-run`, `--yes` or `--interactive` (the same
 //!   flags as above, except `--no-catalog` is not needed): Node checks `package.json` for typosquats, prints the
 //!   security notice and then, in a context without a terminal, two lines on stderr and exits with 1. It never asks the
@@ -312,7 +315,8 @@ fn parse(args: &[String]) -> Option<Flags> {
 }
 
 /// The shape the flags ask for, or `None` for what Node answers: without the preview Node runs the manager; without
-/// `--no-catalog` it may take the catalog path; without a package it scans the ecosystems; `--dev` with `--prod` and
+/// `--no-catalog` it may take the catalog path; without a package it scans the ecosystems (unless all three are
+/// switched off); `--dev` with `--prod` and
 /// `--target` with `-L` (which `--target latest` replaces) are usage errors.
 fn shape(flags: &Flags, seen: &[&str]) -> Option<Shape> {
     if (flags.dev && flags.prod) || (flags.latest && flags.target.is_some()) {
@@ -320,7 +324,11 @@ fn shape(flags: &Flags, seen: &[&str]) -> Option<Shape> {
     }
 
     if seen.contains(&"dry-run") {
-        return (seen.contains(&"no-catalog") && !flags.packages.is_empty()).then_some(Shape::Preview);
+        // Without a package Node scans GitHub Actions, Docker and GitLab CI, unless all three are switched off.
+        let ecosystems_off = ["no-actions", "no-docker", "no-gitlab"].iter().all(|key| seen.contains(key));
+
+        return (seen.contains(&"no-catalog") && (!flags.packages.is_empty() || ecosystems_off))
+            .then_some(Shape::Preview);
     }
 
     // Node confirms a blanket `--latest` (or `--target latest`) before it does anything else, and without a terminal
@@ -421,6 +429,24 @@ mod tests {
         ] {
             assert!(parse(&tokens(odd)).is_none(), "{odd:?}");
         }
+    }
+
+    #[test]
+    fn the_preview_without_packages_needs_every_ecosystem_switched_off() {
+        let off = ["--no-actions", "--no-docker", "--no-gitlab"];
+
+        assert_eq!(parse(&with_base(&["update"], &off)).map(|flags| flags.shape), Some(Shape::Preview));
+        assert_eq!(
+            parse(&with_base(&["up"], &["-L", "-r", "--no-gitlab", "--no-docker", "--no-actions"]))
+                .map(|flags| flags.shape),
+            Some(Shape::Preview)
+        );
+        assert!(parse(&with_base(&["update"], &off[..2])).is_none());
+        assert!(parse(&with_base(&["update"], &["--no-docker", "--no-gitlab"])).is_none());
+        assert!(
+            parse(&with_base(&["update"], &["--no-actions", "--no-actions", "--no-docker", "--no-gitlab"])).is_none()
+        );
+        assert!(parse(&tokens(&["update", "--dry-run", "--no-actions", "--no-docker", "--no-gitlab"])).is_none());
     }
 
     #[test]

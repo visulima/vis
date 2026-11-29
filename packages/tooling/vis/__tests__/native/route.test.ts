@@ -292,6 +292,8 @@ describe("launcher routing (bin/route.mjs)", () => {
             [["update", "-L"]],
             [["up", "--latest", "-r", "--filter", "app"]],
             [["update", "--target=latest", "--format", "json"]],
+            [["update", ...preview, "--no-actions", "--no-docker", "--no-gitlab"]],
+            [["up", ...preview, "--no-gitlab", "--no-docker", "--no-actions", "-L", "-r"]],
         ])("routes `vis %j` in CI", (args: string[]) => {
             expect.assertions(1);
 
@@ -316,6 +318,11 @@ describe("launcher routing (bin/route.mjs)", () => {
             [["update", "--target", "minor"]],
             [["update", "--target", "latest", "-L"]],
             [["update", "-L", "-D", "-P"]],
+            [["update", ...preview]],
+            [["update", ...preview, "--no-actions", "--no-docker"]],
+            [["update", ...preview, "--no-gitlab"]],
+            [["update", "--dry-run", "--no-actions", "--no-docker", "--no-gitlab"]],
+            [["update", ...preview, "--no-actions", "--no-actions", "--no-docker", "--no-gitlab"]],
         ])("keeps `vis %j` in Node", (args: string[]) => {
             expect.assertions(1);
 

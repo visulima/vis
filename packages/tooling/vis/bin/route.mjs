@@ -970,7 +970,7 @@ const readUpdateArguments = (rest) => {
 
 // Whether the arguments after `update` / `up` are a shape the binary answers (`shape` in `update.rs`): at most one
 // `--filter` with a value, the flags above and plain packages, and then either the preview with `--no-catalog` and at
-// least one package, or a blanket `--latest` (no packages, no preview, no `--yes`), whose refusal is coloured and so needs
+// least one package (or every ecosystem switched off), or a blanket `--latest` (no packages, no preview, no `--yes`), whose refusal is coloured and so needs
 // an environment without colour.
 const updateShapeIsNative = (rest, environment) => {
     const read = readUpdateArguments(rest);
@@ -987,7 +987,8 @@ const updateShapeIsNative = (rest, environment) => {
     }
 
     if (has("--dry-run")) {
-        return has("--no-catalog") && packages > 0;
+        // Without a package Node scans the ecosystems, unless all three are switched off.
+        return has("--no-catalog") && (packages > 0 || ["--no-actions", "--no-docker", "--no-gitlab"].every((name) => has(name)));
     }
 
     return packages === 0 && (has("--latest") || seen.has(TARGET_LATEST)) && !has("--yes") && addColourIsPlain(environment);

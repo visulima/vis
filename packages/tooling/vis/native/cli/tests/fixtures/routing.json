@@ -2033,6 +2033,19 @@
         { "args": ["update", "-L"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true, "files": { "package.json": "{\"name\":\"t\",\"dependencies\":{\"lodas\":\"1.0.0\"}}" }, "note": "a typosquat dependency in package.json needs Node's prompt" },
         { "args": ["update", "-L"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80", "VIS_INSTALLER": "npm" }, "stubPackageManagers": true },
         { "args": ["update", "-L"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "platform": "win32" },
-        { "args": ["update", "-L"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "interactive": true, "stubPackageManagers": true }
+        { "args": ["update", "-L"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "interactive": true, "stubPackageManagers": true },
+        { "args": ["update", "--dry-run", "--no-catalog", "--no-actions", "--no-docker", "--no-gitlab"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["up", "--dry-run", "--no-catalog", "-L", "-r", "--no-gitlab", "--no-docker", "--no-actions", "--filter", "app"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--dry-run", "--no-catalog", "--no-actions", "--no-docker", "--no-gitlab", "--target", "latest", "--format", "json"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--dry-run", "--no-catalog"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--dry-run", "--no-catalog", "--no-actions", "--no-docker"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--dry-run", "--no-catalog", "--no-gitlab"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--dry-run", "--no-actions", "--no-docker", "--no-gitlab"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--dry-run", "--no-catalog", "--no-actions", "--no-docker", "--no-gitlab", "-D", "-P"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--dry-run", "--no-catalog", "--no-actions", "--no-docker", "--no-gitlab", "-i"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--dry-run", "--no-catalog", "--no-actions", "--no-docker", "--no-gitlab"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80", "VIS_INSTALLER": "npm" }, "stubPackageManagers": true },
+        { "args": ["update", "--dry-run", "--no-catalog", "--no-actions", "--no-docker", "--no-gitlab"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true, "files": { "package.json": "{\"name\":\"t\",\"dependencies\":{\"lodas\":\"1.0.0\"}}" }, "note": "a typosquat dependency in package.json needs Node's prompt" },
+        { "args": ["update", "--dry-run", "--no-catalog", "--no-actions", "--no-docker", "--no-gitlab"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "platform": "win32" },
+        { "args": ["update", "--dry-run", "--no-catalog", "--no-actions", "--no-docker", "--no-gitlab"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "interactive": true, "stubPackageManagers": true }
     ]
 }

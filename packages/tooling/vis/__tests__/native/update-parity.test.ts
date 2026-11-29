@@ -229,7 +229,49 @@ interface DelegatedCase {
 
 const ROOTS = ["npm-root", "pnpm-root", "yarn-berry-root", "yarn-root"];
 
+/** Without a package Node scans the ecosystems, unless all three are switched off. */
+const ECOSYSTEMS_OFF = ["--no-actions", "--no-docker", "--no-gitlab"];
+
+/** The preview of a blanket update: no package names, every ecosystem off. */
+const BLANKET_SHAPES: string[][] = [
+    [...PREVIEW, ...ECOSYSTEMS_OFF],
+    ["-d", "--no-catalog", "--no-gitlab", "--no-docker", "--no-actions"],
+    [...PREVIEW, ...ECOSYSTEMS_OFF, "-L"],
+    [...PREVIEW, ...ECOSYSTEMS_OFF, "--target", "latest"],
+    [...PREVIEW, ...ECOSYSTEMS_OFF, "--target=minor"],
+    [...PREVIEW, ...ECOSYSTEMS_OFF, "-r"],
+    [...PREVIEW, ...ECOSYSTEMS_OFF, "-w", "-g"],
+    [...PREVIEW, ...ECOSYSTEMS_OFF, "-D"],
+    [...PREVIEW, ...ECOSYSTEMS_OFF, "-P", "--no-optional", "--no-save"],
+    [...PREVIEW, ...ECOSYSTEMS_OFF, "--filter", "app"],
+    [...PREVIEW, ...ECOSYSTEMS_OFF, "-L", "-r", "-w", "--filter=@scope/app"],
+    [...PREVIEW, ...ECOSYSTEMS_OFF, "-y", "--format", "json", "--no-install", "--security", "--peer", "--changelog", "--prerelease", "-l", "--no-marshall-check"],
+    [...PREVIEW, ...ECOSYSTEMS_OFF, "--no-typosquat-check"],
+];
+
+/** Files the ecosystem scan would read, which the switched-off scan never opens. */
+const ECOSYSTEM_FILES = {
+    ".github/workflows/ci.yml": "jobs:\n  build:\n    steps:\n      - uses: actions/checkout@v3\n",
+    ".gitlab-ci.yml": "image: node:18\n",
+    Dockerfile: "FROM node:18\n",
+    "renovate.json": "{ not json",
+};
+
 const PARITY_CASES: ParityCase[] = [
+    ...ROOTS.flatMap((fixture) => ["update", "up"].flatMap((command) => BLANKET_SHAPES.map((shape) => { return { args: [command, ...shape], fixture }; }))),
+    // yarn tells classic from berry by the version it prints, with and without packages.
+    ...["1.22.19", "4.1.0"].flatMap((stubVersion) =>
+        [
+            [...PREVIEW, ...ECOSYSTEMS_OFF],
+            [...PREVIEW, ...ECOSYSTEMS_OFF, "-L"],
+            [...PREVIEW, ...ECOSYSTEMS_OFF, "-r", "--filter", "app"],
+        ].map((shape) => { return { args: ["update", ...shape], env: { STUB_VERSION: stubVersion }, fixture: "yarn-root", label: `vis update ${shape.join(" ")} with yarn ${stubVersion}` }; }),
+    ),
+    { args: ["update", ...PREVIEW, ...ECOSYSTEMS_OFF], files: ECOSYSTEM_FILES, fixture: "pnpm-root", label: "ecosystem files that are never read" },
+    { args: ["update", ...PREVIEW, ...ECOSYSTEMS_OFF], files: { "package.json": JSON.stringify({ ...PACKAGE, dependencies: { react: "^18.0.0" }, workspaces: ["packages/*"] }) }, fixture: "npm-root", label: "dependencies that match no typosquat" },
+    { args: ["update", ...PREVIEW, ...ECOSYSTEMS_OFF, "--no-typosquat-check"], files: { "package.json": JSON.stringify({ ...PACKAGE, dependencies: { lodas: "1.0.0" }, workspaces: ["packages/*"] }) }, fixture: "pnpm-root", label: "a typosquat already in package.json with --no-typosquat-check" },
+    { args: ["update", ...PREVIEW, ...ECOSYSTEMS_OFF], files: { "vis.config.ts": 'export default { update: { target: "minor" } };\n' }, fixture: "pnpm-root", label: "a config literal" },
+    { args: ["up", ...PREVIEW, ...ECOSYSTEMS_OFF, "-L"], env: { FORCE_COLOR: "1" }, fixture: "npm-root", label: "FORCE_COLOR" },
     ...ROOTS.flatMap((fixture) => ["update", "up"].flatMap((command) => SHAPES.map((shape) => { return { args: [command, ...shape], fixture }; }))),
     // yarn tells classic from berry by the version it prints.
     ...["update", "up"].flatMap((command) =>
@@ -363,6 +405,24 @@ const DELEGATED_CASES: DelegatedCase[] = [
         ["update", "react", ...PREVIEW, "--no-color"],
         ["--cwd", ".", "update", "react", ...PREVIEW],
     ].map((args) => { return { args, fixture: "pnpm-root", label: `vis ${args.join(" ")}` }; }),
+    // The blanket preview with an ecosystem left on (Node scans and asks the registries), repeated flags, and a typosquat dependency.
+    ...[
+        [...PREVIEW, "--no-actions", "--no-docker"],
+        [...PREVIEW, "--no-docker", "--no-gitlab"],
+        [...PREVIEW, "--no-actions"],
+        [...PREVIEW, "--no-actions", "--no-actions", "--no-docker", "--no-gitlab"],
+        ["--dry-run", ...ECOSYSTEMS_OFF],
+        [...PREVIEW, ...ECOSYSTEMS_OFF, "-i"],
+        [...PREVIEW, ...ECOSYSTEMS_OFF, "--style", "preserve"],
+        [...PREVIEW, ...ECOSYSTEMS_OFF, "--include", "react"],
+        [...PREVIEW, ...ECOSYSTEMS_OFF, "-D", "-P"],
+        [...PREVIEW, ...ECOSYSTEMS_OFF, "--target", "major"],
+        [...PREVIEW, ...ECOSYSTEMS_OFF, "--target", "minor", "-L"],
+        [...PREVIEW, ...ECOSYSTEMS_OFF, "--ignore-release-age"],
+    ].map((shape) => { return { args: ["update", ...shape], fixture: "pnpm-root", label: `vis update ${shape.join(" ")}` }; }),
+    { args: ["update", ...PREVIEW, ...ECOSYSTEMS_OFF], files: { "package.json": JSON.stringify({ ...PACKAGE, dependencies: { lodas: "1.0.0" }, workspaces: ["packages/*"] }) }, fixture: "pnpm-root", label: "a typosquat already in package.json, blanket preview" },
+    { args: ["update", ...PREVIEW, ...ECOSYSTEMS_OFF], files: { "package.json": '{ "name": "app", ' }, fixture: "pnpm-root", label: "a package.json Node cannot parse, blanket preview" },
+    { args: ["update", ...PREVIEW, ...ECOSYSTEMS_OFF], ci: false, files: ECOSYSTEM_FILES, fixture: "pnpm-root", label: "the blanket preview outside CI" },
     // A blanket `--latest` that leads elsewhere: a package, the preview (which scans the ecosystems), `--yes`, the picker,
     // a target other than `latest`, a conflict, or no flag at all.
     ...[
