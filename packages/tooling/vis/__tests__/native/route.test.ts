@@ -340,6 +340,92 @@ describe("launcher routing (bin/route.mjs)", () => {
         });
     });
 
+    describe("`vis update` flag shapes (plan in update.rs)", () => {
+        const ci = { CI: "1" };
+        const preview = ["--dry-run", "--no-catalog"];
+
+        it.each([
+            [["update", "react", ...preview, "--format", "json", "-y"]],
+            [["up", "react", ...preview, "--target=minor", "--no-install", "--security"]],
+            [["update", "react", ...preview, "-t", "latest", "--peer", "--changelog", "--prerelease", "-l"]],
+            [["update", "-L"]],
+            [["up", "--latest", "-r", "--filter", "app"]],
+            [["update", "--target=latest", "--format", "json"]],
+            [["update", ...preview, "--no-actions", "--no-docker", "--no-gitlab"]],
+            [["up", ...preview, "--no-gitlab", "--no-docker", "--no-actions", "-L", "-r"]],
+            [["update", "--rollback"]],
+            [["up", "--rollback", "-r", "--filter", "app"]],
+            [["update", "--rollback", "--dry-run", "-L", "-y"]],
+        ])("routes `vis %j` in CI", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(true);
+        });
+
+        it.each([
+            [["update", "react", ...preview, "--target", "major"]],
+            [["update", "react", ...preview, "--target"]],
+            [["update", "react", ...preview, "--target", "minor", "-L"]],
+            [["update", "react", ...preview, "-t=latest"]],
+            [["update", "react", ...preview, "--format", "yaml"]],
+            [["update", "react", ...preview, "--format", "json", "--format=table"]],
+            [["update", "react", ...preview, "--install", "--no-install"]],
+            [["update", "react", ...preview, "-y", "--yes"]],
+            [["update"]],
+            [["update", "-r"]],
+            [["update", "react", "-L"]],
+            [["update", "-L", "--dry-run"]],
+            [["update", "-L", "-y"]],
+            [["update", "-L", "-i"]],
+            [["update", "--target", "minor"]],
+            [["update", "--target", "latest", "-L"]],
+            [["update", "-L", "-D", "-P"]],
+            [["update", ...preview]],
+            [["update", ...preview, "--no-actions", "--no-docker"]],
+            [["update", ...preview, "--no-gitlab"]],
+            [["update", "--dry-run", "--no-actions", "--no-docker", "--no-gitlab"]],
+            [["update", ...preview, "--no-actions", "--no-actions", "--no-docker", "--no-gitlab"]],
+            [["update", "--rollback", "react"]],
+            [["update", "--rollback", "--rollback"]],
+            [["update", "--rollback", "-i"]],
+            [["update", "--rollback=true"]],
+            [["update", "--rollback", "-D", "-P"]],
+            [["update", "--rollback", "-L", "--target", "latest"]],
+        ])("keeps `vis %j` in Node", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(false);
+        });
+
+        it("keeps a blanket --latest in Node where its coloured refusal could differ", () => {
+            expect.assertions(6);
+
+            expect(routesToNative(["update", "-L"], "linux", { ...ci, FORCE_COLOR: "1" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(["update", "-L"], "linux", { ...ci, GITHUB_ACTIONS: "true" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(["update", "-L"], "linux", { ...ci, TERM: "xterm-256color" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(["update", "-L"], "linux", { ...ci, TERM: "dumb" }, "/work/app", false)).toBe(true);
+            expect(routesToNative(["update", "-L"], "win32", ci, "/work/app", false)).toBe(false);
+            expect(routesToNative(["update", "-L"], "linux", ci, "/work/app", true)).toBe(false);
+        });
+
+        it("keeps a rollback in Node on Windows, on a terminal, outside CI and where output settings could change", () => {
+            expect.assertions(4);
+
+            expect(routesToNative(["update", "--rollback"], "win32", ci, "/work/app", false)).toBe(false);
+            expect(routesToNative(["update", "--rollback"], "linux", ci, "/work/app", true)).toBe(false);
+            expect(routesToNative(["update", "--rollback"], "linux", {}, "/work/app", false)).toBe(false);
+            expect(routesToNative(["update", "--rollback"], "linux", { ...ci, NODE_ENV: "test" }, "/work/app", false)).toBe(false);
+        });
+
+        it("keeps the preview in Node on Windows, on a terminal and outside CI", () => {
+            expect.assertions(3);
+
+            expect(routesToNative(["update", "react", ...preview, "--format", "json"], "win32", ci, "/work/app", false)).toBe(false);
+            expect(routesToNative(["update", "react", ...preview, "--format", "json"], "linux", ci, "/work/app", true)).toBe(false);
+            expect(routesToNative(["update", "react", ...preview, "--format", "json"], "linux", {}, "/work/app", false)).toBe(false);
+        });
+    });
+
     describe("`vis add` flag shapes (plan in add.rs)", () => {
         const ci = { CI: "1" };
         const flag = "--no-marshall-check";

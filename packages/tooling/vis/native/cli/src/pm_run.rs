@@ -91,6 +91,16 @@ pub(crate) fn setup_allowing(args: &[String], raw: &[OsString], allowed: &[Strin
     Some(Setup { cwd, manager, version, root, layout })
 }
 
+/// Whether `TERM` leaves the terminal unknown (unset, `dumb` or `mono`), the only environment in which the output of the
+/// commands that print coloured text (`add`, the refusal of `update`) has been compared with Node's.
+pub(crate) fn term_is_plain() -> bool {
+    env::var("TERM").map_or(true, |term| {
+        let term = term.to_lowercase();
+
+        term.contains("dumb") || term.contains("mono")
+    })
+}
+
 /// A `--filter` value: a non-empty word that is no flag.
 pub(crate) fn filter_value(value: &str) -> Option<String> {
     (!value.is_empty() && !value.starts_with('-')).then(|| value.to_owned())
