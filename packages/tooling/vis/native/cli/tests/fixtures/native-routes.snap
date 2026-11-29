@@ -82,6 +82,7 @@
 ["--color","ln"] => surface
 ["--color","logs"] => surface
 ["--color","migrate"] => surface
+["--color","migrate","gitleaks"] => surface
 ["--color","migrate","verify"] => surface
 ["--color","moon"] => surface
 ["--color","nano-staged"] => surface
@@ -253,6 +254,7 @@
 ["--no-color","ln"] => surface
 ["--no-color","logs"] => surface
 ["--no-color","migrate"] => surface
+["--no-color","migrate","gitleaks"] => surface
 ["--no-color","migrate","verify"] => surface
 ["--no-color","moon"] => surface
 ["--no-color","nano-staged"] => surface
@@ -416,6 +418,7 @@
 ["--quiet","ln"] => surface
 ["--quiet","logs"] => surface
 ["--quiet","migrate"] => surface
+["--quiet","migrate","gitleaks"] => surface
 ["--quiet","migrate","verify"] => surface
 ["--quiet","moon"] => surface
 ["--quiet","nano-staged"] => surface
@@ -2069,7 +2072,31 @@
 ["migrate","bloom","status"] => surface
 ["migrate","bloom","status","--help"] => surface
 ["migrate","deps","--dry-run"] => surface
-["migrate","gitleaks","--dry-run"] => surface
+["migrate","gitleaks"] => migrate gitleaks
+["migrate","gitleaks","--"] => migrate gitleaks
+["migrate","gitleaks","--","--help"] => migrate gitleaks
+["migrate","gitleaks","--cwd","packages/a"] => migrate gitleaks
+["migrate","gitleaks","--dry-run"] => migrate gitleaks
+["migrate","gitleaks","--dry-run","--dry-run"] => migrate gitleaks
+["migrate","gitleaks","--dry-run=true"] => migrate gitleaks
+["migrate","gitleaks","--force"] => migrate gitleaks
+["migrate","gitleaks","--format","json"] => migrate gitleaks
+["migrate","gitleaks","--help"] => surface
+["migrate","gitleaks","--no-color","-h"] => surface
+["migrate","gitleaks","--version"] => migrate gitleaks
+["migrate","gitleaks","--version","--help"] => surface
+["migrate","gitleaks","--yes"] => migrate gitleaks
+["migrate","gitleaks","--yes","-y"] => migrate gitleaks
+["migrate","gitleaks","-h"] => surface
+["migrate","gitleaks","-y","--dry-run"] => migrate gitleaks
+["migrate","gitleaks","bloom","status"] => migrate gitleaks
+["migrate","gitleaks","bloom","status","--help"] => surface
+["migrate","gitleaks","extra"] => migrate gitleaks
+["migrate","gitleaks","list"] => migrate gitleaks
+["migrate","gitleaks","status","--help"] => surface
+["migrate","gitleaks","target"] => migrate gitleaks
+["migrate","gitleaks","target","--help"] => surface
+["migrate","gitleaks","target","other"] => migrate gitleaks
 ["migrate","list"] => surface
 ["migrate","nx","--dry-run"] => surface
 ["migrate","prettier","--dry-run"] => surface

@@ -1,0 +1,29 @@
+[
+    {
+        "Description": "Generic API Key",
+        "StartLine": 12,
+        "EndLine": 12,
+        "StartColumn": 5,
+        "EndColumn": 41,
+        "Match": "key = REDACTED",
+        "Secret": "REDACTED",
+        "File": "src/config.ts",
+        "Fingerprint": "src/config.ts:generic-api-key:12",
+        "Entropy": 4,
+        "RuleID": "generic-api-key",
+        "Tags": ["key", "generic"]
+    },
+    {
+        "Description": "Private Key",
+        "StartLine": 3,
+        "EndLine": 9,
+        "StartColumn": 1,
+        "EndColumn": 30,
+        "Match": "-----BEGIN PRIVATE KEY-----",
+        "Secret": "REDACTED",
+        "File": "certs/dev.pem",
+        "Entropy": 0,
+        "RuleID": "private-key",
+        "Tags": []
+    }
+]

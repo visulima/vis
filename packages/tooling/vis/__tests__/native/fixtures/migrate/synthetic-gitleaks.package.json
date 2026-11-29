@@ -1,0 +1,14 @@
+{
+    "name": "synthetic-app",
+    "private": true,
+    "scripts": {
+        "build": "tsc -p .",
+        "scan": "gitleaks detect --source . --config .gitleaks.toml && echo clean",
+        "scan:staged": "gitleaks protect --staged",
+        "test": "vitest run"
+    },
+    "devDependencies": {
+        "@gitleaks/cli": "^8.0.0",
+        "typescript": "^5.0.0"
+    }
+}

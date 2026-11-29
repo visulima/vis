@@ -1222,4 +1222,69 @@ describe("launcher routing (bin/route.mjs)", () => {
 
         expect(routesToNative(args, "linux", process.env, "/work/app", true)).toBe(false);
     });
+
+    // The `migrate <tool>` flows that read and rewrite files (`migrate/tool.rs` and the module of each tool in `native/cli/src/migrate/`).
+    describe.each(["gitleaks"])("`vis migrate %s` flag shapes (parse in migrate/tool.rs)", (tool: string) => {
+        const ci = { CI: "1" };
+        const root = "/work/app";
+        // `root` holds the only root marker, so a working directory below it is not the workspace root.
+        const route = (args: string[], environment: Record<string, string> = ci, cwd = root, interactive = false, platform = "linux") =>
+            routesToNative(["migrate", tool, ...args], platform, environment, cwd, interactive, (directory: string) => directory === root);
+
+        it.each([[[]], [["--dry-run"]], [["--yes"]], [["-y"]], [["--dry-run", "--yes"]], [["-y", "--dry-run"]]])("routes `vis migrate <tool> %j` in CI", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(route(args)).toBe(true);
+        });
+
+        it.each([
+            [["--force"]],
+            [["--dry-run", "--dry-run"]],
+            [["--yes", "--yes"]],
+            [["--yes", "-y"]],
+            [["--dry-run=true"]],
+            [["--no-dry-run"]],
+            [["extra"]],
+            [["--"]],
+            [["--cwd", "."]],
+            [["--debug"]],
+        ])("delegates `vis migrate <tool> %j`", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(route(args)).toBe(false);
+        });
+
+        it.each([[{}], [{ CI: "1", NODE_ENV: "test" }], [{ CI: "1", NODE_ENV: "debug" }], [{ CI: "1", DEBUG: "1" }], [{ CI: "1", PAIL_LOG_LEVEL: "error" }], [{ CEREBRO_OUTPUT_LEVEL: "16", CI: "1" }], [{ CI: "1", FORCE_COLOR: "1", NO_COLOR: "1" }]])(
+            "delegates `vis migrate <tool>` in the environment %j",
+            (environment: Record<string, string>) => {
+                expect.assertions(1);
+
+                expect(route([], environment)).toBe(false);
+            },
+        );
+
+        it("delegates from a directory below the workspace root, and from one that is not the inherited root", () => {
+            expect.assertions(3);
+
+            expect(route([], ci, `${root}/packages/a`)).toBe(false);
+            expect(route([], { ...ci, VIS_MONOREPO_ROOT: "/work/other" })).toBe(false);
+            expect(route([], { ...ci, VIS_MONOREPO_ROOT: root })).toBe(true);
+        });
+
+        it("delegates a terminal, and Windows", () => {
+            expect.assertions(4);
+
+            expect(route([], ci, root, true)).toBe(false);
+            expect(route(["--yes"], ci, root, true)).toBe(false);
+            expect(route([], ci, root, false, "win32")).toBe(false);
+            expect(route(["--dry-run"], ci, root, false, "win32")).toBe(false);
+        });
+
+        it("renders the help surface natively on every platform", () => {
+            expect.assertions(2);
+
+            expect(routesToNative(["migrate", tool, "--help"], "linux")).toBe(true);
+            expect(routesToNative(["migrate", tool, "--help"], "win32")).toBe(true);
+        });
+    });
 });
