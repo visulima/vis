@@ -16,6 +16,8 @@
 //!   Without packages the preview is `Would run: <manager> update` and needs `--no-actions --no-docker --no-gitlab`: with
 //!   one of the ecosystems left on Node scans the repository for references and asks the registries about them. The
 //!   typosquat check reads the dependencies in `package.json` instead of the package names;
+//! - `--rollback` without packages, where there is no backup to restore (see [`rollback`]); the other flags are ignored
+//!   after it, as in Node;
 //! - the refusal: `update -L` (or `--target latest`) without packages, `--dry-run`, `--yes` or `--interactive` (the same
 //!   flags as above, except `--no-catalog` is not needed): Node checks `package.json` for typosquats, prints the
 //!   security notice and then, in a context without a terminal, two lines on stderr and exits with 1. It never asks the
@@ -28,8 +30,11 @@
 //! The security-enforcement plugin acts on the typed command name, so `update` prints its notice and the alias `up`
 //! does not. The resolver's warnings are plain lines on stderr after it.
 
+use std::env;
 use std::ffi::OsString;
+use std::fs;
 use std::io::{self, Write};
+use std::path::Path;
 use std::process::{exit, Stdio};
 
 use vis_core::resolve::{resolve_update, UpdateOptions};
@@ -65,6 +70,8 @@ enum Shape {
     /// `Would run: <the manager's update>` (`--dry-run` and `--no-catalog`).
     #[default]
     Preview,
+    /// `--rollback` where no backup was made: Node reports it and leaves nothing but the cache directory behind.
+    Rollback,
     /// A blanket `--latest` without `--dry-run` or `--yes`, which Node refuses in a context without a terminal.
     Refusal,
 }
@@ -125,6 +132,10 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
         notices.extend(security_notices(&setup.manager, &setup.cwd)?);
     }
 
+    if flags.shape == Shape::Rollback {
+        return rollback(&setup.manager, &setup.cwd, notices);
+    }
+
     if flags.shape == Shape::Refusal {
         // The first line is coloured by Node's logger; it has only been compared with no colour on.
         if setup.layout.colour || !term_is_plain() {
@@ -174,9 +185,83 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
     Some(Plan { code: 0, stderr: notices, stdout: Some(line.trim_end().to_owned()) })
 }
 
+/// `--rollback`: Node looks for the backup of the catalog file (`hasBackup`), which asks `findCacheDirSync` for
+/// `node_modules/.cache/vis` next to the root's `package.json` and creates it, and without one reports it and stops.
+/// A backup is Node's to restore. Where the cache directory cannot be made Node reports "no backup" as well, so a
+/// failure to create it is no reason to delegate; `CACHE_DIR` and a root without its own `package.json` (the search
+/// goes up) change where the directory is, and are Node's.
+fn rollback(manager: &str, cwd: &Path, notices: Vec<String>) -> Option<Plan> {
+    if env::var_os("CACHE_DIR").is_some() || !cwd.join("package.json").is_file() {
+        return None;
+    }
+
+    let node_modules = cwd.join("node_modules");
+    let cache_parent = node_modules.join(".cache");
+    let cache = cache_parent.join("vis");
+    // npm and yarn keep copies of the manifests in the directory, pnpm and bun one copy of the catalog file.
+    let backup = match manager {
+        "npm" | "yarn" => cache.join("backup"),
+        "pnpm" => cache.join("backup").join("pnpm-workspace.yaml.bak"),
+        "bun" => cache.join("backup").join("package.json.bak"),
+        _ => return None,
+    };
+
+    if cache_directory_is_made(cwd, &node_modules, &cache_parent, &cache) {
+        let _ = fs::create_dir_all(&cache);
+    }
+
+    if backup.exists() {
+        return None;
+    }
+
+    Some(Plan {
+        code: 0,
+        stderr: notices,
+        stdout: Some("No backup found. Run 'vis update' first to create a backup.".to_owned()),
+    })
+}
+
+/// Whether `findCacheDirSync` goes on to create the cache directory: it does where the directory is writable, and
+/// otherwise unless something on the way (the directory, `.cache`, `node_modules`, or the root when `node_modules` is
+/// missing) exists and is not writable, which it takes for a cache it may not use.
+fn cache_directory_is_made(root: &Path, node_modules: &Path, cache_parent: &Path, cache: &Path) -> bool {
+    if accessible(cache, WRITE) {
+        return true;
+    }
+
+    let mut on_the_way = vec![cache, cache_parent, node_modules];
+
+    if !accessible(node_modules, EXISTS) {
+        on_the_way.push(root);
+    }
+
+    !on_the_way.into_iter().any(|path| accessible(path, EXISTS) && !accessible(path, WRITE))
+}
+
+/// The `mode` values of `access(2)` that `isAccessibleSync` of `@visulima/fs` passes: existence and write permission.
+const EXISTS: i32 = 0;
+const WRITE: i32 = 2;
+
+/// `access(2)`, as Node's `accessSync` does it: with the real user and group, so a directory of someone else's or the
+/// permission bits alone would answer differently (for root, for one). Always `false` off Unix, which never gets here.
+#[cfg(unix)]
+fn accessible(path: &Path, mode: i32) -> bool {
+    let Ok(text) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
+        return false;
+    };
+
+    // SAFETY: `text` is a NUL-terminated string that lives for the whole call.
+    unsafe { libc::access(text.as_ptr(), mode) == 0 }
+}
+
+#[cfg(not(unix))]
+fn accessible(_path: &Path, _mode: i32) -> bool {
+    false
+}
+
 /// Whether the typosquat check stops Node: a package argument that matches the blocklist, or, without package
 /// arguments, a dependency of `package.json` that does (or a `package.json` that cannot be read).
-fn typosquat_hit(flags: &Flags, cwd: &std::path::Path) -> bool {
+fn typosquat_hit(flags: &Flags, cwd: &Path) -> bool {
     if flags.packages.is_empty() {
         typosquat_scan(cwd) != Scan::Clean
     } else {
@@ -261,6 +346,7 @@ fn parse(args: &[String]) -> Option<Flags> {
             "--no-actions" => "no-actions",
             "--no-docker" => "no-docker",
             "--no-gitlab" => "no-gitlab",
+            "--rollback" => "rollback",
             "--filter" => {
                 index += 1;
                 set_filter(&mut flags, args.get(index)?)?;
@@ -316,11 +402,15 @@ fn parse(args: &[String]) -> Option<Flags> {
 
 /// The shape the flags ask for, or `None` for what Node answers: without the preview Node runs the manager; without
 /// `--no-catalog` it may take the catalog path; without a package it scans the ecosystems (unless all three are
-/// switched off); `--dev` with `--prod` and
-/// `--target` with `-L` (which `--target latest` replaces) are usage errors.
+/// switched off); `--dev` with `--prod` and `--target` with `-L` (which `--target latest` replaces) are usage errors.
 fn shape(flags: &Flags, seen: &[&str]) -> Option<Shape> {
     if (flags.dev && flags.prod) || (flags.latest && flags.target.is_some()) {
         return None;
+    }
+
+    // The restore comes before everything else, and reads none of the other flags.
+    if seen.contains(&"rollback") {
+        return flags.packages.is_empty().then_some(Shape::Rollback);
     }
 
     if seen.contains(&"dry-run") {
@@ -450,6 +540,30 @@ mod tests {
     }
 
     #[test]
+    fn a_rollback_without_packages_is_its_own_shape() {
+        let shape = |list: &[&str]| parse(&tokens(list)).map(|flags| flags.shape);
+
+        assert_eq!(shape(&["update", "--rollback"]), Some(Shape::Rollback));
+        assert_eq!(
+            shape(&["up", "--rollback", "-r", "--no-typosquat-check", "--filter", "app"]),
+            Some(Shape::Rollback)
+        );
+        assert_eq!(shape(&["update", "--rollback", "--dry-run", "-L", "-y"]), Some(Shape::Rollback));
+        assert_eq!(shape(&["update", "--rollback", "--target", "minor"]), Some(Shape::Rollback));
+        // Packages, a second `--rollback`, the usage errors and the options this port does not read.
+        for odd in [
+            &["update", "--rollback", "react"][..],
+            &["update", "--rollback", "--rollback"],
+            &["update", "--rollback", "-D", "-P"],
+            &["update", "--rollback", "-L", "--target", "latest"],
+            &["update", "--rollback", "-i"],
+            &["update", "--rollback=true"],
+        ] {
+            assert!(parse(&tokens(odd)).is_none(), "{odd:?}");
+        }
+    }
+
+    #[test]
     fn options_the_managers_update_never_reads_parse() {
         let flags = parse(&with_base(
             &["update", "react"],
@@ -507,7 +621,6 @@ mod tests {
         for odd in [
             "-i",
             "--interactive",
-            "--rollback",
             "--ignore-release-age",
             "--format=yaml",
             "--target=major",

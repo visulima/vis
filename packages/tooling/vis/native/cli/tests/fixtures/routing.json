@@ -2046,6 +2046,20 @@
         { "args": ["update", "--dry-run", "--no-catalog", "--no-actions", "--no-docker", "--no-gitlab"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80", "VIS_INSTALLER": "npm" }, "stubPackageManagers": true },
         { "args": ["update", "--dry-run", "--no-catalog", "--no-actions", "--no-docker", "--no-gitlab"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true, "files": { "package.json": "{\"name\":\"t\",\"dependencies\":{\"lodas\":\"1.0.0\"}}" }, "note": "a typosquat dependency in package.json needs Node's prompt" },
         { "args": ["update", "--dry-run", "--no-catalog", "--no-actions", "--no-docker", "--no-gitlab"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "platform": "win32" },
-        { "args": ["update", "--dry-run", "--no-catalog", "--no-actions", "--no-docker", "--no-gitlab"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "interactive": true, "stubPackageManagers": true }
+        { "args": ["update", "--dry-run", "--no-catalog", "--no-actions", "--no-docker", "--no-gitlab"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "interactive": true, "stubPackageManagers": true },
+        { "args": ["update", "--rollback"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["up", "--rollback", "-r", "--filter", "app"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--rollback", "--dry-run", "-L", "-y", "--format", "json"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--rollback"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80", "FORCE_COLOR": "1" }, "stubPackageManagers": true, "note": "no coloured output: the restore only prints a plain line" },
+        { "args": ["update", "--rollback", "react"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--rollback", "--rollback"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--rollback", "-i"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--rollback", "-D", "-P"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--rollback", "-L", "--target", "latest"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["update", "--rollback"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80", "VIS_INSTALLER": "npm" }, "stubPackageManagers": true },
+        { "args": ["update", "--rollback"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80", "CACHE_DIR": "/tmp/vis-cache" }, "stubPackageManagers": true, "note": "CACHE_DIR moves the cache directory the backup is looked up in" },
+        { "args": ["update", "--rollback"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true, "files": { "package.json": "{\"name\":\"t\",\"dependencies\":{\"lodas\":\"1.0.0\"}}" }, "note": "a typosquat dependency in package.json needs Node's prompt" },
+        { "args": ["update", "--rollback"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "platform": "win32" },
+        { "args": ["update", "--rollback"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "interactive": true, "stubPackageManagers": true }
     ]
 }

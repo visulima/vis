@@ -852,6 +852,7 @@ const UPDATE_FLAGS = [
     ["--no-actions"],
     ["--no-docker"],
     ["--no-gitlab"],
+    ["--rollback"],
 ];
 
 // The group a flag belongs to, by one of its names.
@@ -969,9 +970,11 @@ const readUpdateArguments = (rest) => {
 };
 
 // Whether the arguments after `update` / `up` are a shape the binary answers (`shape` in `update.rs`): at most one
-// `--filter` with a value, the flags above and plain packages, and then either the preview with `--no-catalog` and at
-// least one package (or every ecosystem switched off), or a blanket `--latest` (no packages, no preview, no `--yes`), whose refusal is coloured and so needs
-// an environment without colour.
+// `--filter` with a value, the flags above and plain packages, and then one of
+// - `--rollback` without packages;
+// - the preview with `--no-catalog` and at least one package (or every ecosystem switched off);
+// - a blanket `--latest` (no packages, no preview, no `--yes`), whose refusal is coloured and so needs an environment
+//   without colour.
 const updateShapeIsNative = (rest, environment) => {
     const read = readUpdateArguments(rest);
 
@@ -984,6 +987,11 @@ const updateShapeIsNative = (rest, environment) => {
 
     if ((has("--dev") && has("--prod")) || (has("--latest") && seen.has("--target"))) {
         return false;
+    }
+
+    // The restore reads none of the other flags, and takes no package.
+    if (has("--rollback")) {
+        return packages === 0;
     }
 
     if (has("--dry-run")) {

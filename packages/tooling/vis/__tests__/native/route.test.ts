@@ -294,6 +294,9 @@ describe("launcher routing (bin/route.mjs)", () => {
             [["update", "--target=latest", "--format", "json"]],
             [["update", ...preview, "--no-actions", "--no-docker", "--no-gitlab"]],
             [["up", ...preview, "--no-gitlab", "--no-docker", "--no-actions", "-L", "-r"]],
+            [["update", "--rollback"]],
+            [["up", "--rollback", "-r", "--filter", "app"]],
+            [["update", "--rollback", "--dry-run", "-L", "-y"]],
         ])("routes `vis %j` in CI", (args: string[]) => {
             expect.assertions(1);
 
@@ -323,6 +326,12 @@ describe("launcher routing (bin/route.mjs)", () => {
             [["update", ...preview, "--no-gitlab"]],
             [["update", "--dry-run", "--no-actions", "--no-docker", "--no-gitlab"]],
             [["update", ...preview, "--no-actions", "--no-actions", "--no-docker", "--no-gitlab"]],
+            [["update", "--rollback", "react"]],
+            [["update", "--rollback", "--rollback"]],
+            [["update", "--rollback", "-i"]],
+            [["update", "--rollback=true"]],
+            [["update", "--rollback", "-D", "-P"]],
+            [["update", "--rollback", "-L", "--target", "latest"]],
         ])("keeps `vis %j` in Node", (args: string[]) => {
             expect.assertions(1);
 
@@ -338,6 +347,15 @@ describe("launcher routing (bin/route.mjs)", () => {
             expect(routesToNative(["update", "-L"], "linux", { ...ci, TERM: "dumb" }, "/work/app", false)).toBe(true);
             expect(routesToNative(["update", "-L"], "win32", ci, "/work/app", false)).toBe(false);
             expect(routesToNative(["update", "-L"], "linux", ci, "/work/app", true)).toBe(false);
+        });
+
+        it("keeps a rollback in Node on Windows, on a terminal, outside CI and where output settings could change", () => {
+            expect.assertions(4);
+
+            expect(routesToNative(["update", "--rollback"], "win32", ci, "/work/app", false)).toBe(false);
+            expect(routesToNative(["update", "--rollback"], "linux", ci, "/work/app", true)).toBe(false);
+            expect(routesToNative(["update", "--rollback"], "linux", {}, "/work/app", false)).toBe(false);
+            expect(routesToNative(["update", "--rollback"], "linux", { ...ci, NODE_ENV: "test" }, "/work/app", false)).toBe(false);
         });
 
         it("keeps the preview in Node on Windows, on a terminal and outside CI", () => {

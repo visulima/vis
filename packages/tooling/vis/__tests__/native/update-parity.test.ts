@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -120,6 +120,17 @@ const environment = (setup: Setup, extra: Record<string, string> = {}, ci = true
 /** The clock in pail's header differs between runs. */
 const normalize = (text: string): string => text.replaceAll(/\d{2}:\d{2}:\d{2}/g, "HH:MM:SS");
 
+/** Every path of a run's directory but the stubs, with the type and mode of each (a directory the run creates carries the process's umask). */
+const projectFiles = (setup: Setup): string[] => {
+    const root = dirname(setup.cwd);
+
+    return readdirSync(root, { recursive: true, withFileTypes: true })
+        .map((entry) => join(entry.parentPath, entry.name))
+        .filter((path) => !path.startsWith(join(root, "bin")))
+        .map((path) => `${path.slice(root.length)} ${lstatSync(path).isDirectory() ? "dir" : "file"} ${(lstatSync(path).mode % 0o1000).toString(8)}`)
+        .toSorted();
+};
+
 interface Run {
     /** What the stub package managers logged: one `name:arguments` line and one `cwd:` line per run. */
     log: string;
@@ -212,6 +223,8 @@ interface ParityCase {
     files?: Record<string, string>;
     fixture: string;
     label?: string;
+    /** Directories (relative to the project, `""` for the project itself) made read-only for both sides. */
+    locked?: string[];
 }
 
 /** A case the native side must hand to Node. */
@@ -352,6 +365,31 @@ const REFUSAL_CASES: ParityCase[] = [
     { args: ["update", "-L"], env: { CLICOLOR_FORCE: "1" }, fixture: "npm-root", label: "CLICOLOR_FORCE" },
 ];
 
+/** `--rollback` where no backup was made. */
+const ROLLBACK_SHAPES: string[][] = [["--rollback"], ["--rollback", "-r"], ["--rollback", "--dry-run", "-L", "-y"], ["-L", "--rollback"], ["--rollback", "--no-typosquat-check"], ["--rollback", "--target", "minor", "--format", "json", "--filter", "app"]];
+
+const ROLLBACK_CASES: ParityCase[] = [
+    ...ROOTS.flatMap((fixture) => ["update", "up"].flatMap((command) => ROLLBACK_SHAPES.map((shape) => { return { args: [command, ...shape], fixture }; }))),
+    // The cache directory exists, or something stands where it would go.
+    { args: ["update", "--rollback"], files: { "node_modules/.cache/vis/other": "x" }, fixture: "pnpm-root", label: "an existing cache directory" },
+    { args: ["update", "--rollback"], files: { "node_modules/.cache/other/x": "x" }, fixture: "npm-root", label: "a cache directory next to another one" },
+    { args: ["update", "--rollback"], files: { node_modules: "a file" }, fixture: "npm-root", label: "a file where node_modules would be" },
+    { args: ["update", "--rollback"], files: { "node_modules/.cache": "a file" }, fixture: "pnpm-root", label: "a file where .cache would be" },
+    { args: ["update", "--rollback"], files: { "node_modules/.cache/vis/backup/package.json.bak": "x" }, fixture: "pnpm-root", label: "a bun backup that pnpm does not read" },
+    { args: ["update", "--rollback"], files: { "package.json": JSON.stringify({ ...PACKAGE, dependencies: { react: "^18.0.0" }, workspaces: ["packages/*"] }) }, fixture: "pnpm-root", label: "dependencies that match no typosquat" },
+    { args: ["update", "--rollback", "--no-typosquat-check"], files: { "package.json": JSON.stringify({ ...PACKAGE, dependencies: { lodas: "1.0.0" }, workspaces: ["packages/*"] }) }, fixture: "pnpm-root", label: "a typosquat already in package.json with --no-typosquat-check" },
+    { args: ["update", "--rollback"], env: { FORCE_COLOR: "1" }, fixture: "npm-root", label: "FORCE_COLOR" },
+    { args: ["update", "--rollback"], files: { "vis.config.ts": 'export default { update: { target: "minor" } };\n' }, fixture: "pnpm-root", label: "a config literal" },
+    // What Node's search for a cache directory does where something on the way cannot be written: it makes nothing.
+    ...[
+        { files: { "node_modules/.cache/other/x": "x" }, label: "an unwritable node_modules with a writable .cache", locked: ["node_modules"] },
+        { files: { "node_modules/.cache/other/x": "x" }, label: "an unwritable .cache", locked: ["node_modules/.cache"] },
+        { files: { "node_modules/.cache/vis/x": "x" }, label: "an unwritable vis directory", locked: ["node_modules/.cache/vis"] },
+        { files: { "node_modules/x": "x" }, label: "an unwritable node_modules without .cache", locked: ["node_modules"] },
+        { files: {}, label: "an unwritable root without node_modules", locked: [""] },
+    ].map(({ files, label, locked }) => { return { args: ["update", "--rollback"], files, fixture: "pnpm-root", label, locked }; }),
+];
+
 const DELEGATED_CASES: DelegatedCase[] = [
     // Typosquat hits by bare, scoped and versioned name, in each position: Node asks, or aborts without a terminal.
     ...[
@@ -423,6 +461,26 @@ const DELEGATED_CASES: DelegatedCase[] = [
     { args: ["update", ...PREVIEW, ...ECOSYSTEMS_OFF], files: { "package.json": JSON.stringify({ ...PACKAGE, dependencies: { lodas: "1.0.0" }, workspaces: ["packages/*"] }) }, fixture: "pnpm-root", label: "a typosquat already in package.json, blanket preview" },
     { args: ["update", ...PREVIEW, ...ECOSYSTEMS_OFF], files: { "package.json": '{ "name": "app", ' }, fixture: "pnpm-root", label: "a package.json Node cannot parse, blanket preview" },
     { args: ["update", ...PREVIEW, ...ECOSYSTEMS_OFF], ci: false, files: ECOSYSTEM_FILES, fixture: "pnpm-root", label: "the blanket preview outside CI" },
+    // `--rollback` with a backup to restore, a package, a typosquat, an environment that moves the cache directory, and
+    // the flags this port does not read.
+    ...[
+        { files: { "node_modules/.cache/vis/backup/pnpm-workspace.yaml.bak": "packages: []\n" }, fixture: "pnpm-root", label: "a pnpm backup" },
+        { files: { "node_modules/.cache/vis/backup/package.json": "{}\n" }, fixture: "npm-root", label: "an npm backup" },
+        { files: { "node_modules/.cache/vis/backup/packages/a/package.json": "{}\n" }, fixture: "yarn-root", label: "a yarn backup" },
+        { files: { "node_modules/.cache/vis/backup": "a file" }, fixture: "yarn-berry-root", label: "a file where the backup directory would be" },
+    ].map(({ files, fixture, label }) => { return { args: ["update", "--rollback"], files, fixture, label: `--rollback with ${label}` }; }),
+    ...[
+        ["update", "--rollback", "react"],
+        ["update", "--rollback", "--rollback"],
+        ["update", "--rollback", "-D", "-P"],
+        ["update", "--rollback", "-L", "--target", "latest"],
+        ["update", "--rollback", "-i"],
+        ["update", "--rollback=true"],
+        ["update", "--rollback", "--target", "major"],
+    ].map((args) => { return { args, fixture: "pnpm-root", label: `vis ${args.join(" ")}` }; }),
+    { args: ["update", "--rollback"], env: { CACHE_DIR: "/tmp/elsewhere" }, fixture: "pnpm-root", label: "--rollback with CACHE_DIR set" },
+    { args: ["update", "--rollback"], files: { "package.json": JSON.stringify({ ...PACKAGE, dependencies: { lodas: "1.0.0" }, workspaces: ["packages/*"] }) }, fixture: "pnpm-root", label: "--rollback with a typosquat already in package.json" },
+    { args: ["update", "--rollback"], ci: false, fixture: "pnpm-root", label: "--rollback outside CI" },
     // A blanket `--latest` that leads elsewhere: a package, the preview (which scans the ecosystems), `--yes`, the picker,
     // a target other than `latest`, a conflict, or no flag at all.
     ...[
@@ -432,7 +490,6 @@ const DELEGATED_CASES: DelegatedCase[] = [
         ["update", "-L", "-y"],
         ["update", "-L", "--yes"],
         ["update", "-L", "-i"],
-        ["update", "-L", "--rollback"],
         ["update", "-L", "--ignore-release-age"],
         ["update", "--target", "minor"],
         ["update", "-t", "patch"],
@@ -539,6 +596,39 @@ describe.skipIf(!ready)("vis update --dry-run --no-catalog: native vs Node", () 
         expect(node.status).toBe(1);
         expect(node.stderr).toContain("Refusing to run blanket --latest update in a non-interactive context.\n  Re-run with --yes");
         expect(node.log).toBe("");
+    });
+
+    it.each(ROLLBACK_CASES.map((parity) => [`${parity.fixture}: ${parity.label ?? `vis ${parity.args.join(" ")}`}`, parity] as const))("reports no backup for %s as Node does", (_label: string, parity: ParityCase) => {
+        expect.assertions(6);
+
+        const nodeSide = project(parity.fixture, parity.files);
+        const nativeSide = project(parity.fixture, parity.files);
+        const locked = (parity.locked ?? []).flatMap((directory) => [join(nodeSide.cwd, directory), join(nativeSide.cwd, directory)]);
+
+        for (const directory of locked) {
+            chmodSync(directory, 0o555);
+        }
+
+        let node: Run;
+        let native: Run;
+
+        try {
+            node = runNode(nodeSide, parity.args, parity.env);
+            native = runNative(nativeSide, parity.args, parity.env);
+        } finally {
+            // Deepest first, so that the scratch directory can be removed again.
+            for (const directory of locked.toReversed()) {
+                chmodSync(directory, 0o755);
+            }
+        }
+
+        // The same output and exit code, no manager command, and the same files (Node leaves the cache directory behind).
+        expect(native.stdout).not.toContain(marker);
+        expect(native.stdout).toBe("No backup found. Run 'vis update' first to create a backup.\n");
+        expect(native).toStrictEqual(node);
+        expect(node.log).toBe("");
+        expect(projectFiles(nativeSide)).toStrictEqual(projectFiles(nodeSide));
+        expect(native.status).toBe(0);
     });
 
     it.each(DELEGATED_CASES.map((delegated) => [`${delegated.fixture}: ${delegated.label}`, delegated] as const))("hands %s to Node", (_label: string, delegated: DelegatedCase) => {

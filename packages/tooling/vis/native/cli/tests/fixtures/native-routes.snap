@@ -3382,6 +3382,7 @@
 ["up","--format","json"] => up
 ["up","--help"] => surface
 ["up","--no-color","-h"] => surface
+["up","--rollback","-r","--filter","app"] => up
 ["up","--target","latest","-r","--filter","app"] => up
 ["up","--version"] => up
 ["up","--version","--help"] => surface
@@ -3409,6 +3410,13 @@
 ["update","--format","json"] => update
 ["update","--help"] => surface
 ["update","--no-color","-h"] => surface
+["update","--rollback"] => update
+["update","--rollback","--dry-run","-L","-y","--format","json"] => update
+["update","--rollback","--rollback"] => update
+["update","--rollback","-D","-P"] => update
+["update","--rollback","-L","--target","latest"] => update
+["update","--rollback","-i"] => update
+["update","--rollback","react"] => update
 ["update","--target","minor"] => update
 ["update","--version"] => update
 ["update","--version","--help"] => surface
