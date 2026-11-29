@@ -162,19 +162,7 @@ export class Harness {
 
         const root = join(this.scratch, side === "node" ? "a" : "b", String(this.counter).padStart(6, "0"));
 
-        for (const [name, content] of Object.entries(files)) {
-            mkdirSync(dirname(join(root, name)), { recursive: true });
-
-            if (typeof content === "object" && !Buffer.isBuffer(content)) {
-                symlinkSync(content.link, join(root, name));
-            } else {
-                writeFileSync(join(root, name), content);
-            }
-        }
-
-        if (this.branch !== undefined) {
-            Harness.initRepository(root, this.branch);
-        }
+        this.place(root, files);
 
         return realpathSync(root);
     }
@@ -212,6 +200,28 @@ export class Harness {
     }
 
     /**
+     * `expectParity` for a command that prints absolute paths of the workspace (`release status --json`): both sides run in the
+     * very same directory, one after the other, with the fixture written again in between, so the paths agree byte for byte
+     * without the root being replaced by a placeholder. `extra` may be a function of the root, for a variable that names a file in it.
+     * Returns the native run and the root.
+     */
+    public expectParityInPlace(files: Files, args: string[], extra: Record<string, string> | ((root: string) => Record<string, string>) = {}, directory = ""): Result & { root: string } {
+        const root = this.materialize("node", files);
+        const environment = typeof extra === "function" ? extra(root) : extra;
+        const node = Harness.outcome(this.runNode(args, join(root, directory), environment), root, this.branch !== undefined);
+
+        rmSync(root, { force: true, recursive: true });
+        this.place(root, files);
+
+        const native = this.runNative(args, join(root, directory), environment);
+
+        expect(native.status, `native stderr: ${native.stderr}`).not.toBe(70);
+        expect(Harness.outcome(native, root, this.branch !== undefined)).toStrictEqual(node);
+
+        return { ...native, root };
+    }
+
+    /**
      * The native side declines (exit 70 without the Node entry, files untouched) and the delegated run matches Node; returns the
      * delegated run. `directory` is where each side runs, below the workspace root (the root itself by default).
      */
@@ -231,5 +241,22 @@ export class Harness {
         expect(Harness.outcome(native, nativeRoot, this.branch !== undefined)).toStrictEqual(Harness.outcome(node, nodeRoot, this.branch !== undefined));
 
         return native;
+    }
+
+    /** Writes `files` under `root` (and the repository, when the harness makes one). */
+    private place(root: string, files: Files): void {
+        for (const [name, content] of Object.entries(files)) {
+            mkdirSync(dirname(join(root, name)), { recursive: true });
+
+            if (typeof content === "object" && !Buffer.isBuffer(content)) {
+                symlinkSync(content.link, join(root, name));
+            } else {
+                writeFileSync(join(root, name), content);
+            }
+        }
+
+        if (this.branch !== undefined) {
+            Harness.initRepository(root, this.branch);
+        }
     }
 }

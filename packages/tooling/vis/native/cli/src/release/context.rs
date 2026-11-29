@@ -28,10 +28,11 @@ use super::channels::{resolve_channel, ResolvedChannel};
 use super::config::{ReleaseSettings, Shape};
 use super::graph::{is_integer_key, Package, KINDS};
 use super::plan::{assemble_release_plan, Input, Options, Plan};
-use super::pre_mode::{effective_prerelease, read_pre_mode, PreMode};
+use super::pre_mode::{effective_prerelease, read_pre_mode, Mode, PreMode};
 use super::workspace_files::{self, Listed};
 use super::{glob, HandOver};
 use crate::json::Json;
+use crate::node_context::{ci_context, quiet_environment, workspace_root};
 use crate::vis_config::{self, ConfigState};
 
 /// Why the native side does not answer: the engine's own hand-over, or an input of the context it does not reproduce.
@@ -61,6 +62,34 @@ type Result<T> = std::result::Result<T, Decline>;
 
 fn decline<T>(reason: &'static str) -> Result<T> {
     Err(Decline::Context(reason))
+}
+
+/// What `process.stderr.write` prints when `release.acknowledgeUnstable` is not set (`buildContext`).
+const UNSTABLE_NOTICE: &str = "[vis release] \u{26A0} This subsystem is flagged unstable. Set `release.acknowledgeUnstable: true` in vis.config.ts to suppress this warning. (RFC \u{00A7}21.2)\n";
+
+/// What Node prints on stderr once the config is read: the unstable notice unless `release.acknowledgeUnstable` or
+/// `VIS_RELEASE_SUPPRESS_UNSTABLE=1`. The native side prints it only when the answer is committed.
+pub(crate) fn unstable_notice(acknowledged: bool) -> &'static str {
+    if !acknowledged && env::var("VIS_RELEASE_SUPPRESS_UNSTABLE").map_or(true, |value| value != "1") {
+        UNSTABLE_NOTICE
+    } else {
+        ""
+    }
+}
+
+/// The workspace root of a quiet CI run off a terminal, which Node finds from the working directory the same way, or the reason
+/// the run is Node's.
+pub(crate) fn quiet_workspace_root() -> std::result::Result<PathBuf, String> {
+    let cwd = env::current_dir().map_err(|_| "the working directory cannot be read")?;
+
+    // Node works from the workspace root it finds from the working directory.
+    let (root, _) = workspace_root(&cwd).ok_or("no workspace root this crate reproduces")?;
+
+    if !ci_context(&root) || !quiet_environment(&cwd, &root) {
+        return Err("not a quiet CI run off a terminal".to_owned());
+    }
+
+    Ok(root)
 }
 
 /// What a command asks of the context.
@@ -443,9 +472,48 @@ fn build_with(
         },
         packages,
     };
-    let plan = assemble(&input)?;
+    let mut plan = assemble(&input)?;
+
+    plan.warnings.extend(context_warnings(pre_mode.as_ref(), branch.as_deref(), channel.as_ref()));
 
     Ok(Context { branch, channel, packages: input.packages, plan, pre_mode, settings })
+}
+
+/// The warnings `buildContext` appends after the plan is assembled, in its order: the pre-mode notice, then the channel overlap.
+/// (The catalog, resolver and first-release warnings belong to shapes this context hands over.)
+fn context_warnings(
+    pre_mode: Option<&PreMode>,
+    branch: Option<&str>,
+    channel: Option<&ResolvedChannel>,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+
+    if let Some(pre_mode) = pre_mode {
+        warnings.push(match pre_mode.mode {
+            Mode::Pre => format!(
+                "Pre-mode is ACTIVE (tag \"{}\"); every version produces a prerelease. Exit with `vis release pre exit` when ready to ship stable.",
+                pre_mode.tag
+            ),
+            Mode::ExitPending => format!(
+                "Pre-mode is EXIT-PENDING (was \"{}\"); the next `vis release version` will consolidate the prerelease and delete pre.json.",
+                pre_mode.tag
+            ),
+        });
+    }
+
+    if let (Some(branch), Some(channel)) = (branch, channel) {
+        if !channel.overlapping.is_empty() {
+            let others: Vec<String> = channel.overlapping.iter().map(|pattern| format!("\"{pattern}\"")).collect();
+
+            warnings.push(format!(
+                "Branch \"{branch}\" matches multiple channel patterns: \"{}\" (active) plus {}. Reorder channels in vis.config.ts if this is unintentional.",
+                channel.branch,
+                others.join(", ")
+            ));
+        }
+    }
+
+    warnings
 }
 
 #[cfg(test)]
