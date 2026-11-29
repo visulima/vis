@@ -97,6 +97,7 @@ mod secrets;
 mod security_list;
 mod security_sync;
 mod security_verify_lockfile;
+mod security_verify_online;
 mod self_update;
 mod shim_status;
 mod sort_package_json;

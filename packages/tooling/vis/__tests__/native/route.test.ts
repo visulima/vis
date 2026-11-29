@@ -285,6 +285,95 @@ describe("launcher routing (bin/route.mjs)", () => {
         });
     });
 
+    describe("`vis security verify-lockfile` flag shapes (parse in security_verify_lockfile.rs)", () => {
+        const ci = { CI: "1" };
+        const root = "/work/app";
+        // `root` holds the only root marker, so a working directory below it is not the workspace root.
+        const route = (args: string[], environment: Record<string, string> = ci, cwd = root) =>
+            routesToNative(["security", "verify-lockfile", ...args], "linux", environment, cwd, false, (directory: string) => directory === root);
+
+        it.each([[[]], [["--json"]], [["--offline"]], [["--offline", "--json"]], [["--json", "--offline"]]])("routes `vis security verify-lockfile %j` in CI", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(route(args)).toBe(true);
+        });
+
+        it.each([[["--offline", "--offline"]], [["--json", "--json"]], [["--offline=true"]], [["--no-offline"]], [["--offline", "extra"]], [["--cwd", "."]], [["--"]]])("delegates `vis security verify-lockfile %j`", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(route(args)).toBe(false);
+        });
+
+        // The registry is asked unless `--offline`, so a variable that changes how Node's `fetch` reaches it decides.
+        it.each([{ HTTPS_PROXY: "x" }, { http_proxy: "x" }, { ALL_PROXY: "x" }, { NODE_USE_ENV_PROXY: "1" }, { NODE_EXTRA_CA_CERTS: "x" }, { SSL_CERT_FILE: "x" }, { SSL_CERT_DIR: "x" }, { NODE_TLS_REJECT_UNAUTHORIZED: "0" }, { NODE_OPTIONS: "--no-warnings" }])(
+            "delegates a run that asks the registry under %j, and answers one that does not",
+            (extra: Record<string, string>) => {
+                expect.assertions(4);
+
+                expect(route([], { ...ci, ...extra })).toBe(false);
+                expect(route(["--json"], { ...ci, ...extra })).toBe(false);
+                expect(route(["--offline"], { ...ci, ...extra })).toBe(true);
+                expect(route(["--offline", "--json"], { ...ci, ...extra })).toBe(true);
+            },
+        );
+
+        it("answers the text form only where pail's layout is decided by the environment", () => {
+            expect.assertions(3);
+
+            expect(route([], { ...ci, TERM: "xterm-ghostty-wide" })).toBe(false);
+            expect(route(["--json"], { ...ci, TERM: "xterm-ghostty-wide" })).toBe(true);
+            expect(route([], { ...ci, TERM: "xterm-256color" })).toBe(true);
+        });
+
+        it.each([[{}], [{ CI: "1", NODE_ENV: "test" }], [{ CI: "1", DEBUG: "1" }], [{ CI: "1", PAIL_LOG_LEVEL: "error" }], [{ CI: "1", FORCE_COLOR: "1", NO_COLOR: "1" }]])("delegates the environment %j", (environment: Record<string, string>) => {
+            expect.assertions(2);
+
+            expect(route([], environment)).toBe(false);
+            expect(route(["--json"], environment)).toBe(false);
+        });
+
+        it("delegates a working directory below the workspace root", () => {
+            expect.assertions(1);
+
+            expect(route([], ci, "/work/app/packages/a")).toBe(false);
+        });
+    });
+
+    describe("`vis security keys-refresh` flag shapes (parse in keys_refresh.rs)", () => {
+        const ci = { CI: "1" };
+        const root = "/work/app";
+        const route = (args: string[], environment: Record<string, string> = ci, cwd = root) =>
+            routesToNative(["security", "keys-refresh", ...args], "linux", environment, cwd, false, (directory: string) => directory === root);
+
+        it.each([[[]], [["--json"]], [["--clear"]], [["--json", "--clear"]], [["--clear", "--json"]]])("routes `vis security keys-refresh %j` in CI", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(route(args)).toBe(true);
+        });
+
+        it.each([[["--json", "--json"]], [["--clear", "--clear"]], [["--json=true"]], [["--cwd", "."]], [["extra"]], [["--"]]])("delegates `vis security keys-refresh %j`", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(route(args)).toBe(false);
+        });
+
+        it("answers the text form only where pail's layout is decided by the environment", () => {
+            expect.assertions(4);
+
+            expect(route([], { ...ci, TERM: "xterm-ghostty-wide" })).toBe(false);
+            expect(route(["--clear"], { ...ci, TERM: "xterm-ghostty-wide" })).toBe(false);
+            expect(route(["--json"], { ...ci, TERM: "xterm-ghostty-wide" })).toBe(true);
+            expect(route([], { ...ci, TERM: "xterm-256color" })).toBe(true);
+        });
+
+        it.each([{ HTTPS_PROXY: "x" }, { NODE_EXTRA_CA_CERTS: "x" }, { NODE_OPTIONS: "--no-warnings" }])("delegates every form under %j", (extra: Record<string, string>) => {
+            expect.assertions(2);
+
+            expect(route([], { ...ci, ...extra })).toBe(false);
+            expect(route(["--clear", "--json"], { ...ci, ...extra })).toBe(false);
+        });
+    });
+
     describe("`vis secrets` flag shapes (parse in secrets.rs)", () => {
         const ci = { CI: "1" };
         const root = "/work/app";

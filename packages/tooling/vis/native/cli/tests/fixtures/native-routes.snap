@@ -2601,6 +2601,7 @@
 ["security","keys-refresh","--"] => security keys-refresh
 ["security","keys-refresh","--","--help"] => security keys-refresh
 ["security","keys-refresh","--clear"] => security keys-refresh
+["security","keys-refresh","--clear","--clear"] => security keys-refresh
 ["security","keys-refresh","--clear","--json"] => security keys-refresh
 ["security","keys-refresh","--format","json"] => security keys-refresh
 ["security","keys-refresh","--help"] => surface
@@ -2616,6 +2617,7 @@
 ["security","keys-refresh","-h"] => surface
 ["security","keys-refresh","bloom","status"] => security keys-refresh
 ["security","keys-refresh","bloom","status","--help"] => surface
+["security","keys-refresh","extra"] => security keys-refresh
 ["security","keys-refresh","list"] => security keys-refresh
 ["security","keys-refresh","status","--help"] => surface
 ["security","keys-refresh","target"] => security keys-refresh
@@ -2676,12 +2678,14 @@
 ["security","verify-lockfile","--format","json"] => security verify-lockfile
 ["security","verify-lockfile","--help"] => surface
 ["security","verify-lockfile","--json"] => security verify-lockfile
+["security","verify-lockfile","--json","--json"] => security verify-lockfile
 ["security","verify-lockfile","--json","--offline"] => security verify-lockfile
 ["security","verify-lockfile","--no-color","-h"] => surface
 ["security","verify-lockfile","--offline"] => security verify-lockfile
 ["security","verify-lockfile","--offline","--cwd","."] => security verify-lockfile
 ["security","verify-lockfile","--offline","--json"] => security verify-lockfile
 ["security","verify-lockfile","--offline","--json","--json"] => security verify-lockfile
+["security","verify-lockfile","--offline","--json","--offline"] => security verify-lockfile
 ["security","verify-lockfile","--offline","--offline"] => security verify-lockfile
 ["security","verify-lockfile","--offline=true"] => security verify-lockfile
 ["security","verify-lockfile","--version"] => security verify-lockfile

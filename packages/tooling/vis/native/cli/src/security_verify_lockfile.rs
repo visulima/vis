@@ -1,20 +1,26 @@
-//! `vis security verify-lockfile --offline [--json]` — the native port of `src/commands/security/verify-lockfile.ts` (and
-//! `src/security/lockfile-verification.ts`) for a lockfile that passes.
+//! `vis security verify-lockfile [--offline] [--json]` — the native port of `src/commands/security/verify-lockfile.ts` (and
+//! `src/security/lockfile-verification.ts`).
 //!
 //! The command re-validates the whole resolved closure: it counts the locked packages, evaluates the `firstSeen` and
 //! `publisherChange` policies over them and scans the lockfile for transitive dependencies pulled from an exotic source
 //! (`blockExoticSubdeps`, on by default). With `--offline` both policies are skipped with an info row each (they need the
 //! registry), so the answer depends on the lockfile alone: the entry count, and whether any dependency edge is exotic.
+//! Without it the registry is asked for the packument of every package (see [`crate::security_verify_online`]) and the
+//! answer is the headline of a pass, or the headline and one line per blocked version.
 //!
-//! The binary answers only the run that passes, for a pnpm workspace in a unix CI run off a terminal at the root, with the
-//! default policy configuration (see [`config_is_default`]). It hands to Node, before anything is printed:
+//! The binary answers for a pnpm workspace in a unix CI run off a terminal at the root, whose config is the default
+//! policy configuration, or a literal `firstSeen` on top of it without `--offline` (see [`config_policy`]), when the
+//! lockfile has no exotic edge. It hands to Node, before anything is printed or written:
 //!
-//! - every run without `--offline` (the policies read a packument of every package), every other flag, a failing run
-//!   (an exotic edge: the report sorts it with `localeCompare`), a missing, unreadable or empty lockfile, and a lockfile
-//!   this crate does not read exactly (see [`crate::pnpm_lock`]);
+//! - every other flag, a run with an exotic edge (the report sorts it with `localeCompare`), a missing, unreadable or
+//!   empty lockfile, and a lockfile this crate does not read exactly (see [`crate::pnpm_lock`]);
+//! - without `--offline`, everything [`crate::security_verify_online`] and [`crate::inspect`] name as Node's: a proxy, CA
+//!   or Node-option variable, a registry credential, a request that fails, an answer other than 200 and 404, a packument
+//!   it cannot read, a name or version outside the plain forms, and a line that would not fit one pail line;
 //! - another package manager, and a `packageManager` pin in this directory or above it;
-//! - a config Node must evaluate, a `security` block with `blockExoticSubdeps`, `exoticSubdepsAllow` or a `firstSeen` or
-//!   `publisherChange` policy (they decide which checks run), and a dependency specifier outside ASCII;
+//! - a config Node must evaluate, a `security` block with `blockExoticSubdeps`, `exoticSubdepsAllow`, `acceptedRisks` or a
+//!   `publisherChange` policy (they decide which checks run, or which findings gate), a `firstSeen` that is not
+//!   `{minutes, exclude}` of plain values (and any `firstSeen` with `--offline`), and a dependency specifier outside ASCII;
 //! - in the text form, a layout the environment does not decide, and a headline that would not fit one line.
 //!
 //! The report holds the elapsed time (`durationMs` in JSON, `(N entries, 12ms)` in text), which is the wall clock of the
@@ -39,6 +45,7 @@ use crate::output::{write_stdout, Output};
 use crate::pail::{Layout, Level};
 use crate::pm_detect::ancestor_pins_package_manager;
 use crate::pnpm_lock::{self, DependencyMap};
+use crate::security_verify_online::{self, Decision, FirstSeen, Verdict};
 use crate::vis_config::{self, ConfigState};
 
 /// The two policies, in the order the registry of `src/security/policies/index.ts` lists them.
@@ -47,13 +54,16 @@ const SKIPPED_POLICIES: [&str; 2] = ["firstSeen", "publisherChange"];
 /// The widest elapsed time the formatter prints below a second.
 const WIDEST_MILLISECONDS: &str = "999ms";
 
+/// A run that asks the registry takes as long as the registry does; this is the widest time the headline is checked with.
+const WIDEST_ONLINE: &str = "99999.9s";
+
 /// Answers `vis security verify-lockfile` natively or hands the whole invocation to Node. Never returns.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     match answer(args) {
-        Ok(Answer::Json(text)) => {
+        Ok(Answer::Json(text, status)) => {
             write_stdout("security", "the output", text);
 
-            std::process::exit(0)
+            std::process::exit(status)
         }
         Ok(Answer::Text(output)) => output.emit("security"),
         Err(reason) => crate::process::delegate_because(&reason, raw_args),
@@ -61,23 +71,35 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
 }
 
 enum Answer {
-    Json(String),
+    /// The document and the exit status.
+    Json(String, i32),
     Text(Output),
 }
 
-/// The flags this module takes: `--offline`, which is required, and `--json`, each once, in either order.
-fn parse(args: &[String]) -> Option<bool> {
-    let flags = args.strip_prefix(&["security".to_owned(), "verify-lockfile".to_owned()])?;
+#[derive(Clone, Copy)]
+struct Flags {
+    json: bool,
+    offline: bool,
+}
 
-    match flags {
-        [offline] if offline == "--offline" => Some(false),
-        [first, second]
-            if (first == "--offline" && second == "--json") || (first == "--json" && second == "--offline") =>
-        {
-            Some(true)
+/// The flags this module takes: `--offline` and `--json`, each at most once, in either order.
+fn parse(args: &[String]) -> Option<Flags> {
+    let flags = args.strip_prefix(&["security".to_owned(), "verify-lockfile".to_owned()])?;
+    let mut parsed = Flags { json: false, offline: false };
+
+    for flag in flags {
+        let slot = match flag.as_str() {
+            "--json" => &mut parsed.json,
+            "--offline" => &mut parsed.offline,
+            _ => return None,
+        };
+
+        if std::mem::replace(slot, true) {
+            return None;
         }
-        _ => None,
     }
+
+    Some(parsed)
 }
 
 /// The working directory when Node would reach the same answer from the workspace root.
@@ -87,14 +109,42 @@ fn context() -> Option<PathBuf> {
     (ci_root_context(&cwd) && !any_ancestor_has(&cwd, &DENO_FILES)).then_some(cwd)
 }
 
-/// Whether the policy configuration Node merges for this directory is the default one, which is the one this module
-/// reproduces: `blockExoticSubdeps` on with no allow list, `publisherChange` in its `no-downgrade` mode, and no
-/// `firstSeen`. A config is read as data; one with a `security` key must not name the settings that decide which checks run.
-fn config_is_default(cwd: &Path) -> Result<(), String> {
+/// The `firstSeen` policy of a config, when it is `{minutes, exclude}` of plain values: a whole number of minutes and a
+/// list of ASCII patterns. `None` for another shape, which the reader of `first-seen.ts` may take differently.
+fn first_seen(value: &Value) -> Option<FirstSeen> {
+    let policy = value.as_object()?;
+
+    if policy.keys().any(|key| key != "minutes" && key != "exclude") {
+        return None;
+    }
+
+    // A number of a config literal is read as a double, so a whole value is the one that counts.
+    let minutes =
+        policy.get("minutes")?.as_f64().filter(|minutes| minutes.fract() == 0.0 && (1.0..=1e8).contains(minutes))?;
+    let minutes = minutes as u64;
+    let exclude = match policy.get("exclude") {
+        None => Vec::new(),
+        Some(Value::Array(patterns)) => patterns
+            .iter()
+            .map(|pattern| pattern.as_str().filter(|text| text.bytes().all(|byte| byte.is_ascii_graphic())))
+            .map(|pattern| pattern.map(str::to_owned))
+            .collect::<Option<Vec<_>>>()?,
+        Some(_) => return None,
+    };
+
+    Some(FirstSeen { minutes, exclude })
+}
+
+/// The policy configuration Node merges for this directory, or the reason it is not one this module reproduces:
+/// `blockExoticSubdeps` on with no allow list, `publisherChange` in its `no-downgrade` mode, and the `firstSeen` it
+/// returns (`None` for no cooldown). A config is read as data; one with a `security` key must not name the settings that
+/// decide which checks run or which findings gate. A `firstSeen` is only read for a run that asks the registry: with
+/// `--offline` it would add a skipped row of its own.
+fn config_policy(cwd: &Path, offline: bool) -> Result<Option<FirstSeen>, String> {
     let state = vis_config::read(cwd);
 
     let ConfigState::Static(root) = &state else {
-        return if matches!(state, ConfigState::Absent) { Ok(()) } else { Err("the config needs Node".to_owned()) };
+        return if matches!(state, ConfigState::Absent) { Ok(None) } else { Err("the config needs Node".to_owned()) };
     };
 
     let file = vis_config::config_file_in(cwd).ok_or("the config is not in the working directory")?;
@@ -113,7 +163,7 @@ fn config_is_default(cwd: &Path) -> Result<(), String> {
     }
 
     let Some(security) = root.get("security") else {
-        return Ok(());
+        return Ok(None);
     };
     let security = security.as_object().ok_or("`security` is not an object")?;
 
@@ -121,14 +171,18 @@ fn config_is_default(cwd: &Path) -> Result<(), String> {
         return Err("the config sets blockExoticSubdeps or its allow list".to_owned());
     }
 
+    if !offline && security.contains_key("acceptedRisks") {
+        return Err("the config accepts risks, which decide what gates".to_owned());
+    }
+
     match security.get("policies") {
-        None | Some(Value::Null) => Ok(()),
-        Some(Value::Object(policies))
-            if !policies.contains_key("firstSeen") && !policies.contains_key("publisherChange") =>
-        {
-            Ok(())
-        }
-        Some(_) => Err("the config sets a firstSeen or publisherChange policy".to_owned()),
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(policies)) if !policies.contains_key("publisherChange") => match policies.get("firstSeen") {
+            None => Ok(None),
+            Some(_) if offline => Err("the config sets a firstSeen policy".to_owned()),
+            Some(value) => first_seen(value).map(Some).ok_or_else(|| "the firstSeen policy is not plain".to_owned()),
+        },
+        Some(_) => Err("the config sets a publisherChange policy".to_owned()),
     }
 }
 
@@ -183,37 +237,84 @@ fn elapsed(milliseconds: u128) -> String {
     }
 }
 
-fn headline(count: usize, elapsed: &str) -> String {
-    format!("\u{2713} Lockfile passes supply-chain policies ({}, {elapsed})", entries(count))
-}
-
-/// The JSON `LockfileVerificationResult` of a passing offline run.
-fn report(count: usize, milliseconds: u128) -> Option<String> {
-    let decisions = SKIPPED_POLICIES.iter().map(|policy| {
-        Json::Object(vec![
-            ("packageName".to_owned(), Json::Str("*".to_owned())),
-            ("policy".to_owned(), Json::Str((*policy).to_owned())),
-            ("reason".to_owned(), Json::Str(format!("policy.{policy} skipped: requires network (--offline)"))),
-            ("severity".to_owned(), Json::Str("info".to_owned())),
-            ("version".to_owned(), Json::Str("*".to_owned())),
-        ])
-    });
+/// The JSON `LockfileVerificationResult`: the two skipped policies of an offline run, or the blocks of an online one.
+fn report(count: usize, milliseconds: u128, rows: Vec<Json>, failed: bool) -> Option<String> {
     let report = Json::Object(vec![
-        ("decisions".to_owned(), Json::Array(decisions.collect())),
+        ("decisions".to_owned(), Json::Array(rows)),
         ("durationMs".to_owned(), Json::Int(i64::try_from(milliseconds).ok()?)),
         ("entryCount".to_owned(), Json::Int(i64::try_from(count).ok()?)),
         ("exoticViolations".to_owned(), Json::Array(Vec::new())),
         ("lockfileMissing".to_owned(), Json::Bool(false)),
-        ("status".to_owned(), Json::Str("pass".to_owned())),
+        ("status".to_owned(), Json::Str(if failed { "fail" } else { "pass" }.to_owned())),
     ]);
 
     Some(format!("{}\n", stringify(&report, "  ")))
 }
 
+/// The two rows an offline run reports for the policies it skips.
+fn skipped_rows() -> Vec<Json> {
+    SKIPPED_POLICIES
+        .iter()
+        .map(|policy| {
+            Json::Object(vec![
+                ("packageName".to_owned(), Json::Str("*".to_owned())),
+                ("policy".to_owned(), Json::Str((*policy).to_owned())),
+                ("reason".to_owned(), Json::Str(format!("policy.{policy} skipped: requires network (--offline)"))),
+                ("severity".to_owned(), Json::Str("info".to_owned())),
+                ("version".to_owned(), Json::Str("*".to_owned())),
+            ])
+        })
+        .collect()
+}
+
+/// The text report of a run: the headline, and under a failure one pail error per blocked version, wrapped the way pail
+/// wraps it. The headline must fit one pail line (checked with the widest elapsed time a run can print), and a line under
+/// it may hold only the characters pail's wrap measures as this crate does; otherwise the run is Node's.
+fn text(
+    layout: Layout,
+    count: usize,
+    milliseconds: u128,
+    decisions: &[Decision],
+    offline: bool,
+) -> Result<Output, String> {
+    let widest = if offline { WIDEST_MILLISECONDS } else { WIDEST_ONLINE };
+    let failed = !decisions.is_empty();
+    let (level, mark) = if failed {
+        (Level::Error, "\u{2717} Lockfile failed supply-chain policy check")
+    } else {
+        (Level::Success, "\u{2713} Lockfile passes supply-chain policies")
+    };
+    let line = |elapsed: &str| format!("{mark} ({}, {elapsed})", entries(count));
+    let headline = line(&elapsed(milliseconds));
+
+    if !layout.fits_one_line(&headline) || !layout.fits_one_line(&line(widest)) {
+        return Err("the headline does not fit one pail line".to_owned());
+    }
+
+    let mut output = Output::default();
+
+    output.say(layout, level, &headline);
+
+    for decision in decisions {
+        let block = layout
+            .block_fitting_with_dash(Level::Error, &decision.line())
+            .ok_or("a line holds a character pail measures differently")?;
+
+        output.stderr.push_str(&block);
+    }
+
+    output.exit_code = i32::from(failed);
+
+    Ok(output)
+}
+
 fn answer(args: &[String]) -> Result<Answer, String> {
-    let json = parse(args).ok_or("not `security verify-lockfile --offline` with only `--json`")?;
-    let layout =
-        if json { None } else { Some(Layout::detect(args).ok_or("pail's layout is not decided by the environment")?) };
+    let flags = parse(args).ok_or("not `security verify-lockfile` with only `--offline` and `--json`")?;
+    let layout = if flags.json {
+        None
+    } else {
+        Some(Layout::detect(args).ok_or("pail's layout is not decided by the environment")?)
+    };
     let cwd = context().ok_or("not a CI run at the root of a pnpm workspace")?;
     let cwd_text = cwd.to_str().ok_or("the working directory is not text")?;
 
@@ -225,7 +326,7 @@ fn answer(args: &[String]) -> Result<Answer, String> {
         return Err("a package.json pins the package manager".to_owned());
     }
 
-    config_is_default(&cwd)?;
+    let policy = config_policy(&cwd, flags.offline)?;
 
     // Node starts its clock when the verification does, after the config is loaded.
     let start = Instant::now();
@@ -241,25 +342,31 @@ fn answer(args: &[String]) -> Result<Answer, String> {
         return Err("a dependency edge is exotic, so the run fails and lists it".to_owned());
     }
 
+    // Everything above is decided from the files alone; from here on the registry is asked, and the packument cache is
+    // written only once the run is sure to answer.
+    let verdict = if flags.offline {
+        Verdict { decisions: Vec::new(), cache: Vec::new() }
+    } else {
+        security_verify_online::verify(&cwd, &locked, policy.as_ref())?
+    };
     let milliseconds = start.elapsed().as_millis();
+    let failed = !verdict.decisions.is_empty();
 
-    let Some(layout) = layout else {
-        return report(locked.len(), milliseconds).map(Answer::Json).ok_or_else(|| "the count does not fit".to_owned());
+    let answer = match layout {
+        None => {
+            let rows =
+                if flags.offline { skipped_rows() } else { verdict.decisions.iter().map(Decision::json).collect() };
+            let document =
+                report(locked.len(), milliseconds, rows, failed).ok_or_else(|| "the count does not fit".to_owned())?;
+
+            Answer::Json(document, i32::from(failed))
+        }
+        Some(layout) => Answer::Text(text(layout, locked.len(), milliseconds, &verdict.decisions, flags.offline)?),
     };
 
-    let message = headline(locked.len(), &elapsed(milliseconds));
-    let widest = headline(locked.len(), WIDEST_MILLISECONDS);
+    crate::inspect::commit(&verdict.cache)?;
 
-    // Decided before anything is printed: a headline that would wrap, for this run or for a slower one, is Node's.
-    if !layout.fits_one_line(&message) || !layout.fits_one_line(&widest) {
-        return Err("the headline does not fit one line".to_owned());
-    }
-
-    let mut output = Output::default();
-
-    output.say(layout, Level::Success, &message);
-
-    Ok(Answer::Text(output))
+    Ok(answer)
 }
 
 #[cfg(test)]
@@ -271,18 +378,20 @@ mod tests {
     }
 
     #[test]
-    fn offline_is_required_and_json_is_optional() {
-        assert_eq!(parse(&args(&["security", "verify-lockfile", "--offline"])), Some(false));
-        assert_eq!(parse(&args(&["security", "verify-lockfile", "--offline", "--json"])), Some(true));
-        assert_eq!(parse(&args(&["security", "verify-lockfile", "--json", "--offline"])), Some(true));
+    fn the_two_flags_are_native_each_once_in_either_order() {
+        let flags = |words: &[&str]| parse(&args(words)).map(|flags| (flags.offline, flags.json));
+
+        assert_eq!(flags(&["security", "verify-lockfile"]), Some((false, false)));
+        assert_eq!(flags(&["security", "verify-lockfile", "--json"]), Some((false, true)));
+        assert_eq!(flags(&["security", "verify-lockfile", "--offline"]), Some((true, false)));
+        assert_eq!(flags(&["security", "verify-lockfile", "--offline", "--json"]), Some((true, true)));
+        assert_eq!(flags(&["security", "verify-lockfile", "--json", "--offline"]), Some((true, true)));
     }
 
     #[test]
     fn every_other_shape_is_node_s() {
         for shape in [
-            &["security", "verify-lockfile"][..],
-            &["security", "verify-lockfile", "--json"],
-            &["security", "verify-lockfile", "--offline", "--offline"],
+            &["security", "verify-lockfile", "--offline", "--offline"][..],
             &["security", "verify-lockfile", "--offline", "--json", "--json"],
             &["security", "verify-lockfile", "--offline=true"],
             &["security", "verify-lockfile", "--no-offline"],
@@ -292,6 +401,34 @@ mod tests {
             &["security", "list", "--offline"],
         ] {
             assert!(parse(&args(shape)).is_none(), "{shape:?}");
+        }
+    }
+
+    #[test]
+    fn a_first_seen_policy_is_read_only_in_its_plain_shape() {
+        let read = |text: &str| first_seen(&serde_json::from_str(text).unwrap());
+
+        assert_eq!(read(r#"{"minutes":60}"#), Some(FirstSeen { minutes: 60, exclude: Vec::new() }));
+        assert_eq!(
+            read(r#"{"minutes":2880,"exclude":["@scope/*","left-pad@1.0.0"]}"#),
+            Some(FirstSeen { minutes: 2880, exclude: vec!["@scope/*".to_owned(), "left-pad@1.0.0".to_owned()] })
+        );
+
+        for other in [
+            r#"{}"#,
+            r#"{"minutes":0}"#,
+            r#"{"minutes":-5}"#,
+            r#"{"minutes":1.5}"#,
+            r#"{"minutes":"60"}"#,
+            r#"{"minutes":1000000000}"#,
+            r#"{"minutes":60,"exclude":"x"}"#,
+            r#"{"minutes":60,"exclude":[1]}"#,
+            r#"{"minutes":60,"exclude":["caf\u00e9"]}"#,
+            r#"{"minutes":60,"other":true}"#,
+            r#"60"#,
+            r#"null"#,
+        ] {
+            assert_eq!(read(other), None, "{other}");
         }
     }
 
@@ -341,8 +478,11 @@ mod tests {
 
     #[test]
     fn the_headline_and_the_elapsed_time_read_like_the_formatter() {
-        assert_eq!(headline(1, "5ms"), "\u{2713} Lockfile passes supply-chain policies (1 entry, 5ms)");
-        assert_eq!(headline(3, "12ms"), "\u{2713} Lockfile passes supply-chain policies (3 entries, 12ms)");
+        let layout = Layout { width: 120, colour: false };
+        let said = |count: usize, milliseconds: u128| text(layout, count, milliseconds, &[], true).unwrap().stdout;
+
+        assert!(said(1, 5).ends_with("\u{2713} Lockfile passes supply-chain policies (1 entry, 5ms)\n"));
+        assert!(said(3, 12).ends_with("\u{2713} Lockfile passes supply-chain policies (3 entries, 12ms)\n"));
         assert_eq!(elapsed(0), "0ms");
         assert_eq!(elapsed(999), "999ms");
         assert_eq!(elapsed(1000), "1.0s");
@@ -351,8 +491,21 @@ mod tests {
     }
 
     #[test]
+    fn a_failing_text_report_is_one_error_block_per_line_and_exits_one() {
+        let layout = Layout { width: 120, colour: false };
+        let decisions = vec![security_verify_online::tests_decision("p", "2.0.0")];
+        let output = text(layout, 3, 9, &decisions, false).unwrap();
+
+        assert_eq!(output.stdout, "");
+        assert_eq!(output.exit_code, 1);
+        assert!(output.stderr.contains("\u{2717} Lockfile failed supply-chain policy check (3 entries, 9ms)\n"));
+        assert!(output.stderr.contains("  [publisherChange] p@2.0.0 dropped\n"));
+        assert!(text(Layout { width: 40, colour: false }, 3, 9, &decisions, false).is_err());
+    }
+
+    #[test]
     fn the_json_report_keeps_the_key_order_of_the_result() {
-        let text = report(2, 7).unwrap();
+        let text = report(2, 7, skipped_rows(), false).unwrap();
 
         assert_eq!(
             text,

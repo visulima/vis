@@ -57,7 +57,7 @@ const NEW_PACKAGE_DAYS: f64 = 22.0;
 const UNMAINTAINED_DAYS: f64 = 365.0;
 
 /// `Date.parse(value)` of a time: `None` for text that is not a date at all, `Err` for a form this does not read.
-fn parse_time(text: &str) -> Result<Option<f64>, String> {
+pub(crate) fn parse_time(text: &str) -> Result<Option<f64>, String> {
     if text.is_empty() {
         return Ok(None);
     }
