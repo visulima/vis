@@ -207,6 +207,11 @@ impl Graph {
     }
 
     /// `buildDependencyPaths(graph, target)` with the defaults: up to five paths from the roots to `target`, shortest first.
+    ///
+    /// Each length is searched on its own, depth first, and a branch is dropped as soon as the target cannot be reached from
+    /// it in the steps that remain without touching the current path, so memory stays at one path (a queue of partial paths,
+    /// each with its own visited set, ran a Node worker out of memory on a densely linked graph). The paths and their order
+    /// are those of the breadth-first walk: by length, then by the order of the roots and of each entry's children.
     pub(super) fn paths(&self, target: (&str, &str)) -> Result<Vec<Vec<Hop>>, String> {
         let target_key = key(target.0, target.1);
         let mut found: Vec<Vec<Hop>> = Vec::new();
@@ -221,18 +226,11 @@ impl Graph {
             }
         }
 
-        struct Frame {
-            node: Node,
-            path: Vec<Node>,
-            visited: HashSet<String>,
-        }
-
-        let mut queue: Vec<Frame> = Vec::new();
+        // A root that is the target is a path of one entry; every other root is searched.
+        let mut search_roots: Vec<Node> = Vec::new();
 
         for start in starts {
-            let start_key = key(&start.0, &start.1);
-
-            if start_key == target_key {
+            if key(&start.0, &start.1) == target_key {
                 found.push(vec![start]);
 
                 if found.len() >= MAX_PATHS {
@@ -242,53 +240,156 @@ impl Graph {
                 continue;
             }
 
-            queue.push(Frame { path: vec![start.clone()], visited: HashSet::from([start_key]), node: start });
+            search_roots.push(start);
         }
 
-        let mut head = 0;
+        let parents = self.parents();
+        let reachable = distances_to_target(&parents, &target_key, &HashSet::new(), MAX_DEPTH);
 
-        while head < queue.len() && found.len() < MAX_PATHS {
-            head += 1;
-
-            let frame = &queue[head - 1];
-
-            if frame.path.len() >= MAX_DEPTH {
-                continue;
+        for length in 2..=MAX_DEPTH {
+            if found.len() >= MAX_PATHS {
+                break;
             }
 
-            let mut next: Vec<Frame> = Vec::new();
+            let mut search = Search {
+                children: &self.children,
+                parents: &parents,
+                target_key: &target_key,
+                length,
+                found: &mut found,
+                path: Vec::new(),
+                on_path: HashSet::new(),
+                cut_off: false,
+            };
 
-            for child in self.children.get(&key(&frame.node.0, &frame.node.1)).map_or(&[][..], Vec::as_slice) {
-                let child_key = key(&child.0, &child.1);
-
-                if frame.visited.contains(&child_key) {
-                    continue;
+            for start in &search_roots {
+                if search.found.len() >= MAX_PATHS {
+                    break;
                 }
 
-                let mut path = frame.path.clone();
-
-                path.push(child.clone());
-
-                if child_key == target_key {
-                    found.push(path);
-
-                    if found.len() >= MAX_PATHS {
-                        return Ok(found);
-                    }
-
-                    continue;
+                if reachable.contains_key(&key(&start.0, &start.1)) {
+                    search.walk(start);
                 }
-
-                let mut visited = frame.visited.clone();
-
-                visited.insert(child_key);
-                next.push(Frame { node: child.clone(), path, visited });
             }
 
-            queue.extend(next);
+            if !search.cut_off {
+                break;
+            }
         }
 
         Ok(found)
+    }
+
+    /// `child key -> keys of the entries that list it`, the edges read backwards.
+    fn parents(&self) -> HashMap<String, Vec<String>> {
+        let mut parents: HashMap<String, Vec<String>> = HashMap::new();
+
+        for (parent, children) in &self.children {
+            for child in children {
+                parents.entry(key(&child.0, &child.1)).or_default().push(parent.clone());
+            }
+        }
+
+        parents
+    }
+}
+
+/// The fewest edges from every entry to `target_key` that do not touch `blocked`, found by walking the edges backwards from
+/// the target and not going further than `limit` edges. An entry missing from the result has no such route.
+fn distances_to_target(
+    parents: &HashMap<String, Vec<String>>,
+    target_key: &str,
+    blocked: &HashSet<String>,
+    limit: usize,
+) -> HashMap<String, usize> {
+    let mut distances: HashMap<String, usize> = HashMap::from([(target_key.to_owned(), 0)]);
+    let mut queue: Vec<String> = vec![target_key.to_owned()];
+    let mut head = 0;
+
+    while head < queue.len() {
+        let current = queue[head].clone();
+        let next = distances[&current] + 1;
+
+        head += 1;
+
+        if next > limit {
+            continue;
+        }
+
+        for parent in parents.get(&current).map_or(&[][..], Vec::as_slice) {
+            if !distances.contains_key(parent) && !blocked.contains(parent) {
+                distances.insert(parent.clone(), next);
+                queue.push(parent.clone());
+            }
+        }
+    }
+
+    distances
+}
+
+/// One depth-first search for the paths of exactly `length` entries.
+struct Search<'a> {
+    children: &'a HashMap<String, Vec<Node>>,
+    parents: &'a HashMap<String, Vec<String>>,
+    target_key: &'a str,
+    length: usize,
+    found: &'a mut Vec<Vec<Hop>>,
+    path: Vec<Node>,
+    on_path: HashSet<String>,
+    /// Set when some branch could still reach the target with a longer path: only then can a longer length add paths.
+    cut_off: bool,
+}
+
+impl Search<'_> {
+    fn walk(&mut self, node: &Node) {
+        let node_key = key(&node.0, &node.1);
+
+        self.path.push(node.clone());
+        self.on_path.insert(node_key.clone());
+
+        // How far each entry is from the target without touching the path.
+        let distances = distances_to_target(self.parents, self.target_key, &self.on_path, MAX_DEPTH - self.path.len());
+
+        for child in self.children.get(&node_key).map_or(&[][..], Vec::as_slice) {
+            if self.found.len() >= MAX_PATHS {
+                break;
+            }
+
+            let child_key = key(&child.0, &child.1);
+
+            if self.on_path.contains(&child_key) {
+                continue;
+            }
+
+            let child_length = self.path.len() + 1;
+
+            if child_key == self.target_key {
+                if child_length == self.length {
+                    let mut path = self.path.clone();
+
+                    path.push(child.clone());
+                    self.found.push(path);
+                }
+
+                continue;
+            }
+
+            let Some(to_target) = distances.get(&child_key) else {
+                continue;
+            };
+
+            if child_length + to_target > self.length {
+                // Too far for this length; a longer one may reach it.
+                self.cut_off = true;
+
+                continue;
+            }
+
+            self.walk(child);
+        }
+
+        self.path.pop();
+        self.on_path.remove(&node_key);
     }
 }
 
@@ -373,5 +474,75 @@ mod tests {
         let graph = graph(&entries, &[("a", "latest")]);
 
         assert_eq!(names(&graph.paths(("b", "2.0.0")).unwrap()), ["a@1.0.0 > b@2.0.0"]);
+    }
+    #[test]
+    fn a_densely_layered_graph_gives_the_first_five_paths_without_queueing_them_all() {
+        // 14 layers of 4 entries, each linking all 4 of the next layer: 4^13 paths to the last entry.
+        let mut entries = Vec::new();
+
+        for layer in 0..14 {
+            for column in 0..4 {
+                let next: Vec<String> = (0..4).map(|other| format!("l{}c{other}", layer + 1)).collect();
+                let dependencies: Vec<(&str, &str)> =
+                    if layer < 13 { next.iter().map(|name| (name.as_str(), "1.0.0")).collect() } else { Vec::new() };
+
+                entries.push(entry(&format!("l{layer}c{column}"), "1.0.0", &dependencies));
+            }
+        }
+
+        let graph = graph(&entries, &[("l0c0", "1.0.0")]);
+        let paths = graph.paths(("l13c3", "1.0.0")).unwrap();
+
+        assert_eq!(paths.len(), MAX_PATHS);
+        assert!(paths.iter().all(|path| path.len() == 14));
+        assert_eq!(
+            names(&paths)[0],
+            (0..14)
+                .map(|layer| format!("l{layer}c{}@1.0.0", if layer == 13 { 3 } else { 0 }))
+                .collect::<Vec<_>>()
+                .join(" > ")
+        );
+    }
+
+    #[test]
+    fn a_clique_that_only_the_path_rule_blocks_is_not_walked() {
+        // root -> b -> target, and b also links a 30-entry clique whose entries link b and each other: every clique entry is
+        // two steps from the target until the path already holds b.
+        let clique: Vec<String> = (0..30).map(|number| format!("c{number}")).collect();
+        let mut b_dependencies: Vec<(&str, &str)> = vec![("target", "1.0.0")];
+
+        b_dependencies.extend(clique.iter().map(|name| (name.as_str(), "1.0.0")));
+
+        let mut entries = vec![entry("root", "1.0.0", &[("b", "1.0.0")]), entry("b", "1.0.0", &b_dependencies)];
+
+        for name in &clique {
+            let mut dependencies: Vec<(&str, &str)> = vec![("b", "1.0.0")];
+
+            dependencies.extend(clique.iter().filter(|other| *other != name).map(|other| (other.as_str(), "1.0.0")));
+            entries.push(entry(name, "1.0.0", &dependencies));
+        }
+
+        entries.push(entry("target", "1.0.0", &[]));
+
+        let graph = graph(&entries, &[("root", "1.0.0")]);
+
+        assert_eq!(names(&graph.paths(("target", "1.0.0")).unwrap()), ["root@1.0.0 > b@1.0.0 > target@1.0.0"]);
+    }
+
+    #[test]
+    fn a_target_no_root_reaches_in_a_dense_graph_gives_nothing() {
+        let names_of: Vec<String> = (0..40).map(|number| format!("p{number}")).collect();
+        let mut entries: Vec<Entry> = Vec::new();
+
+        for name in &names_of {
+            let dependencies: Vec<(&str, &str)> =
+                names_of.iter().filter(|other| *other != name).map(|other| (other.as_str(), "1.0.0")).collect();
+
+            entries.push(entry(name, "1.0.0", &dependencies));
+        }
+
+        entries.push(entry("island", "1.0.0", &[]));
+
+        assert!(graph(&entries, &[("p0", "1.0.0")]).paths(("island", "1.0.0")).unwrap().is_empty());
     }
 }
