@@ -288,8 +288,9 @@ fn render_human(context: &Context, options: &Options) -> Result<Human, String> {
     Ok(human)
 }
 
-/// The answer as `(stderr, stdout, status)`, or the reason Node has to give it.
-fn answer(args: &[String], command: Command) -> Result<(String, String, i32), String> {
+/// The answer as `(notice, stderr, stdout, status)`, or the reason Node has to give it. The notice goes out ahead of the
+/// rest, as `buildContext` prints it before any logger line.
+fn answer(args: &[String], command: Command) -> Result<(String, String, String, i32), String> {
     let options = parse(args, command).ok_or("flags this port does not take")?;
     let root = context::quiet_workspace_root()?;
     let request = Request {
@@ -307,7 +308,7 @@ fn answer(args: &[String], command: Command) -> Result<(String, String, i32), St
             return Err("a document Node may cut short on a pipe".to_owned());
         }
 
-        return Ok((notice.to_owned(), stdout, i32::from(empty)));
+        return Ok((notice.to_owned(), String::new(), stdout, i32::from(empty)));
     }
 
     let human = render_human(&context, &options)?;
@@ -316,15 +317,13 @@ fn answer(args: &[String], command: Command) -> Result<(String, String, i32), St
         return Err("output Node may cut short on a pipe".to_owned());
     }
 
-    // The notice is written first (`buildContext`), before any logger line.
-    Ok((format!("{notice}{}", human.stderr), human.stdout, i32::from(human.empty)))
+    Ok((notice.to_owned(), human.stderr, human.stdout, i32::from(human.empty)))
 }
 
 fn run(command: Command, args: &[String], raw_args: &[OsString]) -> ! {
     match answer(args, command) {
-        Ok((stderr, stdout, status)) => {
-            // `stderr` is the unstable notice, which Node prints before the answer.
-            write_streams_after_notice(command.name(), &stderr, &stdout, "");
+        Ok((notice, stderr, stdout, status)) => {
+            write_streams_after_notice(command.name(), &notice, &stdout, &stderr);
 
             std::process::exit(status)
         }

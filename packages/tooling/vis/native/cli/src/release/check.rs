@@ -22,7 +22,7 @@ use std::ffi::OsString;
 use super::config::Shape;
 use super::console;
 use super::context::{self, Request};
-use crate::output::write_streams;
+use crate::output::write_streams_after_notice;
 
 /// The environment variables that can make `npmUsesOidc` true (`src/release/core/version-actions/auth.ts`).
 const OIDC_VARIABLES: [&str; 2] = ["ACTIONS_ID_TOKEN_REQUEST_URL", "NPM_ID_TOKEN"];
@@ -55,8 +55,8 @@ fn lines(change_files: usize) -> Result<(String, String), String> {
     }
 }
 
-/// The answer as `(stderr, stdout)`, or the reason Node has to give it.
-fn answer(args: &[String]) -> Result<(String, String), String> {
+/// The answer as `(notice, stderr, stdout)`, or the reason Node has to give it.
+fn answer(args: &[String]) -> Result<(String, String, String), String> {
     parse(args).ok_or("flags this port does not take")?;
 
     if oidc_may_apply() {
@@ -70,14 +70,14 @@ fn answer(args: &[String]) -> Result<(String, String), String> {
     let context = context::build(&root, &request).map_err(|decline| decline.code())?;
     let (stderr, stdout) = lines(context.change_file_count)?;
 
-    Ok((format!("{}{stderr}", context::unstable_notice(context.settings.acknowledge_unstable)), stdout))
+    Ok((context::unstable_notice(context.settings.acknowledge_unstable).to_owned(), stderr, stdout))
 }
 
 /// Answer `vis release check` (not `--strict`) natively, or delegate to Node. Never returns.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     match answer(args) {
-        Ok((stderr, stdout)) => {
-            write_streams("release check", &stdout, &stderr);
+        Ok((notice, stderr, stdout)) => {
+            write_streams_after_notice("release check", &notice, &stdout, &stderr);
 
             std::process::exit(0)
         }
