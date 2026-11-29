@@ -7,6 +7,10 @@
 //!    `--strict`), where Node does not read it;
 //! 3. never read by a plan command: ignored.
 //!
+//! One more exemption is per shape: `release changelog` reads `changelog` itself (it resolves the formatter), so for that
+//! shape [`Shape::reads_changelog`] lets any value of the key through and [`ReleaseSettings::changelog`] keeps it; the command
+//! decides what it reproduces and hands over the rest.
+//!
 //! A key in no class (a typo, or one added to the type after the table) is a hand-over too.
 
 use std::collections::BTreeMap;
@@ -73,6 +77,9 @@ pub(crate) struct Shape {
     pub(crate) skip_registry_lookup: bool,
     /// `check --strict`, which reads the git diff and the file patterns.
     pub(crate) strict: bool,
+    /// `changelog`, which resolves the formatter: the command reads the value itself and hands over what it does not
+    /// reproduce, so the key rule lets any value through (and [`ReleaseSettings::changelog`] holds it).
+    pub(crate) reads_changelog: bool,
 }
 
 /// The classification of one key, for the tests and for a caller that wants to say why it delegates.
@@ -114,6 +121,10 @@ pub(crate) fn check_keys(release: &Value, shape: Shape) -> Result<(), HandOver> 
             return Err(HandOver::ConfigKey(key.clone()));
         };
 
+        if key == "changelog" && shape.reads_changelog {
+            continue;
+        }
+
         let skipped = (shape.skip_registry_lookup && entry.inert_in.iter().any(|name| name == "skipRegistryLookup"))
             || (!shape.strict && entry.inert_in.iter().any(|name| name == "notStrict"));
 
@@ -131,6 +142,8 @@ pub(crate) struct ReleaseSettings {
     pub(crate) acknowledge_unstable: bool,
     pub(crate) bump_minor_pre_major: bool,
     pub(crate) bump_patch_for_minor_pre_major: bool,
+    /// `changelog` as the config holds it, kept only so the command that renders it can read it: the plan ignores it.
+    pub(crate) changelog: Option<Value>,
     pub(crate) changes_dir: String,
     pub(crate) channels: Vec<(String, ChannelConfig)>,
     pub(crate) default_managed: bool,
@@ -146,6 +159,7 @@ impl Default for ReleaseSettings {
             acknowledge_unstable: false,
             bump_minor_pre_major: false,
             bump_patch_for_minor_pre_major: false,
+            changelog: None,
             changes_dir: ".vis/release".to_owned(),
             channels: Vec::new(),
             default_managed: false,
@@ -290,6 +304,7 @@ impl ReleaseSettings {
                 }
                 "bumpMinorPreMajor" => settings.bump_minor_pre_major = boolean(key, value)?,
                 "bumpPatchForMinorPreMajor" => settings.bump_patch_for_minor_pre_major = boolean(key, value)?,
+                "changelog" => settings.changelog = Some(value.clone()),
                 "changesDir" => settings.changes_dir = string(key, value)?,
                 "channels" => {
                     let Some(channels) = value.as_object() else {

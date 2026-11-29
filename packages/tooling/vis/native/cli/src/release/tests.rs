@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use super::change_file::{parse_change_file, read_change_files, ChangeFile, Payload};
+use super::change_file::{parse_change_file, parse_with_body, read_change_files, ChangeFile, Payload};
 use super::channels::{resolve_channel, ChannelConfig};
 use super::config::{check_keys, class_of, rules, Class, ReleaseSettings, Shape};
 use super::graph::{Package, KINDS};
@@ -66,6 +66,7 @@ fn change_file_of(value: &Value) -> ChangeFile {
     let payload = &value["payload"];
 
     ChangeFile {
+        body: String::new(),
         path: text(&value["path"]),
         payload: if payload.get("bumps").is_some() {
             Payload::Bumps(level_pairs(&payload["bumps"]))
@@ -496,6 +497,19 @@ fn the_flat_shape_every_add_command_writes_is_read() {
         parse_change_file("---\r\na: minor\r\n---\r\nBody"),
         Ok(Payload::Bumps(vec![("a".into(), Bump::Minor)]))
     );
+    // The body is the second capture of the frontmatter regex: after the closing marker and one optional `\r` and `\n`.
+    for (text, body) in [
+        ("---\na: minor\n---\nBody\n", "Body\n"),
+        ("---\r\na: minor\r\n---\r\n\r\n Body \r\n", "\r\n Body \r\n"),
+        ("---\na: minor\n---", ""),
+        ("---\na: minor\n---\n\n\nBody", "\n\nBody"),
+        ("---\na: minor\n---x\nBody", "x\nBody"),
+        ("---\na: minor\n---\rBody", "Body"),
+        ("---\na: minor\n---\n---\nlater", "---\nlater"),
+    ] {
+        assert_eq!(parse_with_body(text).map(|(_, body)| body), Ok(body.to_owned()), "{text:?}");
+    }
+
     assert_eq!(parse_change_file("---\n---\nBody"), Err(HandOver::ChangeFile("no frontmatter")));
     assert_eq!(parse_change_file("---\n\n---\nBody"), Ok(Payload::Bumps(Vec::new())));
 }
@@ -629,7 +643,7 @@ fn the_key_classes_cover_each_key_once() {
 
 #[test]
 fn a_key_that_is_read_and_not_implemented_delegates_unless_it_is_inert() {
-    let plan_shape = Shape { skip_registry_lookup: true, strict: false };
+    let plan_shape = Shape { skip_registry_lookup: true, strict: false, reads_changelog: false };
     let check_shape = Shape::default();
 
     for (release, shape) in [
@@ -640,7 +654,7 @@ fn a_key_that_is_read_and_not_implemented_delegates_unless_it_is_inert() {
         (json!({ "plugins": [{ "name": "x" }] }), plan_shape),
         (json!({ "changelog": "./my-formatter.js" }), plan_shape),
         (json!({ "preVersionCommand": "make" }), plan_shape),
-        (json!({ "baseBranch": "main" }), Shape { skip_registry_lookup: true, strict: true }),
+        (json!({ "baseBranch": "main" }), Shape { skip_registry_lookup: true, strict: true, reads_changelog: false }),
         (json!({ "packages": { "a": {} } }), plan_shape),
         (json!({ "somethingNew": true }), plan_shape),
     ] {
@@ -676,8 +690,11 @@ fn settings_are_read_from_a_literal_release_block() {
         "updateInternalDependencies": "minor",
         "privatePackages": { "tag": false, "version": true }
     });
-    let settings =
-        ReleaseSettings::from_value(&release, Shape { skip_registry_lookup: true, strict: false }).expect("readable");
+    let settings = ReleaseSettings::from_value(
+        &release,
+        Shape { skip_registry_lookup: true, strict: false, reads_changelog: false },
+    )
+    .expect("readable");
 
     assert!(
         settings.acknowledge_unstable
@@ -699,7 +716,7 @@ fn settings_are_read_from_a_literal_release_block() {
 
 #[test]
 fn a_value_of_the_wrong_type_or_an_unordered_channel_list_is_handed_over() {
-    let shape = Shape { skip_registry_lookup: true, strict: false };
+    let shape = Shape { skip_registry_lookup: true, strict: false, reads_changelog: false };
 
     for release in [
         json!({ "fixed": "a" }),
@@ -752,6 +769,7 @@ fn duplicate_package_names_and_replay_files_are_handed_over() {
     );
 
     let replay = ChangeFile {
+        body: String::new(),
         path: "x.md".into(),
         payload: Payload::Nested {
             bump: Bump::None,

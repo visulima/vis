@@ -23,7 +23,7 @@ use std::process::{Command, Stdio};
 use oxc_ast::ast::Expression;
 use serde_json::Value;
 
-use super::change_file::read_change_files;
+use super::change_file::{read_change_files, ChangeFile};
 use super::channels::{resolve_channel, ResolvedChannel};
 use super::config::{ReleaseSettings, Shape};
 use super::graph::{is_integer_key, Package, KINDS};
@@ -106,6 +106,8 @@ pub(crate) struct Context {
     pub(crate) channel: Option<ResolvedChannel>,
     /// How many change files the directory holds (`readChangeFiles(...).files.length`), which `release check` prints.
     pub(crate) change_file_count: usize,
+    /// The change files the plan read, in the order it read them (`release changelog` renders their bodies).
+    pub(crate) change_files: Vec<ChangeFile>,
     pub(crate) packages: Vec<Package>,
     pub(crate) plan: Plan,
     pub(crate) pre_mode: Option<PreMode>,
@@ -354,6 +356,7 @@ fn discover(listed: &[Listed], settings: &ReleaseSettings) -> Result<Vec<Package
 
         packages.push(Package {
             blocks: dependency_blocks(&entry.manifest)?,
+            dir: entry.directory.clone(),
             name: entry.name.clone(),
             version: match entry.manifest.get("version") {
                 Some(Json::Str(version)) => version.clone(),
@@ -479,7 +482,16 @@ fn build_with(
 
     plan.warnings.extend(context_warnings(pre_mode.as_ref(), branch.as_deref(), channel.as_ref()));
 
-    Ok(Context { branch, change_file_count, channel, packages: input.packages, plan, pre_mode, settings })
+    Ok(Context {
+        branch,
+        change_file_count,
+        change_files: input.change_files,
+        channel,
+        packages: input.packages,
+        plan,
+        pre_mode,
+        settings,
+    })
 }
 
 /// The warnings `buildContext` appends after the plan is assembled, in its order: the pre-mode notice, then the channel overlap.
@@ -554,8 +566,11 @@ mod tests {
     }
 
     fn run(root: &Path, channel: Option<&str>) -> Result<Context> {
-        let request =
-            Request { channel, shape: Shape { skip_registry_lookup: true, strict: false }, wants_branch: false };
+        let request = Request {
+            channel,
+            shape: Shape { skip_registry_lookup: true, strict: false, reads_changelog: false },
+            wants_branch: false,
+        };
 
         // The collation is the machine's, and the Node version is not asked: the tests are about the context.
         build_with(root, &request, || true, assemble_unchecked)

@@ -143,8 +143,11 @@ fn answer(args: &[String], github_output: Option<OsString>) -> Result<(String, S
 
     let file = output_file(github_output)?;
     let root = context::quiet_workspace_root()?;
-    let request =
-        Request { channel: None, shape: Shape { skip_registry_lookup: true, strict: false }, wants_branch: false };
+    let request = Request {
+        channel: None,
+        shape: Shape { skip_registry_lookup: true, strict: false, reads_changelog: false },
+        wants_branch: false,
+    };
     let context = context::build(&root, &request).map_err(|decline| decline.code())?;
     let document = document(&context);
 
@@ -199,6 +202,7 @@ mod tests {
         Context {
             branch: None,
             change_file_count: 0,
+            change_files: Vec::new(),
             channel,
             packages: Vec::new(),
             plan: Plan { consumed_change_files: Vec::new(), releases, warnings: vec!["w".to_owned()] },

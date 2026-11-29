@@ -1,6 +1,7 @@
 //! The pending release plan, computed natively: the part of `vis release` that is a pure function of the change files,
-//! the workspace manifests and the `release` config (`src/release/core/release-plan.ts` and what feeds it). Not routed:
-//! nothing in `route.rs` or the launcher reaches this module yet, so it changes no output.
+//! the workspace manifests and the `release` config (`src/release/core/release-plan.ts` and what feeds it). The commands
+//! built on it are routed in `route.rs`: `next-version`, `status`, `plan`, `ci plan`, `check` and `changelog` (for the
+//! default formatter, see [`changelog`]).
 //!
 //! The rule is the one the other native commands follow: answer exactly as Node does, or return a [`HandOver`] before
 //! anything is printed. Every function here that can meet an input it does not reproduce returns one:
@@ -19,7 +20,7 @@
 //! `__tests__/native/release-plan-corpus.test.ts` generates `release-plan-corpus.json` from the TypeScript
 //! implementation, and `tests.rs` replays it, so a divergence fails in both languages.
 
-// Nothing calls the engine until the commands that use it are routed.
+// Some functions are read only by the tests and the corpus replay.
 #![allow(dead_code)]
 
 pub(crate) mod change_file;
