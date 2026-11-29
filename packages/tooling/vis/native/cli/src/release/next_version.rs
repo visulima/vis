@@ -15,18 +15,13 @@
 //!   `pre.json` it does not read, a collation other than the root one, and so on;
 //! - a platform other than unix, a run in a terminal, outside CI, or with an output setting Node would trace.
 
-use std::env;
 use std::ffi::OsString;
 
 use super::config::Shape;
 use super::context::{self, Decline, Request};
 use super::plan::Plan;
 use crate::json::{self, Json};
-use crate::node_context::{ci_context, quiet_environment, workspace_root};
 use crate::output::{node_may_cut_short, write_streams_after_notice};
-
-/// What `process.stderr.write` prints when `release.acknowledgeUnstable` is not set (`buildContext`).
-const UNSTABLE_NOTICE: &str = "[vis release] \u{26A0} This subsystem is flagged unstable. Set `release.acknowledgeUnstable: true` in vis.config.ts to suppress this warning. (RFC \u{00A7}21.2)\n";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Options {
@@ -37,7 +32,7 @@ struct Options {
 
 /// The value of `--name value` or `--name=value` at `args[*index]`, advancing `index` past it. A missing value, an empty one
 /// and one that looks like a flag are not taken: Node reads them in ways this module does not reproduce.
-fn value_of(args: &[String], index: &mut usize, name: &str) -> Option<Option<String>> {
+pub(super) fn value_of(args: &[String], index: &mut usize, name: &str) -> Option<Option<String>> {
     let token = args[*index].as_str();
 
     let value = if token == name {
@@ -129,23 +124,10 @@ fn render(plan: &Plan, options: &Options) -> Result<String, &'static str> {
         .collect())
 }
 
-/// Whether Node prints the unstable notice: `!config.acknowledgeUnstable && VIS_RELEASE_SUPPRESS_UNSTABLE !== "1"`.
-fn prints_notice(acknowledged: bool) -> bool {
-    !acknowledged && env::var("VIS_RELEASE_SUPPRESS_UNSTABLE").map_or(true, |value| value != "1")
-}
-
 /// The answer as `(stderr, stdout)`, or the reason Node has to give it.
 fn answer(args: &[String]) -> Result<(String, String), String> {
     let options = parse(args).ok_or("flags this port does not take")?;
-    let cwd = env::current_dir().map_err(|_| "the working directory cannot be read")?;
-
-    // Node works from the workspace root it finds from the working directory.
-    let (root, _) = workspace_root(&cwd).ok_or("no workspace root this crate reproduces")?;
-
-    if !ci_context(&root) || !quiet_environment(&cwd, &root) {
-        return Err("not a quiet CI run off a terminal".to_owned());
-    }
-
+    let root = context::quiet_workspace_root()?;
     let request = Request {
         channel: options.channel.as_deref(),
         shape: Shape { skip_registry_lookup: true, strict: false },
@@ -158,10 +140,7 @@ fn answer(args: &[String]) -> Result<(String, String), String> {
         return Err("a document Node may cut short on a pipe".to_owned());
     }
 
-    let stderr =
-        if prints_notice(context.settings.acknowledge_unstable) { UNSTABLE_NOTICE.to_owned() } else { String::new() };
-
-    Ok((stderr, stdout))
+    Ok((context::unstable_notice(context.settings.acknowledge_unstable).to_owned(), stdout))
 }
 
 /// Answer `vis release next-version` natively, or delegate to Node. `args` is the lossy view used for matching, `raw_args`
@@ -292,6 +271,6 @@ mod tests {
     #[test]
     fn the_notice_is_printed_unless_acknowledged_or_suppressed() {
         // The environment is the machine's; the acknowledged branch is the one that does not read it.
-        assert!(!prints_notice(true));
+        assert_eq!(context::unstable_notice(true), "");
     }
 }

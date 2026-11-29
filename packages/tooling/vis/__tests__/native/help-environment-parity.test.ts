@@ -99,6 +99,7 @@ const colourRows: Row[] = [
     { args: ["release", "--help"], env: {}, native: true },
     { args: ["release", "--help", "--color"], env: { CI: "1", GITHUB_ACTIONS: "true" }, native: true },
     { args: ["release", "status", "--help"], env: {}, native: true },
+    { args: ["release", "check", "--help"], env: {}, native: true },
     { args: ["help", "release", "--colors"], env: {}, native: false },
     { args: ["release", "--colors"], env: {}, native: false },
     { args: ["release", "-color"], env: {}, native: false },
