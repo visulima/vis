@@ -52,7 +52,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(crate) use args::parse_package;
 use args::{Flags, Marshall};
-pub(crate) use clean::{entry_or_latest, first_finding, Checks};
+pub(crate) use clean::{entry_or_latest, first_finding, parse_time, Checks};
+pub(crate) use marshalls::{has_provenance, prior_with_provenance};
 use marshalls::{Finding, Target};
 pub(crate) use packument::View;
 use packument::{Answer, Cached};
@@ -434,6 +435,12 @@ fn plan(flags: &Flags, run: &[Marshall], context: &Context, client: &HttpClient)
     let status = i32::from(errors || (flags.strict && !findings.is_empty()));
 
     Ok(Plan { stdout: report::json(&findings), stderr: String::new(), status, cache })
+}
+
+/// Whether `version` is in the strict semver form node-semver reads the same way and is not a name on
+/// `Object.prototype`, which a packument's `time` and `versions` would answer through the prototype.
+pub(crate) fn is_plain_version(version: &str) -> bool {
+    !args::is_prototype_name(version) && semver_js::Version::parse(version).is_some()
 }
 
 /// Makes the cache changes of a plan. A change that fails is Node's to report.

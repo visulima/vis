@@ -224,6 +224,24 @@ fn colour_variables_conflict(has: &dyn Fn(&str) -> bool) -> bool {
     has("FORCE_COLOR") && (has("NO_COLOR") || has("NODE_DISABLE_COLORS"))
 }
 
+/// Whether the CLI draws `✓`, `✗`, `—`, `…` and `⚠` rather than `√`, `×`, `-`, `...` and `!` (`isUnicodeSupported` of
+/// `src/tui/symbols.ts`). On unix every terminal but `TERM=linux`, the kernel console, does. On Windows only Windows
+/// Terminal (`WT_SESSION` non-empty), VS Code (`TERM_PROGRAM=vscode`) and `TERM=xterm-256color` do; any other
+/// environment, a CI runner included, gets the fallbacks (captured from the Node CLI on Windows).
+pub(crate) fn unicode_symbols() -> bool {
+    unicode_from(cfg!(windows), |name| env::var_os(name))
+}
+
+fn unicode_from(windows: bool, get: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    if windows {
+        get("WT_SESSION").is_some_and(|value| !value.is_empty())
+            || get("TERM_PROGRAM").is_some_and(|value| value == "vscode")
+            || get("TERM").is_some_and(|value| value == "xterm-256color")
+    } else {
+        get("TERM").is_none_or(|value| value != "linux")
+    }
+}
+
 /// The colour level `@visulima/is-ansi-color-supported` (0 none, 1 sixteen colours, 2 256, 3 true
 /// colour) reports for a process whose stdout is not a terminal, read from `get` (the environment): see
 /// [`detect_level`].
@@ -554,6 +572,36 @@ mod windows_console {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_draws_unicode_only_for_the_terminals_that_are_known_to() {
+        let given = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs.iter().find(|(key, _)| *key == name).map(|(_, value)| std::ffi::OsString::from(value))
+            }
+        };
+
+        assert!(!unicode_from(true, given(&[])));
+        assert!(!unicode_from(true, given(&[("CI", "1"), ("COLORTERM", "truecolor"), ("FORCE_COLOR", "3")])));
+        assert!(!unicode_from(true, given(&[("TERM", "dumb")])));
+        assert!(!unicode_from(true, given(&[("TERM", "xterm")])));
+        assert!(!unicode_from(true, given(&[("TERM_PROGRAM", "Apple_Terminal")])));
+        // `Boolean("")` is false: an empty `WT_SESSION` is no session.
+        assert!(!unicode_from(true, given(&[("WT_SESSION", "")])));
+
+        assert!(unicode_from(true, given(&[("WT_SESSION", "0")])));
+        assert!(unicode_from(true, given(&[("TERM_PROGRAM", "vscode")])));
+        assert!(unicode_from(true, given(&[("TERM", "xterm-256color")])));
+        // On unix only the kernel console falls back, as `symbols.ts` has it.
+        assert!(unicode_from(false, given(&[])));
+        assert!(unicode_from(false, given(&[("TERM", "xterm-256color")])));
+        assert!(unicode_from(false, given(&[("TERM", "dumb")])));
+        assert!(unicode_from(false, given(&[("TERM", "")])));
+        assert!(unicode_from(false, given(&[("TERM", "Linux")])));
+        assert!(!unicode_from(false, given(&[("TERM", "linux")])));
+        // `TERM=linux` is not special on Windows, where only the three terminals above draw unicode.
+        assert!(!unicode_from(true, given(&[("TERM", "linux")])));
+    }
 
     fn level(pairs: &[(&str, &str)]) -> Option<u8> {
         level_from(&|name| pairs.iter().find(|(key, _)| *key == name).map(|(_, value)| (*value).to_owned()))

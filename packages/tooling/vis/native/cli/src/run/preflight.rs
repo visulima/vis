@@ -14,7 +14,7 @@ use crate::node_context::{in_ci, native_context};
 use crate::term;
 use crate::toolchain::Pins;
 
-use super::render::{unicode_symbols, Grouping, Look};
+use super::render::{Grouping, Look};
 
 /// An entry this close to the sweep window is treated as expired: the native answer never depends on the
 /// edge of a race with the sweep.
@@ -94,7 +94,7 @@ fn environment_look(args: &[String]) -> Option<Look> {
     // same call.
     let colour = term::piped_stdout_colour_level(args)? > 0;
 
-    Some(Look { colour, unicode: unicode_symbols(), grouping: Grouping::detect() })
+    Some(Look { colour, unicode: crate::term::unicode_symbols(), grouping: Grouping::detect() })
 }
 
 /// `process.arch` and `process.platform` as Node names them; anything else is Node's.

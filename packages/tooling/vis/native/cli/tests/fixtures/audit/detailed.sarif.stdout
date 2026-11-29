@@ -1,0 +1,323 @@
+<CLOCK> INFO ...............................................................
+
+Scan completed in <TIME>
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "results": [
+        {
+          "level": "error",
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "kind": "package",
+                  "name": "left-pad@1.3.0"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "package.json"
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "GHSA-aaaa-bbbb-cccc: left-pad@1.3.0 — Prototype pollution in left-pad (fix: 1.3.1)"
+          },
+          "partialFingerprints": {
+            "advisoryId": "GHSA-aaaa-bbbb-cccc",
+            "package": "left-pad",
+            "version": "1.3.0"
+          },
+          "properties": {
+            "aliases": [
+              "CVE-2024-0001"
+            ],
+            "fixedVersions": [
+              "1.3.1"
+            ],
+            "packageName": "left-pad",
+            "packageVersion": "1.3.0",
+            "severityLabel": "high"
+          },
+          "ruleId": "GHSA-aaaa-bbbb-cccc"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "kind": "package",
+                  "name": "left-pad@1.3.0"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "package.json"
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "CVE-2024-0002: left-pad@1.3.0 — Uses `eval` & <b>bold</b> \"quoted\""
+          },
+          "partialFingerprints": {
+            "advisoryId": "CVE-2024-0002",
+            "package": "left-pad",
+            "version": "1.3.0"
+          },
+          "properties": {
+            "cvssScore": 9.8,
+            "packageName": "left-pad",
+            "packageVersion": "1.3.0",
+            "severityLabel": "critical"
+          },
+          "ruleId": "CVE-2024-0002"
+        },
+        {
+          "level": "none",
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "kind": "package",
+                  "name": "zod@3.22.0"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "package.json"
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "MAL-2024-1: zod@3.22.0 — no summary"
+          },
+          "partialFingerprints": {
+            "advisoryId": "MAL-2024-1",
+            "package": "zod",
+            "version": "3.22.0"
+          },
+          "properties": {
+            "packageName": "zod",
+            "packageVersion": "3.22.0",
+            "severityLabel": "none"
+          },
+          "ruleId": "MAL-2024-1"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "kind": "package",
+                  "name": "zod@3.22.0"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "package.json"
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "PYSEC-2021-7: zod@3.22.0 — no summary"
+          },
+          "partialFingerprints": {
+            "advisoryId": "PYSEC-2021-7",
+            "package": "zod",
+            "version": "3.22.0"
+          },
+          "properties": {
+            "aliases": [
+              "GHSA-1234-5678-9abc"
+            ],
+            "cvssScore": null,
+            "packageName": "zod",
+            "packageVersion": "3.22.0",
+            "severityLabel": "low"
+          },
+          "ruleId": "PYSEC-2021-7"
+        },
+        {
+          "level": "warning",
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "kind": "package",
+                  "name": "@scope/b@1.0.0"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "package.json"
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "GHSA-dddd-eeee-ffff: @scope/b@1.0.0 — First line\nSecond line (fix: 1.0.1, 2.0.0)"
+          },
+          "partialFingerprints": {
+            "advisoryId": "GHSA-dddd-eeee-ffff",
+            "package": "@scope/b",
+            "version": "1.0.0"
+          },
+          "properties": {
+            "cvssScore": 5.5,
+            "fixedVersions": [
+              "1.0.1",
+              "2.0.0"
+            ],
+            "packageName": "@scope/b",
+            "packageVersion": "1.0.0",
+            "severityLabel": "medium"
+          },
+          "ruleId": "GHSA-dddd-eeee-ffff"
+        }
+      ],
+      "tool": {
+        "driver": {
+          "informationUri": "https://github.com/visulima/visulima",
+          "name": "vis-audit",
+          "rules": [
+            {
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "fullDescription": {
+                "text": "Prototype pollution in left-pad"
+              },
+              "helpUri": "https://github.com/advisories/GHSA-aaaa-bbbb-cccc",
+              "id": "GHSA-aaaa-bbbb-cccc",
+              "name": "GHSA-aaaa-bbbb-cccc",
+              "properties": {
+                "precision": "very-high",
+                "security-severity": "8.0",
+                "severity-label": "high",
+                "tags": [
+                  "security",
+                  "vulnerability",
+                  "supply-chain",
+                  "severity:high"
+                ]
+              },
+              "shortDescription": {
+                "text": "Prototype pollution in left-pad"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "fullDescription": {
+                "text": "Uses `eval` & <b>bold</b> \"quoted\""
+              },
+              "helpUri": "https://nvd.nist.gov/vuln/detail/CVE-2024-0002",
+              "id": "CVE-2024-0002",
+              "name": "CVE-2024-0002",
+              "properties": {
+                "precision": "very-high",
+                "security-severity": "9.8",
+                "severity-label": "critical",
+                "tags": [
+                  "security",
+                  "vulnerability",
+                  "supply-chain",
+                  "severity:critical"
+                ]
+              },
+              "shortDescription": {
+                "text": "Uses `eval` & <b>bold</b> \"quoted\""
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "fullDescription": {
+                "text": "Advisory MAL-2024-1"
+              },
+              "helpUri": "https://osv.dev/vulnerability/MAL-2024-1",
+              "id": "MAL-2024-1",
+              "name": "MAL-2024-1",
+              "properties": {
+                "precision": "very-high",
+                "security-severity": "0.0",
+                "severity-label": "none",
+                "tags": [
+                  "security",
+                  "vulnerability",
+                  "supply-chain",
+                  "severity:none"
+                ]
+              },
+              "shortDescription": {
+                "text": ""
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "fullDescription": {
+                "text": "Advisory PYSEC-2021-7"
+              },
+              "helpUri": "https://osv.dev/vulnerability/PYSEC-2021-7",
+              "id": "PYSEC-2021-7",
+              "name": "PYSEC-2021-7",
+              "properties": {
+                "precision": "very-high",
+                "security-severity": "2.5",
+                "severity-label": "low",
+                "tags": [
+                  "security",
+                  "vulnerability",
+                  "supply-chain",
+                  "severity:low"
+                ]
+              },
+              "shortDescription": {
+                "text": ""
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "fullDescription": {
+                "text": "First line\nSecond line"
+              },
+              "helpUri": "https://github.com/advisories/GHSA-dddd-eeee-ffff",
+              "id": "GHSA-dddd-eeee-ffff",
+              "name": "GHSA-dddd-eeee-ffff",
+              "properties": {
+                "precision": "very-high",
+                "security-severity": "5.5",
+                "severity-label": "medium",
+                "tags": [
+                  "security",
+                  "vulnerability",
+                  "supply-chain",
+                  "severity:medium"
+                ]
+              },
+              "shortDescription": {
+                "text": "First line"
+              }
+            }
+          ],
+          "version": "alpha"
+        }
+      }
+    }
+  ],
+  "version": "2.1.0"
+}

@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { DELEGATED_COLOUR_ENVIRONMENTS, SHORT_COLOUR_ENVIRONMENTS } from "./colour-environments";
 import { binary, Harness, nodeEntry, workspaceFiles } from "./workspace-parity-harness";
 
 /**
@@ -285,7 +286,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             run({ cache, native: false, url: `${base}/keys` });
         });
 
-        it.each([[["--clear"]], [[]], [["--json", "--json"]], [["--json", "--cwd", "."]]])("hands over the arguments %j", (args) => {
+        it.each([[["--json", "--json"]], [["--clear", "--clear"]], [["--json", "--cwd", "."]], [["extra"]], [["--json=true"]]])("hands over the arguments %j", (args) => {
             expect.hasAssertions();
 
             run({ args, cache: OLD_CACHE, native: false, url: `${base}/keys` });
@@ -301,6 +302,87 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect.hasAssertions();
 
             run({ extra, native: false, url: `${base}/keys` });
+        });
+    });
+    describe("the text form", () => {
+        it("prints one line for a refresh that works and writes the cache the way Node does", () => {
+            expect.hasAssertions();
+
+            const stdout = run({ args: [], exactCache: true, native: true, url: `${base}/keys` });
+
+            expect(stdout).toContain("SUCCESS");
+            expect(stdout).toContain("Refreshed npm signing keys (2 keys).");
+        });
+
+        it("counts what the answer holds", () => {
+            expect.hasAssertions();
+
+            expect(run({ args: [], native: true, url: `${base}/empty` })).toContain("Refreshed npm signing keys (0 keys).");
+            expect(run({ args: [], cache: OLD_CACHE, native: true, url: `${base}/pretty` })).toContain("Refreshed npm signing keys (1 keys).");
+        });
+
+        it.each(["/500", "/404"])("falls back to the old keys for %s with a warning on stderr", (path) => {
+            expect.hasAssertions();
+
+            const files = workspaceFiles({});
+            const [, nativeRoot] = harness.pair(files);
+            const home = makeHome(OLD_CACHE);
+            const answered = harness.runNative([], nativeRoot, { HOME: home, VIS_DEBUG_DECLINE: "1", VIS_NPM_KEYS_URL: `${base}${path}` });
+
+            expect(answered.status).toBe(0);
+            expect(answered.stdout).toBe("");
+            expect(answered.stderr).toContain("WARNING");
+
+            run({ args: [], cache: OLD_CACHE, native: true, url: `${base}${path}` });
+        });
+
+        it.each(["/500", "/404"])("reports the failure for %s on stderr and exits 1 without a cache", (path) => {
+            expect.hasAssertions();
+
+            run({ args: [], native: true, url: `${base}${path}` });
+        });
+
+        it("reports a refused connection like a failed fetch", async () => {
+            expect.hasAssertions();
+
+            const url = await refusedUrl();
+
+            run({ args: [], native: true, url });
+            run({ args: [], cache: OLD_CACHE, native: true, url });
+        });
+
+        it.each([[["--clear"]], [["--clear", "--json"]]])("drops the cache with %j", (args) => {
+            expect.hasAssertions();
+
+            run({ args, cache: OLD_CACHE, native: true, url: `${base}/keys` });
+            run({ args, native: true, url: `${base}/keys` });
+        });
+
+        it.each([{ COLUMNS: "40" }, { COLUMNS: "60" }, { COLUMNS: "120" }, ...SHORT_COLOUR_ENVIRONMENTS, { FORCE_COLOR: "3", GITHUB_ACTIONS: "true", TERM: "xterm-256color" }])("wraps and colours the line the way pail does under %j", (extra) => {
+            expect.hasAssertions();
+
+            run({ args: [], extra, native: true, url: `${base}/keys` });
+            run({ args: [], cache: OLD_CACHE, extra, native: true, url: `${base}/500` });
+            run({ args: [], extra, native: true, url: `${base}/500` });
+            run({ args: ["--clear"], cache: OLD_CACHE, extra, native: true, url: `${base}/keys` });
+        });
+
+        it.each(DELEGATED_COLOUR_ENVIRONMENTS)("hands the run to Node under %j", (extra) => {
+            expect.hasAssertions();
+
+            run({ args: [], extra, native: false, url: `${base}/keys` });
+        });
+
+        it.each(["/invalid-json", "/redirect", "/bom"])("hands over the answer of %s", (path) => {
+            expect.hasAssertions();
+
+            run({ args: [], cache: OLD_CACHE, native: false, url: `${base}${path}` });
+        });
+
+        it("hands over a run with a proxy in the environment", () => {
+            expect.hasAssertions();
+
+            run({ args: [], extra: { HTTPS_PROXY: "http://127.0.0.1:9" }, native: false, url: `${base}/keys` });
         });
     });
 });

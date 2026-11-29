@@ -76,7 +76,7 @@ fn paint(open: u8, close: u8, text: &str) -> String {
 
 impl Renderer {
     pub(super) fn new(quiet: bool, verbose: bool, colour: bool) -> Self {
-        let unicode = std::env::var_os("TERM").is_none_or(|term| term != "linux");
+        let unicode = crate::term::unicode_symbols();
 
         Self { quiet, verbose, colour, unicode }
     }

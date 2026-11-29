@@ -1,5 +1,6 @@
-//! `vis security keys-refresh --json [--clear]` — the native port of `src/commands/security/keys-refresh.ts` for
-//! its JSON form: drop the cached npm signing keys, or fetch a fresh set and cache it.
+//! `vis security keys-refresh [--json] [--clear]` — the native port of `src/commands/security/keys-refresh.ts`: drop the
+//! cached npm signing keys, or fetch a fresh set and cache it. The text form prints one pail block (see [`say`]); the JSON
+//! form prints a document.
 //!
 //! Node (`fetchRegistryKeys` in `src/security/marshalls/registry-keys.ts`) asks `VIS_NPM_KEYS_URL`, or
 //! `https://registry.npmjs.org/-/npm/v1/keys`, with `fetch` and a 15 second limit, caches
@@ -9,7 +10,7 @@
 //!
 //! Everything it cannot reproduce goes to Node before anything is printed or written:
 //!
-//! - the text form and every other argument;
+//! - every other argument, and a text form whose pail layout the environment does not decide;
 //! - an environment where Node's `fetch` and this client would not reach the same server the same way: a proxy
 //!   variable (Node ignores them unless `NODE_USE_ENV_PROXY` or `NODE_OPTIONS` ask for them), a CA file, or a
 //!   TLS or Node option (see [`node_fetch::network_environment_is_plain`]);
@@ -48,7 +49,8 @@ use crate::cache::dirs::vis_cache_dir;
 use crate::http::{node_fetch, HttpClient, HttpConfig, HttpError};
 use crate::js::{json_number, json_string, pretty_document};
 use crate::node_context::context_decline;
-use crate::output::write_stdout;
+use crate::output::write_streams;
+use crate::pail::{Layout, Level};
 
 const DEFAULT_KEYS_URL: &str = "https://registry.npmjs.org/-/npm/v1/keys";
 /// `DEFAULT_FETCH_TIMEOUT_MS` of the Node module.
@@ -58,12 +60,14 @@ const TTL_MS: u64 = 24 * 60 * 60 * 1000;
 /// What a run prints and the status it ends with.
 struct Outcome {
     stdout: String,
+    stderr: String,
     status: i32,
 }
 
 #[derive(Clone, Copy)]
 struct Flags {
     clear: bool,
+    json: bool,
 }
 
 /// The cached key set: how many keys the file holds.
@@ -86,32 +90,49 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
         Err(reason) => crate::process::delegate_because(&reason, raw_args),
     };
 
-    write_stdout("security", "the output", &outcome.stdout);
+    write_streams("security", &outcome.stdout, &outcome.stderr);
 
     exit(outcome.status)
 }
 
+/// `--json` and `--clear`, each at most once, in either order.
 fn parse(args: &[String]) -> Option<Flags> {
-    match args {
-        [security, keys_refresh, json]
-            if security == "security" && keys_refresh == "keys-refresh" && json == "--json" =>
-        {
-            Some(Flags { clear: false })
+    let flags = args.strip_prefix(&["security".to_owned(), "keys-refresh".to_owned()])?;
+    let mut parsed = Flags { clear: false, json: false };
+
+    for flag in flags {
+        let slot = match flag.as_str() {
+            "--json" => &mut parsed.json,
+            "--clear" => &mut parsed.clear,
+            _ => return None,
+        };
+
+        if std::mem::replace(slot, true) {
+            return None;
         }
-        [security, keys_refresh, first, second]
-            if security == "security"
-                && keys_refresh == "keys-refresh"
-                && matches!((first.as_str(), second.as_str()), ("--json", "--clear") | ("--clear", "--json")) =>
-        {
-            Some(Flags { clear: true })
-        }
-        _ => None,
     }
+
+    Some(parsed)
+}
+
+/// One pail block in the text form, wrapped the way pail wraps it, or the reason it is Node's: a character pail measures
+/// differently than this crate does.
+fn say(layout: Layout, level: Level, message: &str) -> Result<Outcome, String> {
+    let block =
+        layout.block_fitting_with_dash(level, message).ok_or("the line holds a character pail measures differently")?;
+    let (stdout, stderr) = if level.to_stderr() { (String::new(), block) } else { (block, String::new()) };
+
+    Ok(Outcome { stdout, stderr, status: i32::from(level == Level::Error) })
 }
 
 /// The outcome of a run, or the reason it is Node's.
 fn answer(args: &[String]) -> Result<Outcome, String> {
-    let flags = parse(args).ok_or("not `security keys-refresh --json [--clear]`")?;
+    let flags = parse(args).ok_or("not `security keys-refresh` with only `--json` and `--clear`")?;
+    let layout = if flags.json {
+        None
+    } else {
+        Some(Layout::detect(args).ok_or("pail's layout is not decided by the environment")?)
+    };
 
     if let Some(reason) = context_decline() {
         return Err(reason.to_owned());
@@ -126,7 +147,7 @@ fn answer(args: &[String]) -> Result<Outcome, String> {
         .join("npmjs.json");
 
     if flags.clear {
-        return clear(&file);
+        return clear(&file, layout);
     }
 
     let url = match env::var("VIS_NPM_KEYS_URL") {
@@ -139,49 +160,86 @@ fn answer(args: &[String]) -> Result<Outcome, String> {
         return Err(format!("VIS_NPM_KEYS_URL {url:?} is not a URL `fetch` and the client read alike"));
     }
 
-    refresh(&file, &url)
+    refresh(&file, &url, layout)
 }
 
 /// `clearRegistryKeysCache`: remove the file when there is one.
-fn clear(file: &Path) -> Result<Outcome, String> {
-    let cleared = match fs::symlink_metadata(file) {
-        Ok(metadata) if metadata.is_file() => {
-            fs::remove_file(file).map_err(|error| format!("the cache file cannot be removed: {error}"))?;
-
-            true
-        }
+fn clear(file: &Path, layout: Option<Layout>) -> Result<Outcome, String> {
+    let exists = match fs::symlink_metadata(file) {
+        Ok(metadata) if metadata.is_file() => true,
         Ok(_) => return Err("the cache path is not a regular file".to_owned()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => return Err(format!("the cache file cannot be read: {error}")),
     };
+    // Said before the file goes, so a line that cannot be printed leaves it where it is.
+    let line = layout
+        .map(|layout| {
+            let message =
+                if exists { "Cleared cached npm signing keys." } else { "No cached npm signing keys to clear." };
 
-    Ok(Outcome {
-        stdout: pretty_document(&[("cleared", cleared.to_string()), ("refetched", "false".to_owned())]),
+            say(layout, Level::Success, message)
+        })
+        .transpose()?;
+
+    if exists {
+        fs::remove_file(file).map_err(|error| format!("the cache file cannot be removed: {error}"))?;
+    }
+
+    Ok(line.unwrap_or_else(|| Outcome {
+        stdout: pretty_document(&[("cleared", exists.to_string()), ("refetched", "false".to_owned())]),
+        stderr: String::new(),
         status: 0,
-    })
+    }))
 }
 
-fn refresh(file: &Path, url: &str) -> Result<Outcome, String> {
+fn refresh(file: &Path, url: &str, layout: Option<Layout>) -> Result<Outcome, String> {
     let cached = read_cache(file)?;
     let client =
         HttpClient::new(node_fetch::fetch_config(HttpConfig::from_env(FETCH_TIMEOUT, FETCH_TIMEOUT), FETCH_TIMEOUT));
 
     // A failed request, a failed write and a refused status all end the way Node's `catch` and `!response.ok`
     // do: the old keys when there are some, the `fetch-failed` document otherwise.
-    let fetched = match client.get(url, &[("accept", "application/json")]) {
+    let answered = match client.get(url, &[("accept", "application/json")]) {
         Ok(response) => {
             let text = response.text().map_err(|error| format!("the answer is not UTF-8 text: {error}"))?;
-            let keys = fetched_keys(text).ok_or("a 2xx answer that is not a JSON object Node reads the same way")?;
 
-            store(file, &keys).then_some(keys)
+            Some(fetched_keys(text).ok_or("a 2xx answer that is not a JSON object Node reads the same way")?)
         }
         // `fetch` has no size limit, so a body over this client's is Node's to read.
         Err(error @ (HttpError::TooLarge { .. } | HttpError::Redirect(_))) => return Err(error.to_string()),
         Err(_) => None,
     };
 
-    Ok(match (fetched, cached) {
-        (Some(keys), _) => Outcome {
+    // The three lines the run can end with, built before the cache is written so that nothing is left behind by a run
+    // that ends in Node.
+    let lines = layout
+        .map(|layout| -> Result<[Outcome; 3], String> {
+            let fresh = answered.as_ref().map_or(0, |keys| keys.count);
+            let old = cached.as_ref().map_or(0, |old| old.count);
+
+            Ok([
+                say(layout, Level::Success, &format!("Refreshed npm signing keys ({fresh} keys)."))?,
+                say(
+                    layout,
+                    Level::Warning,
+                    &format!("Network fetch failed \u{2014} falling back to expired cache ({old} keys)."),
+                )?,
+                say(
+                    layout,
+                    Level::Error,
+                    "Failed to fetch npm signing keys (network error and no cached keys available).",
+                )?,
+            ])
+        })
+        .transpose()?;
+
+    let fetched = answered.and_then(|keys| store(file, &keys).then_some(keys));
+
+    Ok(match (fetched, cached, lines) {
+        (Some(_), _, Some([done, _, _])) | (None, Some(_), Some([_, done, _])) | (None, None, Some([_, _, done])) => {
+            done
+        }
+        (Some(keys), _, None) => Outcome {
             stdout: pretty_document(&[
                 ("cleared", "false".to_owned()),
                 ("fromCache", "false".to_owned()),
@@ -189,9 +247,10 @@ fn refresh(file: &Path, url: &str) -> Result<Outcome, String> {
                 ("refetched", "true".to_owned()),
                 ("stale", "false".to_owned()),
             ]),
+            stderr: String::new(),
             status: 0,
         },
-        (None, Some(old)) => Outcome {
+        (None, Some(old), None) => Outcome {
             stdout: pretty_document(&[
                 ("cleared", "false".to_owned()),
                 ("fromCache", "true".to_owned()),
@@ -199,14 +258,16 @@ fn refresh(file: &Path, url: &str) -> Result<Outcome, String> {
                 ("refetched", "false".to_owned()),
                 ("stale", "true".to_owned()),
             ]),
+            stderr: String::new(),
             status: 0,
         },
-        (None, None) => Outcome {
+        (None, None, None) => Outcome {
             stdout: pretty_document(&[
                 ("cleared", "false".to_owned()),
                 ("error", "\"fetch-failed\"".to_owned()),
                 ("refetched", "false".to_owned()),
             ]),
+            stderr: String::new(),
             status: 1,
         },
     })
@@ -432,21 +493,53 @@ mod tests {
     }
 
     #[test]
-    fn only_the_json_forms_are_native() {
-        assert!(parse(&args(&["security", "keys-refresh", "--json"])).is_some_and(|flags| !flags.clear));
-        assert!(parse(&args(&["security", "keys-refresh", "--clear", "--json"])).is_some_and(|flags| flags.clear));
-        assert!(parse(&args(&["security", "keys-refresh", "--json", "--clear"])).is_some_and(|flags| flags.clear));
+    fn the_two_flags_are_native_each_once_in_either_order() {
+        let flags = |words: &[&str]| parse(&args(words)).map(|flags| (flags.json, flags.clear));
+
+        assert_eq!(flags(&["security", "keys-refresh"]), Some((false, false)));
+        assert_eq!(flags(&["security", "keys-refresh", "--json"]), Some((true, false)));
+        assert_eq!(flags(&["security", "keys-refresh", "--clear"]), Some((false, true)));
+        assert_eq!(flags(&["security", "keys-refresh", "--clear", "--json"]), Some((true, true)));
+        assert_eq!(flags(&["security", "keys-refresh", "--json", "--clear"]), Some((true, true)));
 
         for other in [
-            &["security", "keys-refresh"][..],
-            &["security", "keys-refresh", "--clear"],
-            &["security", "keys-refresh", "--json", "--json"],
+            &["security", "keys-refresh", "--json", "--json"][..],
+            &["security", "keys-refresh", "--clear", "--clear"],
             &["security", "keys-refresh", "--json", "--cwd", "."],
             &["security", "keys-refresh", "--json=true"],
+            &["security", "keys-refresh", "extra"],
             &["security", "list", "--json"],
         ] {
             assert!(parse(&args(other)).is_none(), "{other:?}");
         }
+    }
+
+    #[test]
+    fn a_long_line_wraps_the_way_pail_wraps_it() {
+        let layout = Layout { width: 40, colour: false };
+        let outcome = say(layout, Level::Success, "Refreshed npm signing keys (123456789 keys).").unwrap();
+
+        // A space that does not fit leads the next line.
+        assert!(
+            outcome.stdout.ends_with("\n\nRefreshed npm signing keys (123456789\n keys).\n"),
+            "{:?}",
+            outcome.stdout
+        );
+        assert!(say(layout, Level::Success, "caf\u{e9}").is_err());
+    }
+
+    #[test]
+    fn the_error_line_ends_the_run_with_status_one_on_stderr() {
+        let layout = Layout { width: 120, colour: false };
+        let outcome = say(layout, Level::Error, "Failed.").unwrap();
+
+        assert_eq!((outcome.stdout.as_str(), outcome.status), ("", 1));
+        assert!(outcome.stderr.ends_with("Failed.\n"));
+
+        let warned = say(layout, Level::Warning, "Slow.").unwrap();
+
+        assert_eq!((warned.stdout.as_str(), warned.status), ("", 0));
+        assert!(warned.stderr.ends_with("Slow.\n"));
     }
 
     #[test]

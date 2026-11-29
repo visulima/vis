@@ -1,5 +1,6 @@
 //! The part of node-semver's `maxSatisfying(versions, range, { includePrerelease: true })` that
-//! `vis sbom` needs, ported from semver 7.8.5 (`classes/range.js`).
+//! `vis sbom` needs, and of `satisfies(version, range)` (default options) that the resolution paths of `vis audit`
+//! need, ported from semver 7.8.5 (`classes/range.js`).
 //!
 //! Only the range grammar below is evaluated: comparators (`>=`, `>`, `<=`, `<`, `=` or none), caret,
 //! tilde and x-ranges over `major[.minor[.patch[-pre]]]`, joined by spaces and `||`, and hyphen ranges between
@@ -280,24 +281,37 @@ fn zero_pre() -> Vec<Ident> {
     vec![Ident::Num(0)]
 }
 
+/// The pre-release of a lower bound that names none (`>=1.2.0`): `-0` with `includePrerelease`, nothing otherwise. An
+/// upper bound (`<2.0.0-0`) carries its `-0` under both.
+fn lower_pre(include_prerelease: bool) -> Vec<Ident> {
+    if include_prerelease {
+        zero_pre()
+    } else {
+        Vec::new()
+    }
+}
+
 fn bound(op: Op, main: [u64; 3], pre: Vec<Ident>) -> Comparator {
     Some((op, Version { main, pre }))
 }
 
 /// `replaceCaret` and `replaceTilde` of node-semver with `includePrerelease`.
-fn caret_or_tilde(partial: &Partial, caret: bool) -> Vec<Comparator> {
+fn caret_or_tilde(partial: &Partial, caret: bool, include_prerelease: bool) -> Vec<Comparator> {
     let Part::Number(major) = partial.major else {
         return vec![None];
     };
 
     let Part::Number(minor) = partial.minor else {
-        return vec![bound(Op::Ge, [major, 0, 0], zero_pre()), bound(Op::Lt, [major + 1, 0, 0], zero_pre())];
+        return vec![
+            bound(Op::Ge, [major, 0, 0], lower_pre(include_prerelease)),
+            bound(Op::Lt, [major + 1, 0, 0], zero_pre()),
+        ];
     };
 
     let Part::Number(patch) = partial.patch else {
         let upper = if caret && major != 0 { [major + 1, 0, 0] } else { [major, minor + 1, 0] };
 
-        return vec![bound(Op::Ge, [major, minor, 0], zero_pre()), bound(Op::Lt, upper, zero_pre())];
+        return vec![bound(Op::Ge, [major, minor, 0], lower_pre(include_prerelease)), bound(Op::Lt, upper, zero_pre())];
     };
 
     let upper = match (caret, major, minor) {
@@ -310,7 +324,7 @@ fn caret_or_tilde(partial: &Partial, caret: bool) -> Vec<Comparator> {
 }
 
 /// `replaceXRange`, with the comparator operator the token carried.
-fn x_range(op: &str, partial: &Partial) -> Vec<Comparator> {
+fn x_range(op: &str, partial: &Partial, include_prerelease: bool) -> Vec<Comparator> {
     let any_wild = partial.patch.number().is_none();
     let op = if op == "=" && any_wild { "" } else { op };
 
@@ -331,17 +345,25 @@ fn x_range(op: &str, partial: &Partial) -> Vec<Comparator> {
             _ => (Op::Lt, [major, minor, 0]),
         };
 
-        return vec![bound(op, main, zero_pre())];
+        let pre = if op == Op::Ge { lower_pre(include_prerelease) } else { zero_pre() };
+
+        return vec![bound(op, main, pre)];
     }
 
     if partial.minor.number().is_none() {
-        return vec![bound(Op::Ge, [major, 0, 0], zero_pre()), bound(Op::Lt, [major + 1, 0, 0], zero_pre())];
+        return vec![
+            bound(Op::Ge, [major, 0, 0], lower_pre(include_prerelease)),
+            bound(Op::Lt, [major + 1, 0, 0], zero_pre()),
+        ];
     }
 
     let minor = partial.minor.number().unwrap_or(0);
 
     let Part::Number(patch) = partial.patch else {
-        return vec![bound(Op::Ge, [major, minor, 0], zero_pre()), bound(Op::Lt, [major, minor + 1, 0], zero_pre())];
+        return vec![
+            bound(Op::Ge, [major, minor, 0], lower_pre(include_prerelease)),
+            bound(Op::Lt, [major, minor + 1, 0], zero_pre()),
+        ];
     };
 
     let op = match op {
@@ -356,15 +378,15 @@ fn x_range(op: &str, partial: &Partial) -> Vec<Comparator> {
 }
 
 /// `hyphenReplace`: `from - to` is `>=from <=to`, with the missing parts of either side taken as wildcards.
-fn hyphen(from: &Partial, to: &Partial) -> Vec<Comparator> {
+fn hyphen(from: &Partial, to: &Partial, include_prerelease: bool) -> Vec<Comparator> {
     let mut comparators = Vec::new();
 
     if let Part::Number(major) = from.major {
         comparators.push(match (from.minor, from.patch) {
-            (Part::Wild, _) => bound(Op::Ge, [major, 0, 0], zero_pre()),
-            (Part::Number(minor), Part::Wild) => bound(Op::Ge, [major, minor, 0], zero_pre()),
+            (Part::Wild, _) => bound(Op::Ge, [major, 0, 0], lower_pre(include_prerelease)),
+            (Part::Number(minor), Part::Wild) => bound(Op::Ge, [major, minor, 0], lower_pre(include_prerelease)),
             (Part::Number(minor), Part::Number(patch)) if from.pre.is_empty() => {
-                bound(Op::Ge, [major, minor, patch], zero_pre())
+                bound(Op::Ge, [major, minor, patch], lower_pre(include_prerelease))
             }
             (Part::Number(minor), Part::Number(patch)) => bound(Op::Ge, [major, minor, patch], from.pre.clone()),
         });
@@ -376,6 +398,10 @@ fn hyphen(from: &Partial, to: &Partial) -> Vec<Comparator> {
         comparators.push(match (to.minor, to.patch) {
             (Part::Wild, _) => bound(Op::Lt, [major + 1, 0, 0], zero_pre()),
             (Part::Number(minor), Part::Wild) => bound(Op::Lt, [major, minor + 1, 0], zero_pre()),
+            // `<=to` without `includePrerelease`, which holds the same versions as `<to+1-0`.
+            (Part::Number(minor), Part::Number(patch)) if to.pre.is_empty() && !include_prerelease => {
+                bound(Op::Le, [major, minor, patch], Vec::new())
+            }
             (Part::Number(minor), Part::Number(patch)) if to.pre.is_empty() => {
                 bound(Op::Lt, [major, minor, patch + 1], zero_pre())
             }
@@ -389,13 +415,13 @@ fn hyphen(from: &Partial, to: &Partial) -> Vec<Comparator> {
 }
 
 /// The comparators of a set that is one hyphen range, `Unsupported` for anything else around a ` - `.
-fn parse_hyphen(set: &str) -> Parsed<Vec<Comparator>> {
+fn parse_hyphen(set: &str, include_prerelease: bool) -> Parsed<Vec<Comparator>> {
     let Some((from, to)) = set.split_once(" - ") else {
         return Parsed::Unsupported;
     };
 
     match (parse_partial(from.trim()), parse_partial(to.trim())) {
-        (Parsed::Valid(from), Parsed::Valid(to)) => Parsed::Valid(hyphen(&from, &to)),
+        (Parsed::Valid(from), Parsed::Valid(to)) => Parsed::Valid(hyphen(&from, &to, include_prerelease)),
         _ => Parsed::Unsupported,
     }
 }
@@ -406,7 +432,7 @@ fn is_foreign(character: char) -> bool {
 }
 
 /// The comparators of one space-separated token, `Invalid` when node-semver throws for it.
-fn parse_token(token: &str) -> Parsed<Vec<Comparator>> {
+fn parse_token(token: &str, include_prerelease: bool) -> Parsed<Vec<Comparator>> {
     let (op, rest) = if let Some(rest) = token.strip_prefix('^') {
         ("^", rest)
     } else if let Some(rest) = token.strip_prefix('~') {
@@ -427,10 +453,10 @@ fn parse_token(token: &str) -> Parsed<Vec<Comparator>> {
 
     match parse_partial(rest) {
         Parsed::Valid(partial) => Parsed::Valid(match op {
-            "^" => caret_or_tilde(&partial, true),
-            "~" => caret_or_tilde(&partial, false),
+            "^" => caret_or_tilde(&partial, true, include_prerelease),
+            "~" => caret_or_tilde(&partial, false, include_prerelease),
             _ if partial.misordered => return Parsed::Invalid,
-            _ => x_range(op, &partial),
+            _ => x_range(op, &partial, include_prerelease),
         }),
         Parsed::Invalid => Parsed::Invalid,
         Parsed::Unsupported => Parsed::Unsupported,
@@ -438,7 +464,7 @@ fn parse_token(token: &str) -> Parsed<Vec<Comparator>> {
 }
 
 /// The sets of a range, `||` apart; a version satisfies the range when it satisfies every comparator of one set.
-fn parse_range(text: &str) -> Parsed<Vec<Vec<Comparator>>> {
+fn parse_range(text: &str, include_prerelease: bool) -> Parsed<Vec<Vec<Comparator>>> {
     if !text.is_ascii() {
         return Parsed::Unsupported;
     }
@@ -457,7 +483,7 @@ fn parse_range(text: &str) -> Parsed<Vec<Vec<Comparator>>> {
         let set = set.trim();
 
         if set.contains(" - ") {
-            match parse_hyphen(set) {
+            match parse_hyphen(set, include_prerelease) {
                 Parsed::Valid(comparators) => sets.push(comparators),
                 Parsed::Invalid | Parsed::Unsupported => return Parsed::Unsupported,
             }
@@ -483,7 +509,7 @@ fn parse_range(text: &str) -> Parsed<Vec<Vec<Comparator>>> {
                 _ => token,
             };
 
-            match parse_token(token) {
+            match parse_token(token, include_prerelease) {
                 Parsed::Valid(mut parsed) => comparators.append(&mut parsed),
                 Parsed::Invalid => return Parsed::Invalid,
                 Parsed::Unsupported => return Parsed::Unsupported,
@@ -520,7 +546,7 @@ fn satisfies(comparator: &Comparator, candidate: &Version) -> bool {
 /// version in the range, the first of equal ones, with entries that are not versions skipped. `Ok(None)` is
 /// node-semver's `null`, also for a range it rejects.
 pub(crate) fn max_satisfying(versions: &[String], range: &str) -> Result<Option<usize>, Unsupported> {
-    let sets = match parse_range(range) {
+    let sets = match parse_range(range, true) {
         Parsed::Valid(sets) => sets,
         Parsed::Invalid => return Ok(None),
         Parsed::Unsupported => return Err(Unsupported),
@@ -545,6 +571,28 @@ pub(crate) fn max_satisfying(versions: &[String], range: &str) -> Result<Option<
     }
 
     Ok(best.map(|(index, _)| index))
+}
+
+/// `semver.satisfies(version, range)` with the default options: `false` for a range node-semver rejects and for text
+/// that is not a version, and a version with a pre-release satisfies a set only when one of its comparators names a
+/// pre-release of the same `major.minor.patch` (`testSet`).
+pub(crate) fn satisfies_range(version: &str, range: &str) -> Result<bool, Unsupported> {
+    let sets = match parse_range(range, false) {
+        Parsed::Valid(sets) => sets,
+        Parsed::Invalid => return Ok(false),
+        Parsed::Unsupported => return Err(Unsupported),
+    };
+    let candidate = match parse_version(version) {
+        Parsed::Valid(candidate) => candidate,
+        Parsed::Invalid => return Ok(false),
+        Parsed::Unsupported => return Err(Unsupported),
+    };
+
+    Ok(sets.iter().any(|set| {
+        set.iter().all(|comparator| satisfies(comparator, &candidate))
+            && (candidate.pre.is_empty()
+                || set.iter().flatten().any(|(_, bound)| !bound.pre.is_empty() && bound.main == candidate.main))
+    }))
 }
 
 #[cfg(test)]
@@ -573,6 +621,22 @@ mod tests {
         assert_eq!(pick(&["1.9.9-beta"], "<2"), Ok(Some("1.9.9-beta".to_owned())));
         assert_eq!(pick(&["2.0.0-beta.1"], "<2"), Ok(None));
         assert_eq!(pick(&["2.0.0-beta.1"], "^1.0.0"), Ok(None));
+    }
+
+    #[test]
+    fn satisfies_keeps_pre_releases_out_unless_a_comparator_names_one() {
+        use super::satisfies_range;
+
+        assert_eq!(satisfies_range("1.2.3", "^1.0.0"), Ok(true));
+        assert_eq!(satisfies_range("1.3.0-beta.1", "^1.0.0"), Ok(false));
+        assert_eq!(satisfies_range("1.2.3-beta.2", "^1.2.3-beta.1"), Ok(true));
+        assert_eq!(satisfies_range("1.2.4-beta.2", "^1.2.3-beta.1"), Ok(false));
+        assert_eq!(satisfies_range("1.0.0-0", "*"), Ok(false));
+        assert_eq!(satisfies_range("2.0.0", "1.0.0 - 2.0.0"), Ok(true));
+        assert_eq!(satisfies_range("2.0.1", "1.0.0 - 2.0.0"), Ok(false));
+        // A range node-semver rejects and text that is no version both fail the test instead of throwing.
+        assert_eq!(satisfies_range("1.0.0", "workspace:*"), Ok(false));
+        assert_eq!(satisfies_range("x", "*"), Ok(false));
     }
 
     #[test]

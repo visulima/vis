@@ -2,27 +2,15 @@
 //! `localeCompare` gives it.
 
 use std::collections::HashMap;
-use std::env;
 use std::path::Path;
 
 use secret_scanner_core::{Finding, RuleInfo};
 use serde::Serialize;
 
+use crate::collation::collate;
+
 /// The tool version Node stamps into SARIF (`toolVersion` in the secrets handler).
 const TOOL_VERSION: &str = "0.0.0-alpha";
-
-/// Whether Node's `localeCompare` orders rule ids as the root collation does: the locale variables
-/// ICU reads are unset, `C`/`POSIX` or English. Other locales order some letter pairs differently
-/// (Czech `ch`, Danish `aa`, Lithuanian `y`).
-pub(super) fn root_collation() -> bool {
-    ["LC_ALL", "LC_COLLATE", "LC_MESSAGES", "LANG", "LANGUAGE"].iter().all(|name| {
-        env::var_os(name).is_none_or(|value| {
-            let value = value.to_string_lossy().to_ascii_lowercase();
-
-            value.is_empty() || value == "c" || value == "posix" || value.starts_with("c.") || value.starts_with("en")
-        })
-    })
-}
 
 /// `encodeURIComponent` over one path segment.
 fn encode_segment(segment: &str) -> String {
@@ -44,19 +32,9 @@ fn sarif_uri(file: &str) -> String {
     file.split('/').map(encode_segment).collect::<Vec<_>>().join("/")
 }
 
-/// The ICU root collation order of the characters rule ids use: `_ - .`, then digits, then letters.
-/// Rule ids outside this alphabet have no order here (`None`).
-fn collation_key(id: &str) -> Option<Vec<u8>> {
-    id.bytes()
-        .map(|byte| match byte {
-            b'_' => Some(0),
-            b'-' => Some(1),
-            b'.' => Some(2),
-            b'0'..=b'9' => Some(3 + (byte - b'0')),
-            b'a'..=b'z' => Some(13 + (byte - b'a')),
-            _ => None,
-        })
-        .collect()
+/// Whether `collate` has an order for `id`: printable ASCII, which is what rule ids are made of.
+fn collatable(id: &str) -> bool {
+    id.bytes().all(|byte| (b' '..=b'~').contains(&byte))
 }
 
 /// SARIF's short description: at most 100 characters, cut with an ellipsis.
@@ -224,11 +202,12 @@ pub(super) fn render_sarif(findings: &[Finding], rules: &[RuleInfo], root: &Path
         }
     }
 
-    let mut keyed = ids.into_iter().map(|id| Some((collation_key(id)?, id))).collect::<Option<Vec<_>>>()?;
+    if !ids.iter().all(|id| collatable(id)) {
+        return None;
+    }
 
-    keyed.sort();
+    ids.sort_by(|a, b| collate(a, b));
 
-    let ids: Vec<&str> = keyed.into_iter().map(|(_, id)| id).collect();
     let index: HashMap<&str, usize> = ids.iter().enumerate().map(|(position, id)| (*id, position)).collect();
 
     let descriptions: Vec<String> = ids
@@ -316,40 +295,14 @@ mod tests {
     #[test]
     fn rule_ids_sort_like_icu_root_collation() {
         let mut ids = ["kingfisher.a.2", "kingfisher.a.10", "a_b", "a-b", "a.b", "ab", "a1", "A"];
-        let sortable: Vec<&str> = ids.iter().copied().filter(|id| collation_key(id).is_some()).collect();
 
-        assert_eq!(sortable.len(), 7);
+        assert!(ids.iter().all(|id| collatable(id)));
+        assert!(!collatable("é"));
+        assert!(!collatable("a\tb"));
 
-        ids.sort_by_key(|id| collation_key(id).unwrap_or_default());
+        ids.sort_by(|a, b| collate(a, b));
 
-        assert_eq!(&ids[1..], ["a_b", "a-b", "a.b", "a1", "ab", "kingfisher.a.10", "kingfisher.a.2"]);
-    }
-
-    #[test]
-    fn only_root_collation_locales_get_a_native_sarif_report() {
-        let allowed = |value: &str| {
-            ["LC_ALL", "LANG"].iter().for_each(|name| env::remove_var(name));
-            env::set_var("LANG", value);
-
-            root_collation()
-        };
-
-        // One test mutates the environment, so the cases run in sequence here.
-        assert!(allowed("C"));
-        assert!(allowed("POSIX"));
-        assert!(allowed("C.UTF-8"));
-        assert!(allowed("en_US.UTF-8"));
-        assert!(allowed("en_GB"));
-        assert!(allowed(""));
-        assert!(!allowed("cs_CZ.UTF-8"));
-        assert!(!allowed("da_DK.UTF-8"));
-        assert!(!allowed("sv_SE.UTF-8"));
-
-        env::remove_var("LANG");
-        env::set_var("LC_ALL", "cs_CZ.UTF-8");
-        assert!(!root_collation());
-        env::remove_var("LC_ALL");
-        assert!(root_collation());
+        assert_eq!(ids, ["A", "a_b", "a-b", "a.b", "a1", "ab", "kingfisher.a.10", "kingfisher.a.2"]);
     }
 
     #[test]

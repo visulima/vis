@@ -28,15 +28,20 @@ pub(crate) fn root_collation() -> bool {
 #[cfg(not(windows))]
 fn env_locale_sorts_like_root() -> bool {
     ["LC_ALL", "LC_MESSAGES", "LC_COLLATE", "LANG", "LANGUAGE"].iter().all(|key| match env::var(key) {
-        Ok(value) => {
-            let value = value.trim();
-            let language = value.split(['_', '.', '@', '-', ':']).next().unwrap_or_default();
-
-            value.is_empty() || matches!(language, "C" | "POSIX" | "en")
-        }
+        Ok(value) => env_value_sorts_like_root(&value),
         Err(env::VarError::NotPresent) => true,
         Err(env::VarError::NotUnicode(_)) => false,
     })
+}
+
+/// One locale variable. `C` and `POSIX` are the root collation, except with a `@` modifier: ICU then reads the
+/// `en-US-POSIX` tailoring, which orders by code point (`LANG=C@x` sorts `-`, `A`, `B`, `_`, `a`; observed on Node 26).
+#[cfg(not(windows))]
+fn env_value_sorts_like_root(value: &str) -> bool {
+    let value = value.trim();
+    let language = value.split(['_', '.', '@', '-', ':']).next().unwrap_or_default();
+
+    value.is_empty() || language == "en" || (matches!(language, "C" | "POSIX") && !value.contains('@'))
 }
 
 /// The Windows user locale name, `en-US` style; `None` when Windows does not give one.
@@ -145,6 +150,86 @@ mod tests {
         ] {
             assert!(!locale_sorts_like_root(name), "{name:?}");
         }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn locale_variables_sort_like_the_root_collation_as_node_resolves_them() {
+        // Each value was given to Node 26 as `LANG`: `Intl.Collator().resolvedOptions().locale` and a sort of
+        // `["a", "B", "_", "-", "A", "Ch", "h"]` told which of them order like the root collation.
+        for value in ["", "C", "POSIX", "C.UTF-8", "en", "en_US", "en_US.UTF-8", "en_GB", "en@euro", "en_US@x"] {
+            assert!(env_value_sorts_like_root(value), "{value:?}");
+        }
+
+        for value in [
+            "cs_CZ",
+            "cs_CZ.UTF-8",
+            "da_DK",
+            "da_DK.UTF-8",
+            "sv_SE.UTF-8",
+            // Code point order: `en-US-POSIX`.
+            "C@x",
+            "POSIX@x",
+            "C.UTF-8@x",
+            "C@",
+            // Node orders these like the root collation, but their language is not one this crate can name.
+            "english",
+            "posix",
+            "c",
+        ] {
+            assert!(!env_value_sorts_like_root(value), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn collation_matches_localecompare_on_case_digits_and_punctuation() {
+        let expected = [
+            "_x",
+            "-x",
+            ".x",
+            "@x",
+            "/x",
+            "10",
+            "1a",
+            "9",
+            "a",
+            "A",
+            "a b",
+            "a_b",
+            "a-b",
+            "a,b",
+            "a.b",
+            "a(b",
+            "a)b",
+            "a@b",
+            "a/b",
+            "a#b",
+            "a+b",
+            "a~b",
+            "a1",
+            "A1",
+            "a10",
+            "a2",
+            "ab",
+            "aB",
+            "Ab",
+            "aws_key",
+            "aws-key",
+            "aws.key",
+            "awskey",
+            "AwsKey",
+            "b",
+            "B",
+            "rule.a.10",
+            "rule.a.2",
+        ];
+        let mut keys = expected.to_vec();
+
+        keys.reverse();
+        keys.sort_by(|a, b| collate(a, b));
+
+        // Ground truth from `sort((a, b) => a.localeCompare(b))` on Node 26 with ICU, over this list.
+        assert_eq!(keys, expected);
     }
 
     #[test]

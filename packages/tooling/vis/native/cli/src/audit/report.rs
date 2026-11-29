@@ -6,14 +6,13 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use super::doc::J;
+use super::finding::Vuln;
 use crate::collation::collate;
-use crate::js::json_string;
 use crate::term::Style;
 
-/// `auditReportTool` of the handler: the same three fields in every report.
-const TOOL: &str = "{\n    \"informationUri\": \"https://github.com/visulima/visulima\",\n    \"name\": \"vis-audit\",\n    \"version\": \"alpha\"\n  }";
-
 /// One package of the lockfile, as the report counts it.
+#[derive(Clone, Copy)]
 pub(crate) struct Package<'a> {
     pub(crate) name: &'a str,
     pub(crate) version: &'a str,
@@ -47,36 +46,112 @@ pub(super) fn duplicates<'a>(packages: &[Package<'a>]) -> Vec<Duplicate<'a>> {
     found
 }
 
-fn duplicate_entry(duplicate: &Duplicate<'_>) -> String {
-    let versions: Vec<String> =
-        duplicate.versions.iter().map(|version| format!("        {}", json_string(version))).collect();
+/// One hop of a resolution path: a package name and the version the lockfile resolves it to.
+pub(super) type Hop = (String, String);
 
-    format!(
-        "    {{\n      \"name\": {},\n      \"versionCount\": {},\n      \"versions\": [\n{}\n      ]\n    }}",
-        json_string(duplicate.name),
-        duplicate.versions.len(),
-        versions.join(",\n")
-    )
+/// What `paths` of [`super::render`] gives for a package: the resolution paths to list for it.
+pub(super) type PathsOf<'a, 'p> = &'p dyn Fn(&Package<'a>) -> Result<Vec<Vec<Hop>>, String>;
+
+/// A package of the report: one the filter keeps, with every finding OSV lists for it and its resolution paths.
+pub(super) struct Entry<'a> {
+    pub(super) package: Package<'a>,
+    pub(super) vulns: Vec<Vuln>,
+    pub(super) paths: Vec<Vec<Hop>>,
 }
 
-/// The report of a scan that found nothing: `JSON.stringify(buildAuditReport(...), undefined, 2)` and a line feed.
-/// `packages` is the number of installed packages scanned, `generated_at` the `toISOString` text and `workspace_root`
-/// the root as the handler prints it.
-pub(super) fn clean_report(
+fn vuln_json(vuln: &Vuln) -> J {
+    let mut fields = Vec::new();
+
+    if !vuln.aliases.is_empty() {
+        fields.push(("aliases", J::strings(&vuln.aliases)));
+    }
+
+    if let Some(score) = vuln.cvss {
+        fields.push(("cvssScore", J::num(score)));
+    }
+
+    fields.push(("fixedVersions", J::strings(&vuln.fixed)));
+    fields.push(("id", J::s(&vuln.id)));
+    fields.push(("severity", J::s(vuln.severity.name())));
+    fields.push(("summary", J::s(&vuln.summary)));
+
+    J::Obj(fields)
+}
+
+fn entry_json(entry: &Entry<'_>) -> J {
+    let paths = entry
+        .paths
+        .iter()
+        .map(|path| {
+            J::Arr(
+                path.iter()
+                    .map(|(name, version)| J::Obj(vec![("name", J::s(name)), ("version", J::s(version))]))
+                    .collect(),
+            )
+        })
+        .collect();
+
+    J::Obj(vec![
+        ("acceptedRisk", J::null()),
+        ("dependencyPaths", J::Arr(paths)),
+        ("name", J::s(entry.package.name)),
+        ("socketAlerts", J::Arr(Vec::new())),
+        ("socketScore", J::null()),
+        ("version", J::s(entry.package.version)),
+        ("vulnerabilities", J::Arr(entry.vulns.iter().map(vuln_json).collect())),
+    ])
+}
+
+fn duplicate_json(duplicate: &Duplicate<'_>) -> J {
+    J::Obj(vec![
+        ("name", J::s(duplicate.name)),
+        ("versionCount", J::int(duplicate.versions.len())),
+        ("versions", J::Arr(duplicate.versions.iter().map(|version| J::s(*version)).collect())),
+    ])
+}
+
+/// The report: `JSON.stringify(buildAuditReport(...), undefined, 2)` and a line feed, for a scan with no policy decision
+/// and nothing unauditable. `packages` is the number of installed packages scanned, `entries` the packages the severity
+/// filter keeps, `generated_at` the `toISOString` text and `workspace_root` the root as the handler prints it.
+pub(super) fn report(
     packages: usize,
     duplicates: &[Duplicate<'_>],
+    entries: &[Entry<'_>],
     generated_at: &str,
     workspace_root: &str,
 ) -> String {
-    let entries: Vec<String> = duplicates.iter().map(duplicate_entry).collect();
-    let listed = if entries.is_empty() { "[]".to_owned() } else { format!("[\n{}\n  ]", entries.join(",\n")) };
-
-    format!(
-        "{{\n  \"bloomHits\": [],\n  \"duplicates\": {listed},\n  \"generatedAt\": {},\n  \"packages\": {packages},\n  \"policies\": [],\n  \"results\": [],\n  \"schemaVersion\": \"1.1\",\n  \"summary\": {{\n    \"accepted\": 0,\n    \"duplicatePackages\": {},\n    \"issues\": 0,\n    \"policyBlocks\": 0,\n    \"policyDecisions\": 0,\n    \"total\": 0\n  }},\n  \"tool\": {TOOL},\n  \"warnings\": [],\n  \"workspaceRoot\": {},\n  \"unauditable\": []\n}}\n",
-        json_string(generated_at),
-        duplicates.len(),
-        json_string(workspace_root)
-    )
+    J::Obj(vec![
+        ("bloomHits", J::Arr(Vec::new())),
+        ("duplicates", J::Arr(duplicates.iter().map(duplicate_json).collect())),
+        ("generatedAt", J::s(generated_at)),
+        ("packages", J::int(packages)),
+        ("policies", J::Arr(Vec::new())),
+        ("results", J::Arr(entries.iter().map(entry_json).collect())),
+        ("schemaVersion", J::s("1.1")),
+        (
+            "summary",
+            J::Obj(vec![
+                ("accepted", J::int(0)),
+                ("duplicatePackages", J::int(duplicates.len())),
+                ("issues", J::int(entries.len())),
+                ("policyBlocks", J::int(0)),
+                ("policyDecisions", J::int(0)),
+                ("total", J::int(entries.len())),
+            ]),
+        ),
+        (
+            "tool",
+            J::Obj(vec![
+                ("informationUri", J::s("https://github.com/visulima/visulima")),
+                ("name", J::s("vis-audit")),
+                ("version", J::s("alpha")),
+            ]),
+        ),
+        ("warnings", J::Arr(Vec::new())),
+        ("workspaceRoot", J::s(workspace_root)),
+        ("unauditable", J::Arr(Vec::new())),
+    ])
+    .document()
 }
 
 /// `fmtElapsed` of the handler: whole milliseconds below a second, otherwise seconds with `toFixed(1)`, which rounds

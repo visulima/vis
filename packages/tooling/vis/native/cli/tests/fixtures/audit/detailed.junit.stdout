@@ -1,0 +1,29 @@
+<CLOCK> INFO ...............................................................
+
+Scan completed in <TIME>
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="vis-audit" tests="5" failures="5" skipped="0" errors="0" time="0">
+  <testsuite name="vulnerabilities" tests="5" failures="5" skipped="0" errors="0" timestamp="{seconds}" time="0">
+    <testcase classname="left-pad@1.3.0" name="GHSA-aaaa-bbbb-cccc">
+      <failure type="HIGH" message="HIGH GHSA-aaaa-bbbb-cccc — Prototype pollution in left-pad"><![CDATA[GHSA-aaaa-bbbb-cccc: left-pad@1.3.0
+Prototype pollution in left-pad (fix: 1.3.1)]]></failure>
+    </testcase>
+    <testcase classname="left-pad@1.3.0" name="CVE-2024-0002">
+      <failure type="CRITICAL" message="CRITICAL CVE-2024-0002 — Uses `eval` &amp; &lt;b&gt;bold&lt;/b&gt; &quot;quoted&quot;"><![CDATA[CVE-2024-0002: left-pad@1.3.0
+Uses `eval` & <b>bold</b> "quoted"]]></failure>
+    </testcase>
+    <testcase classname="zod@3.22.0" name="MAL-2024-1">
+      <failure type="NONE" message="NONE MAL-2024-1 — "><![CDATA[MAL-2024-1: zod@3.22.0
+Advisory MAL-2024-1]]></failure>
+    </testcase>
+    <testcase classname="zod@3.22.0" name="PYSEC-2021-7">
+      <failure type="LOW" message="LOW PYSEC-2021-7 — "><![CDATA[PYSEC-2021-7: zod@3.22.0
+Advisory PYSEC-2021-7]]></failure>
+    </testcase>
+    <testcase classname="@scope/b@1.0.0" name="GHSA-dddd-eeee-ffff">
+      <failure type="MEDIUM" message="MEDIUM GHSA-dddd-eeee-ffff — First line"><![CDATA[GHSA-dddd-eeee-ffff: @scope/b@1.0.0
+First line
+Second line (fix: 1.0.1, 2.0.0)]]></failure>
+    </testcase>
+  </testsuite>
+</testsuites>
