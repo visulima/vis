@@ -540,6 +540,9 @@ const INSTALL_FLAGS = [
     ["-w", "--workspace-root"],
 ];
 
+// Kept in `seen` when `--target latest` was read, which is `--latest`.
+const TARGET_LATEST = "--target latest";
+
 // Where the arguments continue after the `--filter` option at `flags[index]`: `undefined` when it is another
 // argument, `-1` when its value is missing or looks like a flag.
 const afterFilter = (flags, index) => {
@@ -823,8 +826,9 @@ const addMayRunNatively = (platform, environment, args, interactive) =>
     && (args.includes("--no-marshall-check") || networkEnvironmentIsPlain(environment));
 
 // The flags `vis update` takes natively (`parse` in `update.rs`): each at most once, none of them with a value except
-// `--filter`, which `update` has no short name for. The preview and `--no-catalog` are required, so the catalog and
-// ecosystem paths and the manager's own run stay in Node.
+// `--filter`, `--format` and `--target`. The preview and `--no-catalog` are required, so the catalog and ecosystem
+// paths and the manager's own run stay in Node. The second block holds the options the manager's own update never
+// reads; both spellings of a negatable option are one group.
 const UPDATE_FLAGS = [
     ["-d", "--dry-run"],
     ["--no-catalog"],
@@ -837,7 +841,30 @@ const UPDATE_FLAGS = [
     ["--no-optional"],
     ["--no-save"],
     ["--no-typosquat-check"],
+    ["-y", "--yes"],
+    ["--install", "--no-install"],
+    ["--security", "--no-security"],
+    ["--peer"],
+    ["--changelog"],
+    ["--prerelease"],
+    ["-l", "--include-locked"],
+    ["--no-marshall-check"],
+    ["--no-actions"],
+    ["--no-docker"],
+    ["--no-gitlab"],
+    ["--rollback"],
 ];
+
+// The group a flag belongs to, by one of its names.
+const updateFlag = (name) => UPDATE_FLAGS.find((names) => names.includes(name));
+
+// The options with a value (`set_value` in `update.rs`): the names that take it as the next word or after `=`, and the
+// values the binary reads.
+const UPDATE_VALUES = new Map([
+    ["--format", ["table", "json", "minimal"]],
+    ["--target", ["latest", "minor", "patch"]],
+    ["-t", ["latest", "minor", "patch"]],
+]);
 
 // Where the arguments continue after the `--filter` option at `rest[index]` (`update` has no short name for it):
 // `undefined` when it is another argument, `-1` when its value is missing or looks like a flag.
@@ -857,61 +884,129 @@ const afterUpdateFilter = (rest, index) => {
     return word === "--filter" ? index + 2 : index + 1;
 };
 
-// Whether the flags `update` was given hold the preview and `--no-catalog`, and not `--dev` with `--prod` (a usage error in Node).
-const updateFlagsAreNative = (seen) => {
-    const [preview, noCatalog, dev, production] = UPDATE_FLAGS;
+// Where the arguments continue after the `--format` or `--target` option at `rest[index]`: `undefined` when it is another
+// argument, `-1` when its value is missing or not one the binary reads, or the option was given before (`group` is the
+// name its first spelling is kept under in `seen`).
+const afterUpdateValue = (rest, index, seen) => {
+    const word = rest[index];
+    const equals = word.indexOf("=");
+    const name = equals === -1 ? word : word.slice(0, equals);
 
-    return seen.has(preview) && seen.has(noCatalog) && !(seen.has(dev) && seen.has(production));
+    if (!UPDATE_VALUES.has(name) || (equals !== -1 && name === "-t")) {
+        return undefined;
+    }
+
+    const value = equals === -1 ? rest[index + 1] : word.slice(equals + 1);
+    const group = name === "--format" ? "--format" : "--target";
+
+    if (seen.has(group) || !UPDATE_VALUES.get(name).includes(value)) {
+        return -1;
+    }
+
+    seen.add(group);
+
+    if (group === "--target" && value === "latest") {
+        seen.add(TARGET_LATEST);
+    }
+
+    return equals === -1 ? index + 2 : index + 1;
 };
 
-// Whether the arguments after `update` / `up` are a shape the binary answers: plain packages (at least one), the flags
-// above and at most one `--filter` with a value.
-const updateShapeIsNative = (rest) => {
+// One token of `update`'s arguments: where to go on from and whether it was a package, or `undefined` when the token is
+// not one the binary answers. `seen` holds the flags and options read so far.
+const updateStep = (rest, index, seen) => {
+    const filterEnd = afterUpdateFilter(rest, index);
+
+    if (filterEnd !== undefined) {
+        if (filterEnd === -1 || seen.has("--filter")) {
+            return undefined;
+        }
+
+        seen.add("--filter");
+
+        return { next: filterEnd, package: false };
+    }
+
+    const afterValue = afterUpdateValue(rest, index, seen);
+
+    if (afterValue !== undefined) {
+        return afterValue === -1 ? undefined : { next: afterValue, package: false };
+    }
+
+    const word = rest[index];
+    const group = updateFlag(word);
+
+    if (group === undefined) {
+        return word.startsWith("-") || !ADD_PACKAGE.test(word) ? undefined : { next: index + 1, package: true };
+    }
+
+    if (seen.has(group)) {
+        return undefined;
+    }
+
+    seen.add(group);
+
+    return { next: index + 1, package: false };
+};
+
+// The packages and flags of the arguments after `update` / `up`, or `undefined` where one of them is not the binary's.
+const readUpdateArguments = (rest) => {
     const seen = new Set();
     let packages = 0;
-    let filtered = false;
     let index = 0;
 
     while (index < rest.length) {
-        const next = afterUpdateFilter(rest, index);
+        const step = updateStep(rest, index, seen);
 
-        if (next !== undefined) {
-            if (next === -1 || filtered) {
-                return false;
-            }
-
-            filtered = true;
-            index = next;
-
-            continue;
+        if (step === undefined) {
+            return undefined;
         }
 
-        const word = rest[index];
-        const group = UPDATE_FLAGS.find((names) => names.includes(word));
-
-        if (group === undefined) {
-            if (word.startsWith("-") || !ADD_PACKAGE.test(word)) {
-                return false;
-            }
-
-            packages += 1;
-        } else if (seen.has(group)) {
-            return false;
-        } else {
-            seen.add(group);
-        }
-
-        index += 1;
+        index = step.next;
+        packages += step.package ? 1 : 0;
     }
 
-    return packages > 0 && updateFlagsAreNative(seen);
+    return { packages, seen };
 };
 
-// Whether `vis update` / `vis up` can pass the binary's native gate (`plan` in `update.rs`): the preview shape above in
-// the context `vis install` needs. The binary re-checks everything, including the workspace root, the config, the
-// packages against the typosquat blocklist and the manager's version.
+// Whether the arguments after `update` / `up` are a shape the binary answers (`shape` in `update.rs`): at most one
+// `--filter` with a value, the flags above and plain packages, and then one of
+// - `--rollback` without packages;
+// - the preview with `--no-catalog` and at least one package (or every ecosystem switched off);
+// - a blanket `--latest` (no packages, no preview, no `--yes`), whose refusal is coloured and so needs an environment
+//   without colour.
+const updateShapeIsNative = (rest, environment) => {
+    const read = readUpdateArguments(rest);
+
+    if (read === undefined) {
+        return false;
+    }
+
+    const { packages, seen } = read;
+    const has = (name) => seen.has(updateFlag(name));
+
+    if ((has("--dev") && has("--prod")) || (has("--latest") && seen.has("--target"))) {
+        return false;
+    }
+
+    // The restore reads none of the other flags, and takes no package.
+    if (has("--rollback")) {
+        return packages === 0;
+    }
+
+    if (has("--dry-run")) {
+        // Without a package Node scans the ecosystems, unless all three are switched off.
+        return has("--no-catalog") && (packages > 0 || ["--no-actions", "--no-docker", "--no-gitlab"].every((name) => has(name)));
+    }
+
+    return packages === 0 && (has("--latest") || seen.has(TARGET_LATEST)) && !has("--yes") && addColourIsPlain(environment);
+};
+
+// Whether `vis update` / `vis up` can pass the binary's native gate (`plan` in `update.rs`): a shape above in the context
+// `vis install` needs. The binary re-checks everything, including the workspace root, the config, the packages (or
+// `package.json`) against the typosquat blocklist and the manager's version.
 const updateMayRunNatively = (platform, environment, args, interactive) =>
-    installContextIsNative(platform, environment, args, interactive) && updateShapeIsNative(args.slice(1));
+    installContextIsNative(platform, environment, args, interactive) && updateShapeIsNative(args.slice(1), environment);
 
 // A word of `vis info` the binary passes through (`is_plain_word` in `native/cli/src/info.rs`): the package, then the fields.
 const INFO_WORD = /^[a-z@][\w@/.~^<>=*|+:#,-]*$/i;
