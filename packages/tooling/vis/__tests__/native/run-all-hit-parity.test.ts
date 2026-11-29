@@ -167,7 +167,7 @@ const mask = (text: string): string =>
 const lines = (text: string): string[] => mask(text).split("\n");
 
 const ESC = String.fromCodePoint(27);
-const SEPARATOR = new RegExp(`^(?:${ESC}\\[2m)?\u2014{80}(?:${ESC}\\[22m)?$`);
+const SEPARATOR = new RegExp(`^(?:${ESC}\\[2m)?(?:\u2014{80}|-{80})(?:${ESC}\\[22m)?$`);
 
 /**
  * The output block of each task, in the order the lines come, each as one string: the grouping directives (or the
@@ -783,6 +783,13 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             { CI_NAME: "codeship" },
             { CI_NAME: "other" },
             { TERM: "xterm-mono" },
+            // The Linux console draws no `✓` and no `—`: Node falls back to `√` and `-`.
+            { TERM: "linux" },
+            { FORCE_COLOR: "1", TERM: "linux" },
+            { GITHUB_ACTIONS: "true", TERM: "linux" },
+            { GITLAB_CI: "true", TERM: "linux" },
+            { BUILDKITE: "true", TERM: "linux" },
+            { TERM: "linux", TF_BUILD: "True" },
             { FORCE_COLOR: "" },
             { FORCE_COLOR: "abc" },
             // What a real runner sets besides the provider's marker.
@@ -837,6 +844,29 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             for (const file of files) {
                 expect(readFileSync(file, "utf8")).toBe("");
+            }
+        });
+
+        it.each([{}, { GITLAB_CI: "true" }, { GITHUB_ACTIONS: "true" }])("%o: with TERM=linux both sides draw `√` and `-` where a terminal draws `✓` and `—`", (provider) => {
+            expect.hasAssertions();
+
+            const linux = baseEnvironment({ ...provider, TERM: "linux" });
+            const other = baseEnvironment({ ...provider, TERM: "xterm-mono" });
+            const printed = (env: Record<string, string>) => {
+                return {
+                    native: runNative(fresh(reference.root), ["run", "build"], paths.stub, env).stdout,
+                    node: runNode(fresh(reference.root), ["run", "build"], env).stdout,
+                };
+            };
+            const fallback = printed(linux);
+            const unicode = printed(other);
+
+            for (const side of ["native", "node"] as const) {
+                expect(fallback[side]).toContain("√");
+                expect(fallback[side]).not.toContain("✓");
+                expect(fallback[side]).not.toContain("—");
+                expect(unicode[side]).toContain("✓");
+                expect(unicode[side]).not.toContain("√");
             }
         });
 

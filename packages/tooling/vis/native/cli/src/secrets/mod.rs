@@ -41,7 +41,7 @@ use crate::pail::{Layout, Level as LogLevel};
 use baseline::load_baseline;
 use filter::{report_findings, shown};
 use report::{render_json, render_text};
-use sarif::{render_sarif, root_collation};
+use sarif::render_sarif;
 
 /// Where the bundled ruleset lives inside the `@visulima/secret-scanner` package: the package
 /// directory under a `node_modules`, and the ruleset file in it.
@@ -269,7 +269,7 @@ fn answer(plan: &Plan, context: &Context) -> Option<Output> {
         Format::Text => render_text(&findings),
         Format::Json => render_json(&findings)?,
         Format::Sarif => {
-            if !root_collation() {
+            if !crate::collation::root_collation() {
                 return None;
             }
 
