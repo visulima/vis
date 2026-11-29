@@ -86,6 +86,16 @@ pub(crate) fn write_streams(command: &str, stdout: &str, stderr: &str) {
     }
 }
 
+/// [`write_streams`] for a command whose `notice` Node prints before anything else: the notice goes out first, so a run that
+/// merges the two streams (`2>&1`) sees the order Node gives it, and the rest follows as in [`write_streams`].
+pub(crate) fn write_streams_after_notice(command: &str, notice: &str, stdout: &str, stderr: &str) {
+    if !notice.is_empty() {
+        write_stderr(command, "the output", notice);
+    }
+
+    write_streams(command, stdout, stderr);
+}
+
 /// Writes `text` to stderr and flushes, ignoring a closed pipe; any other failure ends the run with the wrapper's
 /// write error for `command`.
 pub(crate) fn write_stderr(command: &str, what: &str, text: impl AsRef<[u8]>) {

@@ -21,7 +21,7 @@ use super::config::Shape;
 use super::context::{self, Decline, Request};
 use super::plan::Plan;
 use crate::json::{self, Json};
-use crate::output::{node_may_cut_short, write_streams};
+use crate::output::{node_may_cut_short, write_streams_after_notice};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Options {
@@ -148,7 +148,8 @@ fn answer(args: &[String]) -> Result<(String, String), String> {
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     match answer(args) {
         Ok((stderr, stdout)) => {
-            write_streams("release next-version", &stdout, &stderr);
+            // `stderr` is the unstable notice, which Node prints before the answer.
+            write_streams_after_notice("release next-version", &stderr, &stdout, "");
 
             std::process::exit(0)
         }

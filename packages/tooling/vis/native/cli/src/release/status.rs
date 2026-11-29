@@ -30,7 +30,7 @@ use super::next_version::value_of;
 use super::plan::Release;
 use super::{glob, Bump};
 use crate::json::{self, Json};
-use crate::output::{node_may_cut_short, write_streams};
+use crate::output::{node_may_cut_short, write_streams_after_notice};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Command {
@@ -323,7 +323,8 @@ fn answer(args: &[String], command: Command) -> Result<(String, String, i32), St
 fn run(command: Command, args: &[String], raw_args: &[OsString]) -> ! {
     match answer(args, command) {
         Ok((stderr, stdout, status)) => {
-            write_streams(command.name(), &stdout, &stderr);
+            // `stderr` is the unstable notice, which Node prints before the answer.
+            write_streams_after_notice(command.name(), &stderr, &stdout, "");
 
             std::process::exit(status)
         }

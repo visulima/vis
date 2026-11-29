@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use super::config::Shape;
 use super::context::{self, Context, Request};
 use crate::json::{self, Json};
-use crate::output::{node_may_cut_short, write_streams};
+use crate::output::{node_may_cut_short, write_streams_after_notice};
 
 /// What the handler prints and appends.
 struct Document {
@@ -164,7 +164,8 @@ fn answer(args: &[String], github_output: Option<OsString>) -> Result<(String, S
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     match answer(args, env::var_os("GITHUB_OUTPUT")) {
         Ok((stderr, stdout)) => {
-            write_streams("release ci plan", &stdout, &stderr);
+            // `stderr` is the unstable notice, which Node prints before the answer.
+            write_streams_after_notice("release ci plan", &stderr, &stdout, "");
 
             std::process::exit(0)
         }
