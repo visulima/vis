@@ -1,3 +1,36 @@
+## @visulima/vis [8.0.0-next.9](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.8...@visulima/vis@8.0.0-next.9) (2026-11-29)
+
+### Features
+
+* **vis:** add the default changelog formatter in Rust, not routed ([#312](https://github.com/visulima/vis/issues/312)) ([ac8ad9b](https://github.com/visulima/vis/commit/ac8ad9bd1fd1fede8edb9032484bdf40d2395cc4))
+* **vis:** answer `audit` scans whose OSV records carry a severity natively ([#315](https://github.com/visulima/vis/issues/315)) ([768df6d](https://github.com/visulima/vis/commit/768df6d325c732ea92e97f4eebd3846ba8a44206))
+* **vis:** answer `migrate gitleaks` natively ([#323](https://github.com/visulima/vis/issues/323)) ([2059583](https://github.com/visulima/vis/commit/2059583a99b8f09c870bb5440eae61202aa64284))
+* **vis:** answer `release changelog` natively ([e72eee6](https://github.com/visulima/vis/commit/e72eee6a16ab66516e772daa05dca981da7a04e0))
+* **vis:** answer `release next-version` natively ([#314](https://github.com/visulima/vis/issues/314)) ([04aae4f](https://github.com/visulima/vis/commit/04aae4fe4c93a8623edaa01a525e72bc486deda8)), closes [#316](https://github.com/visulima/vis/issues/316) [#319](https://github.com/visulima/vis/issues/319)
+* **vis:** answer `security verify-lockfile` against the registry and `keys-refresh` as text natively ([#317](https://github.com/visulima/vis/issues/317)) ([16b6413](https://github.com/visulima/vis/commit/16b641360be2f69116776d12f419d4b011aea0a1))
+* **vis:** answer `update --rollback` natively without a backup ([9c6c889](https://github.com/visulima/vis/commit/9c6c889a71f47cd9b636b5eb02a19ed0d31395d2))
+* **vis:** answer `update <pkg> --dry-run --no-catalog` natively ([#311](https://github.com/visulima/vis/issues/311)) ([04531c4](https://github.com/visulima/vis/commit/04531c4c85d3ef9ca0325011888acb093b04ec04))
+* **vis:** answer a blanket `update --dry-run` natively without ecosystems ([c443852](https://github.com/visulima/vis/commit/c443852d45cb523982c075943ea4dfa254b52434))
+* **vis:** answer a blanket `update --latest` without a terminal natively ([648c9cf](https://github.com/visulima/vis/commit/648c9cfcf2ce8ab411874b6dfeea671cca6fc977))
+* **vis:** take more options in the native `update <pkg> --dry-run` ([c50d86d](https://github.com/visulima/vis/commit/c50d86db1874629c648a46876b2ed598d8cea309))
+
+### Bug Fixes
+
+* **vis:** follow the shared collation rule in SARIF and `TERM=linux` in the native run output ([#320](https://github.com/visulima/vis/issues/320)) ([0cbafd4](https://github.com/visulima/vis/commit/0cbafd4fa1b71c98e51c8f77b69a3ba47362b7ec))
+* **vis:** leave audit records without an id out and search dependency paths without queueing every partial path ([23d86a7](https://github.com/visulima/vis/commit/23d86a7bd01c1ae29a07e87c87f42fb94aa70e90))
+
+### Code Refactoring
+
+* **vis:** trim the comments of the dependency path search ([1c35177](https://github.com/visulima/vis/commit/1c35177814588c7cbc9f7fd0f4d62b55ae1f7374))
+
+### Tests
+
+* **vis:** give each optimize config test its own temp directory ([#318](https://github.com/visulima/vis/issues/318)) ([1dcf1ca](https://github.com/visulima/vis/commit/1dcf1cac827ced988d2b620da5e7184bdff6f7aa))
+
+### Continuous Integration
+
+* **vis:** let the install smoke registry take a publish above 10 MB ([424a095](https://github.com/visulima/vis/commit/424a095a6d4507fed82b7dfb79be0c53804153c9))
+
 ## @visulima/vis [8.0.0-next.8](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.7...@visulima/vis@8.0.0-next.8) (2026-11-28)
 
 ### Features
