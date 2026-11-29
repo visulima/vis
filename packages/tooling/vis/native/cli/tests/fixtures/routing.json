@@ -2068,6 +2068,26 @@
         { "args": ["migrate", "sherif"], "launcher": "node", "env": {"CI": "1"}, "interactive": true },
         { "args": ["migrate", "sherif", "--yes"], "launcher": "node", "platform": "win32", "env": {"CI": "1"} },
         { "args": ["migrate", "sherif", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1"}, "directory": "packages/a" },
-        { "args": ["migrate", "sherif", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1", "NODE_ENV": "debug"} }
+        { "args": ["migrate", "sherif", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1", "NODE_ENV": "debug"} },
+        { "args": ["migrate", "kingfisher"], "launcher": "native", "binary": "native", "env": {"CI": "1"} },
+        { "args": ["migrate", "kingfisher", "--dry-run"], "launcher": "native", "binary": "native", "env": {"CI": "1"} },
+        { "args": ["migrate", "kingfisher", "-y"], "launcher": "native", "binary": "native", "env": {"CI": "1", "GITHUB_ACTIONS": "true"} },
+        { "args": ["migrate", "kingfisher", "--yes", "--dry-run"], "launcher": "native", "binary": "native", "env": {"CI": "1", "FORCE_COLOR": "1", "TERM": "dumb", "COLUMNS": "20"} },
+        { "args": ["migrate", "kingfisher", "--yes"], "launcher": "native", "binary": "native", "env": {"CI": "1"}, "files": {"package.json": "{\"name\": \"t\", \"scripts\": {\"scan\": \"kingfisher scan .\"}, \"devDependencies\": {\"kingfisher\": \"1.0.0\"}}", ".husky/pre-commit": "kingfisher scan --validate\n", "kingfisher-rules.yml": "rules: []\n", "kingfisher-baseline.yaml": "ExactFindings:\n  matches:\n    - filepath: src/a.ts\n      fingerprint: abc\n      linenum: 4\n"} },
+        { "args": ["migrate", "kingfisher", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {"kingfisher-baseline.yaml": "- filepath: caf\u00e9.ts\n  fingerprint: abc\n  linenum: 4\n"}, "note": "a baseline that is not ASCII: the line reader of Node works on UTF-16 text" },
+        { "args": ["migrate", "kingfisher", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {"kingfisher-baseline.yaml": "- filepath: a.ts\r  fingerprint: abc\n  linenum: 4\n"}, "note": "a carriage return that is no line ending: `.` and `$` treat it as a line end" },
+        { "args": ["migrate", "kingfisher", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {"kingfisher-baseline.yaml": "- filepath: a.ts\n  fingerprint: abc\n  linenum: 12345678901234567\n"}, "note": "a line number a JSON number cannot hold exactly" },
+        { "args": ["migrate", "kingfisher", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {".husky/pre-commit": "kingfisher scan caf\u00e9\n"}, "note": "a hook that mentions the tool and is not ASCII: JavaScript's \\s and \\b differ there" },
+        { "args": ["migrate", "kingfisher", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {"kingfisher-rules.yml": "", "vis.config.ts": "export default { x: process.env.CI };\n"}, "note": "a config only Node can evaluate" },
+        { "args": ["migrate", "kingfisher", "--help"], "launcher": "native", "binary": "native" },
+        { "args": ["migrate", "kingfisher", "--dry-run", "--dry-run"], "launcher": "node", "binary": "node", "env": {"CI": "1"} },
+        { "args": ["migrate", "kingfisher", "--yes", "-y"], "launcher": "node", "binary": "node", "env": {"CI": "1"} },
+        { "args": ["migrate", "kingfisher", "--force"], "launcher": "node", "binary": "node", "env": {"CI": "1"} },
+        { "args": ["migrate", "kingfisher", "extra"], "launcher": "node", "binary": "node", "env": {"CI": "1"} },
+        { "args": ["migrate", "kingfisher"], "launcher": "node", "binary": "node" },
+        { "args": ["migrate", "kingfisher"], "launcher": "node", "env": {"CI": "1"}, "interactive": true },
+        { "args": ["migrate", "kingfisher", "--yes"], "launcher": "node", "platform": "win32", "env": {"CI": "1"} },
+        { "args": ["migrate", "kingfisher", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1"}, "directory": "packages/a" },
+        { "args": ["migrate", "kingfisher", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1", "NODE_ENV": "debug"} }
     ]
 }
