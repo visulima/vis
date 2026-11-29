@@ -192,7 +192,7 @@ const TASK_LIST_FIELDS: [&str; 4] = ["aliases", "dependsOn", "inputs", "outputs"
 /// A config in a parent directory, or in the root in a form Node does not evaluate, is never loaded. The file also has to be
 /// one Node loads as the module it is written as ([`module_format_loads`]), and Node has to load it without the notice it
 /// prints on a version without `module.registerHooks` (`node_has_hooks`, asked only when there is a script config).
-fn config_leaves_the_report_alone(root: &Path, node_has_hooks: impl FnOnce() -> bool) -> bool {
+pub(crate) fn config_leaves_the_report_alone(root: &Path, node_has_hooks: impl FnOnce() -> bool) -> bool {
     let config = match vis_config::read(root) {
         ConfigState::Absent => return true,
         ConfigState::Dynamic => return false,
@@ -227,7 +227,7 @@ fn config_leaves_the_report_alone(root: &Path, node_has_hooks: impl FnOnce() -> 
 /// Whether the Node that would run the command has `module.registerHooks`, which its config loader needs to transpile a script
 /// config in one go: 22.15 and later, and 23.5 and later. Older ones load the entry through a temporary file and write a
 /// notice to stderr that this module does not print, so a script config goes to them (and to a Node that cannot be asked).
-fn node_has_register_hooks() -> bool {
+pub(crate) fn node_has_register_hooks() -> bool {
     crate::status::node_version().is_some_and(|version| registers_hooks(&version))
 }
 

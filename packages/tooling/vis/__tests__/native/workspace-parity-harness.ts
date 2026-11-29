@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect } from "vitest";
@@ -65,11 +65,16 @@ export class Harness {
     }
 
     /** Every file under `root`, relative path to hex, so a difference in any byte shows. */
-    public static snapshot(root: string): Record<string, string> {
+    public static snapshot(root: string, ignoreRepository = false): Record<string, string> {
         const tree: Record<string, string> = {};
 
         for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
             const path = join(entry.parentPath, entry.name);
+
+            // The repository the harness made for a suite that asked for one (`branch`): its objects carry the clock and the index the file times.
+            if (ignoreRepository && relative(root, path).split(sep)[0] === ".git") {
+                continue;
+            }
 
             if (lstatSync(path).isSymbolicLink()) {
                 tree[relative(root, path)] = `link:${readlinkSync(path)}`;
@@ -95,9 +100,35 @@ export class Harness {
             .replaceAll(/\n[^\n]{0,6}tip: [^\n]*\n/g, "");
     }
 
-    public static outcome(result: Result, root: string): Outcome {
-        return { status: result.status, stderr: Harness.normalize(result.stderr, root), stdout: Harness.normalize(result.stdout, root), tree: Harness.snapshot(root) };
+    public static outcome(result: Result, root: string, ignoreRepository = false): Outcome {
+        return { status: result.status, stderr: Harness.normalize(result.stderr, root), stdout: Harness.normalize(result.stdout, root), tree: Harness.snapshot(root, ignoreRepository) };
     }
+
+    /** `git init` on the named branch and one commit of everything, with an identity and a date that do not depend on the machine. */
+    public static initRepository(root: string, branch: string): void {
+        const environment = {
+            ...process.env,
+            GIT_AUTHOR_DATE: "2020-01-01T00:00:00Z",
+            GIT_AUTHOR_EMAIL: "vis@example.test",
+            GIT_AUTHOR_NAME: "vis",
+            GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z",
+            GIT_COMMITTER_EMAIL: "vis@example.test",
+            GIT_COMMITTER_NAME: "vis",
+            GIT_CONFIG_GLOBAL: "/dev/null",
+            GIT_CONFIG_NOSYSTEM: "1",
+        };
+
+        for (const args of [["init", "-q", "-b", branch], ["add", "-A", "--force"], ["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "fixture"]]) {
+            const result = spawnSync("git", args, { cwd: root, encoding: "utf8", env: environment });
+
+            if (result.status !== 0) {
+                throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
+            }
+        }
+    }
+
+    /** The branch of the git repository every fixture gets (one commit, a fixed identity), or `undefined` for none. */
+    public branch: string | undefined;
 
     private scratch = "";
 
@@ -107,8 +138,9 @@ export class Harness {
 
     private readonly command: string[];
 
-    public constructor(command: string[]) {
+    public constructor(command: string[], options: { branch?: string } = {}) {
         this.command = command;
+        this.branch = options.branch;
     }
 
     public setup(prefix: string): void {
@@ -130,15 +162,7 @@ export class Harness {
 
         const root = join(this.scratch, side === "node" ? "a" : "b", String(this.counter).padStart(6, "0"));
 
-        for (const [name, content] of Object.entries(files)) {
-            mkdirSync(dirname(join(root, name)), { recursive: true });
-
-            if (typeof content === "object" && !Buffer.isBuffer(content)) {
-                symlinkSync(content.link, join(root, name));
-            } else {
-                writeFileSync(join(root, name), content);
-            }
-        }
+        this.place(root, files);
 
         return realpathSync(root);
     }
@@ -170,9 +194,31 @@ export class Harness {
         const native = this.runNative(args, join(nativeRoot, directory), extra);
 
         expect(native.status, `native stderr: ${native.stderr}`).not.toBe(70);
-        expect(Harness.outcome(native, nativeRoot)).toStrictEqual(Harness.outcome(node, nodeRoot));
+        expect(Harness.outcome(native, nativeRoot, this.branch !== undefined)).toStrictEqual(Harness.outcome(node, nodeRoot, this.branch !== undefined));
 
         return native;
+    }
+
+    /**
+     * `expectParity` for a command that prints absolute paths of the workspace (`release status --json`): both sides run in the
+     * very same directory, one after the other, with the fixture written again in between, so the paths agree byte for byte
+     * without the root being replaced by a placeholder. `extra` may be a function of the root, for a variable that names a file in it.
+     * Returns the native run and the root.
+     */
+    public expectParityInPlace(files: Files, args: string[], extra: Record<string, string> | ((root: string) => Record<string, string>) = {}, directory = ""): Result & { root: string } {
+        const root = this.materialize("node", files);
+        const environment = typeof extra === "function" ? extra(root) : extra;
+        const node = Harness.outcome(this.runNode(args, join(root, directory), environment), root, this.branch !== undefined);
+
+        rmSync(root, { force: true, recursive: true });
+        this.place(root, files);
+
+        const native = this.runNative(args, join(root, directory), environment);
+
+        expect(native.status, `native stderr: ${native.stderr}`).not.toBe(70);
+        expect(Harness.outcome(native, root, this.branch !== undefined)).toStrictEqual(node);
+
+        return { ...native, root };
     }
 
     /**
@@ -183,17 +229,34 @@ export class Harness {
         const [nodeRoot, nativeRoot] = this.pair(files);
         const node = this.runNode(args, join(nodeRoot, directory), extra, ci);
         const probe = this.materialize("native", files);
-        const before = Harness.snapshot(probe);
+        const before = Harness.snapshot(probe, this.branch !== undefined);
         const declined = this.runNative(args, join(probe, directory), extra, ci);
 
         expect(declined.status, `stdout: ${declined.stdout}`).toBe(70);
         expect(declined.stdout, "a declined run prints nothing").toBe("");
-        expect(Harness.snapshot(probe), "a declined run must not touch the files").toStrictEqual(before);
+        expect(Harness.snapshot(probe, this.branch !== undefined), "a declined run must not touch the files").toStrictEqual(before);
 
         const native = this.runNative(args, join(nativeRoot, directory), { ...extra, VIS_FALLBACK_ENTRY: nodeEntry, VIS_NODE: process.execPath }, ci);
 
-        expect(Harness.outcome(native, nativeRoot)).toStrictEqual(Harness.outcome(node, nodeRoot));
+        expect(Harness.outcome(native, nativeRoot, this.branch !== undefined)).toStrictEqual(Harness.outcome(node, nodeRoot, this.branch !== undefined));
 
         return native;
+    }
+
+    /** Writes `files` under `root` (and the repository, when the harness makes one). */
+    private place(root: string, files: Files): void {
+        for (const [name, content] of Object.entries(files)) {
+            mkdirSync(dirname(join(root, name)), { recursive: true });
+
+            if (typeof content === "object" && !Buffer.isBuffer(content)) {
+                symlinkSync(content.link, join(root, name));
+            } else {
+                writeFileSync(join(root, name), content);
+            }
+        }
+
+        if (this.branch !== undefined) {
+            Harness.initRepository(root, this.branch);
+        }
     }
 }
