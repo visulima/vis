@@ -25,8 +25,8 @@
 //!   one that is not valid JSON, where Node finds nothing to do), and a `scripts` or `devDependencies` value that is
 //!   neither absent, nor falsy, nor an object;
 //! - an existing `.bak` that is a link or differs from the file it would back up (Node keeps it and goes on);
-//! - a script or hook that mentions the tool and holds a byte that is not ASCII: JavaScript's `\s` and `\b` differ from
-//!   the ASCII ones there;
+//! - a script or hook that mentions the tool and holds a byte that is not ASCII, in the flows that rewrite it (`sherif` only
+//!   tests for the word): JavaScript's `\s` and `\b` differ from the ASCII ones there;
 //! - a directory that refuses a new file or a source that cannot be read, found before the first effect;
 //! - a run whose text would pass the pipe limit Node delivers reliably.
 //!

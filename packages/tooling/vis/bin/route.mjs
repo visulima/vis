@@ -1918,7 +1918,7 @@ const migrateVerifyMayRunNatively = (platform, environment, args, cwd, interacti
 // The `migrate <tool>` flows that read and rewrite `package.json`, the hooks and the tool's own files (`migrate/tool.rs` and the module of each tool). They take
 // `--dry-run` and `--yes` (`-y`), each once, and nothing else; without `--yes` and `--dry-run` Node asks first on a terminal, so a terminal stays in Node. The binary
 // re-checks everything, including every file it reads and writes, and hands the shapes it cannot reproduce byte for byte to Node before it prints or writes anything.
-const MIGRATE_TOOL_FLOWS = new Set(["gitleaks", "secretlint", "sherif"]);
+const MIGRATE_TOOL_FLOWS = new Set(["gitleaks", "kingfisher", "secretlint", "sherif"]);
 
 const migrateToolMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) => {
     if (platform === "win32" || interactive || !inCi(environment) || !cwdIsRoot(environment, cwd, holdsMarker) || nodeWarnsAboutColour(environment)) {
