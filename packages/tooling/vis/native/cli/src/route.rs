@@ -102,6 +102,8 @@ static ROUTES: &[Route] = &[
     answers(&["add"], crate::add::run),
     answers(&["install"], crate::install::run),
     answers(&["i"], crate::install::run),
+    answers(&["update"], crate::update::run),
+    answers(&["up"], crate::update::run),
     answers(&["dlx"], crate::dlx::run),
     answers(&["info"], crate::info::run),
     #[cfg(unix)]
@@ -213,6 +215,8 @@ mod tests {
         &["add"],
         &["install"],
         &["i"],
+        &["update"],
+        &["up"],
         &["dlx"],
         &["info"],
         &["init"],

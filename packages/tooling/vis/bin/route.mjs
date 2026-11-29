@@ -822,6 +822,97 @@ const addMayRunNatively = (platform, environment, args, interactive) =>
     && addShapeIsNative(args.slice(1))
     && (args.includes("--no-marshall-check") || networkEnvironmentIsPlain(environment));
 
+// The flags `vis update` takes natively (`parse` in `update.rs`): each at most once, none of them with a value except
+// `--filter`, which `update` has no short name for. The preview and `--no-catalog` are required, so the catalog and
+// ecosystem paths and the manager's own run stay in Node.
+const UPDATE_FLAGS = [
+    ["-d", "--dry-run"],
+    ["--no-catalog"],
+    ["-D", "--dev"],
+    ["-P", "--prod"],
+    ["-g", "--global"],
+    ["-L", "--latest"],
+    ["-r", "--recursive"],
+    ["-w", "--workspace-root"],
+    ["--no-optional"],
+    ["--no-save"],
+    ["--no-typosquat-check"],
+];
+
+// Where the arguments continue after the `--filter` option at `rest[index]` (`update` has no short name for it):
+// `undefined` when it is another argument, `-1` when its value is missing or looks like a flag.
+const afterUpdateFilter = (rest, index) => {
+    const word = rest[index];
+
+    if (word !== "--filter" && !word.startsWith("--filter=")) {
+        return undefined;
+    }
+
+    const value = word === "--filter" ? rest[index + 1] : word.slice("--filter=".length);
+
+    if (value === undefined || value === "" || value.startsWith("-")) {
+        return -1;
+    }
+
+    return word === "--filter" ? index + 2 : index + 1;
+};
+
+// Whether the flags `update` was given hold the preview and `--no-catalog`, and not `--dev` with `--prod` (a usage error in Node).
+const updateFlagsAreNative = (seen) => {
+    const [preview, noCatalog, dev, production] = UPDATE_FLAGS;
+
+    return seen.has(preview) && seen.has(noCatalog) && !(seen.has(dev) && seen.has(production));
+};
+
+// Whether the arguments after `update` / `up` are a shape the binary answers: plain packages (at least one), the flags
+// above and at most one `--filter` with a value.
+const updateShapeIsNative = (rest) => {
+    const seen = new Set();
+    let packages = 0;
+    let filtered = false;
+    let index = 0;
+
+    while (index < rest.length) {
+        const next = afterUpdateFilter(rest, index);
+
+        if (next !== undefined) {
+            if (next === -1 || filtered) {
+                return false;
+            }
+
+            filtered = true;
+            index = next;
+
+            continue;
+        }
+
+        const word = rest[index];
+        const group = UPDATE_FLAGS.find((names) => names.includes(word));
+
+        if (group === undefined) {
+            if (word.startsWith("-") || !ADD_PACKAGE.test(word)) {
+                return false;
+            }
+
+            packages += 1;
+        } else if (seen.has(group)) {
+            return false;
+        } else {
+            seen.add(group);
+        }
+
+        index += 1;
+    }
+
+    return packages > 0 && updateFlagsAreNative(seen);
+};
+
+// Whether `vis update` / `vis up` can pass the binary's native gate (`plan` in `update.rs`): the preview shape above in
+// the context `vis install` needs. The binary re-checks everything, including the workspace root, the config, the
+// packages against the typosquat blocklist and the manager's version.
+const updateMayRunNatively = (platform, environment, args, interactive) =>
+    installContextIsNative(platform, environment, args, interactive) && updateShapeIsNative(args.slice(1));
+
 // A word of `vis info` the binary passes through (`is_plain_word` in `native/cli/src/info.rs`): the package, then the fields.
 const INFO_WORD = /^[a-z@][\w@/.~^<>=*|+:#,-]*$/i;
 
@@ -1945,6 +2036,9 @@ const NATIVE_SHAPE_GATES = new Map([
     ],
     // A task of a script-only workspace, answered when it exists; every error stays in Node.
     ["task-why", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => taskWhyMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
+    // The preview of the manager's own update: `<packages> --dry-run --no-catalog`.
+    ["up", ({ args, environment, interactive, platform }) => helpOrNative(args, () => updateMayRunNatively(platform, environment, args, interactive))],
+    ["update", ({ args, environment, interactive, platform }) => helpOrNative(args, () => updateMayRunNatively(platform, environment, args, interactive))],
     ["view", ({ args, environment, interactive, platform }) => helpOrNative(args, () => infoMayRunNatively(platform, environment, args, interactive))],
 ]);
 

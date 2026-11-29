@@ -125,6 +125,10 @@ When catalogs are not available (or `--no-catalog` is used), vis wraps the nativ
 - **yarn berry** — Full support
 - **bun** — Partial support
 
+### Native preview
+
+`vis update <packages> --dry-run --no-catalog` prints the package manager command it would run (`Would run: pnpm update react`) without starting Node, in a CI context at the root of a pnpm, npm or yarn workspace. It asks the package manager only for its version (`<pm> --version`), to tell yarn 1 from yarn berry. Every other shape (no package names, no `--dry-run` or `--no-catalog`, `--interactive`, `--target`, `--rollback`, a typosquat in the names, a bun workspace, or any run outside CI) runs in Node.
+
 ## Backup and Rollback
 
 Every catalog update automatically creates a backup. To restore:
