@@ -472,7 +472,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         const STUB = String.raw`
 const http = require("node:http");
 const zlib = require("node:zlib");
-const answers = JSON.parse(process.env.ANSWERS);
+const answers = JSON.parse(require("node:fs").readFileSync(process.env.ANSWERS_FILE, "utf8"));
 let log = [];
 const server = http.createServer((req, res) => {
     const path = req.url.split("?")[0];
@@ -494,7 +494,12 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
             scratch = mkdtempSync(join(tmpdir(), "vis-verify-lockfile-homes-"));
             // CI runs the suite with `FORCE_COLOR=3`, which makes Node colour a number written with `console.log` even into a pipe, so the stub
             // gets that variable here on purpose: its port must reach `base` as plain digits whatever the colour settings are.
-            stub = spawn(process.execPath, ["-e", STUB], { env: Harness.environment({ ANSWERS: JSON.stringify(ANSWERS), FORCE_COLOR: "3" }), stdio: ["ignore", "pipe", "inherit"] });
+            // The answers go through a file: one environment variable may hold 128 KiB on Linux, and the answers are larger.
+            const answersFile = join(scratch, "answers.json");
+
+            writeFileSync(answersFile, JSON.stringify(ANSWERS));
+
+            stub = spawn(process.execPath, ["-e", STUB], { env: Harness.environment({ ANSWERS_FILE: answersFile, FORCE_COLOR: "3" }), stdio: ["ignore", "pipe", "inherit"] });
             base = await new Promise<string>((resolve) => {
                 stub.stdout?.once("data", (chunk: Buffer) => {
                     resolve(`http://127.0.0.1:${chunk.toString().trim()}`);
