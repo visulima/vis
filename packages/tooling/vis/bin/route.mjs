@@ -1427,6 +1427,17 @@ const releaseCheckMayRunNatively = (platform, environment, args, interactive) =>
     return outputSettingsAreDefault(environment) && !RELEASE_OIDC_VARIABLES.some((name) => environment[name] !== undefined) && (flags.length === 0 || (flags.length === 1 && flags[0] === "--no-fail"));
 };
 
+// Whether `vis release changelog` can pass the binary's native gate (`answer` in `release/changelog/command.rs`): `--json`,
+// `--channel <branch>` and `--filter <csv>`, each at most once (the flags `status` takes, less `--bump`), a pnpm workspace in a CI
+// context off a terminal, none of the variables that change what pail prints, no colour flag, and none of the OIDC variables (the
+// command does not skip the registry lookup, like `check`). The binary re-checks everything, and answers only the default
+// formatter (`changelog` absent, `"default"`, `false` or a `["default", {…}]` tuple it can read); every other value of the key,
+// the change files whose meta lines it does not read exactly and any text outside what the plain logger is proved for go to Node
+// before a byte is printed. It stays in Node on Windows.
+const releaseChangelogMayRunNatively = (platform, environment, args, interactive) =>
+    !RELEASE_OIDC_VARIABLES.some((name) => environment[name] !== undefined)
+    && releasePlanMayRunNatively(platform, environment, args, interactive, releasePlanShapeIsNative(args.slice(2), ["--channel", "--filter"], true));
+
 // Bare `vis release` prints the help of the command, like `vis help release`; the binary answers it for no flag or the two colour
 // flags and hands every other argument to Node.
 const releaseIsBare = (args) => args.slice(1).every((argument) => argument === "--color" || argument === "--no-color");
@@ -2096,7 +2107,8 @@ const NATIVE_SHAPE_GATES = new Map([
     // The report without a terminal (`--dry-run`, `--format`, `--pin`, `--prod`); a terminal is the interactive picker, which stays in Node.
     ["optimize", ({ args, environment, interactive, platform }) => helpOrNative(args, () => optimizeMayRunNatively(platform, environment, args, interactive))],
     // `release next-version` (`release/next_version.rs`), `release status`, `release plan` (`release/status.rs`), `release check`
-    // without `--strict` (`release/check.rs`), `release ci plan` (`release/ci_plan.rs`) and bare `release`, which is its help; every other `release` subcommand publishes, writes files or runs
+    // without `--strict` (`release/check.rs`), `release ci plan` (`release/ci_plan.rs`), `release changelog` for the default formatter
+    // (`release/changelog/command.rs`) and bare `release`, which is its help; every other `release` subcommand publishes, writes files or runs
     // user code, and follows the help rule below.
     [
         "release",
@@ -2115,6 +2127,10 @@ const NATIVE_SHAPE_GATES = new Map([
 
             if (subcommand === "check") {
                 return helpOrNative(args, () => releaseCheckMayRunNatively(platform, environment, args, interactive));
+            }
+
+            if (subcommand === "changelog") {
+                return helpOrNative(args, () => releaseChangelogMayRunNatively(platform, environment, args, interactive));
             }
 
             if (subcommand === "ci" && args[2] === "plan") {

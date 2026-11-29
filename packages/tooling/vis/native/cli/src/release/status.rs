@@ -295,7 +295,7 @@ fn answer(args: &[String], command: Command) -> Result<(String, String, String, 
     let root = context::quiet_workspace_root()?;
     let request = Request {
         channel: options.channel.as_deref(),
-        shape: Shape { skip_registry_lookup: true, strict: false },
+        shape: Shape { skip_registry_lookup: true, strict: false, reads_changelog: false },
         wants_branch: true,
     };
     let context = context::build(&root, &request).map_err(|decline| decline.code())?;
@@ -461,6 +461,7 @@ mod tests {
         Context {
             branch: None,
             change_file_count: 0,
+            change_files: Vec::new(),
             channel: None,
             packages: Vec::new(),
             plan: Plan { consumed_change_files: Vec::new(), releases, warnings: Vec::new() },
