@@ -113,14 +113,26 @@ fn output_file(value: Option<OsString>) -> Result<Option<PathBuf>, &'static str>
 }
 
 /// `appendFileSync(path, text)`: open for appending, creating the file, write all of it. A failure to open wrote nothing. A
-/// failure to write cuts the file back to the length it had, so the run can still be handed over without a duplicate.
+/// failure to write cuts the file back to the length it had, so the run can still be handed over without a duplicate, but
+/// only when nothing else was appended meanwhile: the file is shared with the other steps of a job, and their records stay.
 fn append(path: &Path, text: &str) -> std::io::Result<()> {
     let mut file = OpenOptions::new().append(true).create(true).open(path)?;
     let length = file.metadata()?.len();
+    let mut written = 0;
 
-    file.write_all(text.as_bytes()).and_then(|()| file.flush()).inspect_err(|_| {
+    let result = (|| {
+        while written < text.len() {
+            written += file.write(&text.as_bytes()[written..])?;
+        }
+
+        file.flush()
+    })();
+
+    if result.is_err() && file.metadata().is_ok_and(|metadata| metadata.len() == length + written as u64) {
         let _ = file.set_len(length);
-    })
+    }
+
+    result
 }
 
 /// The answer as `(stderr, stdout)`, with the file already appended to, or the reason Node has to give it.
