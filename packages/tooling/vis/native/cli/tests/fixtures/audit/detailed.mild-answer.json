@@ -1,0 +1,23 @@
+[
+  {
+    "vulns": [
+      {
+        "id": "GHSA-aaaa-bbbb-cccc",
+        "modified": "2024-01-01T00:00:00Z",
+        "database_specific": { "severity": "low" },
+        "summary": "Minor information leak"
+      }
+    ]
+  },
+  {},
+  {
+    "vulns": [
+      { "id": "MAL-2024-1", "modified": "2024-01-01T00:00:00Z" },
+      { "id": "CVE-2024-0003", "modified": "2024-01-01T00:00:00Z", "severity": [{ "type": "CVSS_V3", "score": "5.5" }] }
+    ]
+  },
+  {},
+  { "vulns": [{ "id": "OSV-2020-1", "modified": "2024-01-01T00:00:00Z" }] },
+  {},
+  {}
+]

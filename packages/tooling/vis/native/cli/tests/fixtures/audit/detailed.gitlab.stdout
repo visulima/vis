@@ -1,0 +1,192 @@
+<CLOCK> INFO ...............................................................
+
+Scan completed in <TIME>
+{
+  "scan": {
+    "analyzer": {
+      "id": "vis-audit",
+      "name": "vis-audit",
+      "url": "https://github.com/visulima/visulima",
+      "vendor": {
+        "name": "Visulima"
+      },
+      "version": "alpha"
+    },
+    "end_time": "{seconds}",
+    "scanner": {
+      "id": "vis-audit",
+      "name": "vis-audit",
+      "url": "https://github.com/visulima/visulima",
+      "vendor": {
+        "name": "Visulima"
+      },
+      "version": "alpha"
+    },
+    "start_time": "{seconds}",
+    "status": "success",
+    "type": "dependency_scanning"
+  },
+  "schema": "https://gitlab.com/gitlab-org/security-products/security-report-schemas/-/raw/v15.2.1/dist/dependency-scanning-report-format.json",
+  "version": "15.2.1",
+  "vulnerabilities": [
+    {
+      "description": "Prototype pollution in left-pad",
+      "id": "05c6ffd3-2161-5b20-8452-d448df49455b",
+      "identifiers": [
+        {
+          "name": "GHSA-aaaa-bbbb-cccc",
+          "type": "ghsa",
+          "url": "https://github.com/advisories/GHSA-aaaa-bbbb-cccc",
+          "value": "GHSA-aaaa-bbbb-cccc"
+        },
+        {
+          "name": "CVE-2024-0001",
+          "type": "cve",
+          "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-0001",
+          "value": "CVE-2024-0001"
+        }
+      ],
+      "links": [
+        {
+          "name": "GitHub Advisory Database advisory",
+          "url": "https://github.com/advisories/GHSA-aaaa-bbbb-cccc"
+        }
+      ],
+      "location": {
+        "dependency": {
+          "package": {
+            "name": "left-pad"
+          },
+          "version": "1.3.0"
+        },
+        "file": "package.json"
+      },
+      "name": "GHSA-aaaa-bbbb-cccc: left-pad@1.3.0",
+      "severity": "High",
+      "solution": "Upgrade left-pad to 1.3.1"
+    },
+    {
+      "description": "Uses `eval` & <b>bold</b> \"quoted\"",
+      "id": "b1a1308d-c0c0-5b21-9000-6e1f0eca7e4c",
+      "identifiers": [
+        {
+          "name": "CVE-2024-0002",
+          "type": "cve",
+          "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-0002",
+          "value": "CVE-2024-0002"
+        }
+      ],
+      "links": [
+        {
+          "name": "NVD advisory",
+          "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-0002"
+        }
+      ],
+      "location": {
+        "dependency": {
+          "package": {
+            "name": "left-pad"
+          },
+          "version": "1.3.0"
+        },
+        "file": "package.json"
+      },
+      "name": "CVE-2024-0002: left-pad@1.3.0",
+      "severity": "Critical"
+    },
+    {
+      "description": "Advisory MAL-2024-1",
+      "id": "c9c2142c-2115-5c6f-8393-af47f3a88c8b",
+      "identifiers": [
+        {
+          "name": "MAL-2024-1",
+          "type": "osv",
+          "url": "https://osv.dev/vulnerability/MAL-2024-1",
+          "value": "MAL-2024-1"
+        }
+      ],
+      "links": [
+        {
+          "name": "OSV advisory",
+          "url": "https://osv.dev/vulnerability/MAL-2024-1"
+        }
+      ],
+      "location": {
+        "dependency": {
+          "package": {
+            "name": "zod"
+          },
+          "version": "3.22.0"
+        },
+        "file": "package.json"
+      },
+      "name": "MAL-2024-1: zod@3.22.0",
+      "severity": "Unknown"
+    },
+    {
+      "description": "Advisory PYSEC-2021-7",
+      "id": "31a4c221-ed65-598e-92fd-9133bc1e3e9e",
+      "identifiers": [
+        {
+          "name": "PYSEC-2021-7",
+          "type": "osv",
+          "url": "https://osv.dev/vulnerability/PYSEC-2021-7",
+          "value": "PYSEC-2021-7"
+        },
+        {
+          "name": "GHSA-1234-5678-9abc",
+          "type": "ghsa",
+          "url": "https://github.com/advisories/GHSA-1234-5678-9abc",
+          "value": "GHSA-1234-5678-9abc"
+        }
+      ],
+      "links": [
+        {
+          "name": "OSV advisory",
+          "url": "https://osv.dev/vulnerability/PYSEC-2021-7"
+        }
+      ],
+      "location": {
+        "dependency": {
+          "package": {
+            "name": "zod"
+          },
+          "version": "3.22.0"
+        },
+        "file": "package.json"
+      },
+      "name": "PYSEC-2021-7: zod@3.22.0",
+      "severity": "Low"
+    },
+    {
+      "description": "First line\nSecond line",
+      "id": "e0a89e31-e7e3-5856-b90a-6dfa3f3c200b",
+      "identifiers": [
+        {
+          "name": "GHSA-dddd-eeee-ffff",
+          "type": "ghsa",
+          "url": "https://github.com/advisories/GHSA-dddd-eeee-ffff",
+          "value": "GHSA-dddd-eeee-ffff"
+        }
+      ],
+      "links": [
+        {
+          "name": "GitHub Advisory Database advisory",
+          "url": "https://github.com/advisories/GHSA-dddd-eeee-ffff"
+        }
+      ],
+      "location": {
+        "dependency": {
+          "package": {
+            "name": "@scope/b"
+          },
+          "version": "1.0.0"
+        },
+        "file": "package.json"
+      },
+      "name": "GHSA-dddd-eeee-ffff: @scope/b@1.0.0",
+      "severity": "Medium",
+      "solution": "Upgrade @scope/b to 1.0.1 or 2.0.0"
+    }
+  ]
+}

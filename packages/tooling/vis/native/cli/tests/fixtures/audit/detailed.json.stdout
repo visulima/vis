@@ -1,0 +1,148 @@
+{
+  "bloomHits": [],
+  "duplicates": [
+    {
+      "name": "@scope/b",
+      "versionCount": 2,
+      "versions": [
+        "1.0.0",
+        "2.0.0"
+      ]
+    },
+    {
+      "name": "zod",
+      "versionCount": 2,
+      "versions": [
+        "3.22.0",
+        "4.0.0"
+      ]
+    }
+  ],
+  "generatedAt": "{now}",
+  "packages": 7,
+  "policies": [],
+  "results": [
+    {
+      "acceptedRisk": null,
+      "dependencyPaths": [
+        [
+          {
+            "name": "left-pad",
+            "version": "1.3.0"
+          }
+        ],
+        [
+          {
+            "name": "wrapper",
+            "version": "1.0.0"
+          },
+          {
+            "name": "left-pad",
+            "version": "1.3.0"
+          }
+        ]
+      ],
+      "name": "left-pad",
+      "socketAlerts": [],
+      "socketScore": null,
+      "version": "1.3.0",
+      "vulnerabilities": [
+        {
+          "aliases": [
+            "CVE-2024-0001"
+          ],
+          "fixedVersions": [
+            "1.3.1"
+          ],
+          "id": "GHSA-aaaa-bbbb-cccc",
+          "severity": "HIGH",
+          "summary": "Prototype pollution in left-pad"
+        },
+        {
+          "cvssScore": 9.8,
+          "fixedVersions": [],
+          "id": "CVE-2024-0002",
+          "severity": "CRITICAL",
+          "summary": "Uses `eval` & <b>bold</b> \"quoted\""
+        }
+      ]
+    },
+    {
+      "acceptedRisk": null,
+      "dependencyPaths": [
+        [
+          {
+            "name": "zod",
+            "version": "3.22.0"
+          }
+        ]
+      ],
+      "name": "zod",
+      "socketAlerts": [],
+      "socketScore": null,
+      "version": "3.22.0",
+      "vulnerabilities": [
+        {
+          "fixedVersions": [],
+          "id": "MAL-2024-1",
+          "severity": "UNKNOWN",
+          "summary": ""
+        },
+        {
+          "aliases": [
+            "GHSA-1234-5678-9abc"
+          ],
+          "cvssScore": null,
+          "fixedVersions": [],
+          "id": "PYSEC-2021-7",
+          "severity": "LOW",
+          "summary": ""
+        }
+      ]
+    },
+    {
+      "acceptedRisk": null,
+      "dependencyPaths": [
+        [
+          {
+            "name": "@scope/b",
+            "version": "1.0.0"
+          }
+        ]
+      ],
+      "name": "@scope/b",
+      "socketAlerts": [],
+      "socketScore": null,
+      "version": "1.0.0",
+      "vulnerabilities": [
+        {
+          "cvssScore": 5.5,
+          "fixedVersions": [
+            "1.0.1",
+            "2.0.0"
+          ],
+          "id": "GHSA-dddd-eeee-ffff",
+          "severity": "MODERATE",
+          "summary": "First line\nSecond line"
+        }
+      ]
+    }
+  ],
+  "schemaVersion": "1.1",
+  "summary": {
+    "accepted": 0,
+    "duplicatePackages": 2,
+    "issues": 3,
+    "policyBlocks": 0,
+    "policyDecisions": 0,
+    "total": 3
+  },
+  "tool": {
+    "informationUri": "https://github.com/visulima/visulima",
+    "name": "vis-audit",
+    "version": "alpha"
+  },
+  "warnings": [],
+  "workspaceRoot": "{root}",
+  "unauditable": []
+}
