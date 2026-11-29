@@ -1933,7 +1933,7 @@ const NATIVE_SHAPE_GATES = new Map([
             }
 
             // The help of any `release` subcommand is the binary's (it hands the odd flag spellings to Node itself).
-            return helpOrNative(args, () => releaseIsBare(args) || undefined);
+            return helpOrNative(args, () => (releaseIsBare(args) && !interactive) || undefined);
         },
     ],
     // A recorded run, a task of it, or the list of runs.

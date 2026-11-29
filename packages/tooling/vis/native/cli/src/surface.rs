@@ -5,7 +5,7 @@
 //! Anything this module is not certain about is left to the Node CLI by
 //! returning `None`.
 
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 
 use crate::help::Help;
 use crate::manifest::{self, Manifest, Routed, Routes};
@@ -93,8 +93,11 @@ impl<'a> Request<'a> {
     /// `vis release` alone, or with the two colour flags: the handler of the `release` command prints what `vis help
     /// release` prints (`root-handler.ts`), and reads no config. Any other flag is the handler's option parser's.
     fn is_bare_release(&self) -> bool {
+        // On a terminal Node prints its tips around a command it runs, which `--help` does not.
         self.words == ["release"]
             && self.leading_globals == 0
+            && !io::stdout().is_terminal()
+            && !io::stderr().is_terminal()
             && self.flags.iter().all(|flag| matches!(flag.as_str(), "--color" | "--no-color"))
     }
 

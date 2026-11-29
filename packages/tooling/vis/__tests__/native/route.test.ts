@@ -110,6 +110,12 @@ describe("launcher routing (bin/route.mjs)", () => {
             expect(routesToNative(args, "linux", {}, "/work/app", false)).toBe(true);
         });
 
+        it("keeps bare `vis release` in Node on a terminal, where Node prints its tips around a command it runs", () => {
+            expect.assertions(1);
+
+            expect(routesToNative(["release"], "linux", {}, "/work/app", true)).toBe(false);
+        });
+
         it.each([[["release", "--colors"]], [["release", "-color"]], [["release", "--verbose"]], [["release", "--json"]], [["--no-color", "release"]]])("keeps bare `vis %j` in Node: Node reads that argument", (args: string[]) => {
             expect.assertions(1);
 

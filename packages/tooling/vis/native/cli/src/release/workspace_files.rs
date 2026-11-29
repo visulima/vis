@@ -143,6 +143,17 @@ fn is_ignored(ignores: &[Pattern], segments: &[String]) -> bool {
     ignores.iter().any(|ignore| (0..segments.len()).any(|index| matches_segments(&ignore.0, &segments[..=index])))
 }
 
+/// Whether a plain scalar is a boolean, `null` or a number in YAML 1.2's core schema: the parser then hands Node something that is
+/// not a string, and Node gives the listing up. Anything that parses as a number is included, which is more than the schema takes.
+fn reads_as_non_string(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+
+    matches!(lower.as_str(), "null" | "~" | "true" | "false" | ".inf" | "+.inf" | "-.inf" | ".nan")
+        || lower.starts_with("0x")
+        || lower.starts_with("0o")
+        || value.parse::<f64>().is_ok()
+}
+
 /// The text of a `packages` entry: a plain scalar, or one in double or single quotes with no escape, each possibly
 /// followed by a comment. `None` for anything else, which YAML could read in another way.
 fn scalar(text: &str) -> Option<String> {
@@ -170,7 +181,8 @@ fn scalar(text: &str) -> Option<String> {
             };
             let value = value.trim_end_matches(' ');
 
-            (!value.is_empty() && !value.contains(": ") && !value.ends_with(':')).then(|| value.to_owned())
+            (!value.is_empty() && !value.contains(": ") && !value.ends_with(':') && !reads_as_non_string(value))
+                .then(|| value.to_owned())
         }
     }
 }
@@ -526,6 +538,10 @@ mod tests {
         assert_eq!(scalar("'packages/*'  # the apps").as_deref(), Some("packages/*"));
         assert_eq!(scalar("apps/* # comment").as_deref(), Some("apps/*"));
         assert_eq!(scalar("\"!legacy/**\"").as_deref(), Some("!legacy/**"));
+        // Quoted, these are strings.
+        assert_eq!(scalar("\"123\"").as_deref(), Some("123"));
+        assert_eq!(scalar("'true'").as_deref(), Some("true"));
+        assert_eq!(scalar("1.x").as_deref(), Some("1.x"));
 
         for declined in
             ["!legacy/**", "*alias", "&anchor x", "[a, b]", "{a: b}", "\"a\\n\"", "\"a\" b", "|", "a: b", "- a", ""]
