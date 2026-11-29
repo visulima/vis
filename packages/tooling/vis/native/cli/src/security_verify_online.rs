@@ -79,6 +79,8 @@ struct Hit {
     index: usize,
     first_seen: Option<(u64, String)>,
     publisher: Option<String>,
+    /// When the version was published, as the `publisherChange` window reads it.
+    published_ms: Option<f64>,
 }
 
 /// The versions of one package name that the lockfile lists, with their places in the lockfile.
@@ -130,14 +132,23 @@ fn first_seen_hit(
     Ok(Some(((age / MS_PER_MINUTE).floor().max(0.0) as u64, published.to_owned())))
 }
 
+/// When `version` was published, if the packument says and the time parses.
+fn published_at(view: &View<'_>, version: &str) -> Result<Option<f64>, String> {
+    match view.time(version)? {
+        Some(published) => parse_time(published),
+        None => Ok(None),
+    }
+}
+
 /// The `publisherChange` finding of one version: the newest earlier release that had provenance.
-fn publisher_hit(view: &View<'_>, version: &str, now: f64) -> Result<Option<String>, String> {
-    if let Some(published) = view.time(version)? {
-        if let Some(published_ms) = parse_time(published)? {
-            if now - published_ms > IGNORE_AFTER_MINUTES * MS_PER_MINUTE {
-                return Ok(None);
-            }
-        }
+fn publisher_hit(
+    view: &View<'_>,
+    version: &str,
+    published_ms: Option<f64>,
+    now: f64,
+) -> Result<Option<String>, String> {
+    if published_ms.is_some_and(|published_ms| now - published_ms > IGNORE_AFTER_MINUTES * MS_PER_MINUTE) {
+        return Ok(None);
     }
 
     if has_provenance(view.entry(version))? {
@@ -162,10 +173,11 @@ fn evaluate(
             Some(policy) => first_seen_hit(view, group.name, version, now, policy)?,
             None => None,
         };
-        let publisher = publisher_hit(view, version, now)?;
+        let published_ms = published_at(view, version)?;
+        let publisher = publisher_hit(view, version, published_ms, now)?;
 
         if first_seen.is_some() || publisher.is_some() {
-            hits.push(Hit { index: *index, first_seen, publisher });
+            hits.push(Hit { index: *index, first_seen, publisher, published_ms });
         }
     }
 
@@ -238,6 +250,21 @@ fn groups(locked: &[Entry]) -> Result<Vec<Group<'_>>, String> {
     Ok(groups)
 }
 
+/// Removes the `publisherChange` finding of a version published more than `ignoreAfter` before `now`.
+fn drop_expired_publisher_hits(hits: &mut [Hit], now: f64) {
+    for hit in hits {
+        if hit.published_ms.is_some_and(|published_ms| now - published_ms > IGNORE_AFTER_MINUTES * MS_PER_MINUTE) {
+            hit.publisher = None;
+        }
+    }
+}
+
+/// `Date.now()`.
+fn clock() -> Result<f64, String> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| "the clock is before 1970".to_owned())?.as_millis()
+        as f64)
+}
+
 /// Asks the registry about every locked package and evaluates the policies, or says why Node has to.
 pub(crate) fn verify(
     cwd: &std::path::Path,
@@ -247,9 +274,7 @@ pub(crate) fn verify(
     let groups = groups(locked)?;
     let registry = Packuments::new(cwd.to_path_buf(), FETCH_TIMEOUT)?;
     // Node reads the clock once per policy, before its first request.
-    let now =
-        SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| "the clock is before 1970".to_owned())?.as_millis()
-            as f64;
+    let now = clock()?;
     let mut hits: Vec<Hit> = Vec::new();
     let mut cache = Vec::new();
 
@@ -261,6 +286,12 @@ pub(crate) fn verify(
     }
 
     hits.sort_by_key(|hit| hit.index);
+
+    // With `firstSeen` Node runs two passes, and reads the clock again for `publisherChange` once the first pass has
+    // fetched everything: a version that crossed the window meanwhile is no finding. Later can only drop a finding.
+    if first_seen.is_some() {
+        drop_expired_publisher_hits(&mut hits, clock()?);
+    }
 
     let mut decisions = Vec::new();
 
@@ -325,6 +356,27 @@ pub(crate) fn tests_decision(name: &str, version: &str) -> Decision {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_publisher_finding_expires_when_the_window_closes_before_the_second_pass() {
+        let window = IGNORE_AFTER_MINUTES * MS_PER_MINUTE;
+        let hit = |published_ms| Hit { index: 0, first_seen: None, publisher: Some("1.0.0".to_owned()), published_ms };
+        let mut hits = vec![hit(Some(NOW - window + 1_000.0)), hit(Some(NOW - window + 1_000.0)), hit(None)];
+
+        drop_expired_publisher_hits(&mut hits, NOW);
+
+        assert!(hits.iter().all(|hit| hit.publisher.is_some()));
+
+        drop_expired_publisher_hits(&mut hits, NOW + 2_000.0);
+
+        assert!(hits[0].publisher.is_none() && hits[1].publisher.is_none());
+        assert!(hits[2].publisher.is_some(), "a version without a publish time is never expired");
+    }
+
+    /// `publisher_hit` as `evaluate` calls it: with the publish time the packument gives.
+    fn publisher(view: &View<'_>, version: &str) -> Result<Option<String>, String> {
+        publisher_hit(view, version, published_at(view, version)?, NOW)
+    }
 
     fn exclude(patterns: &[&str]) -> Vec<String> {
         patterns.iter().map(|pattern| (*pattern).to_owned()).collect()
@@ -397,7 +449,7 @@ mod tests {
         let view = View::new(&js).unwrap();
 
         assert!(first_seen_hit(&view, "p", "1.0.0", NOW, &policy(60, &[])).is_err());
-        assert!(publisher_hit(&view, "1.0.0", NOW).is_err());
+        assert!(publisher(&view, "1.0.0").is_err());
     }
 
     #[test]
@@ -408,10 +460,10 @@ mod tests {
         ));
         let view = View::new(&js).unwrap();
 
-        assert_eq!(publisher_hit(&view, "2.0.0", NOW).unwrap(), Some("1.1.0".to_owned()));
+        assert_eq!(publisher(&view, "2.0.0").unwrap(), Some("1.1.0".to_owned()));
         // Signed itself, or the oldest release: nothing earlier to have lost it from.
-        assert_eq!(publisher_hit(&view, "1.1.0", NOW).unwrap(), None);
-        assert_eq!(publisher_hit(&view, "1.0.0", NOW).unwrap(), None);
+        assert_eq!(publisher(&view, "1.1.0").unwrap(), None);
+        assert_eq!(publisher(&view, "1.0.0").unwrap(), None);
     }
 
     #[test]
@@ -422,8 +474,8 @@ mod tests {
         ));
         let view = View::new(&js).unwrap();
 
-        assert_eq!(publisher_hit(&view, "2.0.0", NOW).unwrap(), None);
-        assert_eq!(publisher_hit(&view, "3.0.0", NOW).unwrap(), Some("1.0.0".to_owned()));
+        assert_eq!(publisher(&view, "2.0.0").unwrap(), None);
+        assert_eq!(publisher(&view, "3.0.0").unwrap(), Some("1.0.0".to_owned()));
     }
 
     #[test]
