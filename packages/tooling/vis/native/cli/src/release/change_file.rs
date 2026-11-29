@@ -35,6 +35,9 @@ pub(crate) enum Payload {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ChangeFile {
+    /// The text after the closing `---` line (the second capture of `FRONTMATTER_RE`), untrimmed. The plan never reads it;
+    /// `release changelog` renders it.
+    pub(crate) body: String,
     pub(crate) path: String,
     pub(crate) payload: Payload,
 }
@@ -78,6 +81,11 @@ pub(crate) fn is_valid_package_name(name: &str) -> bool {
 /// The frontmatter of `FRONTMATTER_RE` (`^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$`): what lies between the opening line
 /// and the first line that starts with `---`. The closing `---` need not be followed by a line break.
 fn frontmatter(content: &str) -> Result<&str, HandOver> {
+    split(content).map(|(frontmatter, _)| frontmatter)
+}
+
+/// The two captures of `FRONTMATTER_RE`: the frontmatter, and what follows the closing `---` and its optional `\r` and `\n`.
+fn split(content: &str) -> Result<(&str, &str), HandOver> {
     let Some(rest) = content.strip_prefix("---") else {
         return decline("no frontmatter");
     };
@@ -98,7 +106,12 @@ fn frontmatter(content: &str) -> Result<&str, HandOver> {
         };
 
         if bytes[line_break..].starts_with(b"---") {
-            return Ok(&rest[..at]);
+            // `\r?\n?` after the closing marker, each taken when present, then the rest is the body.
+            let after = &rest[line_break + 3..];
+            let after = after.strip_prefix('\r').unwrap_or(after);
+            let after = after.strip_prefix('\n').unwrap_or(after);
+
+            return Ok((&rest[..at], after));
         }
     }
 
@@ -225,6 +238,13 @@ pub(crate) fn parse_change_file(content: &str) -> Result<Payload, HandOver> {
     parse_mapping(frontmatter(content)?)
 }
 
+/// [`parse_change_file`] with the body, for the reader.
+pub(crate) fn parse_with_body(content: &str) -> Result<(Payload, String), HandOver> {
+    let (frontmatter, body) = split(content)?;
+
+    Ok((parse_mapping(frontmatter)?, body.to_owned()))
+}
+
 /// `path.resolve(base, relative)` for the lexical part: `.` and `..` are folded, and an absolute `relative` wins.
 fn resolve(base: &Path, relative: &str) -> PathBuf {
     let joined = if Path::new(relative).is_absolute() { PathBuf::from(relative) } else { base.join(relative) };
@@ -293,7 +313,9 @@ pub(crate) fn read_change_files(cwd: &Path, changes_dir: &str) -> Result<Vec<Cha
             return decline("a path that is not UTF-8");
         };
 
-        files.push(ChangeFile { path: text.to_owned(), payload: parse_change_file(&content)? });
+        let (payload, body) = parse_with_body(&content)?;
+
+        files.push(ChangeFile { body, path: text.to_owned(), payload });
     }
 
     Ok(files)

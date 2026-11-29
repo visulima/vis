@@ -130,6 +130,12 @@ export class Harness {
     /** The branch of the git repository every fixture gets (one commit, a fixed identity), or `undefined` for none. */
     public branch: string | undefined;
 
+    /**
+     * What `expectParityInPlace` replaces in the output of both sides before it compares them. A suite that sets it says in its own
+     * file what the pattern hides and what proves the hidden part (`release-changelog-parity.test.ts` masks the date of the day).
+     */
+    public mask: { pattern: RegExp; replacement: string } | undefined;
+
     private scratch = "";
 
     private nativeBinary = "";
@@ -208,7 +214,12 @@ export class Harness {
     public expectParityInPlace(files: Files, args: string[], extra: Record<string, string> | ((root: string) => Record<string, string>) = {}, directory = ""): Result & { root: string } {
         const root = this.materialize("node", files);
         const environment = typeof extra === "function" ? extra(root) : extra;
-        const node = Harness.outcome(this.runNode(args, join(root, directory), environment), root, this.branch !== undefined);
+        const masked = (outcome: Outcome): Outcome => {
+            const { mask } = this;
+
+            return mask ? { ...outcome, stderr: outcome.stderr.replaceAll(mask.pattern, mask.replacement), stdout: outcome.stdout.replaceAll(mask.pattern, mask.replacement) } : outcome;
+        };
+        const node = masked(Harness.outcome(this.runNode(args, join(root, directory), environment), root, this.branch !== undefined));
 
         rmSync(root, { force: true, recursive: true });
         this.place(root, files);
@@ -216,7 +227,7 @@ export class Harness {
         const native = this.runNative(args, join(root, directory), environment);
 
         expect(native.status, `native stderr: ${native.stderr}`).not.toBe(70);
-        expect(Harness.outcome(native, root, this.branch !== undefined)).toStrictEqual(node);
+        expect(masked(Harness.outcome(native, root, this.branch !== undefined))).toStrictEqual(node);
 
         return { ...native, root };
     }

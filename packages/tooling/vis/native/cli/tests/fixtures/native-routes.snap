@@ -104,6 +104,7 @@
 ["--color","publish"] => surface
 ["--color","rebase-pr"] => surface
 ["--color","release"] => surface
+["--color","release","changelog"] => surface
 ["--color","release","check"] => surface
 ["--color","release","ci"] => surface
 ["--color","release","ci","plan"] => surface
@@ -279,6 +280,7 @@
 ["--no-color","publish"] => surface
 ["--no-color","rebase-pr"] => surface
 ["--no-color","release"] => surface
+["--no-color","release","changelog"] => surface
 ["--no-color","release","check"] => surface
 ["--no-color","release","ci"] => surface
 ["--no-color","release","ci","plan"] => surface
@@ -446,6 +448,7 @@
 ["--quiet","publish"] => surface
 ["--quiet","rebase-pr"] => surface
 ["--quiet","release"] => surface
+["--quiet","release","changelog"] => surface
 ["--quiet","release","check"] => surface
 ["--quiet","release","ci"] => surface
 ["--quiet","release","ci","plan"] => surface
@@ -2495,6 +2498,35 @@
 ["release","-h"] => surface
 ["release","bloom","status"] => surface
 ["release","bloom","status","--help"] => surface
+["release","changelog"] => release changelog
+["release","changelog","--"] => release changelog
+["release","changelog","--","--help"] => release changelog
+["release","changelog","--bump","major"] => release changelog
+["release","changelog","--channel"] => release changelog
+["release","changelog","--color"] => release changelog
+["release","changelog","--filter"] => release changelog
+["release","changelog","--filter","**"] => release changelog
+["release","changelog","--filter","a","--filter","b"] => release changelog
+["release","changelog","--filter","a,b","--channel","next","--json"] => release changelog
+["release","changelog","--filter=a"] => release changelog
+["release","changelog","--format","json"] => release changelog
+["release","changelog","--help"] => surface
+["release","changelog","--json"] => release changelog
+["release","changelog","--json","--json"] => release changelog
+["release","changelog","--no-color","-h"] => surface
+["release","changelog","--print-config"] => release changelog
+["release","changelog","--print-config=debug"] => release changelog
+["release","changelog","--version"] => release changelog
+["release","changelog","--version","--help"] => surface
+["release","changelog","-h"] => surface
+["release","changelog","bloom","status"] => release changelog
+["release","changelog","bloom","status","--help"] => surface
+["release","changelog","extra"] => release changelog
+["release","changelog","list"] => release changelog
+["release","changelog","status","--help"] => surface
+["release","changelog","target"] => release changelog
+["release","changelog","target","--help"] => surface
+["release","changelog","target","other"] => release changelog
 ["release","check"] => release check
 ["release","check","--"] => release check
 ["release","check","--","--help"] => release check
