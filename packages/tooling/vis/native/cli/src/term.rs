@@ -224,9 +224,6 @@ fn colour_variables_conflict(has: &dyn Fn(&str) -> bool) -> bool {
     has("FORCE_COLOR") && (has("NO_COLOR") || has("NODE_DISABLE_COLORS"))
 }
 
-/// The colour level `@visulima/is-ansi-color-supported` (0 none, 1 sixteen colours, 2 256, 3 true
-/// colour) reports for a process whose stdout is not a terminal, read from `get` (the environment): see
-/// [`detect_level`].
 /// Whether the CLI draws `✓`, `✗`, `—`, `…` and `⚠` rather than `√`, `×`, `-`, `...` and `!` (`isUnicodeSupported` of
 /// `src/tui/symbols.ts`). On unix every terminal but `TERM=linux`, the kernel console, does. On Windows only Windows
 /// Terminal (`WT_SESSION` non-empty), VS Code (`TERM_PROGRAM=vscode`) and `TERM=xterm-256color` do; any other
@@ -245,6 +242,9 @@ fn unicode_from(windows: bool, get: impl Fn(&str) -> Option<std::ffi::OsString>)
     }
 }
 
+/// The colour level `@visulima/is-ansi-color-supported` (0 none, 1 sixteen colours, 2 256, 3 true
+/// colour) reports for a process whose stdout is not a terminal, read from `get` (the environment): see
+/// [`detect_level`].
 #[cfg(test)]
 fn level_from(get: &dyn Fn(&str) -> Option<String>) -> Option<u8> {
     detect_level(get, ColourFlags::default(), false, false)
@@ -571,6 +571,8 @@ mod windows_console {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn windows_draws_unicode_only_for_the_terminals_that_are_known_to() {
         let given = |pairs: &'static [(&'static str, &'static str)]| {
@@ -600,8 +602,6 @@ mod tests {
         // `TERM=linux` is not special on Windows, where only the three terminals above draw unicode.
         assert!(!unicode_from(true, given(&[("TERM", "linux")])));
     }
-
-    use super::*;
 
     fn level(pairs: &[(&str, &str)]) -> Option<u8> {
         level_from(&|name| pairs.iter().find(|(key, _)| *key == name).map(|(_, value)| (*value).to_owned()))
