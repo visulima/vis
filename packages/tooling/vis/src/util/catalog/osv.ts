@@ -102,7 +102,10 @@ export const fetchVulnerabilities = async (
         const result = new Map<string, SecurityVulnerability[]>();
 
         for (const [index, packageInfo] of packages.entries()) {
-            const vulns = data.results[index]?.vulns;
+            // A record without a string `id` cannot be keyed, listed or written to a report
+            // (the SARIF writer throws on it), so it is left out like an unreadable record.
+            const records = data.results[index]?.vulns;
+            const vulns = Array.isArray(records) ? records.filter((vuln) => typeof vuln?.id === "string") : undefined;
 
             if (vulns && vulns.length > 0) {
                 result.set(

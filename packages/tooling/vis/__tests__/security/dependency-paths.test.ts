@@ -225,4 +225,202 @@ describe(buildDependencyPaths, () => {
 
         expect(paths).toStrictEqual([]);
     });
+
+    describe("search order and memory", () => {
+        type Node = { name: string; version: string };
+
+        const key = (node: Node): string => `${node.name}@${node.version}`;
+
+        /** The breadth-first search this module used before: a queue of partial paths, each with its own visited set. */
+        const referencePaths = (g: LockfileGraph, target: Node, maxPaths: number, maxDepth: number): Node[][] => {
+            const children = new Map<string, Node[]>();
+
+            for (const item of g.entries) {
+                const list = children.get(`${item.name}@${item.version}`) ?? [];
+
+                for (const [depName, specifiers] of Object.entries(item.dependencies ?? {})) {
+                    for (const specifier of specifiers) {
+                        const match = g.entries.find((candidate) => candidate.name === depName && candidate.version === specifier);
+
+                        if (match && !list.some((node) => key(node) === key(match))) {
+                            list.push({ name: match.name, version: match.version });
+                        }
+                    }
+                }
+
+                children.set(`${item.name}@${item.version}`, list);
+            }
+
+            const found: Node[][] = [];
+            const queue: { path: Node[]; visited: Set<string> }[] = [];
+            const seen = new Set<string>();
+
+            for (const root of g.roots) {
+                if (seen.has(key(root)) || !g.entries.some((item) => item.name === root.name && item.version === root.version)) {
+                    continue;
+                }
+
+                seen.add(key(root));
+
+                if (key(root) === key(target)) {
+                    found.push([root]);
+                } else {
+                    queue.push({ path: [root], visited: new Set([key(root)]) });
+                }
+            }
+
+            for (let head = 0; head < queue.length && found.length < maxPaths; head += 1) {
+                const frame = queue[head]!;
+
+                if (frame.path.length >= maxDepth) {
+                    continue;
+                }
+
+                for (const child of children.get(key(frame.path.at(-1)!)) ?? []) {
+                    if (frame.visited.has(key(child))) {
+                        continue;
+                    }
+
+                    if (key(child) === key(target)) {
+                        found.push([...frame.path, child]);
+                    } else {
+                        queue.push({ path: [...frame.path, child], visited: new Set([...frame.visited, key(child)]) });
+                    }
+                }
+            }
+
+            return found.slice(0, maxPaths);
+        };
+
+        it("should give the paths of the breadth-first search, in its order, on random graphs", () => {
+            expect.assertions(1);
+
+            let seed = 20_261_129;
+            const random = (): number => {
+                seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+
+                return seed / 2_147_483_648;
+            };
+
+            const mismatches: string[] = [];
+
+            for (let index = 0; index < 400; index += 1) {
+                const size = 3 + Math.floor(random() * 9);
+                const entries: LockFileEntry[] = [];
+
+                for (let node = 0; node < size; node += 1) {
+                    const dependencies: Record<string, string[]> = {};
+
+                    for (let other = 0; other < size; other += 1) {
+                        if (other !== node && random() < 0.3) {
+                            dependencies[`p${other}`] = ["1.0.0"];
+                        }
+                    }
+
+                    entries.push(entry(`p${node}`, "1.0.0", dependencies));
+                }
+
+                const roots = [0, 1, 2].filter(() => random() < 0.7).map((node) => { return { name: `p${node}`, version: "1.0.0" }; });
+                const g = graph(entries, roots);
+                const targetNode = { name: `p${Math.floor(random() * size)}`, version: "1.0.0" };
+                const maxPaths = 1 + Math.floor(random() * 6);
+                const maxDepth = 2 + Math.floor(random() * 7);
+                const actual = buildDependencyPaths(g, targetNode, { maxDepth, maxPathsPerTarget: maxPaths });
+                const expected = referencePaths(g, targetNode, maxPaths, maxDepth);
+
+                if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+                    mismatches.push(`graph ${index}: ${JSON.stringify(actual)} != ${JSON.stringify(expected)}`);
+                }
+            }
+
+            expect(mismatches).toStrictEqual([]);
+        });
+
+        it("should find paths through a densely linked graph without queueing every partial path", () => {
+            expect.assertions(3);
+
+            // 14 layers of 4 entries, each linked to all 4 of the next layer: 4^13 paths to the target.
+            const layers = 14;
+            const width = 4;
+            const entries: LockFileEntry[] = [];
+
+            for (let layer = 0; layer < layers; layer += 1) {
+                for (let column = 0; column < width; column += 1) {
+                    const dependencies: Record<string, string[]> = {};
+
+                    if (layer + 1 < layers) {
+                        for (let next = 0; next < width; next += 1) {
+                            dependencies[`l${layer + 1}c${next}`] = ["1.0.0"];
+                        }
+                    }
+
+                    entries.push(entry(`l${layer}c${column}`, "1.0.0", dependencies));
+                }
+            }
+
+            const g = graph(entries, [{ name: "l0c0", version: "1.0.0" }]);
+            const paths = buildDependencyPaths(g, { name: `l${layers - 1}c3`, version: "1.0.0" });
+
+            expect(paths).toHaveLength(5);
+            expect(paths.every((path) => path.length === layers)).toBe(true);
+            expect(paths[0]?.map((node) => node.name).join(">")).toBe(Array.from({ length: layers }, (_, layer) => `l${layer}c${layer === layers - 1 ? 3 : 0}`).join(">"));
+        });
+
+        it("should return nothing for a target no root reaches, in a dense graph", () => {
+            expect.assertions(1);
+
+            const entries: LockFileEntry[] = [];
+
+            for (let node = 0; node < 40; node += 1) {
+                const dependencies: Record<string, string[]> = {};
+
+                for (let other = 0; other < 40; other += 1) {
+                    if (other !== node) {
+                        dependencies[`p${other}`] = ["1.0.0"];
+                    }
+                }
+
+                entries.push(entry(`p${node}`, "1.0.0", dependencies));
+            }
+
+            entries.push(entry("island", "1.0.0"));
+
+            expect(buildDependencyPaths(graph(entries, [{ name: "p0", version: "1.0.0" }]), { name: "island", version: "1.0.0" })).toStrictEqual([]);
+        });
+
+        it("should not walk the dead ends of a clique that only the path rule blocks", () => {
+            expect.assertions(2);
+
+            // root -> b -> target, where b also links a 30-entry clique whose entries link b and each other:
+            // every clique entry is two steps from the target until the path already holds b.
+            const size = 30;
+            const entries: LockFileEntry[] = [entry("root", "1.0.0", { b: ["1.0.0"] })];
+            const bDependencies: Record<string, string[]> = { target: ["1.0.0"] };
+
+            for (let node = 0; node < size; node += 1) {
+                bDependencies[`c${node}`] = ["1.0.0"];
+            }
+
+            entries.push(entry("b", "1.0.0", bDependencies));
+
+            for (let node = 0; node < size; node += 1) {
+                const dependencies: Record<string, string[]> = { b: ["1.0.0"] };
+
+                for (let other = 0; other < size; other += 1) {
+                    if (other !== node) {
+                        dependencies[`c${other}`] = ["1.0.0"];
+                    }
+                }
+
+                entries.push(entry(`c${node}`, "1.0.0", dependencies));
+            }
+
+            entries.push(entry("target", "1.0.0"));
+
+            const paths = buildDependencyPaths(graph(entries, [{ name: "root", version: "1.0.0" }]), { name: "target", version: "1.0.0" });
+
+            expect(paths).toHaveLength(1);
+            expect(paths[0]?.map((node) => node.name)).toStrictEqual(["root", "b", "target"]);
+        });
+    });
 });
