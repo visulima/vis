@@ -8,8 +8,11 @@
 //!
 //! - flags: `--dry-run` and `--no-catalog` (both required: catalog mode and the ecosystem scan are Node's), and
 //!   `-L`, `-r`, `-w`, `-D`, `-P`, `-g`, `--no-optional`, `--no-save`, `--no-typosquat-check`, each at most once, plus at
-//!   most one `--filter`. Packages are plain `name[@spec]` or `@scope/name[@spec]`, at least one, none of them a
-//!   typosquat of the blocklist. `-D` with `-P` is a usage error in Node;
+//!   most one `--filter`, one `--target` (`latest`, `minor` or `patch`, not with `-L`) and the options the manager's own
+//!   update never reads (`--format`, `-y`, `--install`, `--security`, `--peer`, `--changelog`, `--prerelease`,
+//!   `-l`, `--no-marshall-check`, `--no-actions`, `--no-docker`, `--no-gitlab`). Packages are plain `name[@spec]` or
+//!   `@scope/name[@spec]`, at least one, none of them a typosquat of the blocklist. `-D` with `-P` is a usage error in
+//!   Node;
 //! - context, workspace root and config: the gates of `vis install` (`pm_run::setup`), and the working directory is
 //!   the monorepo root: without one Node stops with an error;
 //! - the manager's version: `<manager> --version` runs last, with Node's environment. A manager that is not found,
@@ -42,6 +45,7 @@ struct Flags {
     packages: Vec<String>,
     prod: bool,
     recursive: bool,
+    target: Option<String>,
     workspace_root: bool,
 }
 
@@ -115,7 +119,8 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
             filters: flags.filter.into_iter().collect(),
             global: flags.global,
             interactive: false,
-            latest: flags.latest,
+            // `latest: options.latest || options.target === "latest"`.
+            latest: flags.latest || flags.target.as_deref() == Some("latest"),
             no_optional: flags.no_optional,
             no_save: flags.no_save,
             packages: flags.packages,
@@ -197,6 +202,19 @@ fn parse(args: &[String]) -> Option<Flags> {
                 flags.no_typosquat_check = true;
                 "no-typosquat-check"
             }
+            // Options the manager's own update never reads. Both spellings of a negatable option share one key, so
+            // `--install --no-install` is Node's.
+            "-y" | "--yes" => "yes",
+            "--install" | "--no-install" => "install",
+            "--security" | "--no-security" => "security",
+            "--peer" => "peer",
+            "--changelog" => "changelog",
+            "--prerelease" => "prerelease",
+            "-l" | "--include-locked" => "include-locked",
+            "--no-marshall-check" => "no-marshall-check",
+            "--no-actions" => "no-actions",
+            "--no-docker" => "no-docker",
+            "--no-gitlab" => "no-gitlab",
             "--filter" => {
                 index += 1;
                 set_filter(&mut flags, args.get(index)?)?;
@@ -206,6 +224,21 @@ fn parse(args: &[String]) -> Option<Flags> {
             }
             _ if token.starts_with("--filter=") => {
                 set_filter(&mut flags, &token["--filter=".len()..])?;
+                index += 1;
+
+                continue;
+            }
+            "--format" | "--target" | "-t" => {
+                index += 1;
+                set_value(&mut flags, &mut seen, token, args.get(index)?)?;
+                index += 1;
+
+                continue;
+            }
+            _ if token.starts_with("--format=") || token.starts_with("--target=") => {
+                let (name, value) = token.split_once('=')?;
+
+                set_value(&mut flags, &mut seen, name, value)?;
                 index += 1;
 
                 continue;
@@ -232,15 +265,38 @@ fn parse(args: &[String]) -> Option<Flags> {
 
     // Without the preview Node runs the manager; without `--no-catalog` it may take the catalog path; without a
     // package it scans the ecosystems; `--dev` with `--prod` is a usage error.
+    // `--target` replaces `-L`, which Node's option parser rejects together with it.
     if !seen.contains(&"dry-run")
         || !seen.contains(&"no-catalog")
         || flags.packages.is_empty()
         || (flags.dev && flags.prod)
+        || (flags.latest && flags.target.is_some())
     {
         return None;
     }
 
     Some(flags)
+}
+
+/// The value of `--format` (any of its three, which only the catalog path reads) or `--target`, each at most once. A
+/// value outside the list is a usage error or a path of Node's.
+fn set_value(flags: &mut Flags, seen: &mut Vec<&'static str>, name: &str, value: &str) -> Option<()> {
+    let (key, allowed): (&'static str, [&str; 3]) = match name {
+        "--format" => ("format", ["table", "json", "minimal"]),
+        _ => ("target", ["latest", "minor", "patch"]),
+    };
+
+    if seen.contains(&key) || !allowed.contains(&value) {
+        return None;
+    }
+
+    seen.push(key);
+
+    if key == "target" {
+        flags.target = Some(value.to_owned());
+    }
+
+    Some(())
 }
 
 /// A second `--filter` replaces the first in Node, so only one is read.
@@ -290,6 +346,31 @@ mod tests {
     }
 
     #[test]
+    fn options_the_managers_update_never_reads_parse() {
+        let flags = parse(&with_base(
+            &["update", "react"],
+            &["--format", "json", "-y", "--no-install", "--security", "--peer", "--changelog", "--prerelease", "-l"],
+        ))
+        .unwrap();
+
+        assert_eq!(flags.packages, vec!["react".to_owned()]);
+        assert!(parse(&with_base(
+            &["update", "react"],
+            &["--no-marshall-check", "--no-actions", "--no-docker", "--no-gitlab"]
+        ))
+        .is_some());
+        assert_eq!(
+            parse(&with_base(&["update", "react"], &["--target=minor"])).unwrap().target.as_deref(),
+            Some("minor")
+        );
+        assert_eq!(
+            parse(&with_base(&["update", "react"], &["-t", "latest"])).unwrap().target.as_deref(),
+            Some("latest")
+        );
+        assert!(parse(&with_base(&["update", "react"], &["--format=minimal"])).is_some());
+    }
+
+    #[test]
     fn everything_outside_the_shape_is_node() {
         // Not the preview, not without `--no-catalog`, no package.
         assert!(parse(&tokens(&["update", "react", "--no-catalog"])).is_none());
@@ -303,14 +384,30 @@ mod tests {
         assert!(parse(&with_base(&["update", "react"], &["--filter"])).is_none());
         assert!(parse(&with_base(&["update", "react"], &["--filter", "-D"])).is_none());
         assert!(parse(&with_base(&["update", "react"], &["--filter="])).is_none());
+        // A value outside the list, a missing value, a second one, and `--target` with `-L`.
+        for odd in [
+            &["--target"][..],
+            &["--target", "major"],
+            &["--target", "-D"],
+            &["--target=latest", "--target", "minor"],
+            &["--target", "minor", "-t", "patch"],
+            &["--format", "json", "--format=table"],
+            &["--format"],
+            &["--target", "minor", "-L"],
+            &["--install", "--no-install"],
+            &["--security", "--no-security"],
+            &["-y", "--yes"],
+        ] {
+            assert!(parse(&with_base(&["update", "react"], odd)).is_none(), "{odd:?}");
+        }
         for odd in [
             "-i",
             "--interactive",
-            "--target",
             "--rollback",
             "--ignore-release-age",
-            "-y",
-            "--format=json",
+            "--format=yaml",
+            "--target=major",
+            "--include=react",
             "-Dg",
             "--latest=true",
             "--",

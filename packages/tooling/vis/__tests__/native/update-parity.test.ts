@@ -184,6 +184,23 @@ const SHAPES: string[][] = [
     ["react", ...PREVIEW, "--no-typosquat-check"],
     ["react", ...PREVIEW, "-g", "-L", "-r", "-w", "-P", "--filter", "app"],
     ["react", "lodash", "@scope/some-long-package-name-here@^1.2.3", "another-very-long-package-name-here", ...PREVIEW, "-L", "-r", "-w", "-D", "--no-save"],
+    // Options the manager's own update never reads, and `--target`, which only `latest` changes.
+    ["react", ...PREVIEW, "--format", "json"],
+    ["react", ...PREVIEW, "--format=minimal"],
+    ["react", ...PREVIEW, "--format", "table", "-y"],
+    ["react", ...PREVIEW, "--yes"],
+    ["react", ...PREVIEW, "--install"],
+    ["react", ...PREVIEW, "--no-install"],
+    ["react", ...PREVIEW, "--security"],
+    ["react", ...PREVIEW, "--no-security"],
+    ["react", ...PREVIEW, "--peer", "--changelog", "--prerelease", "-l"],
+    ["react", ...PREVIEW, "--include-locked", "--no-marshall-check", "--no-actions", "--no-docker", "--no-gitlab"],
+    ["react", ...PREVIEW, "--target", "latest"],
+    ["react", ...PREVIEW, "--target=latest", "-r"],
+    ["react", ...PREVIEW, "-t", "latest", "--filter", "app"],
+    ["react", ...PREVIEW, "--target", "minor"],
+    ["react", ...PREVIEW, "--target=patch"],
+    ["react", ...PREVIEW, "-t", "minor", "--format", "json", "-y", "--no-install"],
 ];
 
 /** A case the native side must answer with exactly what Node prints. */
@@ -288,12 +305,18 @@ const DELEGATED_CASES: DelegatedCase[] = [
         ["update", "react", "--dry-run", "--no-catalog", "--filter"],
         ["update", "react", "--dry-run", "--no-catalog", "--filter", "-D"],
         ["update", "react", "--dry-run", "--no-catalog", "--filter="],
-        ["update", "react", "--dry-run", "--no-catalog", "--target", "minor"],
+        ["update", "react", "--dry-run", "--no-catalog", "--target", "major"],
+        ["update", "react", "--dry-run", "--no-catalog", "--target"],
+        ["update", "react", "--dry-run", "--no-catalog", "--target", "minor", "-L"],
+        ["update", "react", "--dry-run", "--no-catalog", "--target=minor", "--target", "patch"],
+        ["update", "react", "--dry-run", "--no-catalog", "--format", "yaml"],
+        ["update", "react", "--dry-run", "--no-catalog", "--format"],
+        ["update", "react", "--dry-run", "--no-catalog", "--format", "json", "--format=table"],
+        ["update", "react", "--dry-run", "--no-catalog", "--install", "--no-install"],
+        ["update", "react", "--dry-run", "--no-catalog", "-y", "--yes"],
+        ["update", "react", "--dry-run", "--no-catalog", "--style", "preserve"],
         ["update", "react", "--dry-run", "--no-catalog", "--rollback"],
         ["update", "react", "--dry-run", "--no-catalog", "--ignore-release-age"],
-        ["update", "react", "--dry-run", "--no-catalog", "--format", "json"],
-        ["update", "react", "--dry-run", "--no-catalog", "-y"],
-        ["update", "react", "--dry-run", "--no-catalog", "--no-install"],
         ["update", "react", "--dry-run", "--no-catalog", "--"],
         ["update", "react", "--dry-run", "--no-catalog", "-Dg"],
         ["update", "react", "--dry-run", "--no-catalog", "--latest=true"],
@@ -380,7 +403,7 @@ describe.skipIf(!ready)("vis update --dry-run --no-catalog: native vs Node", () 
     });
 
     it.each(DELEGATED_CASES.map((delegated) => [`${delegated.fixture}: ${delegated.label}`, delegated] as const))("hands %s to Node", (_label: string, delegated: DelegatedCase) => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const setup = project(delegated.fixture, delegated.files, delegated.directory);
 
@@ -392,7 +415,8 @@ describe.skipIf(!ready)("vis update --dry-run --no-catalog: native vs Node", () 
         const native = runNative(setup, delegated.args, delegated.env, delegated.ci ?? true);
 
         // Delegated before anything is printed, and before any manager command ran: only the version may have been asked.
-        expect(native.stdout).toContain(marker);
+        expect(native.stdout).toBe(`${marker}\n`);
+        expect(native.stderr).toBe("");
         expect(native.log).toMatch(VERSION_ONLY);
     });
 
