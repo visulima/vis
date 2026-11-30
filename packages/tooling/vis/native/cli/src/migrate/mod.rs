@@ -1,7 +1,8 @@
 //! The `vis migrate` flows the native binary answers: `verify`, which reads files and writes none, `turborepo`, which
 //! writes `vis.config.ts` and appends to `.gitignore`, and the tool flows of [`tool`] (`gitleaks`, `secretlint`, `sherif`,
-//! `kingfisher`), which read and rewrite `package.json`, the hooks and the tool's own files. None of them prints through
-//! pail: the handlers use the plain `console` of the cerebro toolbox, so no colour, width or clock enters their output.
+//! `kingfisher`, and `lint-staged` and `nano-staged` through [`staged`]), which read and rewrite `package.json`, the hooks
+//! and the tool's own files. None of them prints through pail: the handlers use the plain `console` of the cerebro toolbox,
+//! so no colour, width or clock enters their output.
 
 use std::path::Path;
 
@@ -11,8 +12,11 @@ use crate::vis_config::{self, ConfigState};
 
 pub(crate) mod gitleaks;
 pub(crate) mod kingfisher;
+pub(crate) mod lint_staged;
+pub(crate) mod nano_staged;
 pub(crate) mod secretlint;
 pub(crate) mod sherif;
+mod staged;
 mod tool;
 pub(crate) mod turborepo;
 pub(crate) mod verify;
