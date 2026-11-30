@@ -798,8 +798,14 @@ mod tests {
             Kind::of(&code)
         };
 
-        assert_eq!(kind("kind-dynamic", "export default { release: { defaultManaged: process.env.X === '1' } };\n"), Kind::Js);
-        assert_eq!(kind("kind-literal", "export default { runtime: 'bun', release: { defaultManaged: true } };\n"), Kind::Parity);
+        assert_eq!(
+            kind("kind-dynamic", "export default { release: { defaultManaged: process.env.X === '1' } };\n"),
+            Kind::Js
+        );
+        assert_eq!(
+            kind("kind-literal", "export default { runtime: 'bun', release: { defaultManaged: true } };\n"),
+            Kind::Parity
+        );
     }
 
     #[test]

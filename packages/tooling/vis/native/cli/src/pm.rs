@@ -80,8 +80,7 @@ fn config_left_to_node(config: &crate::vis_config::ConfigState) -> Option<(&'sta
         return Some(("vis.config is not a literal, so Node evaluates it", Kind::Js));
     }
 
-    crate::vis_config::requires_node(config)
-        .then_some((crate::process::reason::CONFIG_STATIC_NODE_ONLY, Kind::Parity))
+    crate::vis_config::requires_node(config).then_some((crate::process::reason::CONFIG_STATIC_NODE_ONLY, Kind::Parity))
 }
 
 /// Runs the subcommand and returns the exit status to adopt, or the failure to report.

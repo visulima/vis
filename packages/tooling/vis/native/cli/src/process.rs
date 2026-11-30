@@ -184,9 +184,8 @@ mod kind_tests {
 
         let literal = ConfigState::Static(serde_json::json!({ "security": {} }));
 
-        let reason_of = |state: &ConfigState| {
-            config_reason(state, reason::CONFIG_NODE_EVALUATES, reason::CONFIG_STATIC_NODE_ONLY)
-        };
+        let reason_of =
+            |state: &ConfigState| config_reason(state, reason::CONFIG_NODE_EVALUATES, reason::CONFIG_STATIC_NODE_ONLY);
 
         assert_eq!(reason_of(&ConfigState::Dynamic), reason::CONFIG_NODE_EVALUATES);
         assert_eq!(Kind::of(reason_of(&ConfigState::Dynamic)), Kind::Js);
