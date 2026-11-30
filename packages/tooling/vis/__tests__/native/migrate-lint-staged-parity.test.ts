@@ -493,6 +493,18 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             }
         });
 
+        it.each(["pnpm", "pnpm exec", "npx", "yarn", "yarn run", "npm exec", "npm run", "bunx", "bun run", "bun x", "pnpm  exec"])("rewrites a hook whose first line runs the tool through `%s`", (runner: string) => {
+            expect.hasAssertions();
+
+            for (const args of [DRY, APPLY]) {
+                expectParity(
+                    configuredHook(".husky/pre-commit", `${runner} lint-staged\n`),
+                    args,
+                    { modes: { ".husky/pre-commit": 0o755 } },
+                );
+            }
+        });
+
         it("rewrites both hook directories, in the order .vis/hooks then .husky", () => {
             expect.hasAssertions();
 

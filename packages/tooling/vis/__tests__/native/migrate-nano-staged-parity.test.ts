@@ -171,6 +171,18 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         }
     });
 
+    it.each(["pnpm", "pnpm exec", "npx", "yarn", "yarn run", "npm exec", "npm run", "bunx", "bun run", "bun x", "pnpm  exec"])("rewrites a hook whose first line runs the tool through `%s`", (runner: string) => {
+        expect.hasAssertions();
+
+        for (const args of [DRY, APPLY]) {
+            expectParity(
+                configured({ ".husky/pre-commit": hook(`${runner} nano-staged\n`) }, { devDependencies: { "nano-staged": "1" } }),
+                args,
+                { modes: { ".husky/pre-commit": 0o755 } },
+            );
+        }
+    });
+
     it("hands over a hook that names the tool next to non-ASCII text", () => {
         expect.hasAssertions();
 
