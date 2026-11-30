@@ -1,11 +1,11 @@
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { delimiter as pathDelimiter } from "node:path";
 
 import { join } from "@visulima/path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import runExecute from "../../../src/commands/run/handler";
-import { routeLogsToStderr } from "../../../src/commands/run/run-dry-run";
+import { guardStdoutForJson, routeLogsToStderr } from "../../../src/commands/run/run-dry-run";
 import { cleanupTemporaryDirectory, createTemporaryDirectory } from "../../test-helpers";
 
 interface PlanTask {
@@ -271,6 +271,93 @@ describe("vis run --dry-run --json", () => {
         expect(stdout).not.toHaveBeenCalled();
         expect(infoCalls).toStrictEqual([]);
         expect(stderr).toHaveBeenCalledTimes(1);
+    });
+
+    it("lists an always task last, with nothing waiting on it and nothing it waits on", async () => {
+        expect.assertions(5);
+
+        writeFileSync(
+            join(workspaceRoot, "packages", "app", "project.json"),
+            JSON.stringify({
+                targets: {
+                    build: { command: "echo app", dependsOn: ["^build", "cleanup"], outputs: [] },
+                    cleanup: { always: true, command: "echo clean" },
+                },
+            }),
+        );
+
+        const { stdout } = await dryRunJson();
+        const plan = JSON.parse(stdout) as Plan;
+        const ids = plan.tasks.map((task) => task.id);
+        const app = plan.tasks.find((task) => task.id === "@my/app:build");
+        const cleanup = plan.tasks.find((task) => task.id === "@my/app:cleanup");
+
+        expect(ids.at(-1)).toBe("@my/app:cleanup");
+        expect(app?.dependencies).toStrictEqual(["@my/lib:build"]);
+        expect(cleanup?.dependencies).toStrictEqual([]);
+        expect(cleanup?.cache).toBe("disabled");
+        expect(plan.roots).not.toContain("@my/app:cleanup");
+    });
+
+    it("rejects --last-details with --json instead of printing no plan", async () => {
+        expect.assertions(1);
+
+        await expect(dryRunJson({ lastDetails: true })).rejects.toThrow(/--last-details/);
+    });
+
+    it("fails instead of printing an empty plan when the target's argument help is asked for", async () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(workspaceRoot, "packages", "lib", "project.json"),
+            JSON.stringify({ targets: { build: { arguments: [{ choices: ["dev", "prod"], name: "mode", required: true, type: "enum" }], command: "echo lib", outputs: [] } } }),
+        );
+
+        await expect(dryRunJson({}, ["@my/lib:build", "--help"])).rejects.toThrow(/argument help/);
+    });
+
+    it("leaves the legacy run layout for a real run to sweep", async () => {
+        expect.assertions(2);
+
+        mkdirSync(join(workspaceRoot, ".task-runner"), { recursive: true });
+        mkdirSync(join(workspaceRoot, ".task-runner-cache"), { recursive: true });
+
+        await dryRunJson();
+        // The sweep is detached, so give it a turn before looking.
+        await new Promise((resolve) => {
+            setTimeout(resolve, 50);
+        });
+
+        expect(existsSync(join(workspaceRoot, ".task-runner"))).toBe(true);
+        expect(existsSync(join(workspaceRoot, ".task-runner-cache"))).toBe(true);
+    });
+
+    it("keeps other stdout writes out of the document while the plan is built", () => {
+        expect.assertions(2);
+
+        const real: string[] = [];
+        const stderr: string[] = [];
+
+        vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+            real.push(String(chunk));
+
+            return true;
+        });
+        vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
+            stderr.push(String(chunk));
+
+            return true;
+        });
+
+        const guard = guardStdoutForJson();
+
+        process.stdout.write("noise from a plugin\n");
+        guard.write("{}\n");
+        guard.release();
+        process.stdout.write("after\n");
+
+        expect(real).toStrictEqual(["{}\n", "after\n"]);
+        expect(stderr).toStrictEqual(["noise from a plugin\n"]);
     });
 
     it("leaves the text plan unchanged", async () => {

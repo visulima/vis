@@ -169,6 +169,10 @@ export const buildDryRunPlan = ({
     const tasks: DryRunTask[] = [];
     const walk: { depth: number; id: string }[] = [];
     const visited = new Set<string>();
+    // The runner pulls `always` tasks out of the graph and starts them after it, so no
+    // task waits on one and they wait on nothing: the plan lists them last, without edges.
+    const isAlways = (id: string): boolean => taskGraph.tasks[id]?.always === true;
+    const dependenciesOf = (id: string): string[] => (isAlways(id) ? [] : (taskGraph.dependencies[id] ?? []).filter((dep) => !isAlways(dep)));
 
     const walkPlan = (id: string, depth: number): void => {
         if (visited.has(id)) {
@@ -177,7 +181,7 @@ export const buildDryRunPlan = ({
 
         visited.add(id);
 
-        for (const dep of taskGraph.dependencies[id] ?? []) {
+        for (const dep of dependenciesOf(id)) {
             walkPlan(dep, depth + 1);
         }
 
@@ -198,7 +202,7 @@ export const buildDryRunPlan = ({
             cacheable: task.cache !== false,
             command: resolveTaskCommand(task, affectedFiles, currentOs) ?? null,
             ...(task.target.configuration ? { configuration: task.target.configuration } : {}),
-            dependencies: [...(taskGraph.dependencies[id] ?? [])],
+            dependencies: dependenciesOf(id),
             hash: found?.hash ?? null,
             id,
             project: task.target.project,
@@ -219,7 +223,13 @@ export const buildDryRunPlan = ({
     // outbound `dependencies` (the printer recurses into deps,
     // and original-leaves are reverse-dependents — so we'd
     // otherwise drop them silently from the plan).
-    for (const taskId of Object.keys(taskGraph.tasks)) {
+    const taskIds = Object.keys(taskGraph.tasks);
+
+    for (const taskId of taskIds.filter((id) => !isAlways(id))) {
+        walkPlan(taskId, 0);
+    }
+
+    for (const taskId of taskIds.filter((id) => isAlways(id))) {
         walkPlan(taskId, 0);
     }
 
@@ -233,7 +243,7 @@ export const buildDryRunPlan = ({
                     target: task.target.target,
                 };
             }),
-            roots: [...taskGraph.roots],
+            roots: taskGraph.roots.filter((id) => !isAlways(id)),
             tasks,
         },
         walk,
@@ -266,9 +276,34 @@ const renderPlanText = ({ logger, plan, taskGraph, walk }: { logger: DryRunLogge
     logger.info("");
 };
 
+export type PlanWriter = (text: string) => void;
+
 /** Written directly, not through the logger: the document must reach stdout exactly as serialised. */
-const writePlanJson = (plan: DryRunPlan, pretty: boolean): void => {
-    process.stdout.write(`${JSON.stringify(plan, null, pretty ? 2 : undefined)}\n`);
+const writePlanJson = (plan: DryRunPlan, pretty: boolean, write: PlanWriter = (text) => process.stdout.write(text)): void => {
+    write(`${JSON.stringify(plan, null, pretty ? 2 : undefined)}\n`);
+};
+
+/**
+ * Sends everything else written to stdout to stderr until `release`, so a plugin's
+ * `console.log` while the plan is built cannot land in the JSON document. `write`
+ * still reaches the real stdout, for the document itself.
+ */
+export const guardStdoutForJson = (): { release: () => void; write: PlanWriter } => {
+    const { stdout } = process;
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- put back as the same property, never called detached
+    const original = stdout.write;
+    const write = stdout.write.bind(stdout);
+
+    stdout.write = (chunk: string | Uint8Array, ...rest: never[]) => process.stderr.write(chunk, ...rest);
+
+    return {
+        release: () => {
+            stdout.write = original;
+        },
+        write: (text) => {
+            write(text);
+        },
+    };
 };
 
 /**
@@ -290,6 +325,7 @@ export const printDryRunPlan = async ({
     runtime,
     taskGraph,
     workspaceRoot,
+    write,
 }: Pick<ReturnType<typeof discoverWorkspace>, "config"> & {
     affectedFiles: string[] | undefined;
     currentOs: ReturnType<typeof detectCurrentOs>;
@@ -302,12 +338,13 @@ export const printDryRunPlan = async ({
     runtime: RunRuntime | undefined;
     taskGraph: TaskGraph;
     workspaceRoot: string;
+    write?: PlanWriter;
 }): Promise<void> => {
     const lookup = format === "json" && runtime ? await lookUpCache({ initialTasks, projectGraph, runtime, taskGraph, workspaceRoot }) : undefined;
     const { plan, walk } = buildDryRunPlan({ affectedFiles, config, currentOs, lookup, persistentTasks, taskGraph });
 
     if (format === "json") {
-        writePlanJson(plan, pretty);
+        writePlanJson(plan, pretty, write);
 
         return;
     }
@@ -316,8 +353,8 @@ export const printDryRunPlan = async ({
 };
 
 /** The plan JSON for a run that selected nothing to run. */
-export const printEmptyDryRunPlan = (pretty: boolean): void => {
-    writePlanJson({ persistentTasks: [], roots: [], tasks: [] }, pretty);
+export const printEmptyDryRunPlan = (pretty: boolean, write?: PlanWriter): void => {
+    writePlanJson({ persistentTasks: [], roots: [], tasks: [] }, pretty, write);
 };
 
 const STDOUT_LOG_METHODS: ReadonlySet<PropertyKey> = new Set(["debug", "info", "log", "success"]);

@@ -586,7 +586,11 @@ The dry run starts no task or service and writes nothing: no cache directory, no
 
 `unknown` covers two cases. A traced task, and any task that depends on one, has no key before the run (its key includes a hash that only exists after that task ran), so `hash` is `null`. When a remote cache is configured, a local miss is `unknown` too, since a dry run never contacts the remote; its `hash` is still the key a real run would look up. A task that never reads the cache, such as an `always` task, is `disabled`.
 
-`--json` and `--pretty` need `--dry-run` and are rejected without it, and `--json` needs a target.
+`--json` and `--pretty` need `--dry-run` and are rejected without it, and `--json` needs a target. `--json` also rejects `--last-details`, and a target's `--help`, because neither has a plan to print.
+
+An `always` task is listed last, with no dependencies, and no task depends on it: the runner starts it after the rest of the graph, so the plan does not order it first.
+
+A dry run starts nothing and changes nothing. It skips the startup preflights (which can install pinned tools or rewrite manifests) and leaves the legacy `.task-runner` directories for a real run to sweep. Plugins are still set up, because their fingerprint hooks shape the hashes, but `service:attach` is not fired. In `--json` mode anything else written to stdout while the plan is built, such as a plugin's `console.log`, goes to stderr.
 
 ## Reverse order (teardown)
 

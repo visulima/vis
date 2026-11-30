@@ -366,8 +366,12 @@ class TaskOrchestrator {
 
             // Run "always" tasks after the main graph, even if it failed.
             // Skipped on SIGINT — the user's explicit ask is to stop now.
-            if (this.#alwaysTasks.length > 0 && !this.#aborted && !this.#dryRun) {
-                await this.#runAlwaysTasks();
+            if (this.#alwaysTasks.length > 0 && !this.#aborted) {
+                if (this.#dryRun) {
+                    this.#dryRunAlwaysTasks();
+                } else {
+                    await this.#runAlwaysTasks();
+                }
             }
         } finally {
             process.removeListener("SIGINT", signalHandler);
@@ -400,6 +404,16 @@ class TaskOrchestrator {
         }
 
         return this.#results;
+    }
+
+    /**
+     * A dry run starts no always-task. It still reports each one, as `disabled` because
+     * an always-task never reads the cache, or `unknown` when its `when` clause skips it.
+     */
+    #dryRunAlwaysTasks(): void {
+        for (const task of this.#alwaysTasks) {
+            this.#dryRunResult(task, Date.now(), this.#shouldSkipForWhen(task) ? "unknown" : "disabled");
+        }
     }
 
     /**

@@ -5,6 +5,7 @@ import type { VisTargetConfiguration } from "../../task/target-options";
 import type { RunOptions } from "./index";
 import { resolveRunArguments } from "./run-arguments";
 import type { DiscoveredWorkspace, RunLogger, RunProjectGraph } from "./run-context";
+import { resolveDryRunFormat } from "./run-dry-run";
 import { buildInitialTasks } from "./run-initial-tasks";
 import { createRunTaskGraph } from "./run-task-graph";
 import { applyGraphScope, resolveGraphScope } from "./scope-task-graph";
@@ -40,7 +41,14 @@ export const buildRunTasks = ({
     target: string;
     workspace: DiscoveredWorkspace["workspace"];
 }): { initialTasks: Task[]; persistentTasks: Task[]; taskGraph: TaskGraph } | undefined => {
-    const taskArguments = resolveRunArguments({ forwardedArgs, logger, projectsWithTarget, projectTargetIndex, target });
+    const taskArguments = resolveRunArguments({
+        forwardedArgs,
+        helpIsError: options.dryRun && resolveDryRunFormat(options) === "json",
+        logger,
+        projectsWithTarget,
+        projectTargetIndex,
+        target,
+    });
 
     if (!taskArguments) {
         return undefined;

@@ -13,7 +13,8 @@ import { MAX_OUTPUT_BYTES } from "./output";
 import { renderLastRunSummary } from "./parse";
 import { prepareRun } from "./prepare-run";
 import { createRunCleanup } from "./run-cleanup";
-import { printDryRunPlan, printEmptyDryRunPlan, resolveDryRunFormat, routeLogsToStderr } from "./run-dry-run";
+import type { PlanWriter } from "./run-dry-run";
+import { guardStdoutForJson, printDryRunPlan, printEmptyDryRunPlan, resolveDryRunFormat, routeLogsToStderr } from "./run-dry-run";
 import { createInteractiveSession, runInteractiveRerun, waitForInteractiveAction } from "./run-interactive";
 import { runStartupPreflights } from "./run-preflight";
 import { createRunRuntime } from "./run-runtime";
@@ -24,7 +25,10 @@ import { finalizeRunTaskGraph } from "./run-task-graph";
 import { resolveTaskCommand } from "./shell";
 import { resolveRetrySpawn } from "./task-env";
 
-const execute = async ({ argument, logger: toolboxLogger, options, visConfig, workspaceRoot: wsRoot }: Toolbox<Console, RunOptions>): Promise<void> => {
+const executeRun = async (
+    { argument, logger: toolboxLogger, options, visConfig, workspaceRoot: wsRoot }: Toolbox<Console, RunOptions>,
+    writePlan: PlanWriter | undefined,
+): Promise<void> => {
     if (!wsRoot) {
         throw new Error("Could not determine workspace root. Run this command inside a monorepo.");
     }
@@ -37,6 +41,11 @@ const execute = async ({ argument, logger: toolboxLogger, options, visConfig, wo
 
     if (jsonPlan && !argument[0]) {
         throw new VisUserError("--json needs a target to plan, e.g. `vis run build --dry-run --json`.");
+    }
+
+    // `--last-details` prints the previous run and exits, so it would leave stdout without a plan.
+    if (jsonPlan && options.lastDetails) {
+        throw new VisUserError("--last-details prints the previous run, not a plan. Drop --last-details or --json.");
     }
 
     const workspaceRoot = wsRoot;
@@ -53,7 +62,10 @@ const execute = async ({ argument, logger: toolboxLogger, options, visConfig, wo
     // Vis used to write its run state under `.task-runner/` and the cache
     // under `.task-runner-cache/`. After the cutover to `.vis/` those paths
     // are no longer read, so silently sweep them away on the next run.
-    cleanupLegacyTaskRunnerLayout(workspaceRoot);
+    // A dry run changes nothing, so it leaves them for a real run to sweep.
+    if (!options.dryRun) {
+        cleanupLegacyTaskRunnerLayout(workspaceRoot);
+    }
 
     // `--last-details` short-circuits execution: render the
     // persisted last-run summary and exit. Handles the common
@@ -100,7 +112,7 @@ const execute = async ({ argument, logger: toolboxLogger, options, visConfig, wo
 
     if (!prepared) {
         if (jsonPlan) {
-            printEmptyDryRunPlan(options.pretty);
+            printEmptyDryRunPlan(options.pretty, writePlan);
         }
 
         return;
@@ -109,7 +121,10 @@ const execute = async ({ argument, logger: toolboxLogger, options, visConfig, wo
     const { affectedExternalInputState, affectedFiles, currentOs, persistentTasks, projectsWithTarget, targets } = prepared;
     let { initialTasks, taskGraph } = prepared;
 
-    await runStartupPreflights({ config, logger, options, packageJsons, workspaceRoot });
+    // Preflights can install pinned tools and rewrite manifests; a dry run does neither.
+    if (!options.dryRun) {
+        await runStartupPreflights({ config, logger, options, packageJsons, workspaceRoot });
+    }
 
     const services = await wireRunServices({ config, initialTasks, logger, options, persistentTasks, target: targets.join(","), taskGraph, workspaceRoot });
 
@@ -182,6 +197,7 @@ const execute = async ({ argument, logger: toolboxLogger, options, visConfig, wo
                 runtime: jsonPlan ? await createRunRuntime(runtimeArguments) : undefined,
                 taskGraph,
                 workspaceRoot,
+                write: writePlan,
             });
 
             return;
@@ -347,6 +363,21 @@ const execute = async ({ argument, logger: toolboxLogger, options, visConfig, wo
         }
     } finally {
         await cleanup.finish();
+    }
+};
+
+/**
+ * In JSON mode the plan is the only thing allowed on stdout, so anything else a
+ * plugin or a child process prints there while the plan is built goes to stderr.
+ */
+const execute = async (toolbox: Toolbox<Console, RunOptions>): Promise<void> => {
+    const { options } = toolbox;
+    const guard = options.dryRun && (options.json || options.format?.toLowerCase() === "json") ? guardStdoutForJson() : undefined;
+
+    try {
+        await executeRun(toolbox, guard?.write);
+    } finally {
+        guard?.release();
     }
 };
 

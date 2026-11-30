@@ -164,6 +164,21 @@ describe(defaultTaskRunner, () => {
         expect(getCount()).toBe(1);
     });
 
+    it("reports an always task as disabled in dry-run mode without starting it", async () => {
+        expect.assertions(4);
+
+        const build = makeTask();
+        const cleanup: Task = { ...makeTask("app:cleanup"), always: true };
+        const { executor, getCount } = createCountingExecutor();
+        const context = createContext(workspaceRoot, [build, cleanup], executor);
+        const results = await defaultTaskRunner([build, cleanup], { cacheDirectory: join(workspaceRoot, "dry-run-cache"), dryRun: true }, context);
+
+        expect(results.get("app:build")?.dryRunCache).toBe("miss");
+        expect(results.get("app:cleanup")?.dryRunCache).toBe("disabled");
+        expect(results.get("app:cleanup")?.status).toBe("skipped");
+        expect(getCount()).toBe(0);
+    });
+
     // eslint-disable-next-line no-secrets/no-secrets
     it("should support smartLockfileHashing", async () => {
         expect.assertions(3);
