@@ -290,6 +290,14 @@ const mergeVisConfigs = (parent: VisConfig, child: VisConfig): VisConfig => {
         merged.update = { ...parent.update, ...child.update };
     }
 
+    if (parent.boundaries || child.boundaries) {
+        // `ignore` accumulates down the chain so a child cannot silently drop
+        // the parent's exemptions; the boolean options are overridden one by one.
+        const ignore = [...(parent.boundaries?.ignore ?? []), ...(child.boundaries?.ignore ?? [])];
+
+        merged.boundaries = { ...parent.boundaries, ...child.boundaries, ...(ignore.length > 0 && { ignore }) };
+    }
+
     if (parent.taskRunner || child.taskRunner) {
         merged.taskRunner = { ...parent.taskRunner, ...child.taskRunner };
     }

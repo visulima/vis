@@ -427,8 +427,6 @@ export const resolveRunSelection = async ({
 
     validateAffectedOnlyFlags({ options, rawSelector });
 
-    await enforceRunBoundaries({ config, logger, options, projectGraph, workspaceRoot });
-
     const selection = await narrowProjectSelection({
         logger,
         options,
@@ -485,6 +483,11 @@ export const resolveRunSelection = async ({
     }
 
     const { projectsWithTarget, projectTargetIndex } = targetSelection;
+
+    // Checked only once the run has tasks to start, so an empty selection
+    // (`--if-present`, `--affected` with no changes) still exits cleanly.
+    await enforceRunBoundaries({ config, logger, options, projectGraph, workspaceRoot });
+
     const affectedExternalInputState
         = externalInputStatePath && externalInputHashes ? { hashes: externalInputHashes, path: externalInputStatePath } : undefined;
 

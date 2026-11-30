@@ -88,6 +88,10 @@ When `vis.config.ts` has a [`boundaries`](/configuration#import-boundaries) bloc
 2 import boundary violation(s) found. Use --skip-constraints to bypass.
 ```
 
+A subpath the target package lists in its `exports` (an exact `"./api"` or a pattern such as `"./chat/*"`) counts as a public entry, so importing it is not a deep import. Projects without a `package.json` are not checked, and a nested project's files are checked against that project's own manifest, not its parent's.
+
+The check runs once, after the run has selected the tasks to start, so a run that selects nothing (`--if-present`, or `--affected` with no changes) still exits 0 even when the workspace has a violation. In `--watch` it runs before the first run only and is not repeated on file changes; run `vis run` without `--watch` (or `vis status`) in CI to catch an import that was broken later.
+
 Pass `--skip-constraints` to bypass it for one run. Without a `boundaries` block nothing is scanned.
 
 ### Empty selections

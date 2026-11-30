@@ -55,6 +55,21 @@ describe("vis.config.ts extends chain", () => {
         expect(config.tasks?.lint).toMatchObject({ cache: true });
     });
 
+    it("merges boundaries across extends: options override one by one and ignore globs accumulate", async () => {
+        expect.assertions(1);
+
+        writeConfig(join(scratch, "shared.config.ts"), `{ boundaries: { allowDeepImports: true, ignore: ["generated/**"] } }`);
+        writeConfig(join(scratch, "vis.config.ts"), `{ extends: ["./shared.config.ts"], boundaries: { allowUndeclaredDependencies: true, ignore: ["fixtures/**"] } }`);
+
+        const config = await loadVisConfig(scratch);
+
+        expect(config.boundaries).toStrictEqual({
+            allowDeepImports: true,
+            allowUndeclaredDependencies: true,
+            ignore: ["generated/**", "fixtures/**"],
+        });
+    });
+
     it("handles the @inherit sentinel across extends", async () => {
         expect.assertions(1);
 

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { builtinModules } from "node:module";
 
-import { join, relative, resolve } from "@visulima/path";
+import { isAbsolute, join, relative, resolve } from "@visulima/path";
 
 import type { ConstraintViolation, ProjectGraph } from "./types";
 import { collectFiles, readPackageDeps } from "./utils";
@@ -57,7 +57,7 @@ export interface ImportBoundaryViolation extends Omit<ConstraintViolation, "rule
 }
 
 /** Directories never worth scanning for source imports. */
-const IGNORED_DIRECTORIES = new Set([".git", ".nx", ".turbo", "coverage", "dist", "node_modules"]);
+const IGNORED_DIRECTORIES = new Set([".git", ".nx", ".turbo", ".vis", "coverage", "dist", "node_modules"]);
 
 /** File extensions whose contents we scan for import specifiers. */
 const SOURCE_EXTENSIONS = new Set([".cjs", ".cts", ".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx"]);
@@ -173,19 +173,82 @@ const globToRegExp = (glob: string): RegExp => {
 /** True when `relativePath` (forward-slash) matches any ignore glob. */
 const isIgnored = (relativePath: string, ignoreRegexps: RegExp[]): boolean => ignoreRegexps.some((regex) => regex.test(relativePath));
 
-/**
- * Determines whether a workspace dependency name resolves to a project
- * in the graph. Maps package names to project roots via the graph nodes.
- */
-const buildWorkspacePackageRoots = (projectGraph: ProjectGraph): Map<string, string> => {
-    const roots = new Map<string, string>();
+/** A workspace package as an import can reach it: its manifest name, root and public `exports`. */
+interface WorkspacePackage {
+    exports: unknown;
+    root: string;
+}
 
-    for (const node of Object.values(projectGraph.nodes)) {
-        roots.set(node.name, node.data.root);
+/**
+ * Reads a project's `package.json` `name` and `exports`. Returns
+ * `undefined` when the project has no readable manifest.
+ */
+const readManifest = async (packageJsonPath: string): Promise<{ exports?: unknown; name?: string } | undefined> => {
+    try {
+        return JSON.parse(await readFile(packageJsonPath, "utf8")) as { exports?: unknown; name?: string };
+    } catch {
+        return undefined;
+    }
+};
+
+/**
+ * Maps the name an import uses (the `package.json` name, which can differ
+ * from the project name) to the workspace package behind it. Projects
+ * without a manifest cannot be imported, so they are left out.
+ */
+const buildWorkspacePackages = async (projectGraph: ProjectGraph, workspaceRoot: string): Promise<Map<string, WorkspacePackage>> => {
+    const packages = new Map<string, WorkspacePackage>();
+
+    await Promise.all(
+        Object.values(projectGraph.nodes).map(async (node) => {
+            const manifest = await readManifest(join(resolve(workspaceRoot, node.data.root), "package.json"));
+
+            if (manifest) {
+                packages.set(manifest.name ?? node.name, { exports: manifest.exports, root: node.data.root });
+            }
+        }),
+    );
+
+    return packages;
+};
+
+/**
+ * True when `subpath` is a public entry the package lists in `exports`,
+ * either exactly (`"./chat/view"`) or through a `*` pattern (`"./chat/*"`).
+ * A string or condition-only `exports` publishes the root entry only.
+ */
+const isExportedSubpath = (exportsField: unknown, subpath: string): boolean => {
+    if (typeof exportsField !== "object" || exportsField === null || Array.isArray(exportsField)) {
+        return false;
     }
 
-    return roots;
+    const target = `./${subpath}`;
+
+    return Object.keys(exportsField).some((key) => {
+        if (!key.startsWith("./")) {
+            return false;
+        }
+
+        const star = key.indexOf("*");
+
+        if (star === -1) {
+            return key === target;
+        }
+
+        const prefix = key.slice(0, star);
+        const suffix = key.slice(star + 1);
+
+        return target.length >= prefix.length + suffix.length && target.startsWith(prefix) && target.endsWith(suffix);
+    });
 };
+
+/** Absolute roots of the projects that sit inside `projectRootAbsolute`, which belong to those projects, not to it. */
+const findNestedRoots = (projectRootAbsolute: string, allRoots: string[]): string[] =>
+    allRoots.filter((root) => {
+        const inside = relative(projectRootAbsolute, root);
+
+        return inside !== "" && inside !== ".." && !inside.startsWith("../") && !isAbsolute(inside);
+    });
 
 /**
  * Scans a project's source files for import-boundary violations.
@@ -210,7 +273,8 @@ const checkImportBoundaries = async (projectGraph: ProjectGraph, options: CheckI
 
     const violations: ImportBoundaryViolation[] = [];
     const ignoreRegexps = ignore.map((glob) => globToRegExp(glob));
-    const workspacePackageRoots = buildWorkspacePackageRoots(projectGraph);
+    const workspacePackages = await buildWorkspacePackages(projectGraph, workspaceRoot);
+    const allRoots = Object.values(projectGraph.nodes).map((node) => resolve(workspaceRoot, node.data.root));
 
     for (const node of Object.values(projectGraph.nodes)) {
         const projectName = node.name;
@@ -218,12 +282,24 @@ const checkImportBoundaries = async (projectGraph: ProjectGraph, options: CheckI
         const projectRootAbsolute = resolve(workspaceRoot, projectRootRelative);
 
         // eslint-disable-next-line no-await-in-loop
-        const declaredDeps = (await readPackageDeps(join(projectRootAbsolute, "package.json"))) ?? new Set<string>();
+        const declaredDeps = await readPackageDeps(join(projectRootAbsolute, "package.json"));
+
+        // A project without a manifest has no dependency list to check against.
+        if (declaredDeps === undefined) {
+            continue;
+        }
+
+        const nestedRoots = findNestedRoots(projectRootAbsolute, allRoots);
 
         // eslint-disable-next-line no-await-in-loop
         const files = await collectFiles(projectRootAbsolute, IGNORED_DIRECTORIES);
 
         for (const filePath of files) {
+            // Files of a nested project are checked against that project's manifest, not this one's.
+            if (nestedRoots.some((nested) => filePath.startsWith(`${nested}/`))) {
+                continue;
+            }
+
             const extensionIndex = filePath.lastIndexOf(".");
             const extension = extensionIndex === -1 ? "" : filePath.slice(extensionIndex);
 
@@ -261,7 +337,7 @@ const checkImportBoundaries = async (projectGraph: ProjectGraph, options: CheckI
                     relativeToWorkspace,
                     specifier,
                     violations,
-                    workspacePackageRoots,
+                    workspacePackages,
                 });
             }
         }
@@ -280,7 +356,7 @@ interface ClassifyContext {
     relativeToWorkspace: string;
     specifier: string;
     violations: ImportBoundaryViolation[];
-    workspacePackageRoots: Map<string, string>;
+    workspacePackages: Map<string, WorkspacePackage>;
 }
 
 /**
@@ -298,7 +374,7 @@ const classifySpecifier = (context: ClassifyContext): void => {
         relativeToWorkspace,
         specifier,
         violations,
-        workspacePackageRoots,
+        workspacePackages,
     } = context;
 
     // Relative import — must resolve inside the package directory.
@@ -342,7 +418,9 @@ const classifySpecifier = (context: ClassifyContext): void => {
     }
 
     // Declared workspace package reached past its public entry via a subpath.
-    if (!allowDeepImports && subpath !== "" && workspacePackageRoots.has(pkg)) {
+    const workspacePackage = workspacePackages.get(pkg);
+
+    if (!allowDeepImports && subpath !== "" && workspacePackage !== undefined && !isExportedSubpath(workspacePackage.exports, subpath)) {
         violations.push({
             dependencyProject: pkg,
             message: `File "${relativeToWorkspace}" deep-imports "${specifier}", reaching past the public entry of workspace package "${pkg}". Import from "${pkg}" directly; deep imports bypass its API boundary.`,
