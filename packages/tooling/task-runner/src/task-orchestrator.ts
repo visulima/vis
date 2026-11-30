@@ -407,12 +407,18 @@ class TaskOrchestrator {
     }
 
     /**
-     * A dry run starts no always-task. It still reports each one, as `disabled` because
-     * an always-task never reads the cache, or `unknown` when its `when` clause skips it.
+     * A dry run starts no always-task. It still reports each one through the lifecycle and the
+     * results, as `disabled` because an always-task never reads the cache, or skipped when its
+     * `when` clause says so.
      */
     #dryRunAlwaysTasks(): void {
         for (const task of this.#alwaysTasks) {
-            this.#dryRunResult(task, Date.now(), this.#shouldSkipForWhen(task) ? "unknown" : "disabled");
+            this.#lifeCycle.scheduleTask?.(task);
+            this.#lifeCycle.startTasks?.([task]);
+
+            const result = this.#shouldSkipForWhen(task) ? this.#whenSkipResult(task) : this.#dryRunResult(task, Date.now(), "disabled");
+
+            this.#lifeCycle.endTasks?.([result]);
         }
     }
 

@@ -213,7 +213,7 @@ export const buildDryRunPlan = ({
         });
     };
 
-    for (const root of taskGraph.roots) {
+    for (const root of taskGraph.roots.filter((id) => !isAlways(id))) {
         walkPlan(root, 0);
     }
 
@@ -243,7 +243,7 @@ export const buildDryRunPlan = ({
                     target: task.target.target,
                 };
             }),
-            roots: taskGraph.roots.filter((id) => !isAlways(id)),
+            roots: [...taskGraph.roots],
             tasks,
         },
         walk,

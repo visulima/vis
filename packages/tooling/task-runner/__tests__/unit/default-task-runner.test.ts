@@ -179,6 +179,31 @@ describe(defaultTaskRunner, () => {
         expect(getCount()).toBe(0);
     });
 
+    it("reports an always task through the lifecycle in dry-run mode", async () => {
+        expect.assertions(3);
+
+        const build = makeTask();
+        const cleanup: Task = { ...makeTask("app:cleanup"), always: true };
+        const scheduled: string[] = [];
+        const ended: string[] = [];
+        const lifeCycle = new EmptyLifeCycle();
+
+        lifeCycle.scheduleTask = (task) => {
+            scheduled.push(task.id);
+        };
+        lifeCycle.endTasks = (results) => {
+            ended.push(...results.map((result) => result.task.id));
+        };
+
+        const { executor } = createCountingExecutor();
+
+        await defaultTaskRunner([build, cleanup], { dryRun: true }, createContext(workspaceRoot, [build, cleanup], executor, lifeCycle));
+
+        expect(scheduled).toContain("app:cleanup");
+        expect(ended).toContain("app:cleanup");
+        expect(ended.at(-1)).toBe("app:cleanup");
+    });
+
     // eslint-disable-next-line no-secrets/no-secrets
     it("should support smartLockfileHashing", async () => {
         expect.assertions(3);

@@ -121,10 +121,8 @@ const executeRun = async (
     const { affectedExternalInputState, affectedFiles, currentOs, persistentTasks, projectsWithTarget, targets } = prepared;
     let { initialTasks, taskGraph } = prepared;
 
-    // Preflights can install pinned tools and rewrite manifests; a dry run does neither.
-    if (!options.dryRun) {
-        await runStartupPreflights({ config, logger, options, packageJsons, workspaceRoot });
-    }
+    // A dry run keeps only the read-only lockfile check; see `runStartupPreflights`.
+    await runStartupPreflights({ config, logger, options, packageJsons, workspaceRoot });
 
     const services = await wireRunServices({ config, initialTasks, logger, options, persistentTasks, target: targets.join(","), taskGraph, workspaceRoot });
 

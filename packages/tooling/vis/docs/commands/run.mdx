@@ -590,7 +590,7 @@ The dry run starts no task or service and writes nothing: no cache directory, no
 
 An `always` task is listed last, with no dependencies, and no task depends on it: the runner starts it after the rest of the graph, so the plan does not order it first.
 
-A dry run starts nothing and changes nothing. It skips the startup preflights (which can install pinned tools or rewrite manifests) and leaves the legacy `.task-runner` directories for a real run to sweep. Plugins are still set up, because their fingerprint hooks shape the hashes, but `service:attach` is not fired. In `--json` mode anything else written to stdout while the plan is built, such as a plugin's `console.log`, goes to stderr.
+A dry run starts nothing and changes nothing. It skips the toolchain install and the one-time client prompt, keeps the read-only lockfile check (so a stale install still fails in CI), and leaves the legacy `.task-runner` directories for a real run to sweep. Plugins are still set up, because their fingerprint hooks shape the hashes, but `service:attach` is not fired. In `--json` mode anything else written to stdout while the plan is built, such as a plugin's `console.log`, goes to stderr.
 
 ## Reverse order (teardown)
 

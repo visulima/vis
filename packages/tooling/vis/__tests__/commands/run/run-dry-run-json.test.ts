@@ -5,7 +5,7 @@ import { join } from "@visulima/path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import runExecute from "../../../src/commands/run/handler";
-import { guardStdoutForJson, routeLogsToStderr } from "../../../src/commands/run/run-dry-run";
+import { buildDryRunPlan, guardStdoutForJson, routeLogsToStderr } from "../../../src/commands/run/run-dry-run";
 import { cleanupTemporaryDirectory, createTemporaryDirectory } from "../../test-helpers";
 
 interface PlanTask {
@@ -297,6 +297,27 @@ describe("vis run --dry-run --json", () => {
         expect(cleanup?.dependencies).toStrictEqual([]);
         expect(cleanup?.cache).toBe("disabled");
         expect(plan.roots).not.toContain("@my/app:cleanup");
+    });
+
+    it("keeps an always task that is itself a root as a root, listed after the ordinary tasks", () => {
+        expect.assertions(2);
+
+        const task = (id: string, always: boolean): never =>
+            ({ always, id, outputs: [], overrides: { command: `echo ${id}` }, projectRoot: ".", target: { project: id.split(":")[0], target: id.split(":")[1] } }) as never;
+        const { plan } = buildDryRunPlan({
+            affectedFiles: undefined,
+            config: {},
+            currentOs: "linux",
+            persistentTasks: [],
+            taskGraph: {
+                dependencies: { "a:build": [], "a:cleanup": [] },
+                roots: ["a:cleanup", "a:build"],
+                tasks: { "a:build": task("a:build", false), "a:cleanup": task("a:cleanup", true) },
+            },
+        });
+
+        expect(plan.roots).toStrictEqual(["a:cleanup", "a:build"]);
+        expect(plan.tasks.map((entry) => entry.id)).toStrictEqual(["a:build", "a:cleanup"]);
     });
 
     it("rejects --last-details with --json instead of printing no plan", async () => {

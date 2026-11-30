@@ -116,6 +116,28 @@ describe("vis run lockfile preflight wiring", () => {
         expect(warnings[0]!.args[0]).toContain("pnpm install");
     });
 
+    it("still checks the lockfile on a dry run, which changes nothing", async () => {
+        expect.assertions(2);
+
+        writeStaleLockfile(workspaceRoot);
+
+        const { calls, logger } = makeLogger();
+
+        await runExecute({
+            argument: ["build"],
+            logger,
+            options: { cache: true, dryRun: true, parallel: 1, skipToolchain: true },
+            runtime: {} as never,
+            visConfig: undefined,
+            workspaceRoot,
+        } as never);
+
+        const warnings = calls.filter((c) => c.level === "warn" && typeof c.args[0] === "string" && c.args[0].startsWith("preflight:"));
+
+        expect(warnings.length).toBeGreaterThanOrEqual(1);
+        expect(warnings[0]!.args[0]).toContain("pnpm install");
+    });
+
     it("skips the preflight when --no-preflight is set", async () => {
         expect.assertions(1);
 
