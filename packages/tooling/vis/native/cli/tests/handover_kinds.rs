@@ -102,3 +102,47 @@ fn the_debug_decline_line_names_the_kind_next_to_the_reason() {
     assert!(decline(&["release", "publish"]).starts_with("vis: handing the run to Node: [R] "));
     assert!(decline(&["doctor"]).starts_with("vis: handing the run to Node: [P] "), "{}", decline(&["doctor"]));
 }
+
+#[test]
+fn x_runs_the_users_file_in_node_so_its_hand_overs_are_js() {
+    let directory = std::env::temp_dir().join(format!("vis-handover-kinds-x-{}", std::process::id()));
+
+    fs::create_dir_all(&directory).expect("a scratch directory");
+
+    let run = |args: &[&str], entry: Option<&str>| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_vis"));
+
+        command.args(args).current_dir(&directory).env_remove("VIS_FALLBACK_ENTRY");
+
+        if let Some(entry) = entry {
+            command.env("VIS_FALLBACK_ENTRY", entry);
+        }
+
+        let output = command
+            .env("VIS_DEBUG_DECLINE", "1")
+            .env("VIS_NODE", "/nonexistent/node")
+            .env_remove("VIS_RUNTIME")
+            .env_remove("VIS_UNFLAG")
+            .env_remove("VIS_AUGMENT_SUBPROCESS")
+            .output()
+            .expect("run the binary");
+
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+
+    // A startup flag (`--node`) is the Node lean path.
+    let flags = run(&["x", "--node", "script.js"], Some("/nonexistent/vis-entry.js"));
+    // A binary run without the launcher has no preload to hand the file to.
+    let preload = run(&["x", "--runtime", "node", "script.js"], None);
+
+    let _ = fs::remove_dir_all(&directory);
+
+    assert!(
+        flags.starts_with("vis: handing the run to Node: [J] `x` needs Node's file or runtime resolution"),
+        "{flags}"
+    );
+    assert!(
+        preload.starts_with("vis: handing the run to Node: [J] no launcher preload: the binary was run directly"),
+        "{preload}"
+    );
+}
