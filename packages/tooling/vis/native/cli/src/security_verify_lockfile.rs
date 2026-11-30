@@ -163,7 +163,7 @@ fn config_policy(cwd: &Path, offline: bool) -> Result<Option<FirstSeen>, String>
     rest.as_object_mut().ok_or("the config is not an object")?.remove("security");
 
     if vis_config::requires_node(&ConfigState::Static(rest)) {
-        return Err(crate::process::reason::CONFIG_NEEDS_NODE.to_owned());
+        return Err(crate::process::reason::CONFIG_STATIC_NODE_ONLY.to_owned());
     }
 
     let Some(security) = root.get("security") else {
@@ -401,6 +401,32 @@ mod tests {
         assert_eq!(flags(&["security", "verify-lockfile", "--offline"]), Some((true, false)));
         assert_eq!(flags(&["security", "verify-lockfile", "--offline", "--json"]), Some((true, true)));
         assert_eq!(flags(&["security", "verify-lockfile", "--json", "--offline"]), Some((true, true)));
+    }
+
+    #[test]
+    fn a_config_node_evaluates_is_user_javascript_and_a_literal_it_cannot_take_is_a_parity_gap() {
+        use crate::process::Kind;
+
+        let reason_of = |name: &str, config: &str| {
+            let dir = env::temp_dir().join(format!("vis-verify-lockfile-reason-{}-{name}", std::process::id()));
+
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("vis.config.ts"), config).unwrap();
+
+            let outcome = config_policy(&dir, true).err();
+            let _ = fs::remove_dir_all(&dir);
+
+            outcome.expect("the config is declined")
+        };
+
+        let dynamic = reason_of("dynamic", "import base from './base.js';\nexport default base;\n");
+        let literal = reason_of("literal", "export default { runtime: 'bun' };\n");
+
+        assert_eq!(dynamic, crate::process::reason::CONFIG_NEEDS_NODE);
+        assert_eq!(Kind::of(&dynamic), Kind::Js);
+        assert_eq!(literal, crate::process::reason::CONFIG_STATIC_NODE_ONLY);
+        assert_eq!(Kind::of(&literal), Kind::Parity);
     }
 
     #[test]

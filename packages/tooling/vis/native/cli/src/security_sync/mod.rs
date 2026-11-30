@@ -29,7 +29,7 @@ use vis_core::detect::detect_package_manager;
 use crate::node_context::{any_ancestor_has, ci_root_context, DENO_FILES};
 use crate::output::Output;
 use crate::pail::{Layout, Level};
-use crate::security_list::sync_input;
+use crate::security_list::sync_input_or_reason;
 
 use pnpm::{plan, Settings, Skips};
 
@@ -77,7 +77,7 @@ fn answer(args: &[String]) -> Result<Output, String> {
         return Err("the package manager is not pnpm".to_owned());
     }
 
-    let input = sync_input(&cwd).ok_or(crate::process::reason::CONFIG_NEEDS_NODE)?;
+    let input = sync_input_or_reason(&cwd)?;
     // The Node loader fills `security` with its defaults, so a config without the block (or none at all) syncs
     // the same empty settings as `security: {}`; the "no `security` block" warning of `sync.ts` is never reached.
     if !input.allow_all_true {

@@ -238,6 +238,18 @@ pub(crate) struct SyncInput {
     pub(crate) exclude: Vec<String>,
 }
 
+/// [`sync_input`], or the reason the config is handed to Node: user JavaScript for a config Node must evaluate, a parity
+/// gap for a literal the reader above does not take.
+pub(crate) fn sync_input_or_reason(cwd: &Path) -> Result<SyncInput, &'static str> {
+    sync_input(cwd).ok_or_else(|| {
+        crate::process::config_reason(
+            &vis_config::read(cwd),
+            crate::process::reason::CONFIG_NEEDS_NODE,
+            crate::process::reason::CONFIG_STATIC_NODE_ONLY,
+        )
+    })
+}
+
 /// The `security` settings `vis security sync` pushes to the package manager, from the config that applies to
 /// `cwd`, or `None` when the config is one only Node reads exactly (the same cases `security list` hands over).
 pub(crate) fn sync_input(cwd: &Path) -> Option<SyncInput> {
@@ -444,6 +456,33 @@ mod tests {
 
         assert!(declined, "an inline comment is outside the grammar");
         assert!(ignored, "the file is not read when nothing compares with it");
+    }
+
+    #[test]
+    fn a_config_node_evaluates_is_user_javascript_and_a_literal_it_cannot_take_is_a_parity_gap() {
+        use crate::process::{reason, Kind};
+
+        let reason_of = |name: &str, config: &str| {
+            let dir = std::env::temp_dir().join(format!("vis-security-reason-{}-{name}", std::process::id()));
+
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("vis.config.ts"), config).unwrap();
+
+            let outcome = sync_input_or_reason(&dir).err();
+            let _ = fs::remove_dir_all(&dir);
+
+            outcome
+        };
+
+        let dynamic = reason_of("dynamic", "import base from './base.js';\nexport default base;\n");
+        let literal = reason_of("literal", "export default { runtime: 'bun' };\n");
+
+        assert_eq!(dynamic, Some(reason::CONFIG_NEEDS_NODE));
+        assert_eq!(Kind::of(dynamic.unwrap()), Kind::Js);
+        assert_eq!(literal, Some(reason::CONFIG_STATIC_NODE_ONLY));
+        assert_eq!(Kind::of(literal.unwrap()), Kind::Parity);
+        assert_eq!(reason_of("plain", "export default { security: {} };\n"), None);
     }
 
     #[test]

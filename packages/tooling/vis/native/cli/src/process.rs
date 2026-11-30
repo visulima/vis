@@ -39,12 +39,32 @@ pub(crate) mod reason {
     pub(crate) const CONFIG_ONLY_NODE_READS: &str = "a vis.config that only Node reads exactly";
     /// A `vis.config` that Node must evaluate, or prints about: user JavaScript.
     pub(crate) const CONFIG_NODE_EVALUATES: &str = "a vis.config that Node must evaluate, or prints about";
+    /// A literal `vis.config` that sets something only Node handles (a key it owns, a form or shape the native
+    /// reader does not take): a parity gap, so [`Kind::of`] does not name it.
+    pub(crate) const CONFIG_STATIC_NODE_ONLY: &str = "a literal vis.config with a setting or shape only Node handles";
+    /// The questions Node asks on a terminal when `init` is run by hand: a terminal UI.
+    pub(crate) const INIT_PROMPT: &str = "stdin is a terminal: Node asks the questions";
     /// A prompt Node shows before it edits: a terminal UI.
     pub(crate) const PROMPT_BEFORE_EDIT: &str = "stdin is a terminal: Node asks before it edits";
     /// A changelog formatter other than the default: Node's for good.
     pub(crate) const CHANGELOG_FORMATTER: &str = "a changelog formatter other than the default";
     /// `attest verify`, whose one implementation is Node's.
     pub(crate) const ATTEST_VERIFY_LEAF: &str = "the subject is named like the `verify` leaf";
+}
+
+/// The reason a `vis.config` that `state` describes is handed to Node: `evaluated` (user JavaScript, `J`) when Node must
+/// evaluate it, else `literal` for a static config the native path cannot answer for (`P`, unless the caller names a
+/// reason that [`Kind::of`] maps otherwise).
+pub(crate) fn config_reason(
+    state: &crate::vis_config::ConfigState,
+    evaluated: &'static str,
+    literal: &'static str,
+) -> &'static str {
+    if matches!(state, crate::vis_config::ConfigState::Dynamic) {
+        evaluated
+    } else {
+        literal
+    }
 }
 
 impl Kind {
@@ -54,6 +74,7 @@ impl Kind {
             reason::CONFIG_NEEDS_NODE
             | reason::CONFIG_ONLY_NODE_READS
             | reason::CONFIG_NODE_EVALUATES
+            | reason::INIT_PROMPT
             | reason::PROMPT_BEFORE_EDIT => Self::Js,
             reason::CHANGELOG_FORMATTER | reason::ATTEST_VERIFY_LEAF => Self::Ruled,
             _ => Self::Parity,
@@ -150,9 +171,27 @@ mod kind_tests {
     fn a_named_reason_has_its_kind_and_any_other_is_a_parity_gap() {
         assert_eq!(Kind::of(reason::CONFIG_NEEDS_NODE), Kind::Js);
         assert_eq!(Kind::of(reason::PROMPT_BEFORE_EDIT), Kind::Js);
+        assert_eq!(Kind::of(reason::INIT_PROMPT), Kind::Js);
+        assert_eq!(Kind::of(reason::CONFIG_STATIC_NODE_ONLY), Kind::Parity);
         assert_eq!(Kind::of(reason::CHANGELOG_FORMATTER), Kind::Ruled);
         assert_eq!(Kind::of(reason::ATTEST_VERIFY_LEAF), Kind::Ruled);
         assert_eq!(Kind::of("a shape nobody named"), Kind::Parity);
+    }
+
+    #[test]
+    fn a_config_is_user_javascript_only_when_node_must_evaluate_it() {
+        use crate::vis_config::ConfigState;
+
+        let literal = ConfigState::Static(serde_json::json!({ "security": {} }));
+
+        let reason_of = |state: &ConfigState| {
+            config_reason(state, reason::CONFIG_NODE_EVALUATES, reason::CONFIG_STATIC_NODE_ONLY)
+        };
+
+        assert_eq!(reason_of(&ConfigState::Dynamic), reason::CONFIG_NODE_EVALUATES);
+        assert_eq!(Kind::of(reason_of(&ConfigState::Dynamic)), Kind::Js);
+        assert_eq!(reason_of(&literal), reason::CONFIG_STATIC_NODE_ONLY);
+        assert_eq!(Kind::of(reason_of(&literal)), Kind::Parity);
     }
 
     #[test]

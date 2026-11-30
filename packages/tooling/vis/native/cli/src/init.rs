@@ -12,7 +12,7 @@
 //!
 //! - any other argument (`--yes` is not an `init` option, Node rejects it; `--interactive`, another editor, a positional);
 //! - stdin is a terminal, or the context is not the one the other config-reading commands answer ([`ci_root_context`], no
-//!   Deno file, a pail layout the environment decides, a config that [`sync_input`] accepts);
+//!   Deno file, a pail layout the environment decides, a config that [`crate::security_list::sync_input`] accepts);
 //! - the package manager is not pnpm (the other branches of `native-config-sync.ts` are not ported), or `pnpm-workspace.yaml`
 //!   is a file the text edits of [`pnpm::init_plan`] do not reproduce;
 //! - an existing config is not a plain file, `.vscode/settings.json` or `.vscode/extensions.json` exist (Node merges
@@ -35,7 +35,7 @@ use crate::node_context::{any_ancestor_has, ci_root_context, DENO_FILES};
 use crate::output::Output;
 use crate::pail::{Layout, Level};
 use crate::process::Kind;
-use crate::security_list::sync_input;
+use crate::security_list::sync_input_or_reason;
 use crate::security_sync::pnpm::init_plan;
 use crate::security_sync::stage::{self, File};
 
@@ -102,7 +102,7 @@ struct Shape {
 }
 
 /// What stops a native answer: the reason for the hand-off, and its kind. A reason is a parity fallback unless
-/// [`Kind::of`] names it; the terminal questions Node asks are ruled (its TUI).
+/// [`Kind::of`] names it; the terminal questions Node asks are `J` (a prompt, like the one of `migrate`).
 struct Declined {
     kind: Kind,
     reason: &'static str,
@@ -469,13 +469,13 @@ fn answer(args: &[String]) -> Result<Output, Declined> {
     let layout = Layout::detect(args).ok_or("pail's layout is not decided by the environment")?;
 
     if std::io::stdin().is_terminal() {
-        return Err(Declined { kind: Kind::Ruled, reason: "stdin is a terminal: Node asks the questions" });
+        return Err(crate::process::reason::INIT_PROMPT.into());
     }
 
     let cwd = context().ok_or("not a CI run at the root of a pnpm workspace")?;
 
     // Node loads the config at start-up, so it must be one the native path reads exactly.
-    sync_input(&cwd).ok_or(crate::process::reason::CONFIG_NEEDS_NODE)?;
+    sync_input_or_reason(&cwd)?;
 
     let plan = plan(&shape, &cwd)?;
     let mut output = Output::default();
@@ -519,6 +519,14 @@ mod tests {
 
     fn args(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_terminal_questions_are_a_prompt_and_so_user_facing_javascript() {
+        let declined = Declined::from(crate::process::reason::INIT_PROMPT);
+
+        assert_eq!(declined.kind, Kind::Js);
+        assert_eq!(declined.reason, "stdin is a terminal: Node asks the questions");
     }
 
     #[test]

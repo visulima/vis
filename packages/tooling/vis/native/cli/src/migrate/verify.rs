@@ -119,8 +119,8 @@ fn answer(args: &[String]) -> Result<(String, String, i32), Declined> {
         return Err("not a CI run at the root of a pnpm workspace Node would answer the same way");
     }
 
-    if !config_is_readable(&cwd) {
-        return Err(crate::process::reason::CONFIG_ONLY_NODE_READS);
+    if let Some(reason) = config_unreadable(&cwd) {
+        return Err(reason);
     }
 
     let issues = scan(&cwd)?;
@@ -148,6 +148,18 @@ pub(super) fn config_is_readable(cwd: &Path) -> bool {
         }
         _ => false,
     }
+}
+
+/// The reason the config of `cwd` is handed to Node ([`config_is_readable`] is false), or `None` when it is readable:
+/// user JavaScript for a config Node must evaluate, a parity gap for a literal with a setting only Node handles.
+pub(super) fn config_unreadable(cwd: &Path) -> Option<&'static str> {
+    (!config_is_readable(cwd)).then(|| {
+        crate::process::config_reason(
+            &vis_config::read(cwd),
+            crate::process::reason::CONFIG_ONLY_NODE_READS,
+            crate::process::reason::CONFIG_STATIC_NODE_ONLY,
+        )
+    })
 }
 
 /// The report of `root`, in the order of `scanMigrationLeftovers`.
@@ -441,6 +453,33 @@ fn render(issues: &[Issue]) -> (String, String, i32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_config_node_evaluates_is_user_javascript_and_a_literal_it_cannot_take_is_a_parity_gap() {
+        use crate::process::{reason, Kind};
+
+        let reason_of = |name: &str, config: &str| {
+            let dir = std::env::temp_dir().join(format!("vis-migrate-verify-reason-{}-{name}", std::process::id()));
+
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("vis.config.ts"), config).unwrap();
+
+            let outcome = super::config_unreadable(&dir);
+            let _ = std::fs::remove_dir_all(&dir);
+
+            outcome
+        };
+
+        let dynamic = reason_of("dynamic", "import base from './base.js';\nexport default base;\n");
+        let literal = reason_of("literal", "export default { runtime: 'bun' };\n");
+
+        assert_eq!(dynamic, Some(reason::CONFIG_ONLY_NODE_READS));
+        assert_eq!(Kind::of(dynamic.unwrap()), Kind::Js);
+        assert_eq!(literal, Some(reason::CONFIG_STATIC_NODE_ONLY));
+        assert_eq!(Kind::of(literal.unwrap()), Kind::Parity);
+        assert_eq!(reason_of("plain", "export default { security: {} };\n"), None);
+    }
+
     use super::*;
 
     #[test]

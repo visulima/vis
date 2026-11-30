@@ -177,7 +177,11 @@ fn load_settings(root: &Path, shape: Shape, node_has_hooks: impl FnOnce() -> boo
     }
 
     if !crate::optimize::config_leaves_the_report_alone(root, node_has_hooks) {
-        return decline(crate::process::reason::CONFIG_NODE_EVALUATES);
+        return decline(crate::process::config_reason(
+            &vis_config::read(root),
+            crate::process::reason::CONFIG_NODE_EVALUATES,
+            crate::process::reason::CONFIG_STATIC_NODE_ONLY,
+        ));
     }
 
     let ConfigState::Static(config) = vis_config::read(root) else {
@@ -769,6 +773,11 @@ mod tests {
                 "a vis.config that Node must evaluate, or prints about",
             ),
             ("unknown", "export default { release: { frobnicate: 1 } };\n", "config-key: frobnicate"),
+            (
+                "literal",
+                "export default { runtime: 'bun', release: { defaultManaged: true } };\n",
+                "a literal vis.config with a setting or shape only Node handles",
+            ),
         ] {
             assert_eq!(
                 outcome(name, &[("vis.config.ts", config), ("packages/a/package.json", &a)]),
@@ -776,6 +785,21 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn a_config_node_evaluates_is_user_javascript_and_a_literal_it_cannot_take_is_a_parity_gap() {
+        use crate::process::Kind;
+
+        let a = manifest("a", "1.0.0", "");
+        let kind = |name: &str, config: &str| {
+            let code = outcome(name, &[("vis.config.ts", config), ("packages/a/package.json", &a)]).unwrap_err();
+
+            Kind::of(&code)
+        };
+
+        assert_eq!(kind("kind-dynamic", "export default { release: { defaultManaged: process.env.X === '1' } };\n"), Kind::Js);
+        assert_eq!(kind("kind-literal", "export default { runtime: 'bun', release: { defaultManaged: true } };\n"), Kind::Parity);
     }
 
     #[test]

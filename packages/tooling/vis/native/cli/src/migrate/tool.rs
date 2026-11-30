@@ -119,8 +119,8 @@ fn context(shape: &Shape) -> Result<Context, Declined> {
         return Err("not a CI run at the root of a pnpm workspace Node would answer the same way");
     }
 
-    if !super::verify::config_is_readable(&root) {
-        return Err(crate::process::reason::CONFIG_ONLY_NODE_READS);
+    if let Some(reason) = super::verify::config_unreadable(&root) {
+        return Err(reason);
     }
 
     if !shape.dry_run && !shape.yes && io::stdin().is_terminal() {
