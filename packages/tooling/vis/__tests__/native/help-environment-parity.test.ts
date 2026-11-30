@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
+import { PARITY_DECLINE } from "./parity-decline";
 
 /**
  * The help surface decides its colour and its width itself, so both decisions have to be the Node CLI's:
@@ -200,6 +201,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             VIS_NO_MCP_PROMOTE: "1",
             VIS_NO_SPONSOR: "1",
             VIS_NO_UPDATE_CHECK: "1",
+            ...PARITY_DECLINE,
             VIS_VERSION: version,
             ...(row.bare ? {} : SIZE),
             ...row.env,

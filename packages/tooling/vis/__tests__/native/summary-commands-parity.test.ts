@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
 import { COLOUR_ENVIRONMENTS, DELEGATED_COLOUR_ENVIRONMENTS } from "./colour-environments";
+import { PARITY_DECLINE } from "./parity-decline";
 
 /**
  * `vis cache why` and `vis replay` exist twice: the Node handlers (`src/commands/cache/why.ts`,
@@ -83,6 +84,7 @@ const environment = (extra: Record<string, string> = {}): Record<string, string>
         HOME: process.env["HOME"] ?? "",
         PATH: process.env["PATH"] ?? "",
         VIS_NO_UPDATE_CHECK: "1",
+        ...PARITY_DECLINE,
         // Lets a checkout that keeps the task-runner addon elsewhere run the Node side.
         ...(process.env["NAPI_RS_NATIVE_LIBRARY_PATH"] ? { NAPI_RS_NATIVE_LIBRARY_PATH: process.env["NAPI_RS_NATIVE_LIBRARY_PATH"] } : {}),
         ...extra,

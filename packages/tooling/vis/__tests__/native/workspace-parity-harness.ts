@@ -9,6 +9,7 @@ import { expect } from "vitest";
 
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
 import { withoutColour } from "./colour-environments";
+import { PARITY_DECLINE } from "./parity-decline";
 
 /**
  * The harness of the native-vs-Node parity suites that run a command on generated pnpm workspaces
@@ -16,7 +17,7 @@ import { withoutColour } from "./colour-environments";
  *
  * Node needs the built CLI (`dist/bin.js`) and the NAPI addon, and the native side needs the `vis` binary, so the
  * suites are skipped when either is missing. "Native answered" is proved by running the binary without
- * `VIS_FALLBACK_ENTRY`: a declined invocation then exits 70 ("failed to launch Node CLI") instead of printing, so a
+ * `VIS_FALLBACK_ENTRY`: a declined invocation then exits 70 (the silent decline `VIS_PARITY_DECLINE` asks for) instead of printing, so a
  * Node-vs-delegated-Node comparison cannot pass vacuously. The two sides run in workspaces whose paths have the same
  * length, because pail wraps its lines by the length of the paths it prints.
  */
@@ -59,6 +60,7 @@ export class Harness {
         return {
             ...withoutColour({ HOME: process.env["HOME"] ?? "", PATH: process.env["PATH"] ?? "" }),
             VIS_NO_UPDATE_CHECK: "1",
+            ...PARITY_DECLINE,
             ...(ci ? { CI: "1" } : {}),
             ...extra,
         };

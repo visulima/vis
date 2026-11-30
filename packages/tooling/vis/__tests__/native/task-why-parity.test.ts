@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
 import { COLOUR_ENVIRONMENTS, DELEGATED_COLOUR_ENVIRONMENTS, withoutColour } from "./colour-environments";
+import { PARITY_DECLINE } from "./parity-decline";
 
 /**
  * `vis task-why` exists twice: the Node handler (`src/commands/task-why/handler.ts`) and the native path
@@ -230,7 +231,7 @@ const home = mkdtempSync(join(tmpdir(), "vis-task-why-home-"));
 
 /** An environment built from scratch: the colour variables of the machine must not leak into either side. */
 const environment = (extra: Record<string, string> = {}, ci = true): Record<string, string> => {
-    const base: Record<string, string> = { HOME: home, PATH: process.env["PATH"] ?? "", VIS_CLI_TEST: "1", VIS_NO_UPDATE_CHECK: "1" };
+    const base: Record<string, string> = { HOME: home, PATH: process.env["PATH"] ?? "", VIS_CLI_TEST: "1", VIS_NO_UPDATE_CHECK: "1", ...PARITY_DECLINE };
 
     // Lets a checkout that keeps the task-runner addon elsewhere run the Node side.
     if (process.env["NAPI_RS_NATIVE_LIBRARY_PATH"]) {

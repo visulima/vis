@@ -725,6 +725,7 @@ const environment = (ci: boolean, extra: Record<string, string> = {}): Record<st
 
     env["COLUMNS"] = "80";
     env["VIS_NO_UPDATE_CHECK"] = "1";
+    env["VIS_PARITY_DECLINE"] = "1";
 
     if (ci) {
         env["CI"] = "1";

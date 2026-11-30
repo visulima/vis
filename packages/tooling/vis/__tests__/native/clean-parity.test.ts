@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
 import { COLOUR_ENVIRONMENTS, DELEGATED_COLOUR_ENVIRONMENTS } from "./colour-environments";
+import { PARITY_DECLINE } from "./parity-decline";
 
 /**
  * `vis clean` exists twice: the Node handler (`src/commands/clean/handler.ts`) and the native
@@ -88,6 +89,7 @@ const environment = (ci: boolean, extra: Record<string, string> = {}): Record<st
         HOME: process.env["HOME"] ?? "",
         PATH: process.env["PATH"] ?? "",
         VIS_NO_UPDATE_CHECK: "1",
+        ...PARITY_DECLINE,
         ...(ci ? { CI: "1" } : {}),
         ...extra,
     };

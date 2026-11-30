@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
 import { DELEGATED_COLOUR_ENVIRONMENTS, SHORT_COLOUR_ENVIRONMENTS, withoutColour } from "./colour-environments";
 import { CONFIG_CASES, GRAPH_ONLY_CASES } from "./config-workspace-cases";
+import { PARITY_DECLINE } from "./parity-decline";
 import { binary as harnessBinary, Harness, nodeEntry as harnessNodeEntry } from "./workspace-parity-harness";
 
 /**
@@ -90,6 +91,7 @@ const contextEnvironment = (fixture: string, ci: boolean, colour: Record<string,
         VIS_CLI_TEST: "1",
         VIS_MONOREPO_ROOT: fixture,
         VIS_NO_UPDATE_CHECK: "1",
+        ...PARITY_DECLINE,
     };
 
     // The test runner sets `NODE_ENV=test`, and a developer may have the other output settings: each case adds its own.
