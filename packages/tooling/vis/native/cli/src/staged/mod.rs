@@ -518,7 +518,13 @@ fn execute(plan: &Plan) -> i32 {
 
 /// Answers `vis staged …` natively or hands the whole invocation to Node.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
-    let Some(plan) = prepare(args) else { crate::process::delegate(raw_args) };
+    let Some(plan) = prepare(args) else {
+        crate::process::delegate_because(
+            "a `staged` shape or config the binary does not answer",
+            crate::process::Kind::Parity,
+            raw_args,
+        )
+    };
 
     exit(execute(&plan))
 }

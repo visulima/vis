@@ -47,7 +47,11 @@ pub fn run(raw: &[OsString]) -> ! {
     let args: Vec<String> = raw.iter().map(|argument| argument.to_string_lossy().into_owned()).collect();
 
     let Some(plan) = plan(&args) else {
-        crate::process::delegate(raw);
+        crate::process::delegate_because(
+            "a `clean` shape the binary does not answer",
+            crate::process::Kind::Parity,
+            raw,
+        );
     };
 
     let mut out = Output::default();

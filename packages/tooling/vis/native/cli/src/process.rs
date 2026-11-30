@@ -17,12 +17,36 @@ fn node_program_from(value: Option<OsString>) -> OsString {
     value.filter(|value| !value.is_empty()).unwrap_or_else(|| OsString::from("node"))
 }
 
-/// [`delegate`], after naming the gate that declined the run on stderr when `VIS_DEBUG_DECLINE` is set (to
+/// Why a run goes to Node. Every hand-over names one, so the shapes still waiting for a native answer can be
+/// told apart from the ones that never get one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// `R`, ruled: Node owns the command for good (`fmt`, `lint`, `generate`, `release publish`, …).
+    Ruled,
+    /// `J`, user JavaScript or a terminal UI: a `vis.config` or plugin that is not a literal, a prompt. Node runs as
+    /// a named helper.
+    Js,
+    /// `P`, parity fallback: a shape the binary does not answer natively yet. The only kind meant to go away.
+    Parity,
+}
+
+impl Kind {
+    /// The one letter `VIS_DEBUG_DECLINE` prints.
+    pub(crate) const fn letter(self) -> char {
+        match self {
+            Self::Ruled => 'R',
+            Self::Js => 'J',
+            Self::Parity => 'P',
+        }
+    }
+}
+
+/// Hand the run to Node, after naming the reason and its [`Kind`] on stderr when `VIS_DEBUG_DECLINE` is set (to
 /// anything but `0` or the empty string). Nothing is printed otherwise, so the delegated run's stderr stays
 /// Node's alone.
-pub(crate) fn delegate_because<S: AsRef<OsStr>>(reason: &str, args: &[S]) -> ! {
+pub(crate) fn delegate_because<S: AsRef<OsStr>>(reason: &str, kind: Kind, args: &[S]) -> ! {
     if env::var_os("VIS_DEBUG_DECLINE").is_some_and(|value| !value.is_empty() && value != "0") {
-        eprintln!("vis: handing the run to Node: {reason}");
+        eprintln!("vis: handing the run to Node: [{}] {reason}", kind.letter());
     }
 
     delegate(args)
@@ -30,7 +54,7 @@ pub(crate) fn delegate_because<S: AsRef<OsStr>>(reason: &str, args: &[S]) -> ! {
 
 /// Hand the full argv off to the Node CLI, inheriting stdio and forwarding the
 /// child's exit status. Never returns.
-pub(crate) fn delegate<S: AsRef<OsStr>>(args: &[S]) -> ! {
+fn delegate<S: AsRef<OsStr>>(args: &[S]) -> ! {
     let node = node_program();
 
     let entry = match env::var("VIS_FALLBACK_ENTRY") {

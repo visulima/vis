@@ -119,7 +119,6 @@ mod width_tables;
 mod workspace;
 mod x;
 
-use process::delegate;
 use route::Dispatch;
 
 fn main() {
@@ -154,7 +153,9 @@ fn main() {
                 exit(code);
             }
 
-            delegate(&raw_args)
+            let (reason, kind) = surface::handover(&args);
+
+            process::delegate_because(reason, kind, &raw_args)
         }
     }
 }

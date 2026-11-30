@@ -331,11 +331,19 @@ fn execute(plan: Plan) -> ! {
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     // `DEBUG` and `CEREBRO_*` make Node trace the command before it runs; this path prints none of that.
     if !crate::node_context::debug_output_is_default() {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "`DEBUG` or `CEREBRO_*` makes Node trace the command",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     }
 
     match prepare(args) {
-        None => crate::process::delegate(raw_args),
+        None => crate::process::delegate_because(
+            "a `hook run` shape or config the binary does not answer",
+            crate::process::Kind::Parity,
+            raw_args,
+        ),
         Some(Prepared::NoHooks(stage)) => {
             println!("No hooks configured for stage \"{stage}\".");
             exit(0);

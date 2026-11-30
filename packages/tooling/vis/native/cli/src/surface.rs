@@ -10,6 +10,7 @@ use std::io::{self, IsTerminal, Write};
 use crate::help::Help;
 use crate::manifest::{self, Manifest, Routed, Routes};
 use crate::node_contract;
+use crate::process::Kind;
 use crate::term::{self, Style};
 
 /// Global flags that take no value and may precede the command.
@@ -271,6 +272,39 @@ pub fn reject_unknown(args: &[String]) -> Option<i32> {
     emit_stderr("Run \"vis --help\" to see the available commands.\n");
 
     Some(1)
+}
+
+/// Commands whose Node implementation is permanent (the owner's ruling): no native answer is planned.
+const RULED_COMMANDS: &[&str] =
+    &["fmt", "lint", "generate", "devcontainer", "dc", "dashboard", "ai", "analyze", "create", "approve-builds"];
+
+/// Two-word command paths that are permanent in Node, as `(group, leaf)`.
+const RULED_LEAVES: &[(&str, &str)] = &[
+    ("security", "tripwire"),
+    ("security", "run"),
+    ("attest", "verify"),
+    ("migrate", "prettier"),
+    ("migrate", "verify-graph"),
+    ("migrate", "nx"),
+    ("migrate", "moon"),
+    ("migrate", "syncpack"),
+    ("release", "publish"),
+    ("release", "version"),
+    ("release", "plugins"),
+];
+
+/// Why an invocation no native row took goes to Node: a command that is Node's for good is ruled, any other
+/// is a parity gap until a row answers it.
+pub fn handover(args: &[String]) -> (&'static str, Kind) {
+    let words = Request::parse(args).words;
+    let first = words.first().copied().unwrap_or("");
+    let second = words.get(1).copied().unwrap_or("");
+
+    if RULED_COMMANDS.contains(&first) || RULED_LEAVES.contains(&(first, second)) {
+        ("a command Node owns for good", Kind::Ruled)
+    } else {
+        ("a command without a native answer yet", Kind::Parity)
+    }
 }
 
 /// What `vis help <path>` prints for a command, or for a group of subcommands; `None` when the path

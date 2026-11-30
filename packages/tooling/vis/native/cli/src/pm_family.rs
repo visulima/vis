@@ -110,14 +110,22 @@ pub(crate) fn uses_global_option(args: &[String]) -> bool {
 pub fn run(full_args: &[String], raw_args: &[OsString]) -> ! {
     // `DEBUG` and `CEREBRO_*` make Node trace the command before it runs; this path prints none of that.
     if !crate::node_context::debug_output_is_default() {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "`DEBUG` or `CEREBRO_*` makes Node trace the command",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     }
 
     let verb = full_args.first().map_or("", String::as_str);
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 
     if matches!(verb, "link" | "dedupe") && ancestor_may_be_workspace_root(&cwd) {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "`link` or `dedupe` below a directory that may be a workspace root",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     }
 
     // vis.config can pin `install.backend` / `install.corepack` / `runtime`, which the
@@ -158,8 +166,18 @@ pub fn run(full_args: &[String], raw_args: &[OsString]) -> ! {
     // native path does not reproduce, so those two verbs stay with Node under a pin.
     let security_checked_by_node = pin.is_some() && matches!(verb, "remove" | "dedupe");
 
-    if crate::vis_config::requires_node(&config)
-        || security_checked_by_node
+    if crate::vis_config::requires_node(&config) {
+        // A config Node has to evaluate is user JavaScript; one that sets a key Node owns is a parity gap.
+        let (reason, kind) = if config == crate::vis_config::ConfigState::Dynamic {
+            ("vis.config is not a literal, so Node evaluates it", crate::process::Kind::Js)
+        } else {
+            ("vis.config sets a key that Node owns", crate::process::Kind::Parity)
+        };
+
+        crate::process::delegate_because(reason, kind, raw_args);
+    }
+
+    if security_checked_by_node
         || (pinned.is_some() && pin.is_none() && !ignored_by_node)
         || at_workspace_root
         || (config != crate::vis_config::ConfigState::Absent
@@ -167,7 +185,11 @@ pub fn run(full_args: &[String], raw_args: &[OsString]) -> ! {
                 || uses_global_option(full_args)
                 || ancestor_pins_package_manager(&cwd)))
     {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "the package manager or workspace root is chosen by Node",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     }
 
     let args = if full_args.len() > 1 { &full_args[1..] } else { &[] };

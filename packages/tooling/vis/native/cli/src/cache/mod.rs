@@ -329,7 +329,11 @@ fn answer(args: &[String]) -> Option<String> {
 /// Answers `vis cache list` / `vis cache size` natively or hands the whole invocation to Node.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     if !cfg!(unix) {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "`cache list` and `cache size` are not native on this platform",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     }
 
     match answer(args) {
@@ -342,7 +346,11 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
 
             exit(0);
         }
-        None => crate::process::delegate(raw_args),
+        None => crate::process::delegate_because(
+            "a `cache list` or `cache size` shape the binary does not answer",
+            crate::process::Kind::Parity,
+            raw_args,
+        ),
     }
 }
 

@@ -88,7 +88,11 @@ struct Plan {
 /// `raw` is the untouched argv, handed to Node as it arrived; `args` is the lossy view used for parsing.
 pub fn run(args: &[String], raw: &[OsString]) -> ! {
     let Some(plan) = plan(args, raw) else {
-        crate::process::delegate(raw);
+        crate::process::delegate_because(
+            "an `update` shape the binary does not answer",
+            crate::process::Kind::Parity,
+            raw,
+        );
     };
 
     let mut stderr = io::stderr().lock();

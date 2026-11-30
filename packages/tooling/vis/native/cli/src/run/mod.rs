@@ -337,7 +337,11 @@ fn leave_to_node(raw_args: &[OsString]) -> ! {
         exit(HANDBACK_STATUS);
     }
 
-    crate::process::delegate(raw_args)
+    crate::process::delegate_because(
+        "a `run` the binary cannot answer from the cache",
+        crate::process::Kind::Parity,
+        raw_args,
+    )
 }
 
 /// Answers `vis run <target>` natively when every task hits, or hands the whole invocation to Node.

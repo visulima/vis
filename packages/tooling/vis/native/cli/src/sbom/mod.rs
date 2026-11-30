@@ -248,7 +248,11 @@ fn writable(target: &Path) -> bool {
 pub fn run(args: &[String], raw: &[OsString]) -> ! {
     match answer(args) {
         Some(code) => exit(code),
-        None => crate::process::delegate(raw),
+        None => crate::process::delegate_because(
+            "an `sbom` shape the binary does not answer",
+            crate::process::Kind::Parity,
+            raw,
+        ),
     }
 }
 

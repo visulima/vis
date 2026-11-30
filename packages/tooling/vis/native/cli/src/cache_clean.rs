@@ -74,7 +74,11 @@ const STORES: [(Target, &str); 4] = [
 /// Answer `vis cache clean` natively, or delegate to Node. Never returns.
 pub fn run(args: &[String], raw: &[OsString]) -> ! {
     let Some(plan) = plan(args) else {
-        crate::process::delegate(raw);
+        crate::process::delegate_because(
+            "a `cache clean` shape the binary does not answer",
+            crate::process::Kind::Parity,
+            raw,
+        );
     };
 
     // A failure that Node reports (an error or a warning with its own wording) is Node's to report: the run goes
@@ -102,7 +106,11 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
     }
 
     if reported_failure {
-        crate::process::delegate(raw);
+        crate::process::delegate_because(
+            "a removal failed, which only Node reports",
+            crate::process::Kind::Parity,
+            raw,
+        );
     }
 
     plan.output.emit("cache clean")

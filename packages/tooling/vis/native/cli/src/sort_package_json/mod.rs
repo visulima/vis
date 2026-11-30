@@ -89,19 +89,27 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
 
         Some((options, layout, cwd))
     }) else {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "a `sort-package-json` shape or context the binary does not answer",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     };
 
     let Some(discovery) = discover(&cwd, &options) else {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because("a target the binary cannot discover", crate::process::Kind::Parity, raw_args);
     };
 
     let Some(entries) = discovery.files.iter().map(|path| inspect(path, &options)).collect::<Option<Vec<_>>>() else {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "a file the binary cannot read as Node does",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     };
 
     if entries.iter().any(|entry| !is_ascii_graphic_path(&entry.path)) {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because("a path pail would print differently", crate::process::Kind::Parity, raw_args);
     }
 
     let mut out = Output::default();
@@ -517,7 +525,11 @@ fn report(layout: Layout, options: &Options, entries: Vec<Entry>, raw_args: &[Os
             if let Verdict::Rewrite(text) = &entry.verdict {
                 // Opened without truncating, so a refusal leaves the file as it was and Node can still take over.
                 let Ok(file) = crate::fs_write::open_for_write(&entry.path) else {
-                    crate::process::delegate(raw_args);
+                    crate::process::delegate_because(
+                        "a file that cannot be opened for writing",
+                        crate::process::Kind::Parity,
+                        raw_args,
+                    );
                 };
 
                 writes.push((file, text));

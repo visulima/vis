@@ -848,7 +848,7 @@ pub(super) fn run(tool: &str, header: &str, flow: Flow, args: &[String], raw_arg
 
             exit(0)
         }
-        Err(reason) => crate::process::delegate_because(reason, raw_args),
+        Err(reason) => crate::process::delegate_because(reason, crate::process::Kind::Parity, raw_args),
     }
 }
 

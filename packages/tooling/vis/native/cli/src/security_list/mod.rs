@@ -75,7 +75,11 @@ struct DriftInput {
 /// Answer `vis security list --json` natively, or delegate to Node. Never returns.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     let Some(output) = args_are_native(args).then(report).flatten() else {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "a `security list` shape the binary does not answer",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     };
 
     write_stdout("security", "the output", &output);

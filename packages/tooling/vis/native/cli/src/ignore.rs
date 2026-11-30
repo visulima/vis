@@ -171,15 +171,27 @@ fn native_context(cwd: &Path, args: &[String]) -> Option<bool> {
 /// `raw_args` is the untouched argv handed to Node, so non-UTF-8 bytes arrive unchanged. Never returns.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     let Some(cwd) = env::current_dir().ok() else {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "the working directory cannot be read",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     };
 
     let (Some(options), Some(colour)) = (parse(args), native_context(&cwd, args)) else {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "an `ignore` shape or context the binary does not answer",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     };
 
     let Some(text) = execute(&options, &cwd, colour) else {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "an `ignore` target the binary cannot judge",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     };
 
     write_stdout("ignore", "the output", &text);

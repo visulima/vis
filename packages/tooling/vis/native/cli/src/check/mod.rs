@@ -64,7 +64,7 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
 
             exit(outcome.status)
         }
-        Err(reason) => crate::process::delegate_because(&reason, raw),
+        Err(reason) => crate::process::delegate_because(&reason, crate::process::Kind::Parity, raw),
     }
 }
 

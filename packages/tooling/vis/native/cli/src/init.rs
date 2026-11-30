@@ -34,6 +34,7 @@ use crate::js::trim;
 use crate::node_context::{any_ancestor_has, ci_root_context, DENO_FILES};
 use crate::output::Output;
 use crate::pail::{Layout, Level};
+use crate::process::Kind;
 use crate::security_list::sync_input;
 use crate::security_sync::pnpm::init_plan;
 use crate::security_sync::stage::{self, File};
@@ -100,14 +101,24 @@ struct Shape {
     sync_native: bool,
 }
 
-/// What stops a native answer: the reason for the hand-off.
-type Declined = &'static str;
+/// What stops a native answer: the reason for the hand-off, and its kind. A bare reason is a parity fallback; the
+/// terminal questions Node asks are ruled (its TUI).
+struct Declined {
+    kind: Kind,
+    reason: &'static str,
+}
+
+impl From<&'static str> for Declined {
+    fn from(reason: &'static str) -> Self {
+        Self { kind: Kind::Parity, reason }
+    }
+}
 
 /// Answers `vis init` natively or hands the whole invocation to Node. Never returns.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     match answer(args) {
         Ok(output) => output.emit("init"),
-        Err(reason) => crate::process::delegate_because(reason, raw_args),
+        Err(declined) => crate::process::delegate_because(declined.reason, declined.kind, raw_args),
     }
 }
 
@@ -368,7 +379,7 @@ fn plan(shape: &Shape, cwd: &Path) -> Result<Plan, Declined> {
     let cwd_text = cwd.to_str().ok_or("the working directory is not text")?;
 
     if (shape.agent || shape.sync_native) && detect_package_manager(cwd_text, None).name != "pnpm" {
-        return Err("the package manager is not pnpm");
+        return Err("the package manager is not pnpm".into());
     }
 
     if shape.editor {
@@ -380,7 +391,7 @@ fn plan(shape: &Shape, cwd: &Path) -> Result<Plan, Declined> {
             let extensions = directory.join("extensions.json");
 
             if accessible(&settings) != Some(false) || accessible(&extensions) != Some(false) {
-                return Err("a .vscode file exists and Node merges into it");
+                return Err("a .vscode file exists and Node merges into it".into());
             }
 
             if needs_directory(&directory).ok_or(".vscode is not a directory")? {
@@ -458,7 +469,7 @@ fn answer(args: &[String]) -> Result<Output, Declined> {
     let layout = Layout::detect(args).ok_or("pail's layout is not decided by the environment")?;
 
     if std::io::stdin().is_terminal() {
-        return Err("stdin is a terminal: Node asks the questions");
+        return Err(Declined { kind: Kind::Ruled, reason: "stdin is a terminal: Node asks the questions" });
     }
 
     let cwd = context().ok_or("not a CI run at the root of a pnpm workspace")?;
@@ -491,8 +502,8 @@ fn answer(args: &[String]) -> Result<Output, Declined> {
 
     if let Err(failure) = stage::write_all(&plan.files) {
         return match failure {
-            stage::Failure::Staging(_) => Err("cannot stage the files"),
-            stage::Failure::Renaming { renamed: 0, .. } => Err("cannot replace the first file"),
+            stage::Failure::Staging(_) => Err("cannot stage the files".into()),
+            stage::Failure::Renaming { renamed: 0, .. } => Err("cannot replace the first file".into()),
             stage::Failure::Renaming { error, .. } => {
                 crate::error::WrapperError::write("init", "the files", error).exit()
             }

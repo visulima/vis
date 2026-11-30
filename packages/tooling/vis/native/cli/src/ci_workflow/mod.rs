@@ -362,7 +362,11 @@ fn answer(args: &[String]) -> Option<Outcome> {
 /// view used for parsing; `raw_args` is the untouched argv handed to Node. Never returns.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     let Some(outcome) = answer(args) else {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "a `sync ci-workflow` shape the binary does not answer",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     };
 
     let written = outcome.lines.iter().try_for_each(|line| {

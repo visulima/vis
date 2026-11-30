@@ -61,7 +61,7 @@ struct Flags {
 /// `raw` is the untouched argv, handed to Node as it arrived; `args` is the lossy view used for parsing.
 pub fn run(args: &[String], raw: &[OsString]) -> ! {
     let Some(plan) = plan(args, raw) else {
-        crate::process::delegate(raw);
+        crate::process::delegate_because("a `dlx` shape the binary does not answer", crate::process::Kind::Parity, raw);
     };
 
     // The registry is asked last, after every reason to delegate that needs no request, and its cache is written
@@ -70,10 +70,10 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
         match approved(&plan.vetted, &plan.run.cwd) {
             Ok(cache) => {
                 if let Err(reason) = commit(&cache) {
-                    crate::process::delegate_because(&reason, raw);
+                    crate::process::delegate_because(&reason, crate::process::Kind::Parity, raw);
                 }
             }
-            Err(reason) => crate::process::delegate_because(&reason, raw),
+            Err(reason) => crate::process::delegate_because(&reason, crate::process::Kind::Parity, raw),
         }
     }
 

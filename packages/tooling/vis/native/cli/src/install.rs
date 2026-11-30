@@ -75,7 +75,11 @@ struct Plan {
 /// `raw` is the untouched argv, handed to Node as it arrived; `args` is the lossy view used for parsing.
 pub fn run(args: &[String], raw: &[OsString]) -> ! {
     let Some(plan) = plan(args, raw) else {
-        crate::process::delegate(raw);
+        crate::process::delegate_because(
+            "an `install` shape the binary does not answer",
+            crate::process::Kind::Parity,
+            raw,
+        );
     };
 
     let mut command = plan.manager.command();
@@ -84,7 +88,7 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
 
     // Nothing has been printed yet, so a package manager that cannot start is Node's to report.
     let Ok(mut child) = command.spawn() else {
-        crate::process::delegate(raw);
+        crate::process::delegate_because("the package manager could not be started", crate::process::Kind::Parity, raw);
     };
 
     let mut stderr = io::stderr().lock();

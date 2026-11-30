@@ -38,7 +38,11 @@ const DISPATCHED: [&str; 15] = [
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     // `DEBUG` and `CEREBRO_*` make Node trace the command before it runs; this path prints none of that.
     if !crate::node_context::debug_output_is_default() {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "`DEBUG` or `CEREBRO_*` makes Node trace the command",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     }
 
     error::finish(try_run(args, raw_args))
@@ -71,7 +75,11 @@ fn try_run(args: &[String], raw_args: &[OsString]) -> Result<i32, WrapperError> 
     let cwd = env::current_dir().unwrap_or_else(|_| ".".into());
 
     if left_to_node(args, subcommand, &cwd) {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "a `pm` subcommand, directory or installer choice that Node decides",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     }
 
     let cwd = cwd.to_string_lossy().into_owned();

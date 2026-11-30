@@ -20,6 +20,7 @@ use super::{format_of, parse};
 use crate::js::{json_string, pretty_document};
 use crate::node_context::context_decline;
 use crate::output::write_streams;
+use crate::process::Kind;
 use crate::text::is_ascii_graphic;
 
 /// `detectAmbientOidc`: `CI` equal to `true`, or either token variable set to anything.
@@ -37,13 +38,18 @@ struct Outcome {
 
 /// Answers `vis attest <subject>` natively or hands the whole invocation to Node.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
+    // `attest verify` is Node's for good: attestation verification has one implementation.
+    if args.get(1).is_some_and(|argument| argument == "verify") {
+        crate::process::delegate_because("`attest verify` has one implementation, Node's", Kind::Ruled, raw_args);
+    }
+
     match answer(args) {
         Ok(outcome) => {
             write_streams("attest", &outcome.stdout, &outcome.stderr);
 
             exit(0)
         }
-        Err(reason) => crate::process::delegate_because(&reason, raw_args),
+        Err(reason) => crate::process::delegate_because(&reason, Kind::Parity, raw_args),
     }
 }
 
