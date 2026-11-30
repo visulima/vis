@@ -1,3 +1,50 @@
+## @visulima/vis [8.0.0-next.10](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.9...@visulima/vis@8.0.0-next.10) (2026-11-30)
+
+### Features
+
+* **vis:** answer `migrate lint-staged` natively ([16a6892](https://github.com/visulima/vis/commit/16a6892d8b6c872b02319ec605bd27b3859987eb))
+* **vis:** answer `migrate nano-staged` natively ([39312c9](https://github.com/visulima/vis/commit/39312c900519f99405f3cc9dded0de916cc52528))
+* **vis:** answer `migrate turborepo` natively ([49f714b](https://github.com/visulima/vis/commit/49f714b8496b6d00479fbf561d6e1a7e475b891c))
+* **vis:** name the reason when a run needs Node and none is available ([f6ea625](https://github.com/visulima/vis/commit/f6ea62540e0b980f7281a7726b7251001be6de9f))
+
+### Bug Fixes
+
+* **vis:** allow the unix-only turbo helpers to be unused on Windows ([4631392](https://github.com/visulima/vis/commit/4631392cba6fced889a9cfa9eb0b3d8a683b2a1c))
+* **vis:** hand over two hook directories that share an inode, not only a canonical path ([37e29bf](https://github.com/visulima/vis/commit/37e29bfb69559020a37a8567ff76780122d8f570))
+* **vis:** label the hand-overs of `x` as user JavaScript ([b933435](https://github.com/visulima/vis/commit/b93343520396a0d1b201a9d8100b9bb7cee80847))
+* **vis:** name the config when a literal config sends `pm` to Node ([01f072d](https://github.com/visulima/vis/commit/01f072de85335ce672c5beb9c0a5373bb36d3f62))
+* **vis:** route `outdated` to `check`, its manifest alias ([2e34b8c](https://github.com/visulima/vis/commit/2e34b8c39b6c33db49c488696e23b58ac96d9e83))
+* **vis:** search the native audit dependency paths without queueing every partial path ([#329](https://github.com/visulima/vis/issues/329)) ([38db002](https://github.com/visulima/vis/commit/38db002471f5e637abd0576e89f8d785e2028739))
+* **vis:** tell a config Node evaluates from an unsupported `staged` shape ([bfb4f7d](https://github.com/visulima/vis/commit/bfb4f7ddf5aed4aa8463d280261f92b49c873d28))
+* **vis:** tell a literal config from one Node evaluates when handing over ([513e056](https://github.com/visulima/vis/commit/513e0562b3c1a50ce725428fb3de90ec5b490a63))
+
+### Documentation
+
+* **vis:** describe `outdated` as the alias of `check` ([542ac82](https://github.com/visulima/vis/commit/542ac825599b55c630d2f5f92039fdb874abbc2b))
+
+### Styles
+
+* **vis:** format the hook identity check ([754aa63](https://github.com/visulima/vis/commit/754aa631f89e751a94da9f38db58f9ad3efe15a9))
+* **vis:** rustfmt the hand-over kind tests ([f3613f5](https://github.com/visulima/vis/commit/f3613f56373c70e25c4eb4471139cf452d86b7c4))
+* **vis:** satisfy eslint on the staged parity suite and fixture ([340ed45](https://github.com/visulima/vis/commit/340ed45b9024cf232baa99d2384216b51db3856c))
+
+### Miscellaneous Chores
+
+* **vis:** leave the generated staged corpus out of eslint ([b5d3837](https://github.com/visulima/vis/commit/b5d38374b2b8f964c9efe0ed2a8cc14381264d0b))
+
+### Code Refactoring
+
+* **vis:** name the kind of every hand-over to Node ([855598e](https://github.com/visulima/vis/commit/855598e3bf51e675d108409f8e5b8d2a7a86367e))
+* **vis:** tell the kind of a hand-over from its reason ([76012a7](https://github.com/visulima/vis/commit/76012a735e1bce0dc735eca66d51c9333e7a5a04))
+
+### Tests
+
+* **vis:** fail when a module hands over to Node without a kind ([0a7c1a8](https://github.com/visulima/vis/commit/0a7c1a85df1ff8c4caa3b451e95a8a2d433fe00b))
+* **vis:** have the native parity suites ask for the silent decline ([ab62206](https://github.com/visulima/vis/commit/ab622068d13f7d5772189a67b7502b044e9f5b1e))
+* **vis:** normalise the staged-write name in the parity harness output ([b3811fb](https://github.com/visulima/vis/commit/b3811fb54f4cdf29cff8e4a0110d38965f5b7ff8))
+* **vis:** pin each hook runner of the staged migrations on a line of its own ([81e9a10](https://github.com/visulima/vis/commit/81e9a1026b6f57e6202d46271217564cc03e523b))
+* **vis:** pin the non-JSON rc check and the config file order of the staged migrations ([1cc0b52](https://github.com/visulima/vis/commit/1cc0b5253d92af51b1f81202b63d805d8e98dd63))
+
 ## @visulima/vis [8.0.0-next.9](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.8...@visulima/vis@8.0.0-next.9) (2026-11-29)
 
 ### Features
