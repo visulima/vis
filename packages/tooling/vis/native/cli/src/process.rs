@@ -273,7 +273,8 @@ mod kind_tests {
             assert_eq!(Kind::of(text), kind, "{name}");
         }
 
-        let source = include_str!("process.rs");
+        // A Windows checkout has CRLF line ends, which the module's closing brace is searched without.
+        let source = include_str!("process.rs").replace("\r\n", "\n");
         let module = source
             .split("pub(crate) mod reason {")
             .nth(1)
