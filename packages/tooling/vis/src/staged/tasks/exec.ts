@@ -17,13 +17,6 @@ export const parseCommandString = (input: string): string[] => {
     }
 };
 
-/**
- * Windows runs a `.cmd` shim (pnpm, npx, most `node_modules/.bin` tools) through `cmd.exe /d /s /c "..."`, and
- * `cmd.exe` rejects a command line longer than 8,191 characters ("The command line is too long") — far below the
- * 32,767 of `CreateProcess`. Every platform default has to fit that smaller limit, with headroom for the wrapper.
- */
-const WINDOWS_CMD_LINE_LIMIT = 8191;
-
 /** Characters `cmd.exe` treats as special; tinyexec (like cross-spawn) prefixes each with `^`. */
 const CMD_META_CHARS = /([()\][%!^"`<>&|;, *?])/g;
 
@@ -38,9 +31,10 @@ const WINDOWS_WRAPPER_RESERVE = 64;
  *
  * Linux `execve()` caps `ARG_MAX` at ~128 KiB on most kernels; macOS sits at 256 KiB, so those keep 128 KiB.
  * On Windows the safe ceiling is the `cmd.exe` limit of 8,191 characters, not the 32,767 of `CreateProcess`,
- * because a `.cmd` shim cannot be started without `cmd.exe`. We leave about 190 characters of headroom.
+ * because a `.cmd` shim (pnpm, npx, most `node_modules/.bin` tools) cannot be started without it, and `cmd.exe`
+ * rejects a longer line with "The command line is too long". We leave about 190 characters of headroom.
  */
-export const defaultMaxArgLength = (platform: NodeJS.Platform = process.platform): number => (platform === "win32" ? WINDOWS_CMD_LINE_LIMIT - 191 : 131_072);
+export const defaultMaxArgLength = (platform: NodeJS.Platform = process.platform): number => (platform === "win32" ? 8000 : 131_072);
 
 const DEFAULT_MAX_ARG_LENGTH: number = defaultMaxArgLength();
 
@@ -54,11 +48,9 @@ const escapeMetaTwice = (text: string): string => text.replaceAll(CMD_META_CHARS
  * assumes the second pass, which is the longest form and so never undercounts.
  */
 export const escapeWindowsCmdArgument = (argument: string): string => {
-    let escaped = argument.replaceAll(/(\\*)"/g, String.raw`$1$1\"`).replaceAll(/(\\*)$/g, "$1$1");
+    const escaped = argument.replaceAll(/(\\*)"/g, String.raw`$1$1\"`).replaceAll(/(\\*)$/g, "$1$1");
 
-    escaped = `"${escaped}"`;
-
-    return escapeMetaTwice(escaped);
+    return escapeMetaTwice(`"${escaped}"`);
 };
 
 /**
