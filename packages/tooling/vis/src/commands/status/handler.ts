@@ -2,7 +2,7 @@ import type { CommandExecute, Toolbox } from "@visulima/cerebro";
 import { dim, green, red, yellow } from "@visulima/colorize";
 import { isAccessibleSync, readJsonSync } from "@visulima/fs";
 import { join } from "@visulima/path";
-import { enforceProjectConstraints } from "@visulima/task-runner";
+import { checkImportBoundaries, enforceProjectConstraints } from "@visulima/task-runner";
 
 import { buildProjectGraph, discoverWorkspace } from "../../config/workspace";
 import { analyzeFlakiness } from "../../report/flakiness";
@@ -29,6 +29,11 @@ const execute = async ({ fs, logger, options, visConfig, workspaceRoot: wsRoot }
     if (config.constraints) {
         constraintViolations = enforceProjectConstraints(projectGraph, config.constraints).length;
     }
+
+    // Scanning source is opt-in: only a configured `boundaries` block costs anything, and only then
+    // does the output (and the JSON shape) carry a boundary count.
+    const boundaryReport = config.boundaries ? await checkImportBoundaries(projectGraph, { ...config.boundaries, workspaceRoot: wsRoot }) : undefined;
+    const boundaryViolations = boundaryReport?.length;
 
     const flakyStats = analyzeFlakiness(wsRoot, { minRuns: 2 });
 
@@ -65,6 +70,7 @@ const execute = async ({ fs, logger, options, visConfig, workspaceRoot: wsRoot }
         logger.info(
             JSON.stringify(
                 {
+                    ...(boundaryViolations === undefined ? {} : { boundaryViolations }),
                     cacheHitRate: cacheHitRate ?? null,
                     constraintViolations,
                     flakyTasks: flakyStats.length,
@@ -90,6 +96,11 @@ const execute = async ({ fs, logger, options, visConfig, workspaceRoot: wsRoot }
     logger.info(
         `  ${icon(constraintViolations === 0)} Constraints: ${constraintViolations === 0 ? green("OK") : red(`${String(constraintViolations)} violation(s)`)}`,
     );
+
+    if (boundaryViolations !== undefined) {
+        logger.info(`  ${icon(boundaryViolations === 0)} Import boundaries: ${boundaryViolations === 0 ? green("OK") : red(`${String(boundaryViolations)} violation(s)`)}`);
+    }
+
     logger.info(`  ${icon(flakyStats.length === 0)} Flaky tasks: ${flakyStats.length === 0 ? green("none") : yellow(String(flakyStats.length))}`);
 
     if (cacheHitRate) {

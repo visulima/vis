@@ -373,6 +373,34 @@ When `enforceLayerRelationships: true`, projects may only depend on projects at 
 configuration < library < scaffolding < tool < automation < application
 ```
 
+### Import Boundaries
+
+Fail when a workspace package imports something it should not. The check scans the source files of every project (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`; `node_modules`, `dist`, `coverage` and similar directories are skipped) and reports three kinds of violation:
+
+- **Undeclared imports** — a bare import of a package that is not in the importing package's own `package.json` (`dependencies`, `devDependencies`, `peerDependencies` or `optionalDependencies`). A package importing its own name is a bare import like any other, so it is flagged unless it lists itself. Node builtins and type-only imports (`import type`) are not flagged. Silenced by `allowUndeclaredDependencies`.
+- **Deep imports** — an import of a declared workspace package past its public entry, such as `@my/core/src/internal` instead of `@my/core`. Silenced by `allowDeepImports`.
+- **Relative imports that leave the package** — `../../other-package/src/x` resolves outside the importing package's directory. Neither toggle silences it; list the file in `ignore`.
+
+```typescript
+export default defineConfig({
+    boundaries: {
+        // Both toggles default to false (strict).
+        allowDeepImports: false,
+        allowUndeclaredDependencies: false,
+        // Workspace-root-relative globs (`*`, `**`, `?`) for files to skip.
+        ignore: ["**/*.test.ts", "packages/legacy/**"],
+    },
+});
+```
+
+| Key                           | Type       | Default | Description                                                          |
+| ----------------------------- | ---------- | ------- | -------------------------------------------------------------------- |
+| `allowDeepImports`            | `boolean`  | `false` | Do not flag imports that reach into a workspace package's internals. |
+| `allowUndeclaredDependencies` | `boolean`  | `false` | Do not flag imports of packages missing from the package's manifest. |
+| `ignore`                      | `string[]` | `[]`    | Source files to skip entirely.                                       |
+
+The check is opt-in: it runs only when a `boundaries` block is present (an empty `boundaries: {}` turns it on with the strict defaults). It runs as part of `vis run` and `vis ci`, next to [constraints](#constraints), and exits non-zero on any violation. `--skip-constraints` bypasses it. `vis status` reports the violation count. See [`vis run`](/commands/run#import-boundaries).
+
 ### Version Constraint
 
 Enforce a minimum vis CLI version for the workspace:

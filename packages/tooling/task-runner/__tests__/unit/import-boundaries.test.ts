@@ -191,4 +191,96 @@ describe(checkImportBoundaries, () => {
 
         expect(violations).toStrictEqual([]);
     });
+
+    it("flags a deep import through a package whose project name differs from its package name", async () => {
+        expect.assertions(2);
+
+        await writeProject("packages/app", { dependencies: { "@app/core": "workspace:*" }, name: "app" });
+        await writeProject("packages/core", { name: "@app/core" });
+        await writeSource("packages/app", "src/index.ts", `import internal from "@app/core/src/internal";\nexport const y = internal;`);
+
+        const violations = await checkImportBoundaries(makeGraph({ app: { root: "packages/app" }, "core-project": { root: "packages/core" } }), { workspaceRoot });
+
+        expect(violations).toHaveLength(1);
+        expect(violations[0]?.message).toContain("deep-imports");
+    });
+
+    it("allows a subpath the target package lists in exports, exactly or by pattern", async () => {
+        expect.assertions(3);
+
+        await writeProject("packages/app", { dependencies: { "@app/core": "workspace:*" }, name: "app" });
+        await writeProject("packages/core", { exports: { ".": "./src/index.ts", "./api": "./src/api.ts", "./chat/*": "./src/chat/*.ts" }, name: "@app/core" });
+        await writeSource("packages/app", "src/index.ts", `import a from "@app/core/api";\nimport b from "@app/core/chat/view";\nexport default [a, b];`);
+
+        const graph = makeGraph({ "@app/core": { root: "packages/core" }, app: { root: "packages/app" } });
+
+        await expect(checkImportBoundaries(graph, { workspaceRoot })).resolves.toHaveLength(0);
+
+        await writeSource("packages/app", "src/index.ts", `import c from "@app/core/src/secret";\nexport default c;`);
+
+        const unlisted = await checkImportBoundaries(graph, { workspaceRoot });
+
+        expect(unlisted).toHaveLength(1);
+        expect(unlisted[0]?.message).toContain("deep-imports");
+    });
+
+    it("treats a subpath that exports blocks with null as a deep import", async () => {
+        expect.assertions(3);
+
+        await writeProject("packages/app", { dependencies: { "@app/core": "workspace:*" }, name: "app" });
+        await writeProject("packages/core", {
+            exports: { ".": "./src/index.ts", "./internal/*": null, "./lib/*": "./src/lib/*.ts", "./lib/private/*": null, "./lib/public": "./src/lib/public.ts" },
+            name: "@app/core",
+        });
+
+        const graph = makeGraph({ "@app/core": { root: "packages/core" }, app: { root: "packages/app" } });
+
+        await writeSource("packages/app", "src/index.ts", `import a from "@app/core/internal/x";\nexport default a;`);
+
+        const blockedPattern = await checkImportBoundaries(graph, { workspaceRoot });
+
+        expect(blockedPattern).toHaveLength(1);
+
+        await writeSource("packages/app", "src/index.ts", `import a from "@app/core/lib/private/y";\nexport default a;`);
+
+        const moreSpecificBlock = await checkImportBoundaries(graph, { workspaceRoot });
+
+        expect(moreSpecificBlock).toHaveLength(1);
+
+        await writeSource("packages/app", "src/index.ts", `import a from "@app/core/lib/ok";\nimport b from "@app/core/lib/public";\nexport default [a, b];`);
+
+        await expect(checkImportBoundaries(graph, { workspaceRoot })).resolves.toHaveLength(0);
+    });
+
+    it("skips a project that has no package.json", async () => {
+        expect.assertions(1);
+
+        await mkdir(join(workspaceRoot, "tools/script/src"), { recursive: true });
+        await writeFile(join(workspaceRoot, "tools/script/src/index.ts"), `import x from "lodash";\nexport default x;`);
+
+        const violations = await checkImportBoundaries(makeGraph({ script: { root: "tools/script" } }), { workspaceRoot });
+
+        expect(violations).toHaveLength(0);
+    });
+
+    it("checks a nested project's files against its own manifest only, and skips .vis", async () => {
+        expect.assertions(2);
+
+        await mkdir(join(workspaceRoot, "src"), { recursive: true });
+        await writeFile(join(workspaceRoot, "package.json"), JSON.stringify({ dependencies: {}, name: "root" }));
+        await writeProject("packages/app", { dependencies: { lodash: "^4" }, name: "app" });
+        await writeSource("packages/app", "src/index.ts", `import x from "lodash";\nexport default x;`);
+        await mkdir(join(workspaceRoot, ".vis/templates"), { recursive: true });
+        await writeFile(join(workspaceRoot, ".vis/templates/agent.ts"), `import y from "undeclared-in-template";\nexport default y;`);
+
+        const violations = await checkImportBoundaries(makeGraph({ app: { root: "packages/app" }, root: { root: "." } }), { workspaceRoot });
+
+        expect(violations).toHaveLength(0);
+
+        await writeSource("packages/app", "src/index.ts", `import z from "left-pad";\nexport default z;`);
+
+        const broken = await checkImportBoundaries(makeGraph({ app: { root: "packages/app" }, root: { root: "." } }), { workspaceRoot });
+
+        expect(broken).toHaveLength(1);
+    });
 });

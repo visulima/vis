@@ -1,6 +1,6 @@
 import type { Toolbox } from "@visulima/cerebro";
 import { join } from "@visulima/path";
-import { enforceProjectConstraints } from "@visulima/task-runner";
+import { checkImportBoundaries, enforceProjectConstraints } from "@visulima/task-runner";
 
 import { VisUserError } from "../../errors/vis-user-error";
 import { selectAffectedProjects } from "../../task/affected-selection";
@@ -93,6 +93,41 @@ export const enforceRunConstraints = ({
 
             throw new Error(`${violations.length} project constraint violation(s) found. Use --skip-constraints to bypass.`);
         }
+    }
+};
+
+/**
+ * Enforces the workspace `boundaries` policy unless `--skip-constraints` is
+ * given: every workspace package may import only what its own
+ * `package.json` declares, and may reach another workspace package only
+ * through its public entry. Opt-in by presence of the `boundaries` block,
+ * since it scans every package's source. Throws when any import violates it.
+ */
+export const enforceRunBoundaries = async ({
+    config,
+    logger,
+    options,
+    projectGraph,
+    workspaceRoot,
+}: {
+    config: DiscoveredWorkspace["config"];
+    logger: RunLogger;
+    options: RunOptions;
+    projectGraph: RunProjectGraph;
+    workspaceRoot: string;
+}): Promise<void> => {
+    if (!config.boundaries || options.skipConstraints) {
+        return;
+    }
+
+    const violations = await checkImportBoundaries(projectGraph, { ...config.boundaries, workspaceRoot });
+
+    if (violations.length > 0) {
+        for (const v of violations) {
+            logger.error(`[${v.rule}] ${v.message}`);
+        }
+
+        throw new VisUserError(`${violations.length} import boundary violation(s) found. Use --skip-constraints to bypass.`);
     }
 };
 
@@ -448,6 +483,11 @@ export const resolveRunSelection = async ({
     }
 
     const { projectsWithTarget, projectTargetIndex } = targetSelection;
+
+    // Checked only once the run has tasks to start, so an empty selection
+    // (`--if-present`, `--affected` with no changes) still exits cleanly.
+    await enforceRunBoundaries({ config, logger, options, projectGraph, workspaceRoot });
+
     const affectedExternalInputState
         = externalInputStatePath && externalInputHashes ? { hashes: externalInputHashes, path: externalInputStatePath } : undefined;
 

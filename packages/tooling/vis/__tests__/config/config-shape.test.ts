@@ -70,4 +70,43 @@ describe("vis.config.ts shape validation", () => {
 
         expect(config.scopedTasks).toHaveLength(1);
     });
+
+    it("accepts a well-formed boundaries block, including an empty one", async () => {
+        expect.assertions(2);
+
+        writeConfig(join(scratch, "vis.config.ts"), `{ boundaries: { allowDeepImports: true, ignore: ["**/*.test.ts"] } }`);
+
+        const strict = await loadVisConfig(scratch);
+
+        expect(strict.boundaries).toStrictEqual({ allowDeepImports: true, ignore: ["**/*.test.ts"] });
+
+        writeConfig(join(scratch, "vis.config.ts"), `{ boundaries: {} }`);
+
+        const empty = await loadVisConfig(scratch);
+
+        expect(empty.boundaries).toStrictEqual({});
+    });
+
+    it("rejects a boundaries block that is not an object", async () => {
+        expect.assertions(2);
+
+        writeConfig(join(scratch, "vis.config.ts"), `{ boundaries: true }`);
+
+        const error = await loadVisConfig(scratch).catch((error_: unknown) => error_);
+
+        expect(error).toBeInstanceOf(VisConfigShapeError);
+        expect((error as Error).message).toContain("boundaries");
+    });
+
+    it("rejects a non-boolean toggle and a non-array ignore", async () => {
+        expect.assertions(3);
+
+        writeConfig(join(scratch, "vis.config.ts"), `{ boundaries: { allowDeepImports: "true", ignore: "src/**" } }`);
+
+        const error = await loadVisConfig(scratch).catch((error_: unknown) => error_);
+
+        expect(error).toBeInstanceOf(VisConfigShapeError);
+        expect((error as Error).message).toContain("boundaries.allowDeepImports");
+        expect((error as Error).message).toContain("boundaries.ignore");
+    });
 });

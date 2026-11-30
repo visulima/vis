@@ -224,7 +224,7 @@
           "type": "string"
         },
         {
-          "description": "Skip project constraint validation",
+          "description": "Skip project constraint and import boundary validation",
           "name": "skip-constraints",
           "type": "boolean"
         },
