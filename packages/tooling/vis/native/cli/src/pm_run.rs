@@ -265,7 +265,11 @@ impl ManagerRun {
         match self.command().stdout(Stdio::inherit()).stderr(Stdio::inherit()).status() {
             // Node reports a child without an exit code (a signal) as 1.
             Ok(status) => exit(exit_code(crate::process::node_exit_code(status))),
-            Err(_) if self.notices.is_empty() => crate::process::delegate(raw),
+            Err(_) if self.notices.is_empty() => crate::process::delegate_because(
+                "the package manager could not be started",
+                crate::process::Kind::Parity,
+                raw,
+            ),
             Err(error) => {
                 eprintln!("Error: Failed to execute '{}': {error}", self.bin);
 

@@ -40,3 +40,15 @@ pub(crate) fn readable_config(cwd: &Path) -> Option<Map<String, Value>> {
         _ => None,
     }
 }
+
+/// The reason the `vis.config` of `cwd` is handed to Node ([`readable_config`] is `None`), or `None` when it is readable:
+/// user JavaScript for a config Node must evaluate, a parity gap for a literal with a setting only Node handles.
+pub(super) fn config_unreadable(cwd: &Path) -> Option<&'static str> {
+    readable_config(cwd).is_none().then(|| {
+        crate::process::config_reason(
+            &vis_config::read(cwd),
+            crate::process::reason::CONFIG_ONLY_NODE_READS,
+            crate::process::reason::CONFIG_STATIC_NODE_ONLY,
+        )
+    })
+}

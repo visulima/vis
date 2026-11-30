@@ -54,7 +54,11 @@ struct Plan {
 /// Answer `vis implode` natively, or delegate to Node. Never returns.
 pub fn run(args: &[String], raw: &[OsString]) -> ! {
     let Some(plan) = plan(args) else {
-        crate::process::delegate(raw);
+        crate::process::delegate_because(
+            "an `implode` shape the binary does not answer",
+            crate::process::Kind::Parity,
+            raw,
+        );
     };
 
     let Some(profiles) = &plan.profiles else {
@@ -63,7 +67,7 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
     };
 
     let Some(staged) = stage(profiles) else {
-        crate::process::delegate(raw);
+        crate::process::delegate_because("the profile files could not be staged", crate::process::Kind::Parity, raw);
     };
 
     let mut out = String::from("This will remove:\n");

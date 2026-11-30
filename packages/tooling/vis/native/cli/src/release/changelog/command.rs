@@ -111,9 +111,9 @@ fn formatter(setting: Option<&Value>) -> Result<Formatter, String> {
             [Value::String(name), options] if name == "default" => Ok(Formatter::Default(
                 FormatterOptions::from_value(options).map_err(|hand_over| hand_over.to_string())?,
             )),
-            _ => Err("a changelog formatter other than the default".to_owned()),
+            _ => Err(crate::process::reason::CHANGELOG_FORMATTER.to_owned()),
         },
-        Some(_) => Err("a changelog formatter other than the default".to_owned()),
+        Some(_) => Err(crate::process::reason::CHANGELOG_FORMATTER.to_owned()),
     }
 }
 
@@ -312,7 +312,7 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
 
             std::process::exit(status)
         }
-        Err(reason) => crate::process::delegate_because(&reason, raw_args),
+        Err(reason) => crate::process::delegate_because(&reason, crate::process::Kind::of(&reason), raw_args),
     }
 }
 

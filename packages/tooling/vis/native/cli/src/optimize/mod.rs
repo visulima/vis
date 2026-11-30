@@ -77,16 +77,32 @@ struct Socket<'a> {
 /// `raw_args` the untouched argv handed to Node. Never returns.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     let Some(options) = parse(args) else {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "an `optimize` flag or value the binary does not read",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     };
     let Some((layout, root, manager)) = context(args) else {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "an `optimize` context the binary does not answer",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     };
     let Some(tables) = serde_json::from_str::<Tables>(TABLES_JSON).ok() else {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "the optimize tables could not be read",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     };
     let Some(output) = report(&options, layout, &root, manager, &tables) else {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "an `optimize` workspace the binary cannot report on",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     };
 
     write_stdout("optimize", "the output", &output);

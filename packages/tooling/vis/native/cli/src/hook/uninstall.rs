@@ -108,7 +108,13 @@ fn uninstall(args: &[String]) -> Option<String> {
 
 /// Answers `vis hook uninstall` natively or hands the whole invocation to Node.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
-    let Some(text) = uninstall(args) else { crate::process::delegate(raw_args) };
+    let Some(text) = uninstall(args) else {
+        crate::process::delegate_because(
+            "a `hook uninstall` shape the binary does not answer",
+            crate::process::Kind::Parity,
+            raw_args,
+        )
+    };
 
     write_stdout("hook", "the hook removal", &text);
 

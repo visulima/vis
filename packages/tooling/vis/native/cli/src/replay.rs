@@ -468,7 +468,11 @@ fn native(args: &[String]) -> Option<Output> {
 /// Answers `vis replay` natively or hands the whole invocation to Node.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     let Some(out) = native(args) else {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "a `replay` shape or run summary the binary does not answer",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     };
 
     out.emit("replay")

@@ -12,7 +12,7 @@
 //!
 //! - any other argument (`--yes` is not an `init` option, Node rejects it; `--interactive`, another editor, a positional);
 //! - stdin is a terminal, or the context is not the one the other config-reading commands answer ([`ci_root_context`], no
-//!   Deno file, a pail layout the environment decides, a config that [`sync_input`] accepts);
+//!   Deno file, a pail layout the environment decides, a config that [`crate::security_list::sync_input`] accepts);
 //! - the package manager is not pnpm (the other branches of `native-config-sync.ts` are not ported), or `pnpm-workspace.yaml`
 //!   is a file the text edits of [`pnpm::init_plan`] do not reproduce;
 //! - an existing config is not a plain file, `.vscode/settings.json` or `.vscode/extensions.json` exist (Node merges
@@ -34,7 +34,8 @@ use crate::js::trim;
 use crate::node_context::{any_ancestor_has, ci_root_context, DENO_FILES};
 use crate::output::Output;
 use crate::pail::{Layout, Level};
-use crate::security_list::sync_input;
+use crate::process::Kind;
+use crate::security_list::sync_input_or_reason;
 use crate::security_sync::pnpm::init_plan;
 use crate::security_sync::stage::{self, File};
 
@@ -100,14 +101,24 @@ struct Shape {
     sync_native: bool,
 }
 
-/// What stops a native answer: the reason for the hand-off.
-type Declined = &'static str;
+/// What stops a native answer: the reason for the hand-off, and its kind. A reason is a parity fallback unless
+/// [`Kind::of`] names it; the terminal questions Node asks are `J` (a prompt, like the one of `migrate`).
+struct Declined {
+    kind: Kind,
+    reason: &'static str,
+}
+
+impl From<&'static str> for Declined {
+    fn from(reason: &'static str) -> Self {
+        Self { kind: Kind::of(reason), reason }
+    }
+}
 
 /// Answers `vis init` natively or hands the whole invocation to Node. Never returns.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     match answer(args) {
         Ok(output) => output.emit("init"),
-        Err(reason) => crate::process::delegate_because(reason, raw_args),
+        Err(declined) => crate::process::delegate_because(declined.reason, declined.kind, raw_args),
     }
 }
 
@@ -382,7 +393,7 @@ fn plan(shape: &Shape, cwd: &Path) -> Result<Plan, Declined> {
     let cwd_text = cwd.to_str().ok_or("the working directory is not text")?;
 
     if (shape.agent || shape.sync_native) && detect_package_manager(cwd_text, None).name != "pnpm" {
-        return Err("the package manager is not pnpm");
+        return Err("the package manager is not pnpm".into());
     }
 
     if shape.editor {
@@ -394,7 +405,7 @@ fn plan(shape: &Shape, cwd: &Path) -> Result<Plan, Declined> {
             let extensions = directory.join("extensions.json");
 
             if accessible(&settings) != Some(false) || accessible(&extensions) != Some(false) {
-                return Err("a .vscode file exists and Node merges into it");
+                return Err("a .vscode file exists and Node merges into it".into());
             }
 
             if needs_directory(&directory).ok_or(".vscode is not a directory")? {
@@ -472,13 +483,13 @@ fn answer(args: &[String]) -> Result<Output, Declined> {
     let layout = Layout::detect(args).ok_or("pail's layout is not decided by the environment")?;
 
     if std::io::stdin().is_terminal() {
-        return Err("stdin is a terminal: Node asks the questions");
+        return Err(crate::process::reason::INIT_PROMPT.into());
     }
 
     let cwd = context().ok_or("not a CI run at the root of a pnpm workspace")?;
 
     // Node loads the config at start-up, so it must be one the native path reads exactly.
-    sync_input(&cwd).ok_or("the config needs Node")?;
+    sync_input_or_reason(&cwd)?;
 
     let plan = plan(&shape, &cwd)?;
     let mut output = Output::default();
@@ -505,8 +516,8 @@ fn answer(args: &[String]) -> Result<Output, Declined> {
 
     if let Err(failure) = stage::write_all(&plan.files) {
         return match failure {
-            stage::Failure::Staging(_) => Err("cannot stage the files"),
-            stage::Failure::Renaming { renamed: 0, .. } => Err("cannot replace the first file"),
+            stage::Failure::Staging(_) => Err("cannot stage the files".into()),
+            stage::Failure::Renaming { renamed: 0, .. } => Err("cannot replace the first file".into()),
             stage::Failure::Renaming { error, .. } => {
                 crate::error::WrapperError::write("init", "the files", error).exit()
             }
@@ -522,6 +533,14 @@ mod tests {
 
     fn args(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_terminal_questions_are_a_prompt_and_so_user_facing_javascript() {
+        let declined = Declined::from(crate::process::reason::INIT_PROMPT);
+
+        assert_eq!(declined.kind, Kind::Js);
+        assert_eq!(declined.reason, "stdin is a terminal: Node asks the questions");
     }
 
     #[test]

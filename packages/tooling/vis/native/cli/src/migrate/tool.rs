@@ -122,12 +122,12 @@ fn context(shape: &Shape, tool: &str) -> Result<Context, Declined> {
         return Err("not a CI run at the root of a pnpm workspace Node would answer the same way");
     }
 
-    if super::readable_config(&root).is_none() {
-        return Err("a vis.config that only Node reads exactly");
+    if let Some(reason) = super::config_unreadable(&root) {
+        return Err(reason);
     }
 
     if !shape.dry_run && !shape.yes && io::stdin().is_terminal() {
-        return Err("stdin is a terminal: Node asks before it edits");
+        return Err(crate::process::reason::PROMPT_BEFORE_EDIT);
     }
 
     // `typeof config.editorconfig === "boolean" ? config.editorconfig : true`.
@@ -851,7 +851,7 @@ pub(super) fn run(tool: &str, header: &str, flow: Flow, args: &[String], raw_arg
 
             exit(0)
         }
-        Err(reason) => crate::process::delegate_because(reason, raw_args),
+        Err(reason) => crate::process::delegate_because(reason, crate::process::Kind::of(reason), raw_args),
     }
 }
 

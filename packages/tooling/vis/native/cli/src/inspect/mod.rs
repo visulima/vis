@@ -133,7 +133,7 @@ struct Context {
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     let plan = match answer(args) {
         Ok(plan) => plan,
-        Err(reason) => crate::process::delegate_because(&reason, raw_args),
+        Err(reason) => crate::process::delegate_because(&reason, crate::process::Kind::of(&reason), raw_args),
     };
 
     write_streams("inspect", &plan.stdout, &plan.stderr);

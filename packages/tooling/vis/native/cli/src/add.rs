@@ -52,7 +52,11 @@ struct Flags {
 /// `raw` is the untouched argv, handed to Node as it arrived; `args` is the lossy view used for parsing.
 pub fn run(args: &[String], raw: &[OsString]) -> ! {
     let Some(plan) = plan(args, raw) else {
-        crate::process::delegate(raw);
+        crate::process::delegate_because(
+            "an `add` shape the binary does not answer",
+            crate::process::Kind::Parity,
+            raw,
+        );
     };
 
     // The marshall check asked the registry, so it comes after every reason to delegate that needs no request, and
@@ -61,10 +65,10 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
         match crate::marshall_check::check(packages, &plan.run.cwd, plan.outside_root) {
             Ok(cache) => {
                 if let Err(reason) = commit(&cache) {
-                    crate::process::delegate_because(&reason, raw);
+                    crate::process::delegate_because(&reason, crate::process::Kind::of(&reason), raw);
                 }
             }
-            Err(reason) => crate::process::delegate_because(&reason, raw),
+            Err(reason) => crate::process::delegate_because(&reason, crate::process::Kind::of(&reason), raw),
         }
     }
 

@@ -64,7 +64,13 @@ fn answer(args: &[String]) -> Option<String> {
 
 /// Answers `vis shim status` natively or hands the whole invocation to Node.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
-    let Some(text) = answer(args) else { crate::process::delegate(raw_args) };
+    let Some(text) = answer(args) else {
+        crate::process::delegate_because(
+            "a `shim status` shape the binary does not answer",
+            crate::process::Kind::Parity,
+            raw_args,
+        )
+    };
 
     write_stdout("shim", "the shim status", &text);
 

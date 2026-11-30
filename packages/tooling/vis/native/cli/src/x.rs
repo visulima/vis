@@ -219,9 +219,14 @@ fn try_run(args: &[String], raw_args: &[OsString]) -> Result<i32, WrapperError> 
 
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 
-    // Edge cases → hand the whole invocation back to the Node lean path.
+    // Edge cases → hand the whole invocation back to the Node lean path. Every hand-over of `x` runs the user's own
+    // JS/TS file in Node, so it is `J`: Node is the named helper that runs it, not a gap in the native answer.
     if needs_node_path(parsed.node, &cwd) {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "`x` needs Node's file or runtime resolution",
+            crate::process::Kind::Js,
+            raw_args,
+        );
     }
 
     let absolute = if Path::new(&file).is_absolute() { file } else { cwd.join(&file).to_string_lossy().into_owned() };
@@ -249,11 +254,19 @@ fn try_run(args: &[String], raw_args: &[OsString]) -> Result<i32, WrapperError> 
                 Some(preload) => preload,
                 None => {
                     // No launcher contract (run directly) — fall back to Node.
-                    crate::process::delegate(raw_args);
+                    crate::process::delegate_because(
+                        "no launcher preload: the binary was run directly",
+                        crate::process::Kind::Js,
+                        raw_args,
+                    );
                 }
             };
             let Some(specifier) = preload_specifier(&preload) else {
-                crate::process::delegate(raw_args);
+                crate::process::delegate_because(
+                    "the launcher preload path cannot be turned into a specifier",
+                    crate::process::Kind::Js,
+                    raw_args,
+                );
             };
 
             let mut command = Command::new(crate::process::node_program());

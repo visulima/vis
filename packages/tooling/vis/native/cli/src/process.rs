@@ -17,12 +17,86 @@ fn node_program_from(value: Option<OsString>) -> OsString {
     value.filter(|value| !value.is_empty()).unwrap_or_else(|| OsString::from("node"))
 }
 
-/// [`delegate`], after naming the gate that declined the run on stderr when `VIS_DEBUG_DECLINE` is set (to
+/// Why a run goes to Node. Every hand-over names one, so the shapes still waiting for a native answer can be
+/// told apart from the ones that never get one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// `R`, ruled: Node owns the command for good (`fmt`, `lint`, `generate`, `release publish`, …).
+    Ruled,
+    /// `J`, user JavaScript or a terminal UI: a `vis.config` or plugin that is not a literal, a prompt. Node runs as
+    /// a named helper.
+    Js,
+    /// `P`, parity fallback: a shape the binary does not answer natively yet. The only kind meant to go away.
+    Parity,
+}
+
+/// The reasons of a hand-over that is not a parity gap, for the sites that carry the reason as text and name the
+/// kind with [`Kind::of`]. Each is spelled once, where the decline is raised and where the kind is told.
+pub(crate) mod reason {
+    /// A `vis.config` that is not a literal: user JavaScript.
+    pub(crate) const CONFIG_NEEDS_NODE: &str = "the config needs Node";
+    /// A `vis.config` that only Node reads exactly: user JavaScript.
+    pub(crate) const CONFIG_ONLY_NODE_READS: &str = "a vis.config that only Node reads exactly";
+    /// A `vis.config` that Node must evaluate, or prints about: user JavaScript.
+    pub(crate) const CONFIG_NODE_EVALUATES: &str = "a vis.config that Node must evaluate, or prints about";
+    /// A literal `vis.config` that sets something only Node handles (a key it owns, a form or shape the native
+    /// reader does not take): a parity gap, so [`Kind::of`] does not name it.
+    pub(crate) const CONFIG_STATIC_NODE_ONLY: &str = "a literal vis.config with a setting or shape only Node handles";
+    /// The questions Node asks on a terminal when `init` is run by hand: a terminal UI.
+    pub(crate) const INIT_PROMPT: &str = "stdin is a terminal: Node asks the questions";
+    /// A prompt Node shows before it edits: a terminal UI.
+    pub(crate) const PROMPT_BEFORE_EDIT: &str = "stdin is a terminal: Node asks before it edits";
+    /// A changelog formatter other than the default: Node's for good.
+    pub(crate) const CHANGELOG_FORMATTER: &str = "a changelog formatter other than the default";
+    /// `attest verify`, whose one implementation is Node's.
+    pub(crate) const ATTEST_VERIFY_LEAF: &str = "the subject is named like the `verify` leaf";
+}
+
+/// The reason a `vis.config` that `state` describes is handed to Node: `evaluated` (user JavaScript, `J`) when Node must
+/// evaluate it, else `literal` for a static config the native path cannot answer for (`P`, unless the caller names a
+/// reason that [`Kind::of`] maps otherwise).
+pub(crate) fn config_reason(
+    state: &crate::vis_config::ConfigState,
+    evaluated: &'static str,
+    literal: &'static str,
+) -> &'static str {
+    if matches!(state, crate::vis_config::ConfigState::Dynamic) {
+        evaluated
+    } else {
+        literal
+    }
+}
+
+impl Kind {
+    /// The kind of a hand-over that carries its reason as text: a [`reason`] named above, else a parity gap.
+    pub(crate) fn of(text: &str) -> Self {
+        match text {
+            reason::CONFIG_NEEDS_NODE
+            | reason::CONFIG_ONLY_NODE_READS
+            | reason::CONFIG_NODE_EVALUATES
+            | reason::INIT_PROMPT
+            | reason::PROMPT_BEFORE_EDIT => Self::Js,
+            reason::CHANGELOG_FORMATTER | reason::ATTEST_VERIFY_LEAF => Self::Ruled,
+            _ => Self::Parity,
+        }
+    }
+
+    /// The one letter `VIS_DEBUG_DECLINE` prints.
+    pub(crate) const fn letter(self) -> char {
+        match self {
+            Self::Ruled => 'R',
+            Self::Js => 'J',
+            Self::Parity => 'P',
+        }
+    }
+}
+
+/// Hand the run to Node, after naming the reason and its [`Kind`] on stderr when `VIS_DEBUG_DECLINE` is set (to
 /// anything but `0` or the empty string). Nothing is printed otherwise, so the delegated run's stderr stays
 /// Node's alone.
-pub(crate) fn delegate_because<S: AsRef<OsStr>>(reason: &str, args: &[S]) -> ! {
+pub(crate) fn delegate_because<S: AsRef<OsStr>>(reason: &str, kind: Kind, args: &[S]) -> ! {
     if env::var_os("VIS_DEBUG_DECLINE").is_some_and(|value| !value.is_empty() && value != "0") {
-        eprintln!("vis: handing the run to Node: {reason}");
+        eprintln!("vis: handing the run to Node: [{}] {reason}", kind.letter());
     }
 
     delegate(args)
@@ -30,7 +104,7 @@ pub(crate) fn delegate_because<S: AsRef<OsStr>>(reason: &str, args: &[S]) -> ! {
 
 /// Hand the full argv off to the Node CLI, inheriting stdio and forwarding the
 /// child's exit status. Never returns.
-pub(crate) fn delegate<S: AsRef<OsStr>>(args: &[S]) -> ! {
+fn delegate<S: AsRef<OsStr>>(args: &[S]) -> ! {
     let node = node_program();
 
     let entry = match env::var("VIS_FALLBACK_ENTRY") {
@@ -87,6 +161,42 @@ pub(crate) fn run_in_place(command: &mut Command) -> std::io::Error {
 /// that was killed by a signal (`result.status ?? 1`). The commands that mirror a Node handler use this.
 pub(crate) fn node_exit_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(1)
+}
+
+#[cfg(test)]
+mod kind_tests {
+    use super::*;
+
+    #[test]
+    fn a_named_reason_has_its_kind_and_any_other_is_a_parity_gap() {
+        assert_eq!(Kind::of(reason::CONFIG_NEEDS_NODE), Kind::Js);
+        assert_eq!(Kind::of(reason::PROMPT_BEFORE_EDIT), Kind::Js);
+        assert_eq!(Kind::of(reason::INIT_PROMPT), Kind::Js);
+        assert_eq!(Kind::of(reason::CONFIG_STATIC_NODE_ONLY), Kind::Parity);
+        assert_eq!(Kind::of(reason::CHANGELOG_FORMATTER), Kind::Ruled);
+        assert_eq!(Kind::of(reason::ATTEST_VERIFY_LEAF), Kind::Ruled);
+        assert_eq!(Kind::of("a shape nobody named"), Kind::Parity);
+    }
+
+    #[test]
+    fn a_config_is_user_javascript_only_when_node_must_evaluate_it() {
+        use crate::vis_config::ConfigState;
+
+        let literal = ConfigState::Static(serde_json::json!({ "security": {} }));
+
+        let reason_of =
+            |state: &ConfigState| config_reason(state, reason::CONFIG_NODE_EVALUATES, reason::CONFIG_STATIC_NODE_ONLY);
+
+        assert_eq!(reason_of(&ConfigState::Dynamic), reason::CONFIG_NODE_EVALUATES);
+        assert_eq!(Kind::of(reason_of(&ConfigState::Dynamic)), Kind::Js);
+        assert_eq!(reason_of(&literal), reason::CONFIG_STATIC_NODE_ONLY);
+        assert_eq!(Kind::of(reason_of(&literal)), Kind::Parity);
+    }
+
+    #[test]
+    fn the_letters_are_r_j_and_p() {
+        assert_eq!([Kind::Ruled, Kind::Js, Kind::Parity].map(Kind::letter), ['R', 'J', 'P']);
+    }
 }
 
 #[cfg(test)]

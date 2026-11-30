@@ -93,7 +93,11 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     let planned = parse(args).filter(|_| native_context() && debug_output_is_default());
 
     let Some(cache_dir) = planned else {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "not `advisories bloom status` in a context the binary answers",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     };
 
     match status_json(Path::new(&cache_dir)) {
@@ -101,7 +105,11 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
             write_stdout("advisories", "the status", &text);
             exit(0)
         }
-        None => crate::process::delegate(raw_args),
+        None => crate::process::delegate_because(
+            "the bloom state cannot be read the way Node reads it",
+            crate::process::Kind::Parity,
+            raw_args,
+        ),
     }
 }
 

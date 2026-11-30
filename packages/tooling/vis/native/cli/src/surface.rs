@@ -10,6 +10,7 @@ use std::io::{self, IsTerminal, Write};
 use crate::help::Help;
 use crate::manifest::{self, Manifest, Routed, Routes};
 use crate::node_contract;
+use crate::process::Kind;
 use crate::term::{self, Style};
 
 /// Global flags that take no value and may precede the command.
@@ -273,6 +274,40 @@ pub fn reject_unknown(args: &[String]) -> Option<i32> {
     Some(1)
 }
 
+/// Commands whose Node implementation is permanent (the owner's ruling): no native answer is planned. `create` is
+/// not here: only its terminal UI is ruled, and a run without one is still a parity gap.
+const RULED_COMMANDS: &[&str] =
+    &["fmt", "lint", "generate", "devcontainer", "dc", "dashboard", "ai", "analyze", "approve-builds"];
+
+/// Two-word command paths that are permanent in Node, as `(group, leaf)`.
+const RULED_LEAVES: &[(&str, &str)] = &[
+    ("security", "tripwire"),
+    ("security", "run"),
+    ("attest", "verify"),
+    ("migrate", "prettier"),
+    ("migrate", "verify-graph"),
+    ("migrate", "nx"),
+    ("migrate", "moon"),
+    ("migrate", "syncpack"),
+    ("release", "publish"),
+    ("release", "version"),
+    ("release", "plugins"),
+];
+
+/// Why an invocation no native row took goes to Node: a command that is Node's for good is ruled, any other
+/// is a parity gap until a row answers it.
+pub fn handover(args: &[String]) -> (&'static str, Kind) {
+    let words = Request::parse(args).words;
+    let first = words.first().copied().unwrap_or("");
+    let second = words.get(1).copied().unwrap_or("");
+
+    if RULED_COMMANDS.contains(&first) || RULED_LEAVES.contains(&(first, second)) {
+        ("a command Node owns for good", Kind::Ruled)
+    } else {
+        ("a command without a native answer yet", Kind::Parity)
+    }
+}
+
 /// What `vis help <path>` prints for a command, or for a group of subcommands; `None` when the path
 /// names neither. The group listing of `vis <group>` goes through here too, so the two cannot differ.
 fn help_text(manifest: &Manifest, help: &Help, path: &[&str]) -> Option<String> {
@@ -323,6 +358,21 @@ fn answer_help_command(manifest: &Manifest, help: &Help, request: &Request) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handover_names_a_ruled_command_and_leaves_the_rest_a_parity_gap() {
+        let kind = |words: &[&str]| handover(&words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>()).1;
+
+        assert_eq!(kind(&["fmt", "--check"]), Kind::Ruled);
+        assert_eq!(kind(&["--debug", "lint"]), Kind::Ruled);
+        assert_eq!(kind(&["release", "publish"]), Kind::Ruled);
+        assert_eq!(kind(&["migrate", "verify-graph"]), Kind::Ruled);
+        assert_eq!(kind(&["security", "tripwire"]), Kind::Ruled);
+        assert_eq!(kind(&["create", "app"]), Kind::Parity);
+        assert_eq!(kind(&["release", "status"]), Kind::Parity);
+        assert_eq!(kind(&["migrate", "verify"]), Kind::Parity);
+        assert_eq!(kind(&["doctor"]), Kind::Parity);
+    }
 
     #[test]
     fn distance_counts_edits() {

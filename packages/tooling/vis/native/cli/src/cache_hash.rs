@@ -306,7 +306,11 @@ fn native(args: &[String]) -> Option<Output> {
 /// argv as it arrived for the delegation; `args` is its lossy view, used for matching.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     let Some(out) = native(args) else {
-        crate::process::delegate(raw_args);
+        crate::process::delegate_because(
+            "a `cache hash` shape or run summary the binary does not answer",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
     };
 
     out.emit("cache hash")

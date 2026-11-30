@@ -92,7 +92,11 @@ struct Plan {
 /// Answer `vis cache prune` natively, or delegate to Node. Never returns.
 pub fn run(args: &[String], raw: &[OsString]) -> ! {
     let Some(plan) = plan(args) else {
-        crate::process::delegate(raw);
+        crate::process::delegate_because(
+            "a `cache prune` shape the binary does not answer",
+            crate::process::Kind::Parity,
+            raw,
+        );
     };
 
     let (mut failed, mut keep_last_failed) = (false, false);
@@ -121,7 +125,11 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
     let stdout = if keep_last_failed { None } else { render(&plan, failed) };
 
     let Some(stdout) = stdout else {
-        crate::process::delegate(raw);
+        crate::process::delegate_because(
+            "a removal failed, which only Node reports",
+            crate::process::Kind::Parity,
+            raw,
+        );
     };
 
     write_streams("cache prune", &stdout, "");

@@ -56,11 +56,15 @@ enum Verdict {
 /// Answer `vis self-update` natively, or delegate to Node. Never returns.
 pub fn run(args: &[String], raw: &[OsString]) -> ! {
     let (Some(options), Some(current)) = (parse(args), native_context()) else {
-        crate::process::delegate(raw);
+        crate::process::delegate_because(
+            "a `self-update` shape or context the binary does not answer",
+            crate::process::Kind::Parity,
+            raw,
+        );
     };
 
     let Some((latest, query_stderr)) = query_latest() else {
-        crate::process::delegate(raw);
+        crate::process::delegate_because("the latest version could not be queried", crate::process::Kind::Parity, raw);
     };
 
     let target = options.version.clone().unwrap_or(latest);
@@ -70,7 +74,9 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
         Verdict::UpToDate(lines) => lines,
         Verdict::Found(text) => vec![text],
         // Nothing is printed yet, so Node can take over and repeat the (read-only) query.
-        Verdict::Install => crate::process::delegate(raw),
+        Verdict::Install => {
+            crate::process::delegate_because("an install is needed, which Node runs", crate::process::Kind::Parity, raw)
+        }
     };
 
     say("info: checking for updates...");
