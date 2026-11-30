@@ -561,7 +561,7 @@ fn x_delegates_when_pnp_is_at_a_parent_directory() {
 
 #[cfg(unix)]
 #[test]
-fn outdated_suppresses_exit_one_but_remove_does_not() {
+fn why_suppresses_exit_one_but_remove_does_not() {
     use std::os::unix::fs::PermissionsExt;
 
     let base = std::env::temp_dir().join(format!("vis-exit1-{}", std::process::id()));
@@ -571,7 +571,7 @@ fn outdated_suppresses_exit_one_but_remove_does_not() {
     std::fs::create_dir_all(&bindir).unwrap();
     std::fs::write(project.join("pnpm-lock.yaml"), "lockfileVersion: 9\n").unwrap();
 
-    // Stub pnpm that always exits 1 (mimics `outdated` finding results).
+    // Stub pnpm that always exits 1 (mimics `why` finding results).
     let stub = bindir.join("pnpm");
     std::fs::write(&stub, "#!/bin/sh\necho \"PNPM:$*\"\nexit 1\n").unwrap();
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -589,13 +589,13 @@ fn outdated_suppresses_exit_one_but_remove_does_not() {
             .code()
     };
 
-    let outdated = run("outdated");
+    let why = run("why");
     let remove = run("remove");
 
     std::fs::remove_dir_all(&base).ok();
 
-    // `outdated` maps exit 1 -> 0 (results found is not an error); `remove` does not.
-    assert_eq!(outdated, Some(0), "outdated should suppress exit 1");
+    // `why` maps exit 1 -> 0 (results found is not an error); `remove` does not.
+    assert_eq!(why, Some(0), "why should suppress exit 1");
     assert_eq!(remove, Some(1), "remove should forward exit 1");
 }
 
@@ -1198,7 +1198,7 @@ fn pm_family_delegates_workspace_root_verbs_below_a_turbo_root() {
     assert!(stdout.starts_with("NODE:"), "link below a turbo root was not delegated: {stdout}");
 }
 
-/// An `install.backend: "aube"` pin still delegates to Node, as does `outdated` under any pin.
+/// An `install.backend: "aube"` pin still delegates to Node, as does `outdated`, the alias of `check`, outside a CI run.
 #[cfg(unix)]
 #[test]
 fn pm_family_delegates_an_aube_backend_pin_and_outdated() {
@@ -1241,7 +1241,7 @@ fn pm_family_delegates_an_aube_backend_pin_and_outdated() {
 
     let stdout = String::from_utf8_lossy(&outdated.stdout);
 
-    assert!(stdout.contains("NODE:"), "outdated under a pin was not delegated: {stdout}");
+    assert!(stdout.contains("NODE:"), "outdated outside a CI run was not delegated: {stdout}");
 }
 
 /// Node ignores `vis.config` outside a monorepo root, so a plain npm pin in a single-package project
