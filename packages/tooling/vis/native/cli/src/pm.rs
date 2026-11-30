@@ -49,18 +49,19 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     error::finish(try_run(args, raw_args))
 }
 
-/// Why Node, not this path, must run the command, or `None` when this path does: the subcommand is in Node's
-/// dispatch table, the working directory is not the workspace root Node runs the manager in, or Node's installer
-/// choice may differ from the lockfile detection used here. A config Node has to evaluate is user JavaScript.
+/// Why Node, not this path, must run the command, or `None` when this path does: the config needs Node (it is not a
+/// literal, which is user JavaScript, or it sets something only Node handles), the subcommand is in Node's dispatch table,
+/// the working directory is not the workspace root Node runs the manager in, or Node's installer choice may differ from
+/// the lockfile detection used here.
 fn left_to_node(args: &[String], subcommand: &str, cwd: &Path) -> Option<(&'static str, Kind)> {
     let config = crate::vis_config::read(cwd);
 
-    if config == crate::vis_config::ConfigState::Dynamic {
-        return Some(("vis.config is not a literal, so Node evaluates it", Kind::Js));
+    if let Some(left) = config_left_to_node(&config) {
+        return Some(left);
     }
 
-    let config_decides_installer = config != crate::vis_config::ConfigState::Absent
-        && (crate::vis_config::requires_node(&config) || crate::vis_config::native_backend_pin(&config).is_some());
+    let config_decides_installer =
+        config != crate::vis_config::ConfigState::Absent && crate::vis_config::native_backend_pin(&config).is_some();
 
     let parity = DISPATCHED.contains(&subcommand)
         || !crate::node_context::native_root_is_cwd(cwd, env::var_os("VIS_MONOREPO_ROOT").as_deref())
@@ -70,6 +71,17 @@ fn left_to_node(args: &[String], subcommand: &str, cwd: &Path) -> Option<(&'stat
         || corepack_applies(cwd);
 
     parity.then_some(("a `pm` subcommand, directory or installer choice that Node decides", Kind::Parity))
+}
+
+/// The hand-over the config forces by itself: user JavaScript when Node has to evaluate it, a parity gap when it is a
+/// literal with a setting only Node handles (a Node-only key, an `install` it must run).
+fn config_left_to_node(config: &crate::vis_config::ConfigState) -> Option<(&'static str, Kind)> {
+    if *config == crate::vis_config::ConfigState::Dynamic {
+        return Some(("vis.config is not a literal, so Node evaluates it", Kind::Js));
+    }
+
+    crate::vis_config::requires_node(config)
+        .then_some((crate::process::reason::CONFIG_STATIC_NODE_ONLY, Kind::Parity))
 }
 
 /// Runs the subcommand and returns the exit status to adopt, or the failure to report.
@@ -97,7 +109,34 @@ fn try_run(args: &[String], raw_args: &[OsString]) -> Result<i32, WrapperError> 
 
 #[cfg(test)]
 mod tests {
-    use super::DISPATCHED;
+    use super::{config_left_to_node, DISPATCHED};
+    use crate::process::{reason, Kind};
+    use crate::vis_config::ConfigState;
+
+    #[test]
+    fn a_config_is_user_javascript_only_when_node_evaluates_it() {
+        let literal = |value: serde_json::Value| ConfigState::Static(value);
+
+        assert_eq!(
+            config_left_to_node(&ConfigState::Dynamic),
+            Some(("vis.config is not a literal, so Node evaluates it", Kind::Js))
+        );
+        // A Node-only key, or an `install` Node must run, names the config and is a parity gap, not a subcommand choice.
+        for config in [
+            serde_json::json!({ "security": {} }),
+            serde_json::json!({ "runtime": "bun" }),
+            serde_json::json!({ "install": { "corepack": true } }),
+        ] {
+            assert_eq!(
+                config_left_to_node(&literal(config.clone())),
+                Some((reason::CONFIG_STATIC_NODE_ONLY, Kind::Parity)),
+                "{config}"
+            );
+        }
+
+        assert_eq!(config_left_to_node(&ConfigState::Absent), None);
+        assert_eq!(config_left_to_node(&literal(serde_json::json!({ "tasks": {} }))), None);
+    }
 
     /// The subcommands handed to Node are the `case` labels of Node's dispatch table.
     #[test]
