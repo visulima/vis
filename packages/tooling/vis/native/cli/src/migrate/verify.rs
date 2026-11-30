@@ -34,12 +34,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::exit;
 
-use serde_json::Value;
-
 use crate::json::{self, Json};
 use crate::node_context::{any_ancestor_has, ci_root_context, DENO_FILES};
 use crate::output::{node_may_cut_short, write_streams, STREAM_LIMIT};
-use crate::vis_config::{self, ConfigState};
 
 /// `HOOK_CANDIDATES`.
 pub(super) const HOOKS: [&str; 3] = [".husky/pre-commit", ".vis/hooks/pre-commit", ".git/hooks/pre-commit"];
@@ -119,7 +116,7 @@ fn answer(args: &[String]) -> Result<(String, String, i32), Declined> {
         return Err("not a CI run at the root of a pnpm workspace Node would answer the same way");
     }
 
-    if let Some(reason) = config_unreadable(&cwd) {
+    if let Some(reason) = super::config_unreadable(&cwd) {
         return Err(reason);
     }
 
@@ -131,35 +128,6 @@ fn answer(args: &[String]) -> Result<(String, String, i32), Declined> {
     }
 
     Ok((stdout, stderr, status))
-}
-
-/// Whether the `vis.config` of the workspace (if any) leaves Node's output as the scan alone makes it: absent, or a
-/// literal in the working directory with no key Node's loader acts on. `security` is not one: the loader only merges it
-/// with the defaults, and the plugin that reads it runs for the install commands.
-pub(super) fn config_is_readable(cwd: &Path) -> bool {
-    match vis_config::read(cwd) {
-        ConfigState::Absent => true,
-        ConfigState::Static(Value::Object(mut config)) => {
-            config.remove("security");
-
-            vis_config::config_file_in(cwd)
-                .is_some_and(|path| path.extension().is_some_and(|extension| extension != "json"))
-                && !vis_config::requires_node(&ConfigState::Static(Value::Object(config)))
-        }
-        _ => false,
-    }
-}
-
-/// The reason the config of `cwd` is handed to Node ([`config_is_readable`] is false), or `None` when it is readable:
-/// user JavaScript for a config Node must evaluate, a parity gap for a literal with a setting only Node handles.
-pub(super) fn config_unreadable(cwd: &Path) -> Option<&'static str> {
-    (!config_is_readable(cwd)).then(|| {
-        crate::process::config_reason(
-            &vis_config::read(cwd),
-            crate::process::reason::CONFIG_ONLY_NODE_READS,
-            crate::process::reason::CONFIG_STATIC_NODE_ONLY,
-        )
-    })
 }
 
 /// The report of `root`, in the order of `scanMigrationLeftovers`.
@@ -464,7 +432,7 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("vis.config.ts"), config).unwrap();
 
-            let outcome = super::config_unreadable(&dir);
+            let outcome = super::super::config_unreadable(&dir);
             let _ = std::fs::remove_dir_all(&dir);
 
             outcome

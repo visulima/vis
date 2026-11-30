@@ -97,6 +97,8 @@ export class Harness {
             .replaceAll(/\(node:\d+\)/g, "(node:PID)")
             // Node 22.14 (no `module.registerHooks`) loads a config through a temporary file named after the process id.
             .replaceAll(/\.vis-ts-\d+-\d+\.mjs/g, ".vis-ts-N-PID.mjs")
+            // `@visulima/fs` stages a write in a sibling file named by a random suffix, which a failed write names in its error.
+            .replaceAll(/\.[0-9a-z]+\.[0-9a-f]{12}\.tmp/g, ".XXXX.TMP.tmp")
             .replaceAll(/\n[^\n]{0,6}tip: [^\n]*\n/g, "");
     }
 

@@ -45,7 +45,7 @@ use serde_json::Value;
 
 use crate::fs_write;
 use crate::json::{self, Json};
-use crate::node_context::{any_ancestor_has, ci_root_context, DENO_FILES};
+use crate::node_context::{any_ancestor_has, ci_root_context, ci_root_context_allowing_turbo, DENO_FILES};
 use crate::output::{node_may_cut_short, write_streams, STREAM_LIMIT};
 use crate::vis_config::{self, ConfigState};
 
@@ -111,15 +111,18 @@ impl Context {
 }
 
 /// The context of the run, when Node would reach the same answer from the working directory.
-fn context(shape: &Shape) -> Result<Context, Declined> {
+fn context(shape: &Shape, tool: &str) -> Result<Context, Declined> {
     let root = env::current_dir().map_err(|_| "no working directory")?;
     let root_text = root.to_str().ok_or("the working directory is not text")?.to_owned();
 
-    if !ci_root_context(&root) || any_ancestor_has(&root, &DENO_FILES) || root_text.ends_with('/') {
+    // `migrate turborepo` runs in the workspace of a `turbo.json`, which only changes the `strategy` the root search reports.
+    let in_root = if tool == "turborepo" { ci_root_context_allowing_turbo(&root) } else { ci_root_context(&root) };
+
+    if !in_root || any_ancestor_has(&root, &DENO_FILES) || root_text.ends_with('/') {
         return Err("not a CI run at the root of a pnpm workspace Node would answer the same way");
     }
 
-    if let Some(reason) = super::verify::config_unreadable(&root) {
+    if let Some(reason) = super::config_unreadable(&root) {
         return Err(reason);
     }
 
@@ -819,7 +822,7 @@ fn apply(effects: Vec<Effect>) -> Result<(), Declined> {
 /// What the run prints on stdout and stderr; the effects have been carried out.
 fn answer(tool: &str, header: &str, flow: Flow, args: &[String]) -> Result<(String, String), Declined> {
     let shape = parse(args, tool).ok_or("not a `migrate` shape the binary answers")?;
-    let context = context(&shape)?;
+    let context = context(&shape, tool)?;
     let mut plan = Plan::default();
 
     if context.dry_run {

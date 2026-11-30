@@ -1,39 +1,25 @@
 ---
 title: "vis outdated"
-description: "Check for outdated packages using the detected package manager"
+description: "Alias of vis check: check for outdated dependencies, security vulnerabilities, and supply chain settings"
 ---
 
 # vis outdated
 
-Report packages whose installed version is behind the latest published version. Delegates to the detected PM (`pnpm outdated`, `npm outdated`, `yarn outdated`, `bun outdated`) and normalizes the output.
+`vis outdated` is an alias of [`vis check`](/docs/commands/check). It takes the same arguments and options, prints the same report and ends with the same exit code; it does **not** run the package manager's own `outdated` command.
 
 ## Usage
 
 ```bash
-vis outdated [packages...] [options]
+vis outdated [packages] [options]   # same as: vis check [packages] [options]
 ```
 
 ## Examples
 
 ```bash
-vis outdated
-vis outdated react
-vis outdated --format json
-vis outdated -r                      # all workspaces
-vis outdated --compatible            # only semver-compatible updates (pnpm)
+vis outdated                          # same as vis check
+vis outdated react                    # check specific packages
+vis outdated --format json            # JSON report
+vis outdated --exit-code              # exit 1 if anything is outdated (for CI)
 ```
 
-## Options
-
-| Option             | Alias | Default | Description                                   |
-| ------------------ | ----- | ------- | --------------------------------------------- |
-| `--long`           |       | `false` | Show extended information                     |
-| `--format`         |       | `table` | Output format: `table`, `list`, or `json`     |
-| `--recursive`      | `-r`  | `false` | Check all workspaces                          |
-| `--workspace-root` | `-w`  | `false` | Include workspace root                        |
-| `--prod`           | `-P`  | `false` | Production dependencies only (pnpm)           |
-| `--dev`            | `-D`  | `false` | Dev dependencies only (pnpm)                  |
-| `--no-optional`    |       | `false` | Exclude optional dependencies (pnpm)          |
-| `--compatible`     |       | `false` | Show only semver-compatible updates (pnpm)    |
-| `--global`         | `-g`  | `false` | Check globally installed packages             |
-| `--filter`         | `-F`  |         | Filter by workspace package name (repeatable) |
+Options that only the package manager's `outdated` takes (`--long`, `-r`, `--compatible`, `--filter`, ...) are not options of `check`; run `<pm> outdated` directly for the package manager's own report. See [`vis check`](/docs/commands/check) for the full option list.
