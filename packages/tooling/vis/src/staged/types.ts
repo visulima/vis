@@ -130,7 +130,13 @@ export interface RunOptions {
      * @default "SIGTERM"
      */
     readonly killSignal?: NodeJS.Signals;
-    /** Cap on combined argv byte length per command invocation. Defaults to a conservative OS limit. */
+
+    /**
+     * Cap on the combined command line length per command invocation; larger file lists run the command
+     * several times. Defaults to 131,072 on Linux and macOS, and to 8,000 characters on Windows, where
+     * `.cmd` shims run through `cmd.exe` (limit 8,191). Windows counts each path as `cmd.exe` receives it:
+     * quoted, with special characters escaped, and with the `cmd.exe /d /s /c` wrapper added.
+     */
     readonly maxArgLength?: number;
     /** Suppress progress output entirely. */
     readonly quiet?: boolean;

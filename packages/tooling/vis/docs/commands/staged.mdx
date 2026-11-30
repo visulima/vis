@@ -129,3 +129,7 @@ packages at all, it warns and builds nothing. Only the `^<target>` form is accep
 | `--verbose`               | `false` | Show task output even when tasks succeed                            |
 
 The backup stash is removed once the repository is back in its original state: after a successful run, after `--revert`, and after a failed run whose working tree and index match the backup again (for example, tasks that only read files). Otherwise, including when a task changed files, the stash is kept and vis prints how to restore it. A commit that tasks emptied is aborted, and the original changes are put back from the backup first.
+
+## Long file lists
+
+A command receives the matched files as trailing arguments. When they do not fit in one command line, vis runs the command several times, each with a chunk of the list. The `maxArgLength` option sets the cap for one command line: 131,072 characters on Linux and macOS, and 8,000 on Windows. A `.cmd` shim (pnpm, npx, most tools in `node_modules/.bin`) runs through `cmd.exe`, which rejects lines over 8,191 characters. On Windows each path is counted as `cmd.exe` receives it: quoted, with special characters escaped, and with the `cmd.exe /d /s /c` wrapper added.
