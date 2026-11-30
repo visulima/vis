@@ -302,6 +302,7 @@ fn already_covered(lines: &[&str], entry: &str) -> bool {
 
 /// The run-state entries a `.gitignore` of `cwd` does not cover yet, read the way a dry run of `applyGitignoreMigration`
 /// does (an absent file covers none); `None` when Node has to answer.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn missing_ignore_entries(cwd: &Path) -> Option<Vec<&'static str>> {
     let original = read_text(&cwd.join(".gitignore"))?.unwrap_or_default();
     let lines = split_lines(&original);

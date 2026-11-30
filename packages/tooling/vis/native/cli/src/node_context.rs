@@ -104,6 +104,7 @@ pub(crate) fn ci_root_context(cwd: &Path) -> bool {
 }
 
 /// [`ci_root_context`] for a command whose workspace has a `turbo.json` (see [`monorepo_root_allowing_turbo`]).
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn ci_root_context_allowing_turbo(cwd: &Path) -> bool {
     ci_context(cwd) && monorepo_root_allowing_turbo(cwd).as_deref() == Some(cwd)
 }
@@ -146,6 +147,7 @@ pub(crate) fn monorepo_root(cwd: &Path) -> Option<PathBuf> {
 /// [`monorepo_root`] for a command that runs in a workspace that has a `turbo.json`: `findMonorepoRootSync` only turns the
 /// `strategy` it reports into `"turbo"` for that marker and returns the same `path`, which is all the Node CLI reads. A
 /// lerna marker still delegates, because it can name the root itself.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn monorepo_root_allowing_turbo(cwd: &Path) -> Option<PathBuf> {
     pnpm_root(cwd, true)
 }
