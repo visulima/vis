@@ -1052,6 +1052,7 @@ class TaskOrchestrator {
                 // caches, scratch files); `getEnv`/`getEnvs` add per-run
                 // env dependencies on top of the configured patterns.
                 const accesses = applyAccessHints(trackedResult.accesses, trackedResult.hints);
+                const childEnv = this.#childEnvValues(task, cwd);
 
                 trackerAccessCount = accesses.length;
                 usedRealTracker = true;
@@ -1064,8 +1065,8 @@ class TaskOrchestrator {
                     accesses,
                     taskCommand,
                     this.#commandKey(task),
-                    this.#childEnvValues(task, cwd),
-                    mergeEnvPatterns([...this.#fingerprintEnvPatterns, ...(task.fingerprintEnv ?? [])], trackedResult.hints),
+                    childEnv,
+                    mergeEnvPatterns([...this.#fingerprintEnvPatterns, ...(task.fingerprintEnv ?? [])], trackedResult.hints, childEnv),
                     [...this.#untrackedEnvVars, ...(task.untrackedEnv ?? [])],
                     trackedResult.tracker,
                 );
