@@ -103,7 +103,7 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
 
             exit(status)
         }
-        Err(reason) => crate::process::delegate_because(reason, crate::process::Kind::Parity, raw_args),
+        Err(reason) => crate::process::delegate_because(reason, crate::process::Kind::of(reason), raw_args),
     }
 }
 
@@ -120,7 +120,7 @@ fn answer(args: &[String]) -> Result<(String, String, i32), Declined> {
     }
 
     if !config_is_readable(&cwd) {
-        return Err("a vis.config that only Node reads exactly");
+        return Err(crate::process::reason::CONFIG_ONLY_NODE_READS);
     }
 
     let issues = scan(&cwd)?;

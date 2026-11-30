@@ -274,9 +274,10 @@ pub fn reject_unknown(args: &[String]) -> Option<i32> {
     Some(1)
 }
 
-/// Commands whose Node implementation is permanent (the owner's ruling): no native answer is planned.
+/// Commands whose Node implementation is permanent (the owner's ruling): no native answer is planned. `create` is
+/// not here: only its terminal UI is ruled, and a run without one is still a parity gap.
 const RULED_COMMANDS: &[&str] =
-    &["fmt", "lint", "generate", "devcontainer", "dc", "dashboard", "ai", "analyze", "create", "approve-builds"];
+    &["fmt", "lint", "generate", "devcontainer", "dc", "dashboard", "ai", "analyze", "approve-builds"];
 
 /// Two-word command paths that are permanent in Node, as `(group, leaf)`.
 const RULED_LEAVES: &[(&str, &str)] = &[
@@ -357,6 +358,21 @@ fn answer_help_command(manifest: &Manifest, help: &Help, request: &Request) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handover_names_a_ruled_command_and_leaves_the_rest_a_parity_gap() {
+        let kind = |words: &[&str]| handover(&words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>()).1;
+
+        assert_eq!(kind(&["fmt", "--check"]), Kind::Ruled);
+        assert_eq!(kind(&["--debug", "lint"]), Kind::Ruled);
+        assert_eq!(kind(&["release", "publish"]), Kind::Ruled);
+        assert_eq!(kind(&["migrate", "verify-graph"]), Kind::Ruled);
+        assert_eq!(kind(&["security", "tripwire"]), Kind::Ruled);
+        assert_eq!(kind(&["create", "app"]), Kind::Parity);
+        assert_eq!(kind(&["release", "status"]), Kind::Parity);
+        assert_eq!(kind(&["migrate", "verify"]), Kind::Parity);
+        assert_eq!(kind(&["doctor"]), Kind::Parity);
+    }
 
     #[test]
     fn distance_counts_edits() {

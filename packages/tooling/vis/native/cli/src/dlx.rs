@@ -70,10 +70,10 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
         match approved(&plan.vetted, &plan.run.cwd) {
             Ok(cache) => {
                 if let Err(reason) = commit(&cache) {
-                    crate::process::delegate_because(&reason, crate::process::Kind::Parity, raw);
+                    crate::process::delegate_because(&reason, crate::process::Kind::of(&reason), raw);
                 }
             }
-            Err(reason) => crate::process::delegate_because(&reason, crate::process::Kind::Parity, raw),
+            Err(reason) => crate::process::delegate_because(&reason, crate::process::Kind::of(&reason), raw),
         }
     }
 

@@ -66,7 +66,7 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
             std::process::exit(status)
         }
         Ok(Answer::Text(output)) => output.emit("security"),
-        Err(reason) => crate::process::delegate_because(&reason, crate::process::Kind::Parity, raw_args),
+        Err(reason) => crate::process::delegate_because(&reason, crate::process::Kind::of(&reason), raw_args),
     }
 }
 
@@ -144,7 +144,11 @@ fn config_policy(cwd: &Path, offline: bool) -> Result<Option<FirstSeen>, String>
     let state = vis_config::read(cwd);
 
     let ConfigState::Static(root) = &state else {
-        return if matches!(state, ConfigState::Absent) { Ok(None) } else { Err("the config needs Node".to_owned()) };
+        return if matches!(state, ConfigState::Absent) {
+            Ok(None)
+        } else {
+            Err(crate::process::reason::CONFIG_NEEDS_NODE.to_owned())
+        };
     };
 
     let file = vis_config::config_file_in(cwd).ok_or("the config is not in the working directory")?;
@@ -159,7 +163,7 @@ fn config_policy(cwd: &Path, offline: bool) -> Result<Option<FirstSeen>, String>
     rest.as_object_mut().ok_or("the config is not an object")?.remove("security");
 
     if vis_config::requires_node(&ConfigState::Static(rest)) {
-        return Err("the config needs Node".to_owned());
+        return Err(crate::process::reason::CONFIG_NEEDS_NODE.to_owned());
     }
 
     let Some(security) = root.get("security") else {

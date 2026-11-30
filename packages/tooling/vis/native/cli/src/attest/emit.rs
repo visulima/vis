@@ -49,7 +49,7 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
 
             exit(0)
         }
-        Err(reason) => crate::process::delegate_because(&reason, Kind::Parity, raw_args),
+        Err(reason) => crate::process::delegate_because(&reason, Kind::of(&reason), raw_args),
     }
 }
 
@@ -60,7 +60,7 @@ fn answer(args: &[String]) -> Result<Outcome, String> {
 
     // Node reads this word as the `verify` leaf wherever it stands, and `verify` is Node's.
     if subject == "verify" {
-        return Err("the subject is named like the `verify` leaf".to_owned());
+        return Err(crate::process::reason::ATTEST_VERIFY_LEAF.to_owned());
     }
 
     if parsed.switch("require-signing") {

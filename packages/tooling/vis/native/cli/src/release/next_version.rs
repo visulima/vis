@@ -153,7 +153,7 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
 
             std::process::exit(0)
         }
-        Err(reason) => crate::process::delegate_because(&reason, crate::process::Kind::Parity, raw_args),
+        Err(reason) => crate::process::delegate_because(&reason, crate::process::Kind::of(&reason), raw_args),
     }
 }
 

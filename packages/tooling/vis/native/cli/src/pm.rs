@@ -23,6 +23,7 @@ use crate::error::{self, WrapperError};
 use crate::pm_detect::{corepack_applies, installer_selected_by_environment};
 use crate::pm_family::uses_global_option;
 use crate::pm_run::run_resolved;
+use crate::process::Kind;
 
 const USAGE: &str = "No subcommand specified. Available: cache, publish, audit, list, view, config, whoami, login, logout, pack, owner, dist-tag, search, fund, ping, token, deprecate, rebuild, prune, plugin";
 
@@ -48,20 +49,27 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     error::finish(try_run(args, raw_args))
 }
 
-/// Whether Node, not this path, must run the command: the subcommand is in Node's dispatch table, the
-/// working directory is not the workspace root Node runs the manager in, or Node's installer choice may
-/// differ from the lockfile detection used here.
-fn left_to_node(args: &[String], subcommand: &str, cwd: &Path) -> bool {
+/// Why Node, not this path, must run the command, or `None` when this path does: the subcommand is in Node's
+/// dispatch table, the working directory is not the workspace root Node runs the manager in, or Node's installer
+/// choice may differ from the lockfile detection used here. A config Node has to evaluate is user JavaScript.
+fn left_to_node(args: &[String], subcommand: &str, cwd: &Path) -> Option<(&'static str, Kind)> {
     let config = crate::vis_config::read(cwd);
+
+    if config == crate::vis_config::ConfigState::Dynamic {
+        return Some(("vis.config is not a literal, so Node evaluates it", Kind::Js));
+    }
+
     let config_decides_installer = config != crate::vis_config::ConfigState::Absent
         && (crate::vis_config::requires_node(&config) || crate::vis_config::native_backend_pin(&config).is_some());
 
-    DISPATCHED.contains(&subcommand)
+    let parity = DISPATCHED.contains(&subcommand)
         || !crate::node_context::native_root_is_cwd(cwd, env::var_os("VIS_MONOREPO_ROOT").as_deref())
         || installer_selected_by_environment()
         || uses_global_option(args)
         || config_decides_installer
-        || corepack_applies(cwd)
+        || corepack_applies(cwd);
+
+    parity.then_some(("a `pm` subcommand, directory or installer choice that Node decides", Kind::Parity))
 }
 
 /// Runs the subcommand and returns the exit status to adopt, or the failure to report.
@@ -74,12 +82,8 @@ fn try_run(args: &[String], raw_args: &[OsString]) -> Result<i32, WrapperError> 
 
     let cwd = env::current_dir().unwrap_or_else(|_| ".".into());
 
-    if left_to_node(args, subcommand, &cwd) {
-        crate::process::delegate_because(
-            "a `pm` subcommand, directory or installer choice that Node decides",
-            crate::process::Kind::Parity,
-            raw_args,
-        );
+    if let Some((reason, kind)) = left_to_node(args, subcommand, &cwd) {
+        crate::process::delegate_because(reason, kind, raw_args);
     }
 
     let cwd = cwd.to_string_lossy().into_owned();

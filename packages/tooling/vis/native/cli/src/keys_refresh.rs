@@ -87,7 +87,7 @@ struct Body<'a> {
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     let outcome = match answer(args) {
         Ok(outcome) => outcome,
-        Err(reason) => crate::process::delegate_because(&reason, crate::process::Kind::Parity, raw_args),
+        Err(reason) => crate::process::delegate_because(&reason, crate::process::Kind::of(&reason), raw_args),
     };
 
     write_streams("security", &outcome.stdout, &outcome.stderr);

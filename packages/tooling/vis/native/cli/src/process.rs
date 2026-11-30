@@ -30,7 +30,36 @@ pub(crate) enum Kind {
     Parity,
 }
 
+/// The reasons of a hand-over that is not a parity gap, for the sites that carry the reason as text and name the
+/// kind with [`Kind::of`]. Each is spelled once, where the decline is raised and where the kind is told.
+pub(crate) mod reason {
+    /// A `vis.config` that is not a literal: user JavaScript.
+    pub(crate) const CONFIG_NEEDS_NODE: &str = "the config needs Node";
+    /// A `vis.config` that only Node reads exactly: user JavaScript.
+    pub(crate) const CONFIG_ONLY_NODE_READS: &str = "a vis.config that only Node reads exactly";
+    /// A `vis.config` that Node must evaluate, or prints about: user JavaScript.
+    pub(crate) const CONFIG_NODE_EVALUATES: &str = "a vis.config that Node must evaluate, or prints about";
+    /// A prompt Node shows before it edits: a terminal UI.
+    pub(crate) const PROMPT_BEFORE_EDIT: &str = "stdin is a terminal: Node asks before it edits";
+    /// A changelog formatter other than the default: Node's for good.
+    pub(crate) const CHANGELOG_FORMATTER: &str = "a changelog formatter other than the default";
+    /// `attest verify`, whose one implementation is Node's.
+    pub(crate) const ATTEST_VERIFY_LEAF: &str = "the subject is named like the `verify` leaf";
+}
+
 impl Kind {
+    /// The kind of a hand-over that carries its reason as text: a [`reason`] named above, else a parity gap.
+    pub(crate) fn of(text: &str) -> Self {
+        match text {
+            reason::CONFIG_NEEDS_NODE
+            | reason::CONFIG_ONLY_NODE_READS
+            | reason::CONFIG_NODE_EVALUATES
+            | reason::PROMPT_BEFORE_EDIT => Self::Js,
+            reason::CHANGELOG_FORMATTER | reason::ATTEST_VERIFY_LEAF => Self::Ruled,
+            _ => Self::Parity,
+        }
+    }
+
     /// The one letter `VIS_DEBUG_DECLINE` prints.
     pub(crate) const fn letter(self) -> char {
         match self {
@@ -111,6 +140,25 @@ pub(crate) fn run_in_place(command: &mut Command) -> std::io::Error {
 /// that was killed by a signal (`result.status ?? 1`). The commands that mirror a Node handler use this.
 pub(crate) fn node_exit_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(1)
+}
+
+#[cfg(test)]
+mod kind_tests {
+    use super::*;
+
+    #[test]
+    fn a_named_reason_has_its_kind_and_any_other_is_a_parity_gap() {
+        assert_eq!(Kind::of(reason::CONFIG_NEEDS_NODE), Kind::Js);
+        assert_eq!(Kind::of(reason::PROMPT_BEFORE_EDIT), Kind::Js);
+        assert_eq!(Kind::of(reason::CHANGELOG_FORMATTER), Kind::Ruled);
+        assert_eq!(Kind::of(reason::ATTEST_VERIFY_LEAF), Kind::Ruled);
+        assert_eq!(Kind::of("a shape nobody named"), Kind::Parity);
+    }
+
+    #[test]
+    fn the_letters_are_r_j_and_p() {
+        assert_eq!([Kind::Ruled, Kind::Js, Kind::Parity].map(Kind::letter), ['R', 'J', 'P']);
+    }
 }
 
 #[cfg(test)]

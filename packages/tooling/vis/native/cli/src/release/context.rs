@@ -177,7 +177,7 @@ fn load_settings(root: &Path, shape: Shape, node_has_hooks: impl FnOnce() -> boo
     }
 
     if !crate::optimize::config_leaves_the_report_alone(root, node_has_hooks) {
-        return decline("a vis.config that Node must evaluate, or prints about");
+        return decline(crate::process::reason::CONFIG_NODE_EVALUATES);
     }
 
     let ConfigState::Static(config) = vis_config::read(root) else {

@@ -65,10 +65,10 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
         match crate::marshall_check::check(packages, &plan.run.cwd, plan.outside_root) {
             Ok(cache) => {
                 if let Err(reason) = commit(&cache) {
-                    crate::process::delegate_because(&reason, crate::process::Kind::Parity, raw);
+                    crate::process::delegate_because(&reason, crate::process::Kind::of(&reason), raw);
                 }
             }
-            Err(reason) => crate::process::delegate_because(&reason, crate::process::Kind::Parity, raw),
+            Err(reason) => crate::process::delegate_because(&reason, crate::process::Kind::of(&reason), raw),
         }
     }
 

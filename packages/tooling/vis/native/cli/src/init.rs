@@ -101,8 +101,8 @@ struct Shape {
     sync_native: bool,
 }
 
-/// What stops a native answer: the reason for the hand-off, and its kind. A bare reason is a parity fallback; the
-/// terminal questions Node asks are ruled (its TUI).
+/// What stops a native answer: the reason for the hand-off, and its kind. A reason is a parity fallback unless
+/// [`Kind::of`] names it; the terminal questions Node asks are ruled (its TUI).
 struct Declined {
     kind: Kind,
     reason: &'static str,
@@ -110,7 +110,7 @@ struct Declined {
 
 impl From<&'static str> for Declined {
     fn from(reason: &'static str) -> Self {
-        Self { kind: Kind::Parity, reason }
+        Self { kind: Kind::of(reason), reason }
     }
 }
 
@@ -475,7 +475,7 @@ fn answer(args: &[String]) -> Result<Output, Declined> {
     let cwd = context().ok_or("not a CI run at the root of a pnpm workspace")?;
 
     // Node loads the config at start-up, so it must be one the native path reads exactly.
-    sync_input(&cwd).ok_or("the config needs Node")?;
+    sync_input(&cwd).ok_or(crate::process::reason::CONFIG_NEEDS_NODE)?;
 
     let plan = plan(&shape, &cwd)?;
     let mut output = Output::default();
