@@ -55,6 +55,9 @@ vis run dev --services=persistent --stop-services         # Boot service deps + 
 | `--cache-backend`    |       |                | Remote cache wire backend: `http` (Turborepo-compatible) or `reapi` (Bazel REAPI gRPC)                                                                                                                                                                                                                              |
 | `--hash-mode`        |       |                | Override how the requested target is hashed for this run: `declared` (listed `inputs`) or `trace` (the files the task actually reads). Overrides a configured `hashMode`; see [Caching](/guides/caching#cache-keys-declared-and-traced-inputs).                                                                     |
 | `--dry-run`          |       | `false`        | Show what would run without executing                                                                                                                                                                                                                                                                               |
+| `--format`           |       |                | Output format of the `--dry-run` plan: `text` (default) or `json`. Requires `--dry-run`.                                                                                                                                                                                                                            |
+| `--json`             |       | `false`        | Shorthand for `--format=json`. Requires `--dry-run`.                                                                                                                                                                                                                                                                |
+| `--pretty`           |       | `false`        | Pretty-print the `--dry-run` JSON with a 2-space indent. Requires `--json`.                                                                                                                                                                                                                                         |
 | `--summarize`        |       | `false`        | Generate a JSON run summary at `.vis/runs/<id>.json` (also enables historical diffs for `vis cache why` / `vis replay`)                                                                                                                                                                                             |
 | `--fail-fast`        |       | `false`        | Stop all tasks on first failure                                                                                                                                                                                                                                                                                     |
 | `--if-present`       |       | `false`        | Exit 0 with a one-line notice when the target, or a `--filter` / `--query` / `--tag` selection, matches no project. Without it, an empty selection is an error (exit 1). See [Empty selections](#empty-selections)                                                                                                  |
@@ -525,6 +528,69 @@ On Windows the underlying task-runner spawns each child in its own process group
 Persistent tasks (`dev`, `serve`, `watch`, anything with `persistent: true`) are sent `SIGTERM` when you press `q` in the TUI or `Ctrl+C`. After a 2-second grace window, anything still alive gets `SIGKILL`. This catches dev servers and watchers that ignore `SIGTERM` — without the escalation, `q` would hang and force the user to send a second `Ctrl+C`.
 
 Auto-started ephemeral services follow the same SIGTERM → 1.5s wait → SIGKILL pattern at run-end (whether the run finishes cleanly or is interrupted), so detached service children never outlive the run. Registry-mode services this run started survive by default; pass `--stop-services` to extend the same cleanup to them, or run `vis service stop --all` afterwards.
+
+## Dry-run plan as JSON
+
+`vis run <target> --dry-run` prints the execution plan as text. Add `--json` (or `--format=json`) to get the same plan as one JSON document on stdout, with each task's declared hash and whether the local cache would hit. stdout carries nothing else; progress notes and warnings go to stderr, so the output pipes straight into `jq` or a CI script. `--pretty` indents it.
+
+```bash
+vis run build --dry-run --json | jq -r '.tasks[] | select(.cache == "miss") | .id'
+```
+
+The dry run starts no task or service and writes nothing: no cache directory, no cache entries, no run summary. The hashes are the ones a real run would store, so a hash from a dry run matches the entry the run then writes.
+
+```json
+{
+    "persistentTasks": [],
+    "roots": ["@my/app:build"],
+    "tasks": [
+        {
+            "id": "@my/lib:build",
+            "project": "@my/lib",
+            "target": "build",
+            "command": "tsc -p .",
+            "dependencies": [],
+            "cacheable": true,
+            "traced": false,
+            "hash": "9f2c41d0a7b3e8156c0d4a2f7e91b3c8",
+            "cache": "hit"
+        },
+        {
+            "id": "@my/app:build",
+            "project": "@my/app",
+            "target": "build",
+            "command": "vite build",
+            "dependencies": ["@my/lib:build"],
+            "cacheable": true,
+            "traced": false,
+            "hash": "1b7e6a93c4d20f58e3a91c6d7b04f2a5",
+            "cache": "miss"
+        }
+    ]
+}
+```
+
+| Field                   | Meaning                                                                                                                                                         |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tasks`                 | Every task in dependency order: a task comes after everything in its `dependencies`.                                                                            |
+| `roots`                 | The tasks the run was asked for. The rest of `tasks` is what they depend on.                                                                                    |
+| `persistentTasks`       | Long-running tasks (`id`, `project`, `target`, `command`) that start after the graph completes. They have no hash or cache state.                               |
+| `tasks[].command`       | The shell command the task would spawn, forwarded arguments included. `null` for a target without a command.                                                    |
+| `tasks[].dependencies`  | Ids of the tasks that must finish first.                                                                                                                        |
+| `tasks[].cacheable`     | `false` when the target sets `cache: false`.                                                                                                                    |
+| `tasks[].traced`        | `true` when the task is keyed by the files it reads (`hashMode: "trace"`, or the workspace-wide `autoFingerprint`) instead of its declared inputs.              |
+| `tasks[].segment`       | `{ "index", "count" }` on one step of a target split with `splitCompound`.                                                                                      |
+| `tasks[].configuration` | The target configuration, when one was selected.                                                                                                                |
+| `tasks[].cache`         | `hit` or `miss` in the local cache; `disabled` when the task never reads the cache (`cache: false`, `--no-cache`); `unknown` when no key exists before the run. |
+| `tasks[].hash`          | The declared task hash, folded together with the hashes of its dependencies. `null` when no key exists before the run.                                          |
+
+`unknown` covers two cases. A traced task, and any task that depends on one, has no key before the run (its key includes a hash that only exists after that task ran), so `hash` is `null`. When a remote cache is configured, a local miss is `unknown` too, since a dry run never contacts the remote; its `hash` is still the key a real run would look up. A task that never reads the cache, such as an `always` task, is `disabled`.
+
+`--json` and `--pretty` need `--dry-run` and are rejected without it, and `--json` needs a target. `--json` also rejects `--last-details`, and a target's `--help`, because neither has a plan to print.
+
+An `always` task is listed last, with no dependencies, and no task depends on it: the runner starts it after the rest of the graph, so the plan does not order it first.
+
+A dry run starts nothing and changes nothing. It skips the toolchain install and the one-time client prompt, keeps the read-only lockfile check (so a stale install still fails in CI), and leaves the legacy `.task-runner` directories for a real run to sweep. Plugins are still set up, because their fingerprint hooks shape the hashes, but `service:attach` is not fired. In `--json` mode anything else written to stdout while the plan is built, such as a plugin's `console.log`, goes to stderr.
 
 ## Reverse order (teardown)
 

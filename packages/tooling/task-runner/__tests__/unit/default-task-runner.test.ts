@@ -132,6 +132,78 @@ describe(defaultTaskRunner, () => {
         expect(result?.terminalOutput).toContain("DRY RUN");
     });
 
+    it("reports a read-only cache lookup in dry-run mode and writes nothing", async () => {
+        expect.assertions(8);
+
+        const task = makeTask();
+        const { executor, getCount } = createCountingExecutor();
+        const cacheDirectory = join(workspaceRoot, "dry-run-cache");
+        const context = createContext(workspaceRoot, [task], executor);
+
+        const missResults = await defaultTaskRunner([task], { cacheDirectory, dryRun: true }, context);
+        const miss = missResults.get("app:build");
+
+        expect(miss?.dryRunCache).toBe("miss");
+        expect(getCount()).toBe(0);
+        // The dry run created no cache directory and left no run summary behind.
+        await expect(readdir(cacheDirectory)).rejects.toThrow(/ENOENT/);
+        await expect(readFile(join(workspaceRoot, ".task-runner", "last-summary.json"), "utf8")).rejects.toThrow(/ENOENT/);
+
+        await defaultTaskRunner([task], { cacheDirectory }, context);
+
+        const hitResults = await defaultTaskRunner([task], { cacheDirectory, dryRun: true }, context);
+        const hit = hitResults.get("app:build");
+
+        expect(hit?.dryRunCache).toBe("hit");
+        expect(hit?.task.hash).toBe(miss?.task.hash);
+
+        const disabledResults = await defaultTaskRunner([task], { cacheDirectory, dryRun: true, skipNxCache: true }, context);
+        const disabled = disabledResults.get("app:build");
+
+        expect(disabled?.dryRunCache).toBe("disabled");
+        expect(getCount()).toBe(1);
+    });
+
+    it("reports an always task as disabled in dry-run mode without starting it", async () => {
+        expect.assertions(4);
+
+        const build = makeTask();
+        const cleanup: Task = { ...makeTask("app:cleanup"), always: true };
+        const { executor, getCount } = createCountingExecutor();
+        const context = createContext(workspaceRoot, [build, cleanup], executor);
+        const results = await defaultTaskRunner([build, cleanup], { cacheDirectory: join(workspaceRoot, "dry-run-cache"), dryRun: true }, context);
+
+        expect(results.get("app:build")?.dryRunCache).toBe("miss");
+        expect(results.get("app:cleanup")?.dryRunCache).toBe("disabled");
+        expect(results.get("app:cleanup")?.status).toBe("skipped");
+        expect(getCount()).toBe(0);
+    });
+
+    it("reports an always task through the lifecycle in dry-run mode", async () => {
+        expect.assertions(3);
+
+        const build = makeTask();
+        const cleanup: Task = { ...makeTask("app:cleanup"), always: true };
+        const scheduled: string[] = [];
+        const ended: string[] = [];
+        const lifeCycle = new EmptyLifeCycle();
+
+        lifeCycle.scheduleTask = (task) => {
+            scheduled.push(task.id);
+        };
+        lifeCycle.endTasks = (results) => {
+            ended.push(...results.map((result) => result.task.id));
+        };
+
+        const { executor } = createCountingExecutor();
+
+        await defaultTaskRunner([build, cleanup], { dryRun: true }, createContext(workspaceRoot, [build, cleanup], executor, lifeCycle));
+
+        expect(scheduled).toContain("app:cleanup");
+        expect(ended).toContain("app:cleanup");
+        expect(ended.at(-1)).toBe("app:cleanup");
+    });
+
     // eslint-disable-next-line no-secrets/no-secrets
     it("should support smartLockfileHashing", async () => {
         expect.assertions(3);

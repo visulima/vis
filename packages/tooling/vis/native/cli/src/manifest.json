@@ -65,6 +65,10 @@
           "Show execution plan without running"
         ],
         [
+          "vis run build --dry-run --json",
+          "Print the plan as JSON: tasks in order with command, dependencies, hash and cache hit/miss"
+        ],
+        [
           "vis run destroy --reverse",
           "Run leaves-first (teardown order, e.g. CDK/Pulumi destroy)"
         ]
@@ -166,6 +170,21 @@
         {
           "description": "Show what would run without executing",
           "name": "dry-run",
+          "type": "boolean"
+        },
+        {
+          "description": "Output format of the --dry-run plan: text (default) or json (one document on stdout; logs go to stderr). Requires --dry-run.",
+          "name": "format",
+          "type": "string"
+        },
+        {
+          "description": "Shorthand for --format=json. Requires --dry-run.",
+          "name": "json",
+          "type": "boolean"
+        },
+        {
+          "description": "Pretty-print the --dry-run JSON with a 2-space indent. Requires --format=json or --json.",
+          "name": "pretty",
           "type": "boolean"
         },
         {

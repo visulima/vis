@@ -17,8 +17,8 @@ vi.mock(import("../../../src/commands/run/run-runtime"), () => {
     return { createRunRuntime: state.createRunRuntime };
 });
 
-vi.mock(import("../../../src/commands/run/run-dry-run"), () => {
-    return { printDryRunPlan: () => {} };
+vi.mock(import("../../../src/commands/run/run-dry-run"), async (importOriginal) => {
+    return { ...(await importOriginal()), printDryRunPlan: async () => {} };
 });
 
 vi.mock(import("../../../src/commands/run/run-task-graph"), () => {

@@ -281,7 +281,8 @@ export const createRunRuntime = async ({
     // so a buggy plugin warns through `onHookError` rather than aborting
     // the run. Matches how the standalone `vis service` commands fire
     // service:start/service:stop in `commands/service/handler.ts`.
-    if (serviceResult.satisfiedServices.length > 0) {
+    // A dry run attaches nothing, so plugins are not told that it did.
+    if (serviceResult.satisfiedServices.length > 0 && !options.dryRun) {
         for (const entry of serviceResult.satisfiedServices) {
             const taskIds = serviceResult.serviceDependentsByServiceId.get(entry.id) ?? [];
 

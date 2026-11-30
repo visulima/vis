@@ -1,3 +1,4 @@
+import { VisUserError } from "../../errors/vis-user-error";
 import type { VisTargetConfiguration } from "../../task/target-options";
 import type { RunLogger } from "./run-context";
 import { resolveTaskArguments } from "./task-arguments";
@@ -10,12 +11,15 @@ import { resolveTaskArguments } from "./task-arguments";
  */
 export const resolveRunArguments = ({
     forwardedArgs,
+    helpIsError = false,
     logger,
     projectsWithTarget,
     projectTargetIndex,
     target,
 }: {
     forwardedArgs: string[];
+    /** Throw instead of printing the help and returning, for a caller that must produce a result. */
+    helpIsError?: boolean;
     logger: RunLogger;
     projectsWithTarget: string[];
     projectTargetIndex: Map<string, VisTargetConfiguration>;
@@ -61,6 +65,10 @@ export const resolveRunArguments = ({
     const argumentResolution = resolveTaskArguments(target, argumentDescription, argumentSchema, forwardedArgs);
 
     if (argumentResolution.kind === "help") {
+        if (helpIsError) {
+            throw new VisUserError(`Target "${target}" was asked for its argument help, which has no plan. Drop --help (or --json) to read it.`);
+        }
+
         logger.info(argumentResolution.text);
 
         return undefined;

@@ -10,7 +10,8 @@ import type { RunOptions } from "./index";
 /**
  * Startup preflights that run before the task graph is executed: the
  * workspace toolchain pin, the lockfile drift check, and the one-time
- * vite client override prompt. Throws when the lockfile check fails.
+ * vite client override prompt. Throws when the lockfile check fails. A dry
+ * run keeps only the lockfile check, which reads and never changes anything.
  */
 export const runStartupPreflights = async ({
     config,
@@ -31,24 +32,25 @@ export const runStartupPreflights = async ({
     // and let the existing runtime-check warnings do their job.
     //
     // Runs before service auto-attach so the right Node/PM is in
-    // place when the probe runs, and before the dry-run short-circuit
-    // so `--dry-run` still surfaces toolchain drift.
-    await runToolchainPreflight(
-        workspaceRoot,
-        config.toolchain,
-        {
-            error: (message) => {
-                logger.error(message);
+    // place when the probe runs. A dry run skips it: it can install tools.
+    if (!options.dryRun) {
+        await runToolchainPreflight(
+            workspaceRoot,
+            config.toolchain,
+            {
+                error: (message) => {
+                    logger.error(message);
+                },
+                info: (message) => {
+                    logger.info(message);
+                },
+                warn: (message) => {
+                    logger.warn(message);
+                },
             },
-            info: (message) => {
-                logger.info(message);
-            },
-            warn: (message) => {
-                logger.warn(message);
-            },
-        },
-        Boolean(options.skipToolchain),
-    );
+            Boolean(options.skipToolchain),
+        );
+    }
 
     // Lockfile/install drift check. Fires after toolchain (so the
     // suggested install command runs against the right Node) and
@@ -75,7 +77,7 @@ export const runStartupPreflights = async ({
     // One-time offer to alias the vite client package to our
     // drop-in client so its cache hints reach the runner. TTY-only and
     // remembers a decline, so CI and repeat runs are never blocked.
-    if (preflightEnabled && !isInCi && process.stdin.isTTY && process.stdout.isTTY) {
+    if (!options.dryRun && preflightEnabled && !isInCi && process.stdin.isTTY && process.stdout.isTTY) {
         await maybePromptViteClientOverride(workspaceRoot, {
             interactive: true,
             logger: {
