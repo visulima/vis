@@ -215,31 +215,43 @@ const buildWorkspacePackages = async (projectGraph: ProjectGraph, workspaceRoot:
 /**
  * True when `subpath` is a public entry the package lists in `exports`,
  * either exactly (`"./chat/view"`) or through a `*` pattern (`"./chat/*"`).
- * A string or condition-only `exports` publishes the root entry only.
+ * Resolved like Node does: an exact key wins, otherwise the pattern with the
+ * longest prefix wins, and a `null` target blocks the subpath. A string or
+ * condition-only `exports` publishes the root entry only.
  */
 const isExportedSubpath = (exportsField: unknown, subpath: string): boolean => {
     if (typeof exportsField !== "object" || exportsField === null || Array.isArray(exportsField)) {
         return false;
     }
 
+    const entries = exportsField as Record<string, unknown>;
     const target = `./${subpath}`;
 
-    return Object.keys(exportsField).some((key) => {
-        if (!key.startsWith("./")) {
-            return false;
-        }
+    if (Object.hasOwn(entries, target)) {
+        return entries[target] !== null;
+    }
 
+    let bestPrefixLength = -1;
+    let exported = false;
+
+    for (const [key, value] of Object.entries(entries)) {
         const star = key.indexOf("*");
 
-        if (star === -1) {
-            return key === target;
+        if (!key.startsWith("./") || star === -1) {
+            continue;
         }
 
         const prefix = key.slice(0, star);
         const suffix = key.slice(star + 1);
+        const matches = target.length >= prefix.length + suffix.length && target.startsWith(prefix) && target.endsWith(suffix);
 
-        return target.length >= prefix.length + suffix.length && target.startsWith(prefix) && target.endsWith(suffix);
-    });
+        if (matches && prefix.length > bestPrefixLength) {
+            bestPrefixLength = prefix.length;
+            exported = value !== null;
+        }
+    }
+
+    return exported;
 };
 
 /** Absolute roots of the projects that sit inside `projectRootAbsolute`, which belong to those projects, not to it. */

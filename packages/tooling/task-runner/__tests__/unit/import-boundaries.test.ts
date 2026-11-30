@@ -224,6 +224,34 @@ describe(checkImportBoundaries, () => {
         expect(unlisted[0]?.message).toContain("deep-imports");
     });
 
+    it("treats a subpath that exports blocks with null as a deep import", async () => {
+        expect.assertions(3);
+
+        await writeProject("packages/app", { dependencies: { "@app/core": "workspace:*" }, name: "app" });
+        await writeProject("packages/core", {
+            exports: { ".": "./src/index.ts", "./internal/*": null, "./lib/*": "./src/lib/*.ts", "./lib/private/*": null, "./lib/public": "./src/lib/public.ts" },
+            name: "@app/core",
+        });
+
+        const graph = makeGraph({ "@app/core": { root: "packages/core" }, app: { root: "packages/app" } });
+
+        await writeSource("packages/app", "src/index.ts", `import a from "@app/core/internal/x";\nexport default a;`);
+
+        const blockedPattern = await checkImportBoundaries(graph, { workspaceRoot });
+
+        expect(blockedPattern).toHaveLength(1);
+
+        await writeSource("packages/app", "src/index.ts", `import a from "@app/core/lib/private/y";\nexport default a;`);
+
+        const moreSpecificBlock = await checkImportBoundaries(graph, { workspaceRoot });
+
+        expect(moreSpecificBlock).toHaveLength(1);
+
+        await writeSource("packages/app", "src/index.ts", `import a from "@app/core/lib/ok";\nimport b from "@app/core/lib/public";\nexport default [a, b];`);
+
+        await expect(checkImportBoundaries(graph, { workspaceRoot })).resolves.toHaveLength(0);
+    });
+
     it("skips a project that has no package.json", async () => {
         expect.assertions(1);
 
