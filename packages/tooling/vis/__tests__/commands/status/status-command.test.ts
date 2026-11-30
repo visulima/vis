@@ -92,6 +92,28 @@ describe("vis status", () => {
         expect(Number.isInteger(parsed.runtimeIssues)).toBe(true);
     });
 
+    it("reports import boundary violations only when `boundaries` is configured", async () => {
+        expect.assertions(3);
+
+        writeFileSync(join(workspaceRoot, "packages", "a", "index.ts"), 'import { x } from "left-pad";\n\nexport default x;\n');
+
+        const read = async (visConfig: unknown): Promise<Record<string, unknown>> => {
+            const { calls, logger } = makeLogger();
+
+            await statusExecute({ argument: [], fs: testFs, logger, options: { json: true }, runtime: {} as never, visConfig, workspaceRoot } as never);
+
+            return JSON.parse(calls.find((c) => c[0] === "info")?.[1] as string) as Record<string, unknown>;
+        };
+
+        const unconfigured = await read(undefined);
+        const strict = await read({ boundaries: {} });
+        const relaxed = await read({ boundaries: { allowUndeclaredDependencies: true } });
+
+        expect(unconfigured).not.toHaveProperty("boundaryViolations");
+        expect(strict.boundaryViolations).toBe(1);
+        expect(relaxed.boundaryViolations).toBe(0);
+    });
+
     it("computes cache hit rate when run summaries are present", async () => {
         expect.assertions(1);
 

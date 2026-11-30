@@ -40,7 +40,7 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => type
  * general schema pass. `schemas/vis-config.schema.json` remains the full
  * contract for editors.
  */
-const detectShapeViolations = (raw: Record<string, unknown>): ShapeViolation[] => {
+const detectScopedTasksViolations = (raw: Record<string, unknown>): ShapeViolation[] => {
     const violations: ShapeViolation[] = [];
 
     if (!Object.hasOwn(raw, "scopedTasks") || raw.scopedTasks === undefined) {
@@ -87,6 +87,42 @@ const detectShapeViolations = (raw: Record<string, unknown>): ShapeViolation[] =
 
     return violations;
 };
+
+/**
+ * `boundaries` is spread into the analyzer's options and its `ignore` is
+ * mapped over, so a wrong shape would either throw an unattributed
+ * `TypeError` or silently leave a toggle off. A toggle given as `"true"`
+ * would read as truthy and relax the check, so booleans are checked strictly.
+ */
+const detectBoundariesViolations = (raw: Record<string, unknown>): ShapeViolation[] => {
+    const { boundaries } = raw;
+
+    if (boundaries === undefined) {
+        return [];
+    }
+
+    if (!isPlainObject(boundaries)) {
+        return [{ expected: "an object `{ allowDeepImports?, allowUndeclaredDependencies?, ignore? }`", found: describe(boundaries), location: "boundaries" }];
+    }
+
+    const violations: ShapeViolation[] = [];
+
+    for (const key of ["allowDeepImports", "allowUndeclaredDependencies"]) {
+        if (boundaries[key] !== undefined && typeof boundaries[key] !== "boolean") {
+            violations.push({ expected: "a boolean", found: describe(boundaries[key]), location: `boundaries.${key}` });
+        }
+    }
+
+    const { ignore } = boundaries;
+
+    if (ignore !== undefined && !(Array.isArray(ignore) && ignore.every((entry) => typeof entry === "string"))) {
+        violations.push({ expected: "an array of glob strings", found: describe(ignore), location: "boundaries.ignore" });
+    }
+
+    return violations;
+};
+
+const detectShapeViolations = (raw: Record<string, unknown>): ShapeViolation[] => [...detectScopedTasksViolations(raw), ...detectBoundariesViolations(raw)];
 
 /**
  * Throw a {@link VisConfigShapeError} if the raw config holds a value the

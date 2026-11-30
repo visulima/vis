@@ -1,4 +1,4 @@
-import type { ConstraintsConfig, NamedInputs, TaskRunnerOptions } from "@visulima/task-runner";
+import type { BoundariesConfig, ConstraintsConfig, NamedInputs, TaskRunnerOptions } from "@visulima/task-runner";
 
 import type { FmtEngine, FmtOverride, OxfmtOptions } from "../fmt/options";
 import type { FmtAdapterId, LintAdapterId } from "../lint-fmt/config-types";
@@ -73,6 +73,15 @@ export interface VisConfig {
         /** Use a specific provider instead of auto-detecting (e.g., `"claude"`, `"gemini"`). */
         provider?: string;
     };
+
+    /**
+     * Source import boundaries. When present, `vis run` (and so `vis ci`)
+     * scans each workspace package's source and fails when it imports a
+     * package missing from its own `package.json`, or reaches into another
+     * workspace package past its public entry. Strict unless relaxed here;
+     * `--skip-constraints` bypasses it.
+     */
+    boundaries?: BoundariesConfig;
 
     /**
      * Scope the task-runner cache directory by the current git branch.

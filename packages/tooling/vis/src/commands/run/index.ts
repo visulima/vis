@@ -113,7 +113,7 @@ const runOptionDefinitions = {
     },
     "skip-constraints": {
         defaultValue: false,
-        description: "Skip project constraint validation",
+        description: "Skip project constraint and import boundary validation",
         type: Boolean,
     },
     summarize: {

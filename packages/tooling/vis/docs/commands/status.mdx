@@ -20,6 +20,8 @@ vis status
 vis status --json
 ```
 
+When `vis.config.ts` has a [`boundaries`](/configuration#import-boundaries) block, the output also carries an **Import boundaries** line (and `boundaryViolations` in `--json`) with the number of violations. The field is absent without the block. `vis status` reports only; it does not change the exit code. Use `vis run` / `vis ci` as the failing CI step.
+
 ## Options
 
 | Option   | Default | Description      |

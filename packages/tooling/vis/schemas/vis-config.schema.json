@@ -41,6 +41,30 @@
             "additionalProperties": false,
             "description": "AI analysis configuration"
         },
+        "boundaries": {
+            "type": "object",
+            "properties": {
+                "allowDeepImports": {
+                    "type": "boolean",
+                    "description": "When `true`, deep imports past a workspace package's public entry (e.g. `@app/core/src/internal`) are not flagged.",
+                    "default": false
+                },
+                "allowUndeclaredDependencies": {
+                    "type": "boolean",
+                    "description": "When `true`, bare imports of packages absent from the importing package's `package.json` are not flagged.",
+                    "default": false
+                },
+                "ignore": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Glob patterns (workspace-root-relative, forward-slash) for source files to skip entirely. Supports `*`, `**`, and `?`."
+                }
+            },
+            "additionalProperties": false,
+            "description": "Source import boundaries. When present, `vis run` (and so `vis ci`) scans each workspace package's source and fails when it imports a package missing from its own `package.json`, or reaches into another workspace package past its public entry. Strict unless relaxed here; `--skip-constraints` bypasses it."
+        },
         "branchScopedCache": {
             "type": "boolean",
             "description": "Scope the task-runner cache directory by the current git branch. When `true`, caches are stored under `&lt;cacheDir>/branches/&lt;slug>` so `main` and feature branches stop thrashing each other — generated artefacts (schemas, `.d.ts` snapshots) that legitimately differ across branches no longer oscillate the cache contents.\n\nFalls back to the unscoped path on detached HEAD, non-git workspaces, or when git isn't available.",
