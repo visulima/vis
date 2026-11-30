@@ -2037,6 +2037,29 @@ const migrateToolMayRunNatively = (platform, environment, args, cwd, interactive
     return outputSettingsAreDefault(environment) && args[0] === "migrate" && MIGRATE_TOOL_FLOWS.has(args[1]) && flags.every((flag) => flag === "--dry-run" || flag === "--yes" || flag === "-y") && flags.filter((flag) => flag === "--dry-run").length <= 1 && yes <= 1;
 };
 
+// Whether `vis migrate turborepo` can pass the binary's native gate (`parse` and `answer` in `migrate/turborepo.rs`): `--dry-run`, `--yes` and `-y`, each spelled exactly
+// and given once, at the root of a pnpm workspace in a CI context off a terminal. The handler prints through the plain `console` of the cerebro toolbox, not through pail, so the
+// colour, the `TERM` and the width of the environment change nothing in its output; only the Node runtime's own colour warning does. The binary also hands the run to Node when
+// stdin is a terminal (Node then asks), and re-checks everything else (the config, `turbo.json`, `vis.config.ts`, `.gitignore`) before it prints or writes anything; this only skips
+// the extra process when it would delegate anyway. `--force` is no option of this command. Windows stays in Node.
+const MIGRATE_TURBOREPO_FLAGS = new Set(["--dry-run", "--yes", "-y"]);
+
+const migrateTurborepoArgsAreNative = (args) => {
+    const flags = args.slice(2);
+
+    const yesTwice = flags.includes("-y") && flags.includes("--yes");
+
+    return args[0] === "migrate" && args[1] === "turborepo" && flags.every((flag) => MIGRATE_TURBOREPO_FLAGS.has(flag)) && !yesTwice && new Set(flags).size === flags.length;
+};
+
+const migrateTurborepoMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) => {
+    if (platform === "win32" || interactive || !inCi(environment) || !cwdIsRoot(environment, cwd, holdsMarker) || nodeWarnsAboutColour(environment)) {
+        return false;
+    }
+
+    return outputSettingsAreDefault(environment) && migrateTurborepoArgsAreNative(args);
+};
+
 // The lint selectors of `vis deps`, `--quiet` and `--format`: the flags `deps::parse` (`native/cli/src/deps/mod.rs`) answers, each at most once.
 const DEPS_SELECTORS = new Set([
     "--banned-deps",
@@ -2204,7 +2227,7 @@ const NATIVE_SHAPE_GATES = new Map([
     ["inspect", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => inspectMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     ["install", ({ args, environment, interactive, platform }) => helpOrNative(args, () => installMayRunNatively(platform, environment, args, interactive))],
     ["list", ({ args, environment, interactive, platform }) => helpOrNative(args, () => listMayRunNatively(platform, environment, args, interactive))],
-    // `migrate verify` and the tool flows of `MIGRATE_TOOL_FLOWS`; every other `migrate` subcommand edits files, loads user JavaScript or opens the terminal UI, and stays in Node.
+    // `migrate verify`, `migrate turborepo` and the tool flows of `MIGRATE_TOOL_FLOWS`; every other `migrate` subcommand edits files, loads user JavaScript or opens the terminal UI, and stays in Node.
     [
         "migrate",
         ({ args, cwd, environment, holdsMarker, interactive, platform, subcommand }) => {
@@ -2212,11 +2235,15 @@ const NATIVE_SHAPE_GATES = new Map([
                 return helpOrNative(args, () => migrateToolMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker));
             }
 
-            if (subcommand !== "verify") {
-                return undefined;
+            if (subcommand === "verify") {
+                return helpOrNative(args, () => migrateVerifyMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker));
             }
 
-            return helpOrNative(args, () => migrateVerifyMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker));
+            if (subcommand === "turborepo") {
+                return helpOrNative(args, () => migrateTurborepoMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker));
+            }
+
+            return undefined;
         },
     ],
     // The report without a terminal (`--dry-run`, `--format`, `--pin`, `--prod`); a terminal is the interactive picker, which stays in Node.

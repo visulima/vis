@@ -300,10 +300,24 @@ fn already_covered(lines: &[&str], entry: &str) -> bool {
     })
 }
 
-/// `ensureVisGitignore(cwd)`: the entries it adds and the file to write; `None` when Node has to answer.
-fn gitignore(cwd: &Path) -> Option<(Vec<&'static str>, Option<File>)> {
+/// The run-state entries a `.gitignore` of `cwd` does not cover yet, read the way a dry run of `applyGitignoreMigration`
+/// does (an absent file covers none); `None` when Node has to answer.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn missing_ignore_entries(cwd: &Path) -> Option<Vec<&'static str>> {
+    let original = read_text(&cwd.join(".gitignore"))?.unwrap_or_default();
+    let lines = split_lines(&original);
+
+    Some(IGNORE_ENTRIES.into_iter().filter(|entry| !already_covered(&lines, entry)).collect())
+}
+
+/// `ensureVisGitignore(cwd, { create })`: the entries it adds and the file to write; `None` when Node has to answer.
+/// An absent file is created only when `create` is set.
+pub(crate) fn gitignore(cwd: &Path, create: bool) -> Option<(Vec<&'static str>, Option<File>)> {
     let path = cwd.join(".gitignore");
-    let original = read_text(&path)?.unwrap_or_default();
+    let original = match read_text(&path)? {
+        None if !create => return Some((Vec::new(), None)),
+        found => found.unwrap_or_default(),
+    };
     let newline = if original.contains("\r\n") { "\r\n" } else { "\n" };
     let lines = split_lines(&original);
     let missing: Vec<&'static str> =
@@ -442,7 +456,7 @@ fn plan(shape: &Shape, cwd: &Path) -> Result<Plan, Declined> {
     plan.say(Level::Info, "");
     plan.say(Level::Notice, "Run 'vis doctor' for a full health check, or 'vis init' in a terminal for guided setup.");
 
-    let (added, file) = gitignore(cwd).ok_or(".gitignore is not a file Node reads the same way")?;
+    let (added, file) = gitignore(cwd, true).ok_or(".gitignore is not a file Node reads the same way")?;
 
     plan.files.extend(file);
 
