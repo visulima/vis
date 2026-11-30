@@ -162,20 +162,27 @@ pub(crate) enum Dispatch {
     Surface,
 }
 
+/// A word that can name a command: lowercase ASCII letters, digits and dashes.
+fn is_command_word(word: &str) -> bool {
+    !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
 /// The command a run belongs to, as the decline log names it: the first word, and for a group of commands (the first
-/// word of a route with more than one) the subcommand after it. Flags and anything that is not a bare word are skipped,
-/// so `cache clean --dry-run` is `cache clean` and `migrate ./dir` is `migrate`.
+/// word of a route with more than one) the subcommand after it. Flags are skipped, so `cache clean --dry-run` is
+/// `cache clean`. A first word that cannot be a command name (the value of a leading option, a path) is `(other)`, so the
+/// log keeps one line per record and a value never counts as a command.
 pub(crate) fn command_label(args: &[String]) -> String {
     let mut words = args.iter().map(String::as_str).filter(|word| !word.starts_with('-'));
     let Some(first) = words.next() else {
         return String::from("(none)");
     };
+
+    if !is_command_word(first) {
+        return String::from("(other)");
+    }
+
     let is_group = ROUTES.iter().any(|route| route.path.len() > 1 && route.path[0] == first);
-    let second = words.next().filter(|word| {
-        is_group
-            && !word.is_empty()
-            && word.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    });
+    let second = words.next().filter(|word| is_group && is_command_word(word));
 
     second.map_or_else(|| first.to_owned(), |second| format!("{first} {second}"))
 }
@@ -473,6 +480,8 @@ mod tests {
         assert_eq!(label(&["release", "publish"]), "release publish");
         assert_eq!(label(&["migrate", "./dir"]), "migrate");
         assert_eq!(label(&[]), "(none)");
+        assert_eq!(label(&["--cwd", "/tmp", "ignore"]), "(other)");
+        assert_eq!(label(&["a\tb\nc"]), "(other)");
     }
 
     #[test]
