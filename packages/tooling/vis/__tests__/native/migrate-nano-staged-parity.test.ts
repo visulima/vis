@@ -115,6 +115,21 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         expectDelegation(configured({}, {}, ["eslint"]), DRY);
     });
 
+    it("hands over a .nanostagedrc that is YAML next to a package.json key, where Node warns and goes on", () => {
+        expect.hasAssertions();
+
+        expectDelegation(configured({ ".nanostagedrc": "x: 1\n" }), APPLY);
+        expectDelegation(configured({ ".nanostagedrc": "x: 1\n" }), DRY);
+    });
+
+    it("takes the first config file of the loader's order when two exist", () => {
+        expect.hasAssertions();
+
+        for (const args of RUNS) {
+            expectParity(configured({ ...VIS_CONFIG_MODULE, "vis.config.mjs": "export default { b: 2 };\n", "vis.config.mts": "export default { a: 1 };\n" }), args);
+        }
+    });
+
     it("warns about an empty configuration and removes nothing", () => {
         expect.hasAssertions();
 

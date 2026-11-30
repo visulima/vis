@@ -282,6 +282,14 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(result.stdout).toContain("Lint-staged configs inlined: 1");
         });
 
+        it("takes the first config file of the loader's order when two exist", () => {
+            expect.hasAssertions();
+
+            for (const args of RUNS) {
+                expectParity(configured({ ...VIS_CONFIG_MODULE, "vis.config.mjs": "export default { b: 2 };\n", "vis.config.mts": "export default { a: 1 };\n" }), args[0]);
+            }
+        });
+
         it("splices the block into the first of two defineConfig calls", () => {
             expect.hasAssertions();
 
@@ -440,6 +448,13 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             expectDelegation(workspace(files), APPLY);
             expectDelegation(workspace(files), DRY);
+        });
+
+        it("hands over a .lintstagedrc that is YAML next to a package.json key, where Node warns and goes on", () => {
+            expect.hasAssertions();
+
+            expectDelegation(configured({ ".lintstagedrc": "x: 1\n" }), APPLY);
+            expectDelegation(configured({ ".lintstagedrc": "x: 1\n" }), DRY);
         });
 
         it("keeps a .bak of a config file that is already there when it has the same content", () => {
