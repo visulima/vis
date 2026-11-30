@@ -1,0 +1,21 @@
+{
+    "name": "synthetic-monorepo",
+    "private": true,
+    "packageManager": "pnpm@10.0.0",
+    "scripts": {
+        "build": "tsc -b",
+        "prepare": "husky",
+        "test": "vitest run"
+    },
+    "devDependencies": {
+        "husky": "^9.0.0",
+        "lint-staged": "^15.2.0",
+        "typescript": "^5.0.0"
+    },
+    "lint-staged": {
+        "*.{ts,tsx,mts}": ["eslint --fix", "prettier --write"],
+        "*.{json,md,yml}": "prettier --write",
+        "*.rs": ["cargo fmt --"],
+        "package.json": ["sort-package-json"]
+    }
+}
