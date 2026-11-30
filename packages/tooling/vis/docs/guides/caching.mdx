@@ -218,6 +218,16 @@ An env var enters a key only when a source names it:
 | `untrackedEnv` (target)             | both     | The task still receives the variables, but they stay out of the key. Wins over the other implicit sources.                                                                    |
 | `taskRunner.untrackedEnvVars`       | both     | Workspace-wide untracked list. The built-in CI defaults (`CI_*`, `GITHUB_*`, `BUILDKITE_*`, …) apply to trace-mode keys.                                                      |
 
+A task that uses `@visulima/task-runner-client` can also register env names
+(`getEnv`) and patterns (`getEnvs`) while it runs. Those are folded into a traced
+task's key with two guards: a match-all pattern such as `*` registers nothing,
+because it would key the task on the whole environment, and a wildcard pattern
+never registers the shell bookkeeping variables `_`, `OLDPWD`, `PWD` and `SHLVL`,
+which differ with the directory the shell started in. A name asked for with
+`getEnv("NAME")`, or as an exact `getEnvs("NAME")` pattern, is still tracked. `untrackedEnv` and `taskRunner.untrackedEnvVars`
+exclude further names or patterns from what a task registers, the same as from
+every other source.
+
 A name the command reads that no source above covers can serve a stale result.
 `vis doctor` lists those names per target, with the source to add. See
 [Env Coverage](/commands/doctor#env-coverage).

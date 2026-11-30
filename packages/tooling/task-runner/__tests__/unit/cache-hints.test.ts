@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { applyAccessHints, collectHints, emptyHints, mergeEnvPatterns, summarizeHints } from "../../src/cache-hints";
 import type { FileAccess } from "../../src/file-access-tracker";
+import { FingerprintManager } from "../../src/fingerprint";
 
 const CWD = "/workspace/pkg";
 
@@ -103,7 +104,7 @@ describe(mergeEnvPatterns, () => {
 
         const base = ["RUNNER_*"];
 
-        expect(mergeEnvPatterns(base, emptyHints())).toBe(base);
+        expect(mergeEnvPatterns(base, emptyHints(), {})).toBe(base);
     });
 
     it("appends tracked names and patterns onto the base", () => {
@@ -111,7 +112,60 @@ describe(mergeEnvPatterns, () => {
 
         const hints = { ...emptyHints(), trackedEnv: ["API_URL"], trackedEnvPatterns: ["VITE_*"] };
 
-        expect(mergeEnvPatterns(["RUNNER_*"], hints)).toStrictEqual(["RUNNER_*", "API_URL", "VITE_*"]);
+        expect(mergeEnvPatterns(["RUNNER_*"], hints, { VITE_A: "1", VITE_B: "2" })).toStrictEqual(["RUNNER_*", "API_URL", "VITE_A", "VITE_B"]);
+    });
+
+    it("ignores a match-all pattern instead of pulling the whole environment into the key", () => {
+        expect.assertions(1);
+
+        const hints = { ...emptyHints(), trackedEnvPatterns: ["*", "**", "VITE_*"] };
+
+        expect(mergeEnvPatterns(["RUNNER_*"], hints, { HOME: "/h", VITE_A: "1" })).toStrictEqual(["RUNNER_*", "VITE_A"]);
+    });
+
+    it("keeps shell bookkeeping variables out of pattern matches", () => {
+        expect.assertions(1);
+
+        const hints = { ...emptyHints(), trackedEnvPatterns: ["*D", "*PWD", "SHL*", "_*", "VITE_*"] };
+        const env = { _: "/usr/bin/node", OLDPWD: "/a", PWD: "/b", SHLVL: "2", VITE_A: "1", WORLD: "x" };
+
+        expect(mergeEnvPatterns([], hints, env)).toStrictEqual(["WORLD", "VITE_A"]);
+    });
+
+    it("still tracks a bookkeeping variable the task asked for by name", () => {
+        expect.assertions(1);
+
+        const hints = { ...emptyHints(), trackedEnv: ["PWD"], trackedEnvPatterns: ["P*"] };
+
+        expect(mergeEnvPatterns([], hints, { PATH: "/bin", PWD: "/b" })).toStrictEqual(["PWD", "PATH"]);
+    });
+
+    it("tracks a bookkeeping variable named exactly through getEnvs, but not through a wildcard", () => {
+        expect.assertions(2);
+
+        const env = { OLDPWD: "/a", PWD: "/b" };
+
+        expect(mergeEnvPatterns([], { ...emptyHints(), trackedEnvPatterns: ["PWD"] }, env)).toStrictEqual(["PWD"]);
+        expect(mergeEnvPatterns([], { ...emptyHints(), trackedEnvPatterns: ["*PWD"] }, env)).toStrictEqual([]);
+    });
+
+    it("lets the user's untracked list exclude both tracked patterns and explicit names", async () => {
+        expect.assertions(3);
+
+        const env = { API_URL: "u", VITE_A: "1", VITE_SECRET: "s" };
+        const hints = { ...emptyHints(), trackedEnv: ["API_URL"], trackedEnvPatterns: ["VITE_*"] };
+        const patterns = mergeEnvPatterns([], hints, env);
+        const fingerprint = await new FingerprintManager("/workspace").createFingerprint([], "app:build", {}, env, patterns, ["VITE_SECRET", "API_URL"]);
+
+        expect(fingerprint.envHashes.VITE_A).toBeDefined();
+        expect(fingerprint.envHashes.VITE_SECRET).toBeUndefined();
+        expect(fingerprint.envHashes.API_URL).toBeUndefined();
+    });
+
+    it("tracks an explicit name that is unset so its absence hashes", () => {
+        expect.assertions(1);
+
+        expect(mergeEnvPatterns([], { ...emptyHints(), trackedEnv: ["API_URL"] }, {})).toStrictEqual(["API_URL"]);
     });
 });
 

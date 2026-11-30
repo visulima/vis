@@ -1,6 +1,7 @@
 import { resolve } from "@visulima/path";
 
 import type { FileAccess } from "./file-access-tracker";
+import { resolveEnvPatterns } from "./fingerprint";
 
 /**
  * Environment variable the runner sets on a tracked child, pointing at
@@ -198,15 +199,44 @@ export const summarizeHints = (
 };
 
 /**
+ * Shell bookkeeping variables with no build meaning. They change with the
+ * directory or nesting level the shell happened to be in, so an identical
+ * build would miss on them. A wildcard pattern (`getEnvs("*_HOME")`) never
+ * puts them in the key; naming one, with `getEnv` or an exact `getEnvs`
+ * pattern, still tracks it.
+ */
+export const SHELL_BOOKKEEPING_ENV: ReadonlySet<string> = new Set(["_", "OLDPWD", "PWD", "SHLVL"]);
+
+/** True for a pattern made only of `*`, which matches every variable. */
+const isMatchAll = (pattern: string): boolean => /^\*+$/u.test(pattern);
+
+/**
  * Combines the configured fingerprint env patterns with the per-run
  * patterns/names a task registered via `getEnv`/`getEnvs`. Returns the
  * base array unchanged when the task registered nothing, so the common
  * (no-cooperation) path allocates nothing extra.
+ *
+ * A match-all pattern is dropped: it would put the whole environment into
+ * the key, so any unrelated variable change would miss. A wildcard pattern
+ * is expanded against `env` and loses the {@link SHELL_BOOKKEEPING_ENV}
+ * names; a pattern with no wildcard is an exact name, kept as given like
+ * those registered with `getEnv`. The user's `untrackedEnvVars`/
+ * `untrackedEnv` still apply on top when the fingerprint is created.
  */
-export const mergeEnvPatterns = (base: string[], hints: CollectedHints): string[] => {
+export const mergeEnvPatterns = (base: string[], hints: CollectedHints, env: Record<string, string | undefined>): string[] => {
     if (hints.trackedEnv.length === 0 && hints.trackedEnvPatterns.length === 0) {
         return base;
     }
 
-    return [...base, ...hints.trackedEnv, ...hints.trackedEnvPatterns];
+    const patterns = hints.trackedEnvPatterns.filter((pattern) => !isMatchAll(pattern));
+    const exact = patterns.filter((pattern) => !pattern.includes("*"));
+    const enumerated = Object.keys(resolveEnvPatterns(
+        patterns.filter((pattern) => pattern.includes("*")),
+        env,
+    )).filter((name) => !SHELL_BOOKKEEPING_ENV.has(name));
+
+    // Expanding here (instead of appending the globs) is what lets the deny
+    // list apply to wildcard matches only: the fingerprint can no longer tell
+    // an explicit name from a glob match once the two are one list.
+    return [...base, ...hints.trackedEnv, ...exact, ...enumerated];
 };
