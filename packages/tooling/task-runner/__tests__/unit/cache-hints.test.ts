@@ -140,6 +140,15 @@ describe(mergeEnvPatterns, () => {
         expect(mergeEnvPatterns([], hints, { PATH: "/bin", PWD: "/b" })).toStrictEqual(["PWD", "PATH"]);
     });
 
+    it("tracks a bookkeeping variable named exactly through getEnvs, but not through a wildcard", () => {
+        expect.assertions(2);
+
+        const env = { OLDPWD: "/a", PWD: "/b" };
+
+        expect(mergeEnvPatterns([], { ...emptyHints(), trackedEnvPatterns: ["PWD"] }, env)).toStrictEqual(["PWD"]);
+        expect(mergeEnvPatterns([], { ...emptyHints(), trackedEnvPatterns: ["*PWD"] }, env)).toStrictEqual([]);
+    });
+
     it("lets the user's untracked list exclude both tracked patterns and explicit names", async () => {
         expect.assertions(3);
 

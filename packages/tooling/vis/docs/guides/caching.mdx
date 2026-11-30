@@ -221,10 +221,10 @@ An env var enters a key only when a source names it:
 A task that uses `@visulima/task-runner-client` can also register env names
 (`getEnv`) and patterns (`getEnvs`) while it runs. Those are folded into a traced
 task's key with two guards: a match-all pattern such as `*` registers nothing,
-because it would key the task on the whole environment, and a pattern never
-registers the shell bookkeeping variables `_`, `OLDPWD`, `PWD` and `SHLVL`, which
-differ with the directory the shell started in. A name asked for with
-`getEnv("NAME")` is still tracked. `untrackedEnv` and `taskRunner.untrackedEnvVars`
+because it would key the task on the whole environment, and a wildcard pattern
+never registers the shell bookkeeping variables `_`, `OLDPWD`, `PWD` and `SHLVL`,
+which differ with the directory the shell started in. A name asked for with
+`getEnv("NAME")`, or as an exact `getEnvs("NAME")` pattern, is still tracked. `untrackedEnv` and `taskRunner.untrackedEnvVars`
 exclude further names or patterns from what a task registers, the same as from
 every other source.
 
