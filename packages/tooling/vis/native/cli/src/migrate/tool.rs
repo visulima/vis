@@ -157,11 +157,33 @@ pub(super) enum Counter {
     RewrittenScript,
 }
 
+/// The counters a flow bumps on the report itself, which no entry of "By migration:" follows.
+#[derive(Clone, Copy)]
+pub(super) enum Tally {
+    /// `mergedStagedConfigCount`.
+    Merged,
+    /// `inlinedLintStagedConfigCount`.
+    Inlined,
+    /// `removedConfigCount`.
+    RemovedConfig,
+    /// `removedPackageCount`.
+    RemovedPackage,
+}
+
 #[derive(Default)]
 struct Counts {
     removed_config: usize,
     removed_package: usize,
     rewritten_script: usize,
+}
+
+/// The counts of [`Tally`].
+#[derive(Default)]
+struct Tallies {
+    merged: usize,
+    inlined: usize,
+    removed_config: usize,
+    removed_package: usize,
 }
 
 /// The text of a run, its report and the effects it has, in order.
@@ -174,6 +196,7 @@ pub(super) struct Plan {
     manual_steps: Vec<String>,
     warnings: Vec<String>,
     per_migration: Vec<(&'static str, Counts)>,
+    tallies: Tallies,
     pub(super) effects: Vec<Effect>,
 }
 
@@ -223,6 +246,18 @@ impl Plan {
             Counter::RemovedConfig => counts.removed_config += delta,
             Counter::RemovedPackage => counts.removed_package += delta,
             Counter::RewrittenScript => counts.rewritten_script += delta,
+        }
+    }
+
+    /// `report.<counter> += 1`.
+    pub(super) fn tally(&mut self, tally: Tally) {
+        let tallies = &mut self.tallies;
+
+        match tally {
+            Tally::Merged => tallies.merged += 1,
+            Tally::Inlined => tallies.inlined += 1,
+            Tally::RemovedConfig => tallies.removed_config += 1,
+            Tally::RemovedPackage => tallies.removed_package += 1,
         }
     }
 
@@ -302,8 +337,10 @@ impl Plan {
         let total =
             |pick: fn(&Counts) -> usize| self.per_migration.iter().map(|(_, counts)| pick(counts)).sum::<usize>();
         let counts = [
-            ("Config files removed", total(|counts| counts.removed_config)),
-            ("Packages removed", total(|counts| counts.removed_package)),
+            ("Staged configs merged into vis.config.ts", self.tallies.merged),
+            ("Lint-staged configs inlined", self.tallies.inlined),
+            ("Config files removed", total(|counts| counts.removed_config) + self.tallies.removed_config),
+            ("Packages removed", total(|counts| counts.removed_package) + self.tallies.removed_package),
             ("Scripts rewritten", total(|counts| counts.rewritten_script)),
         ];
 
