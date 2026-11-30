@@ -2192,6 +2192,25 @@
         {"args": ["migrate", "lint-staged"], "launcher": "node", "env": {"CI": "1"}, "interactive": true},
         {"args": ["migrate", "lint-staged", "--yes"], "launcher": "node", "platform": "win32", "env": {"CI": "1"}},
         {"args": ["migrate", "lint-staged", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1"}, "directory": "packages/a"},
-        {"args": ["migrate", "lint-staged", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1", "NODE_ENV": "debug"}}
+        {"args": ["migrate", "lint-staged", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1", "NODE_ENV": "debug"}},
+        {"args": ["migrate", "nano-staged"], "launcher": "native", "binary": "native", "env": {"CI": "1"}},
+        {"args": ["migrate", "nano-staged", "--dry-run"], "launcher": "native", "binary": "native", "env": {"CI": "1"}},
+        {"args": ["migrate", "nano-staged", "-y"], "launcher": "native", "binary": "native", "env": {"CI": "1", "GITHUB_ACTIONS": "true"}},
+        {"args": ["migrate", "nano-staged", "--yes", "--dry-run"], "launcher": "native", "binary": "native", "env": {"CI": "1", "FORCE_COLOR": "1", "TERM": "dumb", "COLUMNS": "20"}},
+        {"args": ["migrate", "nano-staged", "--yes"], "launcher": "native", "binary": "native", "env": {"CI": "1"}, "files": {"package.json": "{\"name\": \"t\", \"nano-staged\": {\"*.ts\": [\"eslint --fix\"]}, \"devDependencies\": {\"nano-staged\": \"15.0.0\"}}", ".husky/pre-commit": "npx nano-staged\n", "vis.config.ts": "export default {};\n"}},
+        {"args": ["migrate", "nano-staged", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {"package.json": "{\"name\": \"t\", \"nano-staged\": \"eslint\"}"}, "note": "a configuration that is no object is indexed by position"},
+        {"args": ["migrate", "nano-staged", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {"package.json": "{\"name\": \"t\", \"version\": 1.5, \"nano-staged\": {\"*\": \"x\"}}"}, "note": "a fraction JSON.parse may print differently"},
+        {"args": ["migrate", "nano-staged", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {"package.json": "{\"name\": \"t\", \"nano-staged\": {\"*\": \"echo $$\"}}", "vis.config.ts": "export default {};\n"}, "note": "a dollar in the block is a replacement pattern of replace"},
+        {"args": ["migrate", "nano-staged", "--yes"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {"package.json": "{\"name\": \"t\", \"nano-staged\": {\"*\": \"x\"}}", "vis.config.ts": "export default { x: process.env.CI };\n"}, "note": "a config only Node can evaluate"},
+        {"args": ["migrate", "nano-staged", "--help"], "launcher": "native", "binary": "native"},
+        {"args": ["migrate", "nano-staged", "--dry-run", "--dry-run"], "launcher": "node", "binary": "node", "env": {"CI": "1"}},
+        {"args": ["migrate", "nano-staged", "--yes", "-y"], "launcher": "node", "binary": "node", "env": {"CI": "1"}},
+        {"args": ["migrate", "nano-staged", "--force"], "launcher": "node", "binary": "node", "env": {"CI": "1"}},
+        {"args": ["migrate", "nano-staged", "extra"], "launcher": "node", "binary": "node", "env": {"CI": "1"}},
+        {"args": ["migrate", "nano-staged"], "launcher": "node", "binary": "node"},
+        {"args": ["migrate", "nano-staged"], "launcher": "node", "env": {"CI": "1"}, "interactive": true},
+        {"args": ["migrate", "nano-staged", "--yes"], "launcher": "node", "platform": "win32", "env": {"CI": "1"}},
+        {"args": ["migrate", "nano-staged", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1"}, "directory": "packages/a"},
+        {"args": ["migrate", "nano-staged", "--yes"], "launcher": "node", "binary": "node", "env": {"CI": "1", "NODE_ENV": "debug"}}
     ]
 }
