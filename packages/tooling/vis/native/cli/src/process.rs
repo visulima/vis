@@ -2,6 +2,8 @@
 
 use std::env;
 use std::ffi::{OsStr, OsString};
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::process::{exit, Command, ExitStatus};
 
 use crate::error::WrapperError;
@@ -12,6 +14,10 @@ const EX_SOFTWARE: i32 = 70;
 /// Set to `1` by the parity tests: a run that cannot be handed to Node then ends silently with [`EX_SOFTWARE`], so a
 /// declined invocation is told apart from a native answer. Nobody else sets it.
 const PARITY_DECLINE: &str = "VIS_PARITY_DECLINE";
+
+/// A file path: every hand-over appends one `command<TAB>kind<TAB>reason` line to it (see [`log_decline`]). The decline
+/// census sets it for the parity suites; nobody else does.
+const DECLINE_LOG: &str = "VIS_DECLINE_LOG";
 
 /// The Node executable the launcher named in `VIS_NODE`, or `node` from `PATH` when it is unset or empty (a binary run
 /// directly, without the launcher).
@@ -97,13 +103,38 @@ impl Kind {
     }
 }
 
+/// One line of the decline log: the command, the kind letter and the reason, tab separated. A tab or a line break in
+/// the reason would split the line, so each becomes a space.
+fn decline_line(command: &str, kind: Kind, reason: &str) -> String {
+    let reason: String = reason.chars().map(|c| if matches!(c, '\t' | '\n' | '\r') { ' ' } else { c }).collect();
+
+    format!("{command}\t{}\t{reason}\n", kind.letter())
+}
+
+/// Append the hand-over to the file `VIS_DECLINE_LOG` names, when it is set. The file is opened for append and the
+/// line goes out in one write, so concurrent runs add whole lines; a failure to write is ignored, because the run is
+/// about to go to Node and the log is only a measurement.
+fn log_decline(reason: &str, kind: Kind) {
+    let Some(path) = env::var_os(DECLINE_LOG).filter(|path| !path.is_empty()) else {
+        return;
+    };
+    let args: Vec<String> = env::args_os().skip(1).map(|argument| argument.to_string_lossy().into_owned()).collect();
+    let line = decline_line(&crate::route::command_label(&args), kind, reason);
+
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
 /// Hand the run to Node, after naming the reason and its [`Kind`] on stderr when `VIS_DEBUG_DECLINE` is set (to
 /// anything but `0` or the empty string). Nothing is printed otherwise, so the delegated run's stderr stays
-/// Node's alone.
+/// Node's alone. When `VIS_DECLINE_LOG` names a file the hand-over is also appended there.
 pub(crate) fn delegate_because<S: AsRef<OsStr>>(reason: &str, kind: Kind, args: &[S]) -> ! {
     if env::var_os("VIS_DEBUG_DECLINE").is_some_and(|value| !value.is_empty() && value != "0") {
         eprintln!("vis: handing the run to Node: [{}] {reason}", kind.letter());
     }
+
+    log_decline(reason, kind);
 
     delegate(args)
 }
@@ -206,6 +237,59 @@ mod kind_tests {
         assert_eq!(Kind::of(reason_of(&ConfigState::Dynamic)), Kind::Js);
         assert_eq!(reason_of(&literal), reason::CONFIG_STATIC_NODE_ONLY);
         assert_eq!(Kind::of(reason_of(&literal)), Kind::Parity);
+    }
+
+    #[test]
+    fn the_decline_line_keeps_one_reason_on_one_line() {
+        assert_eq!(decline_line("list", Kind::Parity, "a shape"), "list\tP\ta shape\n");
+        assert_eq!(
+            decline_line("cache clean", Kind::Ruled, "two\nlines\tand a tab"),
+            "cache clean\tR\ttwo lines and a tab\n"
+        );
+    }
+
+    /// Every `reason` constant is classified here on purpose: a new one fails this test until it is listed with its kind,
+    /// so a reason cannot join `Kind::of` (or fall to its `Parity` default) unnoticed.
+    #[test]
+    fn every_reason_constant_has_a_deliberate_kind() {
+        macro_rules! classified {
+            ($($name:ident => $kind:expr),* $(,)?) => {
+                [$((stringify!($name), reason::$name, $kind)),*]
+            };
+        }
+
+        let table = classified! {
+            CONFIG_NEEDS_NODE => Kind::Js,
+            CONFIG_ONLY_NODE_READS => Kind::Js,
+            CONFIG_NODE_EVALUATES => Kind::Js,
+            CONFIG_STATIC_NODE_ONLY => Kind::Parity,
+            INIT_PROMPT => Kind::Js,
+            PROMPT_BEFORE_EDIT => Kind::Js,
+            CHANGELOG_FORMATTER => Kind::Ruled,
+            ATTEST_VERIFY_LEAF => Kind::Ruled,
+        };
+
+        for (name, text, kind) in table {
+            assert_eq!(Kind::of(text), kind, "{name}");
+        }
+
+        // A Windows checkout has CRLF line ends, which the module's closing brace is searched without.
+        let source = include_str!("process.rs").replace("\r\n", "\n");
+        let module = source
+            .split("pub(crate) mod reason {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("the reason module");
+        let mut declared: Vec<&str> = module
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("pub(crate) const ")?.split(':').next())
+            .collect();
+        let mut listed: Vec<&str> = table.iter().map(|(name, ..)| *name).collect();
+
+        declared.sort_unstable();
+        listed.sort_unstable();
+
+        assert_eq!(declared, listed, "a `reason` constant is missing from, or only in, the table above");
     }
 
     #[test]

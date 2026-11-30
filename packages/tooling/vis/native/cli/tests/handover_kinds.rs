@@ -146,3 +146,48 @@ fn x_runs_the_users_file_in_node_so_its_hand_overs_are_js() {
         "{preload}"
     );
 }
+
+/// The lines `VIS_DECLINE_LOG` collected from one run handed to Node, or `None` when no file was made.
+fn decline_log(args: &[&str], set: bool) -> Option<String> {
+    let log = std::env::temp_dir().join(format!("vis-decline-log-{}-{set}-{}.tsv", std::process::id(), args.join("-")));
+
+    let _ = fs::remove_file(&log);
+
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_vis"));
+
+    command
+        .args(args)
+        .env("VIS_FALLBACK_ENTRY", "/nonexistent/vis-entry.js")
+        .env("VIS_NODE", "/nonexistent/node")
+        .env("VIS_PARITY_DECLINE", "1");
+
+    if set {
+        command.env("VIS_DECLINE_LOG", &log);
+    } else {
+        command.env_remove("VIS_DECLINE_LOG");
+    }
+
+    command.output().expect("run the binary");
+
+    let text = fs::read_to_string(&log).ok();
+
+    let _ = fs::remove_file(&log);
+
+    text
+}
+
+#[test]
+fn a_hand_over_appends_its_command_kind_and_reason_to_the_decline_log() {
+    let ruled = decline_log(&["fmt"], true).expect("a log for `fmt`");
+    let parity = decline_log(&["doctor"], true).expect("a log for `doctor`");
+    let grouped = decline_log(&["release", "publish"], true).expect("a log for `release publish`");
+
+    assert!(ruled.starts_with("fmt\tR\t") && ruled.ends_with('\n') && ruled.lines().count() == 1, "{ruled}");
+    assert!(parity.starts_with("doctor\tP\t") && parity.lines().count() == 1, "{parity}");
+    assert!(grouped.starts_with("release publish\tR\t"), "{grouped}");
+}
+
+#[test]
+fn nothing_is_logged_when_the_variable_is_unset() {
+    assert_eq!(decline_log(&["fmt"], false), None);
+}
