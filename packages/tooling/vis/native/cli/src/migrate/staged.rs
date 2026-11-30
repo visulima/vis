@@ -20,6 +20,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use crate::js::{is_js_whitespace, trim};
@@ -451,9 +452,11 @@ fn rewrite_pre_commit(tool: &Staged, context: &Context, plan: &mut Plan, directo
 
 /// `rewriteHooks`.
 fn rewrite_hooks(tool: &Staged, context: &Context, plan: &mut Plan) -> Result<(), Declined> {
-    // The second rewrite reads what the first wrote, which a plan made from the files as they are cannot follow.
-    let hooks =
-        HOOK_DIRECTORIES.map(|directory| fs::canonicalize(context.root.join(directory).join("pre-commit")).ok());
+    // The second rewrite reads what the first wrote, which a plan made from the files as they are cannot follow. A link and a
+    // hard link both name one file, and only the device and the inode tell they do.
+    let hooks = HOOK_DIRECTORIES.map(|directory| {
+        fs::metadata(context.root.join(directory).join("pre-commit")).ok().map(|meta| (meta.dev(), meta.ino()))
+    });
 
     if hooks[0].is_some() && hooks[0] == hooks[1] {
         return Err("two hook directories that name one pre-commit hook");
@@ -781,6 +784,21 @@ mod tests {
             spliced > 200 && without_place > 20 && handed_over > 10 && staged > 20,
             "{spliced} {without_place} {handed_over} {staged}"
         );
+    }
+
+    #[test]
+    fn two_hard_linked_hooks_are_handed_over() {
+        let root = test_workspace(
+            "staged-hard-link",
+            &[("package.json", "{\"lint-staged\":{\"*.ts\":\"eslint\"}}\n"), (".husky/pre-commit", "npx lint-staged\n")],
+        );
+
+        fs::create_dir_all(root.join(".vis/hooks")).unwrap();
+        fs::hard_link(root.join(".husky/pre-commit"), root.join(".vis/hooks/pre-commit")).unwrap();
+
+        assert!(plan_flow(|context, plan| flow(&LINT_STAGED, context, plan), &root, false).is_err());
+
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
