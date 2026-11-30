@@ -51,8 +51,9 @@ use serde_json::Value;
 use crate::config_workspace::{module_config, INERT};
 use crate::js::{is_index_like, trim};
 use crate::node_context::config_context_is_native;
+use crate::process::Kind;
 use crate::term::piped_stdout_colour_level;
-use crate::vis_config::{convert_default_export, object_properties};
+use crate::vis_config::{convert_default_export, object_properties, ConfigState};
 use args::{Concurrency, Options};
 use git::{Failure, Git};
 use render::{Renderer, Status};
@@ -181,8 +182,30 @@ fn git_version(text: &str) -> Option<(u32, u32)> {
     Some((major, minor))
 }
 
-/// Everything the run needs, read without changing anything, or `None` when Node must answer.
-fn prepare(args: &[String]) -> Option<Plan> {
+/// Why a run that [`prepare`] declines goes to Node, and its kind.
+type Handover = (&'static str, Kind);
+
+/// The hand-over for an unsupported `staged` shape or config: a parity gap.
+const UNSUPPORTED_SHAPE: Handover = ("a `staged` shape or config the binary does not answer", Kind::Parity);
+
+/// The hand-over of a run whose config could not be read as a literal: user JavaScript when Node must evaluate the
+/// config, else the unsupported shape.
+fn config_handover(config: &ConfigState) -> Handover {
+    if *config == ConfigState::Dynamic {
+        (crate::process::reason::CONFIG_NEEDS_NODE, Kind::Js)
+    } else {
+        UNSUPPORTED_SHAPE
+    }
+}
+
+/// The config file of `cwd` and its value, or the hand-over for a config the binary cannot read as a literal.
+fn config_of(cwd: &Path) -> Result<(PathBuf, Value), Handover> {
+    module_config(cwd).ok_or_else(|| config_handover(&crate::vis_config::read(cwd)))
+}
+
+/// Everything the run needs, read without changing anything, or `None` when Node must answer. `why` names the
+/// hand-over for a `None`: it stays the unsupported shape unless the config is what Node has to evaluate.
+fn prepare(args: &[String], why: &mut Handover) -> Option<Plan> {
     let options = args::parse(args)?;
 
     if env::var_os(CONCURRENT_ENV_VAR).is_some() || !config_context_is_native() {
@@ -191,7 +214,14 @@ fn prepare(args: &[String]) -> Option<Plan> {
 
     let colour = piped_stdout_colour_level(args)? > 0;
     let cwd = env::current_dir().ok()?;
-    let (path, config) = module_config(&cwd)?;
+    let (path, config) = match config_of(&cwd) {
+        Ok(found) => found,
+        Err(handover) => {
+            *why = handover;
+
+            return None;
+        }
+    };
     let entries = staged_entries(&path, &config)?;
     let search = tasks::search_path(&cwd)?;
     let git = Git::new(&cwd, &search);
@@ -518,13 +548,48 @@ fn execute(plan: &Plan) -> i32 {
 
 /// Answers `vis staged …` natively or hands the whole invocation to Node.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
-    let Some(plan) = prepare(args) else {
-        crate::process::delegate_because(
-            "a `staged` shape or config the binary does not answer",
-            crate::process::Kind::Parity,
-            raw_args,
-        )
-    };
+    let mut why = UNSUPPORTED_SHAPE;
+    let Some(plan) = prepare(args, &mut why) else { crate::process::delegate_because(why.0, why.1, raw_args) };
 
     exit(execute(&plan))
+}
+
+#[cfg(test)]
+mod handover_tests {
+    use super::*;
+
+    #[test]
+    fn a_config_node_evaluates_is_user_javascript_and_every_other_decline_is_a_parity_gap() {
+        assert_eq!(config_handover(&ConfigState::Dynamic), (crate::process::reason::CONFIG_NEEDS_NODE, Kind::Js));
+        assert_eq!(config_handover(&ConfigState::Absent), UNSUPPORTED_SHAPE);
+        assert_eq!(config_handover(&ConfigState::Static(serde_json::json!({ "staged": {} }))), UNSUPPORTED_SHAPE);
+        assert_eq!(UNSUPPORTED_SHAPE.1, Kind::Parity);
+    }
+
+    #[test]
+    fn the_config_step_names_the_config_only_when_it_could_not_read_one() {
+        let directory = env::temp_dir().join(format!("vis-staged-handover-{}", std::process::id()));
+
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+
+        let handover = |config: &str| {
+            std::fs::write(directory.join("vis.config.ts"), config).unwrap();
+
+            config_of(&directory).unwrap_err()
+        };
+
+        let dynamic = handover("import base from './base.js';\nexport default base;\n");
+
+        // A literal the native path reads is no hand-over at all; a `.json` beside it is the unsupported shape.
+        std::fs::write(directory.join("vis.config.ts"), "export default { staged: {} };\n").unwrap();
+        let read = config_of(&directory).is_ok();
+        std::fs::write(directory.join("vis.config.json"), "{}").unwrap();
+        let beside_json = config_of(&directory).unwrap_err();
+        let _ = std::fs::remove_dir_all(&directory);
+
+        assert_eq!(dynamic, (crate::process::reason::CONFIG_NEEDS_NODE, Kind::Js));
+        assert!(read);
+        assert_eq!(beside_json, UNSUPPORTED_SHAPE);
+    }
 }
