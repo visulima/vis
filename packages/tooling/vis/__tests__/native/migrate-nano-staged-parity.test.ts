@@ -48,7 +48,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
     it.each(RUNS)("inlines the package.json block into a new vis.config.ts (%j)", (...args: string[]) => {
         expect.hasAssertions();
 
-        const result = expectParity(configured({}, { devDependencies: { "nano-staged": "^0.8.0", "lint-staged": "1" } }), args);
+        const result = expectParity(configured({}, { devDependencies: { "lint-staged": "1", "nano-staged": "^0.8.0" } }), args);
 
         expect(result.stdout).toContain("Migrating nano-staged");
     });
@@ -92,7 +92,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         expect.hasAssertions();
 
         const rc = JSON.stringify(CONFIG);
-        const result = expectParity(workspace({ ".nano-staged.json": rc, ".nano-staged.cjs": "module.exports = {};\n", ".nanostagedrc": rc, "nano-staged.config.ts": "export default {};\n" }), APPLY);
+        const result = expectParity(workspace({ ".nano-staged.cjs": "module.exports = {};\n", ".nano-staged.json": rc, ".nanostagedrc": rc, "nano-staged.config.ts": "export default {};\n" }), APPLY);
 
         expect(result.stdout).toContain("Config files removed: 4");
         expect(result.stderr).toContain("Non-JSON nano-staged config found");
