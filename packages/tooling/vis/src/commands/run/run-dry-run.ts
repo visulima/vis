@@ -266,6 +266,11 @@ const renderPlanText = ({ logger, plan, taskGraph, walk }: { logger: DryRunLogge
     logger.info("");
 };
 
+/** Written directly, not through the logger: the document must reach stdout exactly as serialised. */
+const writePlanJson = (plan: DryRunPlan, pretty: boolean): void => {
+    process.stdout.write(`${JSON.stringify(plan, null, pretty ? 2 : undefined)}\n`);
+};
+
 /**
  * Prints the `--dry-run` execution plan. Text lists one line per task in
  * dependency order, annotated with its cache, trace and split-segment state.
@@ -302,8 +307,7 @@ export const printDryRunPlan = async ({
     const { plan, walk } = buildDryRunPlan({ affectedFiles, config, currentOs, lookup, persistentTasks, taskGraph });
 
     if (format === "json") {
-        // Written directly, not through the logger: the document must reach stdout exactly as serialised.
-        process.stdout.write(`${JSON.stringify(plan, null, pretty ? 2 : undefined)}\n`);
+        writePlanJson(plan, pretty);
 
         return;
     }
@@ -313,9 +317,7 @@ export const printDryRunPlan = async ({
 
 /** The plan JSON for a run that selected nothing to run. */
 export const printEmptyDryRunPlan = (pretty: boolean): void => {
-    const plan: DryRunPlan = { persistentTasks: [], roots: [], tasks: [] };
-
-    process.stdout.write(`${JSON.stringify(plan, null, pretty ? 2 : undefined)}\n`);
+    writePlanJson({ persistentTasks: [], roots: [], tasks: [] }, pretty);
 };
 
 const STDOUT_LOG_METHODS: ReadonlySet<PropertyKey> = new Set(["debug", "info", "log", "success"]);
