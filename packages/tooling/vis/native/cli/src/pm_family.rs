@@ -1,5 +1,5 @@
 //! Native ports of the small "translate-and-exec" package-manager commands:
-//! `remove`, `dedupe`, `link`, `unlink`, `outdated`, `why`. Each detects the PM,
+//! `remove`, `dedupe`, `link`, `unlink`, `why`. Each detects the PM,
 //! maps its vis flags to the PM's invocation via `vis_core::resolve`, and execs it.
 //!
 //! Flag handling mirrors the fixed exec/pm behavior: known vis flags are consumed
@@ -12,8 +12,7 @@ use std::path::{Path, PathBuf};
 
 use vis_core::detect::{detect_package_manager, DetectPackageManagerOptions};
 use vis_core::resolve::{
-    resolve_dedupe, resolve_link, resolve_outdated, resolve_remove, resolve_unlink, resolve_why, OutdatedFormat,
-    OutdatedOptions, RemoveOptions, WhyOptions,
+    resolve_dedupe, resolve_link, resolve_remove, resolve_unlink, resolve_why, RemoveOptions, WhyOptions,
 };
 
 use crate::error::{self, WrapperError};
@@ -141,14 +140,14 @@ pub fn run(full_args: &[String], raw_args: &[OsString]) -> ! {
     }
 
     // A plain `install.backend` of npm, pnpm or bun runs here, but only where Node reads the same
-    // config (a monorepo root) and never for `outdated`, whose Node form is the `check` command.
+    // config (a monorepo root).
     // Any other pin is left to Node.
     let pinned = crate::vis_config::native_backend_pin(&config);
-    let pin = pinned.filter(|_| verb != "outdated" && crate::vis_config::node_reads_pin(&cwd));
+    let pin = pinned.filter(|_| crate::vis_config::node_reads_pin(&cwd));
 
     // Where Node finds no monorepo root it drops every config, so a pin there is not Node's to honour:
     // the native detector answers the same way Node's installer detection does, with no backend.
-    let ignored_by_node = pinned.is_some() && verb != "outdated" && crate::root_search::node_ignores_config(&cwd);
+    let ignored_by_node = pinned.is_some() && crate::root_search::node_ignores_config(&cwd);
 
     // link, dedupe, unlink and why run Node's handler at the workspace root, not at the invocation directory.
     // A turbo.json above `cwd` makes that folder Node's root even where no package manager marks a workspace.
@@ -223,40 +222,6 @@ pub fn run(full_args: &[String], raw_args: &[OsString]) -> ! {
 
             resolve_unlink(&pm, &version, parsed.rest.clone(), has(&parsed, "recursive"))
         }
-        "outdated" => {
-            let parsed = scan(args, &|token| match token {
-                "--long" => Some(("long", false)),
-                "-r" | "--recursive" => Some(("recursive", false)),
-                "-w" | "--workspace-root" => Some(("workspace-root", false)),
-                "-P" | "--prod" => Some(("prod", false)),
-                "-D" | "--dev" => Some(("dev", false)),
-                "--no-optional" => Some(("no-optional", false)),
-                "--compatible" => Some(("compatible", false)),
-                "-g" | "--global" => Some(("global", false)),
-                "--format" => Some(("format", true)),
-                "-F" | "--filter" => Some(("filter", true)),
-                _ => None,
-            });
-
-            resolve_outdated(
-                &pm,
-                &version,
-                OutdatedOptions {
-                    compatible: has(&parsed, "compatible"),
-                    dev: has(&parsed, "dev"),
-                    filter: collect(&parsed, "filter"),
-                    format: first(&parsed, "format")
-                        .map_or_else(OutdatedFormat::default, |format| OutdatedFormat::parse(&format)),
-                    global: has(&parsed, "global"),
-                    long: has(&parsed, "long"),
-                    no_optional: has(&parsed, "no-optional"),
-                    packages: parsed.rest.clone(),
-                    prod: has(&parsed, "prod"),
-                    recursive: has(&parsed, "recursive"),
-                    workspace_root: has(&parsed, "workspace-root"),
-                },
-            )
-        }
         "why" => {
             let parsed = scan(args, &|token| match token {
                 "--json" => Some(("json", false)),
@@ -294,15 +259,9 @@ pub fn run(full_args: &[String], raw_args: &[OsString]) -> ! {
     };
 
     let outcome = match resolved {
-        // `outdated`/`why` exit 1 from npm/pnpm when results are FOUND, a non-error case the Node handlers suppress.
+        // `why` exits 1 from npm/pnpm when results are FOUND, a non-error case the Node handler suppresses.
         // Match that so the native path doesn't break `&&` chains / CI on the common case.
-        Ok(command) => run_resolved(verb, &command, &cwd).map(|code| {
-            if matches!(verb, "outdated" | "why") && code == 1 {
-                0
-            } else {
-                code
-            }
-        }),
+        Ok(command) => run_resolved(verb, &command, &cwd).map(|code| if verb == "why" && code == 1 { 0 } else { code }),
         Err(error) => Err(WrapperError::usage(verb, error.to_string())),
     };
 

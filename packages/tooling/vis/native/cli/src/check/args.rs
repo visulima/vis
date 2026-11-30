@@ -41,9 +41,9 @@ fn plain(value: &str) -> bool {
     !value.is_empty() && !value.starts_with('-') && value.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
-/// The flags of `args` (`check` or `c`, then the rest), or `None` for a shape Node answers.
+/// The flags of `args` (`check`, `c` or `outdated`, then the rest), or `None` for a shape Node answers.
 pub(super) fn parse(args: &[String]) -> Option<Flags> {
-    if !matches!(args.first().map(String::as_str), Some("check" | "c")) {
+    if !matches!(args.first().map(String::as_str), Some("check" | "c" | "outdated")) {
         return None;
     }
 
@@ -198,6 +198,7 @@ mod tests {
             }
         );
         assert!(parse(&tokens(&["c"])).is_some());
+        assert!(parse(&tokens(&["outdated", "--format", "json", "calm"])).is_some());
         assert!(parse(&tokens(&["check", "--prod", "calm"])).is_some());
         assert!(parse(&tokens(&["check", "--format", "table", "calm"])).is_some());
     }
@@ -242,7 +243,8 @@ mod tests {
             assert!(parse(&tokens(&list)).is_none(), "{rest:?}");
         }
 
-        assert!(parse(&tokens(&["outdated"])).is_none());
+        assert!(parse(&tokens(&["update"])).is_none());
+        assert!(parse(&tokens(&["outdated", "--ai"])).is_none());
         assert!(parse(&tokens(&[])).is_none());
     }
 }

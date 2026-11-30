@@ -75,6 +75,8 @@ static ROUTES: &[Route] = &[
     answers(&["cache", "why"], crate::cache_why::run),
     answers(&["check"], crate::check::run),
     answers(&["c"], crate::check::run),
+    // An alias of `check` in the manifest and in Node, so it is answered (or handed over) exactly as `check` is.
+    answers(&["outdated"], crate::check::run),
     answers(&["list"], crate::list::run),
     answers(&["replay"], crate::replay::run),
     answers(&["task-why"], crate::task_why::run),
@@ -126,7 +128,6 @@ static ROUTES: &[Route] = &[
     answers(&["dedupe"], crate::pm_family::run),
     answers(&["link"], crate::pm_family::run),
     answers(&["unlink"], crate::pm_family::run),
-    answers(&["outdated"], crate::pm_family::run),
     answers(&["why"], crate::pm_family::run),
     #[cfg(unix)]
     answers(&["migrate", "gitleaks"], crate::migrate::gitleaks::run),

@@ -97,8 +97,8 @@ const TRACED: Record<string, Case> = {
 };
 
 /**
- * `outdated` prints a catalog notice that the stubbed package manager of this suite does not reproduce, so its native answer
- * is not compared with Node's; it is only handed over under the tracing settings and must match Node through the hand-off.
+ * `outdated` is the alias of `check`, which answers natively only for a CI run; this suite's runs are not one, so it is
+ * only handed over under the tracing settings and must match Node through the hand-off.
  */
 const OUTDATED: Case = { args: ["outdated"], files: workspaceFiles(app("a")) };
 

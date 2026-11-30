@@ -20,7 +20,7 @@ import { GROUP_LISTINGS } from "./group-listing.mjs";
 // `--help` / `-h` before a `--` is vis's own help for these too (except `x`, whose entry keeps it for the file
 // name Node takes it for): the binary answers it from its manifest and never asks the package manager, so
 // the launcher needs no help rule for them. `Help` in `native/cli/src/route.rs` is the binary's half.
-const NATIVE_COMMANDS = new Set(["--version", "-V", "__native-info", "__pm-shim", "dedupe", "exec", "link", "outdated", "pm", "remove", "unlink", "why", "x"]);
+const NATIVE_COMMANDS = new Set(["--version", "-V", "__native-info", "__pm-shim", "dedupe", "exec", "link", "pm", "remove", "unlink", "why", "x"]);
 
 // `--help` / `-h` anywhere before a `--` separator.
 const asksForHelp = (args) => {
@@ -806,7 +806,7 @@ const checkShapeIsNative = (rest) => {
     return !(seen.has("-D") && seen.has("-P"));
 };
 
-// Whether `vis check` (and its alias `c`) can pass the binary's native gate (`answer` in `native/cli/src/check/mod.rs`): the install
+// Whether `vis check` (and its aliases `c` and `outdated`) can pass the binary's native gate (`answer` in `native/cli/src/check/mod.rs`): the install
 // context (a CI run off a terminal with no setting that changes Node's output), at the workspace root, with no colour the
 // binary cannot decide and no proxy, CA file or Node option, since the run asks the registry. The binary re-checks everything,
 // including the workspace, the config and the `.npmrc`; this only skips the extra process when it would delegate anyway.
@@ -2136,7 +2136,7 @@ const helpOrNative = (args, mayRunNatively) => {
 // shape to Node, as it does for `hook run`; the launcher does not check those flags.
 // The ones that print no logger output of their own still trace under `DEBUG` and `CEREBRO_*` in Node, so a run with either
 // goes to Node (`--help` is the binary's whatever the environment is); `x` runs a file through a lean entry that traces nothing.
-const TRACED_NATIVE_COMMANDS = new Set(["dedupe", "exec", "link", "outdated", "pm", "remove", "unlink", "why"]);
+const TRACED_NATIVE_COMMANDS = new Set(["dedupe", "exec", "link", "pm", "remove", "unlink", "why"]);
 
 const alwaysNative = (command, subcommand, args, environment) => {
     const traced
@@ -2157,7 +2157,7 @@ const NATIVE_SHAPE_GATES = new Map([
     ["attest", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => attestMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     // `audit --format json`, answered only when the scan finds nothing.
     ["audit", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => auditMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
-    // `check` and its alias: see `check` below.
+    // `check` and its aliases (`c`, `outdated`): see `check` below.
     ["c", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => checkMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     // `cache list`, `cache size` (`cache.rs`), `cache clean` (`cache_clean.rs`), `cache prune` (`cache_prune.rs`), `cache hash` (`cache_hash.rs`) and `cache why` (`cache_why.rs`); the binary hands every other shape to Node itself.
     [
@@ -2170,7 +2170,7 @@ const NATIVE_SHAPE_GATES = new Map([
             return helpOrNative(args, () => cacheMayRunNatively(subcommand, platform, environment, args, interactive));
         },
     ],
-    // The outdated check, typed `check` or `c`: the table, JSON and minimal formats of a workspace of plain version ranges; `--ai`, `--security-config` and the rest stay in Node.
+    // The outdated check, typed `check`, `c` or `outdated`: the table, JSON and minimal formats of a workspace of plain version ranges; `--ai`, `--security-config` and the rest stay in Node.
     ["check", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => checkMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     // No flags, `--dry-run` and `--lockfile`; a terminal stdout stays in Node, where pail colours its output and the binary does not.
     ["clean", ({ args, environment, interactive, platform }) => helpOrNative(args, () => cleanMayRunNatively(platform, environment, args, interactive))],
@@ -2221,6 +2221,8 @@ const NATIVE_SHAPE_GATES = new Map([
     ],
     // The report without a terminal (`--dry-run`, `--format`, `--pin`, `--prod`); a terminal is the interactive picker, which stays in Node.
     ["optimize", ({ args, environment, interactive, platform }) => helpOrNative(args, () => optimizeMayRunNatively(platform, environment, args, interactive))],
+    // `outdated` is an alias of `check` (the manifest and the Node command say so), so it takes the same gate.
+    ["outdated", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => checkMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     // `release next-version` (`release/next_version.rs`), `release status`, `release plan` (`release/status.rs`), `release check`
     // without `--strict` (`release/check.rs`), `release ci plan` (`release/ci_plan.rs`), `release changelog` for the default formatter
     // (`release/changelog/command.rs`) and bare `release`, which is its help; every other `release` subcommand publishes, writes files or runs

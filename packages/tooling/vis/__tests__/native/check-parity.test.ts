@@ -26,6 +26,8 @@ import { binary, Harness, json, nodeEntry, workspaceFiles } from "./workspace-pa
 
 const harness = new Harness(["check"]);
 const alias = new Harness(["c"]);
+// `outdated` is the other alias of `check` (the manifest and the Node command both say so): it is answered or handed over exactly as `check` is.
+const outdatedAlias = new Harness(["outdated"]);
 
 const CACHE = "node_modules/.cache/vis/outdated-cache.json";
 const ACCEPT = "application/vnd.npm.install-v1+json";
@@ -199,6 +201,7 @@ const parity = async ({ args, ci = true, command = harness, extra, files = works
 interface Delegation {
     args: string[];
     ci?: boolean;
+    command?: Harness;
     extra?: Record<string, string>;
     files?: Files;
     /** Node itself would reach out (an AI runner, say), so only the hand-over is checked. */
@@ -206,12 +209,12 @@ interface Delegation {
 }
 
 /** The native side declines (exit 70 without the Node entry, nothing printed or written) and the delegated run matches Node. */
-const delegation = async ({ args, ci = true, extra, files = workspace(), nativeOnly = false }: Delegation): Promise<Result> => {
-    const [nodeRoot, nativeRoot] = harness.pair(files);
+const delegation = async ({ args, ci = true, command = harness, extra, files = workspace(), nativeOnly = false }: Delegation): Promise<Result> => {
+    const [nodeRoot, nativeRoot] = command.pair(files);
     const env = environment(extra);
-    const probe = harness.materialize("native", files);
+    const probe = command.materialize("native", files);
     const before = Harness.snapshot(probe);
-    const declined = harness.runNative(args, probe, env, ci);
+    const declined = command.runNative(args, probe, env, ci);
 
     expect(declined.status, `stdout: ${declined.stdout}`).toBe(70);
     expect(declined.stdout, "a declined run prints nothing").toBe("");
@@ -221,8 +224,8 @@ const delegation = async ({ args, ci = true, extra, files = workspace(), nativeO
         return declined;
     }
 
-    const node = harness.runNode(args, nodeRoot, env, ci);
-    const delegated = harness.runNative(args, nativeRoot, { ...env, VIS_FALLBACK_ENTRY: nodeEntry, VIS_NODE: process.execPath }, ci);
+    const node = command.runNode(args, nodeRoot, env, ci);
+    const delegated = command.runNative(args, nativeRoot, { ...env, VIS_FALLBACK_ENTRY: nodeEntry, VIS_NODE: process.execPath }, ci);
 
     expect(outcomeOf(delegated, nativeRoot)).toStrictEqual(outcomeOf(node, nodeRoot));
 
@@ -235,6 +238,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
     beforeAll(async () => {
         harness.setup("vis-check-parity-");
         alias.setup("vis-check-parity-alias-");
+        outdatedAlias.setup("vis-check-parity-outdated-");
         scratch = realpathSync(mkdtempSync(join(tmpdir(), "vis-check-parity-home-")));
         // A home with nothing in it, for the runs that read no `~/.npmrc`.
         mkdirSync(join(scratch, "home"));
@@ -251,6 +255,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         stub.kill();
         harness.teardown();
         alias.teardown();
+        outdatedAlias.teardown();
         rmSync(scratch, { force: true, recursive: true });
     });
 
@@ -280,6 +285,19 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             const native = await parity({ args: [...NO_SECURITY, "--format", "minimal"], command: alias });
 
             expect(native.stdout).toContain("calm  ^1.0.0 → ^1.2.0");
+        });
+
+        it.each([
+            { args: [...NO_SECURITY, "--format", "minimal"] },
+            { args: [...NO_SECURITY, "--format", "json"] },
+            { args: NO_SECURITY },
+            { args: [...NO_SECURITY, "--format", "json", "--target", "patch", "calm"] },
+        ])("answers through the alias `outdated` as it does `check` ($args)", async ({ args }) => {
+            expect.hasAssertions();
+
+            const native = await parity({ args, command: outdatedAlias });
+
+            expect(native.stdout).toContain("Checking");
         });
 
         it("asks the registry once for each name, for the abbreviated metadata", async () => {
@@ -654,6 +672,32 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect.hasAssertions();
 
             await delegation({ args: [...NO_SECURITY, "--format", "minimal"], ci: false });
+        });
+    });
+
+    describe("a shape of the alias `outdated` that is Node's", () => {
+        it.each([
+            { args: [...NO_SECURITY, "--ai-type", "security"], label: "--ai-type" },
+            { args: [...NO_SECURITY, "--format=json"], label: "a flag written with =" },
+            { args: [...NO_SECURITY, "--long", "--format", "minimal"], label: "a flag the package manager's own outdated takes" },
+            { args: [...NO_SECURITY, "-r", "--format", "minimal"], label: "-r" },
+            { args: [...NO_SECURITY, "--dev", "--prod"], label: "--dev with --prod" },
+        ])("hands $label to Node", async ({ args }) => {
+            expect.hasAssertions();
+
+            await delegation({ args, command: outdatedAlias });
+        });
+
+        it("hands a run that is no CI run to Node", async () => {
+            expect.hasAssertions();
+
+            await delegation({ args: [...NO_SECURITY, "--format", "minimal"], ci: false, command: outdatedAlias });
+        });
+
+        it("hands an environment Node reads differently to Node", async () => {
+            expect.hasAssertions();
+
+            await delegation({ args: [...NO_SECURITY, "--format", "minimal"], command: outdatedAlias, extra: { HTTPS_PROXY: "http://127.0.0.1:1" } });
         });
     });
 

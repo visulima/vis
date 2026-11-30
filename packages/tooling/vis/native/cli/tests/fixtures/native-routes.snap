@@ -2372,12 +2372,17 @@
 ["outdated"] => outdated
 ["outdated","--"] => outdated
 ["outdated","--","--help"] => outdated
+["outdated","--ai"] => outdated
 ["outdated","--format","json"] => outdated
+["outdated","--format=json"] => outdated
 ["outdated","--help"] => surface
+["outdated","--long"] => outdated
 ["outdated","--no-color","-h"] => surface
+["outdated","--no-security","--format","minimal","react"] => outdated
 ["outdated","--version"] => outdated
 ["outdated","--version","--help"] => surface
 ["outdated","-h"] => surface
+["outdated","-r"] => outdated
 ["outdated","bloom","status"] => outdated
 ["outdated","bloom","status","--help"] => surface
 ["outdated","list"] => outdated
