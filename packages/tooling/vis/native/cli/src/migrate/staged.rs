@@ -790,7 +790,10 @@ mod tests {
     fn two_hard_linked_hooks_are_handed_over() {
         let root = test_workspace(
             "staged-hard-link",
-            &[("package.json", "{\"lint-staged\":{\"*.ts\":\"eslint\"}}\n"), (".husky/pre-commit", "npx lint-staged\n")],
+            &[
+                ("package.json", "{\"lint-staged\":{\"*.ts\":\"eslint\"}}\n"),
+                (".husky/pre-commit", "npx lint-staged\n"),
+            ],
         );
 
         fs::create_dir_all(root.join(".vis/hooks")).unwrap();
