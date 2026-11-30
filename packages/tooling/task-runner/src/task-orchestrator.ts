@@ -366,7 +366,7 @@ class TaskOrchestrator {
 
             // Run "always" tasks after the main graph, even if it failed.
             // Skipped on SIGINT — the user's explicit ask is to stop now.
-            if (this.#alwaysTasks.length > 0 && !this.#aborted) {
+            if (this.#alwaysTasks.length > 0 && !this.#aborted && !this.#dryRun) {
                 await this.#runAlwaysTasks();
             }
         } finally {
@@ -375,7 +375,8 @@ class TaskOrchestrator {
             this.#lifeCycle.endCommand?.();
         }
 
-        if (this.#taskGraph && !this.#aborted) {
+        if (this.#taskGraph && !this.#aborted && !this.#dryRun) {
+            // A dry run executed nothing, so it leaves the previous run's summary alone.
             // Summary persistence is a side effect of a finished run,
             // not part of its success criterion. A failing disk write
             // (EACCES, ENOSPC, EROFS in CI sandboxes, …) used to
@@ -644,15 +645,15 @@ class TaskOrchestrator {
 
         const hash = await this.#computeDeclaredHash(task);
 
-        if (this.#dryRun) {
-            return this.#dryRunResult(task, startTime);
-        }
-
         // The hash above leaves out a dependency that has no key, so it cannot vouch for this run.
         const keyed = !this.#hasUnkeyedDependency(task);
 
         if (!keyed) {
             this.#unkeyedTasks.add(task.id);
+        }
+
+        if (this.#dryRun) {
+            return this.#dryRunResult(task, startTime, await this.#dryRunCacheState(task, hash, keyed));
         }
 
         if (!this.#skipCache && task.cache !== false && keyed) {
@@ -705,7 +706,11 @@ class TaskOrchestrator {
         // would really run it, defeating `--dry-run` for every
         // autoFingerprint task and any `hashMode: "trace"` opt-in.
         if (this.#dryRun) {
-            return this.#dryRunResult(task, startTime);
+            // No key exists before the run, so the lookup cannot be answered here,
+            // and neither can the key of anything that depends on this task.
+            this.#unkeyedTasks.add(task.id);
+
+            return this.#dryRunResult(task, startTime, this.#skipCache || task.cache === false ? "disabled" : "unknown");
         }
 
         // Reasons are recorded for the run summary whether or not the
@@ -1261,10 +1266,24 @@ class TaskOrchestrator {
         return result;
     }
 
-    #dryRunResult(task: Task, startTime: number): TaskResult {
+    /** The read-only cache lookup a dry run reports. */
+    async #dryRunCacheState(task: Task, hash: string, keyed: boolean): Promise<NonNullable<TaskResult["dryRunCache"]>> {
+        if (this.#skipCache || task.cache === false) {
+            return "disabled";
+        }
+
+        if (!keyed) {
+            return "unknown";
+        }
+
+        return (await this.#cache.get(hash)) ? "hit" : "miss";
+    }
+
+    #dryRunResult(task: Task, startTime: number, dryRunCache: NonNullable<TaskResult["dryRunCache"]>): TaskResult {
         const cacheStatus = task.hash ? `[hash: ${task.hash.slice(0, 12)}...]` : "[no hash]";
         const result: TaskResult = {
             code: 0,
+            dryRunCache,
             endTime: Date.now(),
             startTime,
             status: "skipped",

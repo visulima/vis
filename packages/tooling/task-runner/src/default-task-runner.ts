@@ -287,10 +287,13 @@ const defaultTaskRunner = async (_tasks: Task[], options: TaskRunnerOptions, con
         workspaceRoot,
     });
 
-    await cache.ensureReady();
+    // A dry run only reads: it creates no cache directory and evicts nothing.
+    if (!options.dryRun) {
+        await cache.ensureReady();
 
-    // Clean old cache entries in the background
-    cache.removeOldEntries().catch(() => {});
+        // Clean old cache entries in the background
+        cache.removeOldEntries().catch(() => {});
+    }
 
     // Create the task hasher with global inputs support
     const projects: Record<string, ProjectConfiguration> = {};
@@ -401,7 +404,8 @@ const defaultTaskRunner = async (_tasks: Task[], options: TaskRunnerOptions, con
         options.onDiagnostic?.("remote-cache", `Remote cache unavailable; continuing without it for this run: ${message}`);
     };
 
-    const remoteCache = options.remoteCache
+    // A dry run never contacts the remote cache: retrieving an entry writes it into the local cache.
+    const remoteCache = options.remoteCache && !options.dryRun
         ? createRemoteCacheBackend(
             {
                 ...options.remoteCache,
@@ -466,7 +470,7 @@ const defaultTaskRunner = async (_tasks: Task[], options: TaskRunnerOptions, con
         // Persist the snapshot so the next invocation starts warm. Best-effort:
         // a failed save degrades gracefully to a cold run next time, so we
         // don't surface the error through the run's exit status.
-        if (incrementalHasher) {
+        if (incrementalHasher && !options.dryRun) {
             await incrementalHasher.save().catch(() => {});
         }
 

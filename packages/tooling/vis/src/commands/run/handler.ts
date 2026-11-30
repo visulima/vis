@@ -4,6 +4,7 @@ import { runConcurrently, TerminalBuffer } from "@visulima/task-runner";
 
 import { resolveRunCacheDirectory } from "../../cache/cache-directory";
 import { buildProjectGraph, discoverWorkspace, loadVisTaskConfigsForWorkspace } from "../../config/workspace";
+import { VisUserError } from "../../errors/vis-user-error";
 import { resolveCommandRuntime } from "../../runtime/command-runtime";
 import { invalidateExternalInputState, persistExternalInputHashes } from "../../task/affected-selection";
 import { cleanupLegacyTaskRunnerLayout } from "../../util/vis-paths";
@@ -12,7 +13,7 @@ import { MAX_OUTPUT_BYTES } from "./output";
 import { renderLastRunSummary } from "./parse";
 import { prepareRun } from "./prepare-run";
 import { createRunCleanup } from "./run-cleanup";
-import { printDryRunPlan } from "./run-dry-run";
+import { printDryRunPlan, printEmptyDryRunPlan, resolveDryRunFormat, routeLogsToStderr } from "./run-dry-run";
 import { createInteractiveSession, runInteractiveRerun, waitForInteractiveAction } from "./run-interactive";
 import { runStartupPreflights } from "./run-preflight";
 import { createRunRuntime } from "./run-runtime";
@@ -23,9 +24,19 @@ import { finalizeRunTaskGraph } from "./run-task-graph";
 import { resolveTaskCommand } from "./shell";
 import { resolveRetrySpawn } from "./task-env";
 
-const execute = async ({ argument, logger, options, visConfig, workspaceRoot: wsRoot }: Toolbox<Console, RunOptions>): Promise<void> => {
+const execute = async ({ argument, logger: toolboxLogger, options, visConfig, workspaceRoot: wsRoot }: Toolbox<Console, RunOptions>): Promise<void> => {
     if (!wsRoot) {
         throw new Error("Could not determine workspace root. Run this command inside a monorepo.");
+    }
+
+    const dryRunFormat = resolveDryRunFormat(options);
+    const jsonPlan = dryRunFormat === "json";
+
+    // The plan is the only thing on stdout in JSON mode; every log line goes to stderr.
+    const logger = jsonPlan ? routeLogsToStderr(toolboxLogger) : toolboxLogger;
+
+    if (jsonPlan && !argument[0]) {
+        throw new VisUserError("--json needs a target to plan, e.g. `vis run build --dry-run --json`.");
     }
 
     const workspaceRoot = wsRoot;
@@ -88,6 +99,10 @@ const execute = async ({ argument, logger, options, visConfig, workspaceRoot: ws
     });
 
     if (!prepared) {
+        if (jsonPlan) {
+            printEmptyDryRunPlan(options.pretty);
+        }
+
         return;
     }
 
@@ -133,13 +148,7 @@ const execute = async ({ argument, logger, options, visConfig, workspaceRoot: ws
     try {
         taskGraph = finalizeRunTaskGraph({ logger, options, projectOptions, taskGraph });
 
-        if (options.dryRun) {
-            printDryRunPlan({ config, logger, persistentTasks, taskGraph });
-
-            return;
-        }
-
-        const runtime = await createRunRuntime({
+        const runtimeArguments = {
             affectedFiles,
             config,
             currentOs,
@@ -156,7 +165,29 @@ const execute = async ({ argument, logger, options, visConfig, workspaceRoot: ws
             taskGraph,
             visConfig,
             workspaceRoot,
-        });
+        };
+
+        if (options.dryRun) {
+            await printDryRunPlan({
+                affectedFiles,
+                config,
+                currentOs,
+                format: dryRunFormat,
+                initialTasks,
+                logger,
+                persistentTasks,
+                pretty: options.pretty,
+                projectGraph,
+                // The text plan needs no hashes, so only the JSON plan pays for them.
+                runtime: jsonPlan ? await createRunRuntime(runtimeArguments) : undefined,
+                taskGraph,
+                workspaceRoot,
+            });
+
+            return;
+        }
+
+        const runtime = await createRunRuntime(runtimeArguments);
 
         // A --deps-only / --skip-deps run is one of several steps over the same
         // change; saving the snapshot here would hide the change from the steps after it.

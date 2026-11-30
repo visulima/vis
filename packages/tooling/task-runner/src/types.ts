@@ -320,6 +320,15 @@ export interface TaskResult {
     code?: number;
 
     /**
+     * Set on a dry-run result: what the local cache would do with this task.
+     * `hit` and `miss` come from a read-only lookup of the declared hash;
+     * `disabled` means the task never reads the cache (`cache: false` or
+     * `skipNxCache`); `unknown` means no key exists before the task runs
+     * (trace-mode task, or a dependency without a key).
+     */
+    dryRunCache?: "disabled" | "hit" | "miss" | "unknown";
+
+    /**
      * Set when auto-fingerprint tracking was attempted for this task but
      * returned zero workspace accesses — usually a static binary on
      * macOS/Windows, where the Node preload can't attach. Caching is
@@ -977,8 +986,10 @@ export interface TaskRunnerOptions {
     dataDirectory?: string;
 
     /**
-     * Dry-run mode: compute hashes and check cache but don't execute tasks.
-     * Useful for debugging cache hits/misses.
+     * Dry-run mode: compute hashes and check the local cache but don't execute
+     * tasks. Nothing is written: no cache directory, cache eviction, remote
+     * lookup, hasher snapshot or run summary. Each result carries
+     * {@link TaskResult.dryRunCache}. Useful for debugging cache hits/misses.
      * @default false
      */
     dryRun?: boolean;

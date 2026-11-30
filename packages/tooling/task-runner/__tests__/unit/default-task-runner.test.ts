@@ -132,6 +132,38 @@ describe(defaultTaskRunner, () => {
         expect(result?.terminalOutput).toContain("DRY RUN");
     });
 
+    it("reports a read-only cache lookup in dry-run mode and writes nothing", async () => {
+        expect.assertions(8);
+
+        const task = makeTask();
+        const { executor, getCount } = createCountingExecutor();
+        const cacheDirectory = join(workspaceRoot, "dry-run-cache");
+        const context = createContext(workspaceRoot, [task], executor);
+
+        const missResults = await defaultTaskRunner([task], { cacheDirectory, dryRun: true }, context);
+        const miss = missResults.get("app:build");
+
+        expect(miss?.dryRunCache).toBe("miss");
+        expect(getCount()).toBe(0);
+        // The dry run created no cache directory and left no run summary behind.
+        await expect(readdir(cacheDirectory)).rejects.toThrow(/ENOENT/);
+        await expect(readFile(join(workspaceRoot, ".task-runner", "last-summary.json"), "utf8")).rejects.toThrow(/ENOENT/);
+
+        await defaultTaskRunner([task], { cacheDirectory }, context);
+
+        const hitResults = await defaultTaskRunner([task], { cacheDirectory, dryRun: true }, context);
+        const hit = hitResults.get("app:build");
+
+        expect(hit?.dryRunCache).toBe("hit");
+        expect(hit?.task.hash).toBe(miss?.task.hash);
+
+        const disabledResults = await defaultTaskRunner([task], { cacheDirectory, dryRun: true, skipNxCache: true }, context);
+        const disabled = disabledResults.get("app:build");
+
+        expect(disabled?.dryRunCache).toBe("disabled");
+        expect(getCount()).toBe(1);
+    });
+
     // eslint-disable-next-line no-secrets/no-secrets
     it("should support smartLockfileHashing", async () => {
         expect.assertions(3);

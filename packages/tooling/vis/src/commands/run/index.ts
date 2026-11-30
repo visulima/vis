@@ -81,6 +81,20 @@ const runOptionDefinitions = {
         description: "Show what would run without executing",
         type: Boolean,
     },
+    format: {
+        description: "Output format of the --dry-run plan: text (default) or json (one document on stdout; logs go to stderr). Requires --dry-run.",
+        type: String,
+    },
+    json: {
+        defaultValue: false,
+        description: "Shorthand for --format=json. Requires --dry-run.",
+        type: Boolean,
+    },
+    pretty: {
+        defaultValue: false,
+        description: "Pretty-print the --dry-run JSON with a 2-space indent. Requires --format=json or --json.",
+        type: Boolean,
+    },
     ...negatable({
         defaultValue: false,
         description:
@@ -248,6 +262,7 @@ const run = defineCommand({
         ["vis run test --affected", "Run test only on git-changed projects"],
         ["vis run build --fail-fast", "Stop on first failure"],
         ["vis run build --dry-run", "Show execution plan without running"],
+        ["vis run build --dry-run --json", "Print the plan as JSON: tasks in order with command, dependencies, hash and cache hit/miss"],
         ["vis run destroy --reverse", "Run leaves-first (teardown order, e.g. CDK/Pulumi destroy)"],
     ],
     group: "Run & Execute",
