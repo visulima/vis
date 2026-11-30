@@ -88,10 +88,38 @@ jobs:
               env:
                   # The terminal suites assert on ANSI output and fail when the runner is not a TTY.
                   FORCE_COLOR: "3"
+                  # The vis parity suites hand this to the native binary, which appends a line for every run it
+                  # hands to Node. The "Decline census" step below turns the file into a table.
+                  VIS_DECLINE_LOG: "${{ runner.temp }}/vis-decline.log"
               run: |
                   set -euo pipefail
 
                   pnpm run test:affected
+
+            # The hand-overs to Node that the vis parity suites hit, counted per command and reason: the open
+            # parity debt is the `P` rows. It is empty when the vis suites did not run (not affected, or served
+            # from the Nx cache). Fails when a log line has no valid kind or no reason.
+            - name: "Decline census"
+              if: "${{ !cancelled() }}"
+              env:
+                  VIS_DECLINE_LOG: "${{ runner.temp }}/vis-decline.log"
+                  CENSUS_DIRECTORY: "${{ runner.temp }}/decline-census"
+              run: |
+                  set -euo pipefail
+
+                  if [ -s "$VIS_DECLINE_LOG" ]; then
+                      node packages/tooling/vis/scripts/decline-census.ts "$VIS_DECLINE_LOG" "$CENSUS_DIRECTORY" >> "$GITHUB_STEP_SUMMARY"
+                  fi
+
+            - name: "Upload decline census"
+              if: "${{ !cancelled() }}"
+              uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" # v7.0.2
+              with:
+                  name: "decline-census"
+                  path: |
+                      ${{ runner.temp }}/decline-census/decline-census.md
+                      ${{ runner.temp }}/decline-census/decline-census.json
+                  if-no-files-found: "ignore"
 
             - name: "Save Nx cache"
               if: "${{ !cancelled() }}"
