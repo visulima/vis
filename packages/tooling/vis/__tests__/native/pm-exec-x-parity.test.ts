@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
 import { dispatchSubcommand } from "../../src/pm/pm-subcommand-dispatch";
 import { resolveRuntime } from "../../src/runtime/resolve-runtime";
+import { PARITY_DECLINE } from "./parity-decline";
 
 /**
  * Where the native `vis pm` and `vis x` follow Node's own code rather than a copy of it.
@@ -102,6 +103,7 @@ const runNative = (args: string[], cwd: string, bindir: string, env: Record<stri
             HOME: process.env["HOME"] ?? "",
             PATH: `${bindir}:/usr/bin:/bin`,
             VIS_CLI_TEST: "1",
+            ...PARITY_DECLINE,
             VIS_FALLBACK_ENTRY: join(scratch, "dist", "bin.js"),
             VIS_NODE: join(bindir, "node"),
             ...env,

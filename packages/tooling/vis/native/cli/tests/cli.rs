@@ -128,6 +128,7 @@ fn a_width_only_node_can_look_up_is_handed_to_it_before_any_output() {
         .env_remove("LINES")
         .env_remove("CEREBRO_TERMINAL_WIDTH")
         .env_remove("VIS_FALLBACK_ENTRY")
+        .env("VIS_PARITY_DECLINE", "1")
         .env("VIS_NODE", "/nonexistent-node");
 
     // Windows has the step only when a `tput` is on the path (Git's tools bring one), so this run offers one.
@@ -231,6 +232,7 @@ fn a_colour_variable_conflict_is_handed_to_node_before_any_output() {
         .env("FORCE_COLOR", "1")
         .env("NO_COLOR", "1")
         .env_remove("VIS_FALLBACK_ENTRY")
+        .env("VIS_PARITY_DECLINE", "1")
         .env("VIS_NODE", "/nonexistent-node")
         .output()
         .expect("run binary");
@@ -676,30 +678,80 @@ fn pm_family_delegates_for_an_ancestor_package_manager_pin() {
 }
 
 #[test]
-fn delegate_without_fallback_entry_exits_ex_software() {
-    let output = binary().arg("run").env_remove("VIS_FALLBACK_ENTRY").output().expect("run binary");
+fn delegate_without_fallback_entry_names_the_reason_and_exits_127() {
+    let output = binary()
+        .arg("run")
+        .env_remove("VIS_FALLBACK_ENTRY")
+        .env_remove("VIS_PARITY_DECLINE")
+        .output()
+        .expect("run binary");
 
-    assert_eq!(output.status.code(), Some(70));
-
-    let stderr = String::from_utf8_lossy(&output.stderr);
-
-    assert!(stderr.contains("VIS_FALLBACK_ENTRY"), "stderr was: {stderr}");
+    assert_eq!(output.status.code(), Some(127));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "vis: this run needs Node, but the Node CLI entry is not set (VIS_FALLBACK_ENTRY).\n"
+    );
 }
 
 #[test]
-fn delegate_with_unlaunchable_node_exits_ex_software() {
+fn delegate_with_unlaunchable_node_names_the_reason_and_exits_127() {
     let output = binary()
         .arg("run")
         .env("VIS_FALLBACK_ENTRY", "/some/entry.js")
         .env("VIS_NODE", "/nonexistent/definitely/not/node")
+        .env_remove("VIS_PARITY_DECLINE")
         .output()
         .expect("run binary");
 
-    assert_eq!(output.status.code(), Some(70));
+    assert_eq!(output.status.code(), Some(127));
+    assert!(output.stdout.is_empty());
 
     let stderr = String::from_utf8_lossy(&output.stderr);
 
-    assert!(stderr.contains("failed to launch Node CLI"), "stderr was: {stderr}");
+    assert_eq!(
+        stderr,
+        "vis: this run needs Node, but Node could not be started. Install Node.js, or set VIS_NODE to its location.\n"
+    );
+    // One line, no machine-specific path, no OS error text.
+    assert!(!stderr.contains("/nonexistent") && !stderr.contains("os error"), "stderr was: {stderr}");
+}
+
+#[test]
+fn parity_decline_turns_the_missing_node_into_a_silent_exit_70() {
+    let missing_entry = binary()
+        .arg("run")
+        .env_remove("VIS_FALLBACK_ENTRY")
+        .env("VIS_PARITY_DECLINE", "1")
+        .output()
+        .expect("run binary");
+    let unlaunchable = binary()
+        .arg("run")
+        .env("VIS_FALLBACK_ENTRY", "/some/entry.js")
+        .env("VIS_NODE", "/nonexistent/definitely/not/node")
+        .env("VIS_PARITY_DECLINE", "1")
+        .output()
+        .expect("run binary");
+
+    for output in [missing_entry, unlaunchable] {
+        assert_eq!(output.status.code(), Some(70));
+        assert!(output.stdout.is_empty());
+        assert!(output.stderr.is_empty(), "stderr was: {}", String::from_utf8_lossy(&output.stderr));
+    }
+}
+
+#[test]
+fn parity_decline_is_read_only_when_it_is_exactly_1() {
+    for value in ["0", "", "true"] {
+        let output = binary()
+            .arg("run")
+            .env_remove("VIS_FALLBACK_ENTRY")
+            .env("VIS_PARITY_DECLINE", value)
+            .output()
+            .expect("run binary");
+
+        assert_eq!(output.status.code(), Some(127), "VIS_PARITY_DECLINE={value:?}");
+    }
 }
 
 #[test]
@@ -864,7 +916,12 @@ fn command_groups_and_bare_migrate_still_reach_node() {
     // `vis migrate` (bare) opens an interactive flow in the Node CLI, and a parent such
     // as `docker` is a Node matter too: none of them may be turned into an error here.
     for args in [&["migrate"][..], &["docker"]] {
-        let output = binary().args(args).env_remove("VIS_FALLBACK_ENTRY").output().expect("run binary");
+        let output = binary()
+            .args(args)
+            .env_remove("VIS_FALLBACK_ENTRY")
+            .env("VIS_PARITY_DECLINE", "1")
+            .output()
+            .expect("run binary");
 
         assert_eq!(
             output.status.code(),
@@ -887,7 +944,12 @@ fn dlx_help_after_a_global_flag_lists_the_full_global_options() {
 
 #[test]
 fn known_commands_still_delegate_to_node() {
-    let output = binary().arg("run").env_remove("VIS_FALLBACK_ENTRY").output().expect("run binary");
+    let output = binary()
+        .arg("run")
+        .env_remove("VIS_FALLBACK_ENTRY")
+        .env("VIS_PARITY_DECLINE", "1")
+        .output()
+        .expect("run binary");
 
     assert_eq!(
         output.status.code(),
