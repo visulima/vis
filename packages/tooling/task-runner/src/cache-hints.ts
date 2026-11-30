@@ -222,7 +222,7 @@ const isMatchAll = (pattern: string): boolean => /^\*+$/u.test(pattern);
  * kept as given. The user's `untrackedEnvVars`/`untrackedEnv` still apply
  * on top when the fingerprint is created.
  */
-export const mergeEnvPatterns = (base: string[], hints: CollectedHints, env: Record<string, string | undefined> = {}): string[] => {
+export const mergeEnvPatterns = (base: string[], hints: CollectedHints, env: Record<string, string | undefined>): string[] => {
     if (hints.trackedEnv.length === 0 && hints.trackedEnvPatterns.length === 0) {
         return base;
     }

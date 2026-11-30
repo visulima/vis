@@ -104,7 +104,7 @@ describe(mergeEnvPatterns, () => {
 
         const base = ["RUNNER_*"];
 
-        expect(mergeEnvPatterns(base, emptyHints())).toBe(base);
+        expect(mergeEnvPatterns(base, emptyHints(), {})).toBe(base);
     });
 
     it("appends tracked names and patterns onto the base", () => {
