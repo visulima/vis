@@ -41,7 +41,7 @@ const VIS_CONFIG_MODULE: &str = "@visulima/vis/config";
 
 /// Config file names in the order the Node loader tries them within one directory (`CONFIG_FILES` in
 /// `src/config/config.ts`), plus the `.json` form, a deliberate extra that Node does not load.
-const NAMES: [&str; 7] = [
+pub(crate) const NAMES: [&str; 7] = [
     "vis.config.ts",
     "vis.config.mts",
     "vis.config.cts",

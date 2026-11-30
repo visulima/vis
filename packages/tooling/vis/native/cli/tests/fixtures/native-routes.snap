@@ -86,6 +86,7 @@
 ["--color","migrate","kingfisher"] => surface
 ["--color","migrate","secretlint"] => surface
 ["--color","migrate","sherif"] => surface
+["--color","migrate","turborepo"] => surface
 ["--color","migrate","verify"] => surface
 ["--color","moon"] => surface
 ["--color","nano-staged"] => surface
@@ -262,6 +263,7 @@
 ["--no-color","migrate","kingfisher"] => surface
 ["--no-color","migrate","secretlint"] => surface
 ["--no-color","migrate","sherif"] => surface
+["--no-color","migrate","turborepo"] => surface
 ["--no-color","migrate","verify"] => surface
 ["--no-color","moon"] => surface
 ["--no-color","nano-staged"] => surface
@@ -430,6 +432,7 @@
 ["--quiet","migrate","kingfisher"] => surface
 ["--quiet","migrate","secretlint"] => surface
 ["--quiet","migrate","sherif"] => surface
+["--quiet","migrate","turborepo"] => surface
 ["--quiet","migrate","verify"] => surface
 ["--quiet","moon"] => surface
 ["--quiet","nano-staged"] => surface
@@ -2189,6 +2192,31 @@
 ["migrate","target"] => surface
 ["migrate","target","--help"] => surface
 ["migrate","target","other"] => surface
+["migrate","turborepo"] => migrate turborepo
+["migrate","turborepo","--"] => migrate turborepo
+["migrate","turborepo","--","--help"] => migrate turborepo
+["migrate","turborepo","--cwd","packages/a"] => migrate turborepo
+["migrate","turborepo","--dry-run"] => migrate turborepo
+["migrate","turborepo","--dry-run","--dry-run"] => migrate turborepo
+["migrate","turborepo","--dry-run=true"] => migrate turborepo
+["migrate","turborepo","--force"] => migrate turborepo
+["migrate","turborepo","--format","json"] => migrate turborepo
+["migrate","turborepo","--help"] => surface
+["migrate","turborepo","--no-color"] => migrate turborepo
+["migrate","turborepo","--no-color","-h"] => surface
+["migrate","turborepo","--version"] => migrate turborepo
+["migrate","turborepo","--version","--help"] => surface
+["migrate","turborepo","--yes"] => migrate turborepo
+["migrate","turborepo","--yes","-y"] => migrate turborepo
+["migrate","turborepo","-h"] => surface
+["migrate","turborepo","-y","--dry-run"] => migrate turborepo
+["migrate","turborepo","bloom","status"] => migrate turborepo
+["migrate","turborepo","bloom","status","--help"] => surface
+["migrate","turborepo","list"] => migrate turborepo
+["migrate","turborepo","status","--help"] => surface
+["migrate","turborepo","target"] => migrate turborepo
+["migrate","turborepo","target","--help"] => surface
+["migrate","turborepo","target","other"] => migrate turborepo
 ["migrate","verify"] => migrate verify
 ["migrate","verify","--"] => migrate verify
 ["migrate","verify","--","--help"] => migrate verify

@@ -1362,6 +1362,53 @@ describe("launcher routing (bin/route.mjs)", () => {
         });
     });
 
+    describe("`vis migrate turborepo` flag shapes (answer in migrate/turborepo.rs)", () => {
+        const ci = { CI: "1" };
+        const root = "/work/app";
+        const holdsMarker = (directory: string): boolean => directory === root;
+
+        it.each([[["migrate", "turborepo"]], [["migrate", "turborepo", "--dry-run"]], [["migrate", "turborepo", "--yes"]], [["migrate", "turborepo", "-y", "--dry-run"]], [["migrate", "turborepo", "--dry-run", "--yes"]]])(
+            "routes `vis %j` in CI at the workspace root",
+            (args: string[]) => {
+                expect.assertions(1);
+
+                expect(routesToNative(args, "linux", ci, root, false, holdsMarker)).toBe(true);
+            },
+        );
+
+        it.each([
+            [["migrate", "turborepo", "--force"]],
+            [["migrate", "turborepo", "--dry-run", "--dry-run"]],
+            [["migrate", "turborepo", "--yes", "-y"]],
+            [["migrate", "turborepo", "--dry-run=true"]],
+            [["migrate", "turborepo", "--no-dry-run"]],
+            [["migrate", "turborepo", "extra"]],
+            [["migrate", "turborepo", "--"]],
+            [["migrate", "turborepo", "--cwd", "packages/a"]],
+            [["migrate"]],
+            [["migrate", "all"]],
+            [["migrate", "nx", "--dry-run"]],
+        ])("keeps `vis %j` in Node", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(routesToNative(args, "linux", ci, root, false, holdsMarker)).toBe(false);
+        });
+
+        it("keeps it in Node outside CI, on a terminal, on Windows, below the root and with a colour warning or an output setting", () => {
+            expect.assertions(7);
+
+            const args = ["migrate", "turborepo"];
+
+            expect(routesToNative(args, "linux", {}, root, false, holdsMarker)).toBe(false);
+            expect(routesToNative(args, "linux", ci, root, true, holdsMarker)).toBe(false);
+            expect(routesToNative(args, "win32", ci, root, false, holdsMarker)).toBe(false);
+            expect(routesToNative(args, "linux", ci, `${root}/packages/a`, false, holdsMarker)).toBe(false);
+            expect(routesToNative(args, "linux", { ...ci, FORCE_COLOR: "1", NO_COLOR: "1" }, root, false, holdsMarker)).toBe(false);
+            expect(routesToNative(args, "linux", { ...ci, NODE_ENV: "test" }, root, false, holdsMarker)).toBe(false);
+            expect(routesToNative(args, "linux", { ...ci, PAIL_LOG_LEVEL: "debug" }, root, false, holdsMarker)).toBe(false);
+        });
+    });
+
     it.each([[["clean"]], [["clean", "--dry-run"]], [["clean", "--lockfile"]]])("keeps `vis %j` in Node when stdout is a terminal", (args: string[]) => {
         expect.assertions(1);
 

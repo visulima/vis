@@ -102,6 +102,8 @@ static ROUTES: &[Route] = &[
     answers(&["shim", "status"], crate::shim_status::run),
     #[cfg(unix)]
     answers(&["migrate", "verify"], crate::migrate::verify::run),
+    #[cfg(unix)]
+    answers(&["migrate", "turborepo"], crate::migrate::turborepo::run),
     answers(&["deps"], crate::deps::run),
     answers(&["self-update"], crate::self_update::run),
     answers(&["attest"], crate::attest::emit::run),
@@ -229,6 +231,7 @@ mod tests {
         &["security", "verify-lockfile"],
         &["shim", "status"],
         &["migrate", "verify"],
+        &["migrate", "turborepo"],
         &["deps"],
         &["self-update"],
         &["attest"],

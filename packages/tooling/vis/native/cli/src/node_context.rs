@@ -103,6 +103,11 @@ pub(crate) fn ci_root_context(cwd: &Path) -> bool {
     ci_context(cwd) && monorepo_root(cwd).as_deref() == Some(cwd)
 }
 
+/// [`ci_root_context`] for a command whose workspace has a `turbo.json` (see [`monorepo_root_allowing_turbo`]).
+pub(crate) fn ci_root_context_allowing_turbo(cwd: &Path) -> bool {
+    ci_context(cwd) && monorepo_root_allowing_turbo(cwd).as_deref() == Some(cwd)
+}
+
 /// [`ci_root_context`] for a workspace root the caller has found (with [`monorepo_root`]), which may be above the working
 /// directory: a unix CI run with no terminal on either stream, none of the settings that change what Node prints, and no
 /// inherited root for a directory other than `root`.
@@ -135,7 +140,18 @@ pub(crate) fn native_root_is_cwd(cwd: &Path, env_root: Option<&OsStr>) -> bool {
 /// `pnpm-workspace.yaml`. Anything else, including a lerna or turbo marker, another lockfile or a
 /// `packageManager` field, delegates, because the outcome then depends on details this path skips.
 pub(crate) fn monorepo_root(cwd: &Path) -> Option<PathBuf> {
-    if cwd.ancestors().any(|dir| dir.join("lerna.json").exists() || dir.join("turbo.json").exists()) {
+    pnpm_root(cwd, false)
+}
+
+/// [`monorepo_root`] for a command that runs in a workspace that has a `turbo.json`: `findMonorepoRootSync` only turns the
+/// `strategy` it reports into `"turbo"` for that marker and returns the same `path`, which is all the Node CLI reads. A
+/// lerna marker still delegates, because it can name the root itself.
+fn monorepo_root_allowing_turbo(cwd: &Path) -> Option<PathBuf> {
+    pnpm_root(cwd, true)
+}
+
+fn pnpm_root(cwd: &Path, allow_turbo: bool) -> Option<PathBuf> {
+    if cwd.ancestors().any(|dir| dir.join("lerna.json").exists() || (!allow_turbo && dir.join("turbo.json").exists())) {
         return None;
     }
 
@@ -427,6 +443,27 @@ mod tests {
             );
 
             assert_eq!(workspace_root(&deep), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_turbo_marker_leaves_the_pnpm_root_where_it_is_but_a_lerna_marker_does_not() {
+        let pnpm = [("package.json", "{}"), ("pnpm-lock.yaml", ""), ("pnpm-workspace.yaml", "")];
+
+        for (name, extra, root_known, root_allowing_turbo) in [
+            ("plain", None, true, true),
+            ("turbo", Some(("turbo.json", "{}")), false, true),
+            ("lerna", Some(("lerna.json", "{}")), false, false),
+        ] {
+            let files: Vec<(&str, &str)> = pnpm.iter().copied().chain(extra).collect();
+            let (base, _) = workspace_fixture(&format!("turbo-{name}"), &files, "packages/a");
+
+            assert_eq!(monorepo_root(&base).is_some(), root_known, "{name}");
+            assert_eq!(
+                monorepo_root_allowing_turbo(&base).as_deref(),
+                root_allowing_turbo.then_some(base.as_path()),
+                "{name}"
+            );
         }
     }
 
