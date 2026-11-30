@@ -59,6 +59,11 @@ impl WrapperError {
         Self::new(Some(command), format!("failed to launch {target}: {source}"), EXIT_NOT_RUNNABLE)
     }
 
+    /// A run that only Node can answer, with no Node to hand it to: `vis: this run needs Node, but <reason>.`, exit 127.
+    pub(crate) fn needs_node(reason: &str) -> Self {
+        Self::new(None, format!("vis: this run needs Node, but {reason}."), EXIT_NOT_RUNNABLE)
+    }
+
     /// Writing the command's output failed: `vis <command>: failed to write <what>: <source>`, exit 1.
     pub(crate) fn write(command: &str, what: &str, source: io::Error) -> Self {
         Self::new(Some(command), format!("failed to write {what}: {source}"), EXIT_FAILURE)
@@ -127,6 +132,14 @@ mod tests {
         let error = WrapperError::unavailable("x", "runtime is bun but the `bun` binary is not on PATH.");
 
         assert_eq!(error.to_string(), "vis x: runtime is bun but the `bun` binary is not on PATH.");
+        assert_eq!(error.exit_code, 127);
+    }
+
+    #[test]
+    fn needs_node_names_the_reason_without_a_command_prefix_and_exits_127() {
+        let error = WrapperError::needs_node("Node could not be started");
+
+        assert_eq!(error.to_string(), "vis: this run needs Node, but Node could not be started.");
         assert_eq!(error.exit_code, 127);
     }
 

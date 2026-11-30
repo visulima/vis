@@ -2,8 +2,8 @@
 //! (`__tests__/native/routing-fixture.test.ts`): for every case that names a `binary` route, the
 //! binary must answer natively or hand the call to Node, as the fixture says.
 //!
-//! A delegation is seen through an unlaunchable Node: the binary then exits 70 with "failed to
-//! launch Node CLI", while a native answer never gets that far. Unix only: the launcher keeps
+//! A delegation is seen through an unlaunchable Node: the binary then exits 127 with "this run
+//! needs Node, but ...", while a native answer never gets that far. Unix only: the launcher keeps
 //! the Windows cases away from the binary, and the empty `PATH` trick is a Unix one.
 
 #![cfg(unix)]
@@ -31,8 +31,8 @@ enum Route {
 /// What running the binary on a case showed.
 enum Outcome {
     Route(Route),
-    /// Neither a native answer nor a Node hand-off: killed by a signal, a panic, or an exit 70 that
-    /// is not the Node-launch failure.
+    /// Neither a native answer nor a Node hand-off: killed by a signal, a panic, or an exit 70 (the
+    /// parity tests' silent decline, which this test never asks for).
     Unexpected(String),
 }
 
@@ -131,7 +131,8 @@ fn run_case(case: &Case, directory: &Path, empty_path: &Path) -> Outcome {
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     match output.status.code() {
-        Some(70) if stderr.contains("failed to launch Node CLI") => Outcome::Route(Route::Node),
+        // A native pm command on the empty `PATH` also ends 127, so the hand-over is told by its own line.
+        Some(127) if stderr.contains("this run needs Node, but") => Outcome::Route(Route::Node),
         Some(70 | 101) | None => Outcome::Unexpected(format!("{:?}: {stderr}", output.status)),
         Some(_) => Outcome::Route(Route::Native),
     }

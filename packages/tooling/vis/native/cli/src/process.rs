@@ -4,8 +4,14 @@ use std::env;
 use std::ffi::{OsStr, OsString};
 use std::process::{exit, Command, ExitStatus};
 
-/// `EX_SOFTWARE` from sysexits.h — internal error (cannot delegate).
+use crate::error::WrapperError;
+
+/// `EX_SOFTWARE` from sysexits.h — the quiet "the binary declined this run" status the parity tests read.
 const EX_SOFTWARE: i32 = 70;
+
+/// Set to `1` by the parity tests: a run that cannot be handed to Node then ends silently with [`EX_SOFTWARE`], so a
+/// declined invocation is told apart from a native answer. Nobody else sets it.
+const PARITY_DECLINE: &str = "VIS_PARITY_DECLINE";
 
 /// The Node executable the launcher named in `VIS_NODE`, or `node` from `PATH` when it is unset or empty (a binary run
 /// directly, without the launcher).
@@ -36,8 +42,7 @@ pub(crate) fn delegate<S: AsRef<OsStr>>(args: &[S]) -> ! {
     let entry = match env::var("VIS_FALLBACK_ENTRY") {
         Ok(path) => path,
         Err(_) => {
-            eprintln!("vis: VIS_FALLBACK_ENTRY is not set; cannot delegate to the Node CLI.");
-            exit(EX_SOFTWARE);
+            cannot_delegate("the Node CLI entry is not set (VIS_FALLBACK_ENTRY)");
         }
     };
 
@@ -47,10 +52,20 @@ pub(crate) fn delegate<S: AsRef<OsStr>>(args: &[S]) -> ! {
 
     command.arg(&entry).args(args);
 
-    let error = run_in_place(&mut command);
+    // The failure is the one thing the user acts on; the program path and the OS error stay out of the line.
+    let _ = run_in_place(&mut command);
 
-    eprintln!("vis: failed to launch Node CLI ('{}'): {error}", node.to_string_lossy());
-    exit(EX_SOFTWARE);
+    cannot_delegate("Node could not be started. Install Node.js, or set VIS_NODE to its location");
+}
+
+/// End a run that has to go to Node but cannot: one named reason on stderr and exit 127, the status of the other
+/// launch failures. Under [`PARITY_DECLINE`] it is the silent exit 70 instead.
+fn cannot_delegate(reason: &str) -> ! {
+    if env::var_os(PARITY_DECLINE).is_some_and(|value| value == "1") {
+        exit(EX_SOFTWARE);
+    }
+
+    WrapperError::needs_node(reason).exit()
 }
 
 /// Run `command` so that its process is the one the caller is waiting on, and
