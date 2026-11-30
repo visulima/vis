@@ -17,31 +17,81 @@ export const parseCommandString = (input: string): string[] => {
     }
 };
 
-/**
- * Platform-aware default for the maximum per-invocation argv byte length.
- *
- * Linux `execve()` caps `ARG_MAX` at ~128 KiB on most kernels; macOS sits at
- * 256 KiB. Windows `CreateProcess` caps the full command line at 32,767
- * UTF-16 code units (~65 KiB in the worst ASCII case, tighter for non-ASCII),
- * so we pick a conservative 28 KiB limit there to leave headroom for the
- * argv prefix and environment overhead that Node splices in.
- */
-const DEFAULT_MAX_ARG_LENGTH: number = process.platform === "win32" ? 28_000 : 131_072;
+/** Characters `cmd.exe` treats as special; tinyexec (like cross-spawn) prefixes each with `^`. */
+const CMD_META_CHARS = /([()\][%!^"`<>&|;, *?])/g;
 
 /**
- * Splits `files` into chunks whose combined byte length (plus a shared
- * fixed-prefix length) does not exceed `maxArgLength`. Guarantees at
- * least one file per chunk so extremely long individual paths still
- * make it through.
+ * Room reserved on Windows for what wraps the arguments: `cmd.exe /d /s /c "` plus the closing quote. A full
+ * `ComSpec` path is about 40 characters; the rest is slack.
  */
-export const chunkFiles = (files: ReadonlyArray<string>, fixedPrefixLength: number, maxArgLength: number): string[][] => {
+const WINDOWS_WRAPPER_RESERVE = 64;
+
+/**
+ * Platform-aware default for the maximum per-invocation command line length.
+ *
+ * Linux `execve()` caps `ARG_MAX` at ~128 KiB on most kernels; macOS sits at 256 KiB, so those keep 128 KiB.
+ * On Windows the safe ceiling is the `cmd.exe` limit of 8,191 characters, not the 32,767 of `CreateProcess`,
+ * because a `.cmd` shim (pnpm, npx, most `node_modules/.bin` tools) cannot be started without it, and `cmd.exe`
+ * rejects a longer line with "The command line is too long". We leave about 190 characters of headroom.
+ */
+export const defaultMaxArgLength = (platform: NodeJS.Platform = process.platform): number => (platform === "win32" ? 8000 : 131_072);
+
+const DEFAULT_MAX_ARG_LENGTH: number = defaultMaxArgLength();
+
+/** `cmd.exe`-escapes `text` for a `node_modules/.bin/*.cmd` shim, which tinyexec escapes twice. */
+const escapeMetaTwice = (text: string): string => text.replaceAll(CMD_META_CHARS, "^$1").replaceAll(CMD_META_CHARS, "^$1");
+
+/**
+ * One argument as tinyexec hands it to `cmd.exe`: backslashes before a quote (and at the end) doubled, the whole
+ * argument wrapped in quotes, then every `cmd.exe` metacharacter — the wrapping quotes included — prefixed with `^`.
+ * A `node_modules/.bin/*.cmd` shim re-parses its arguments, so tinyexec escapes those a second time; this always
+ * assumes the second pass, which is the longest form and so never undercounts.
+ */
+export const escapeWindowsCmdArgument = (argument: string): string => {
+    const escaped = argument.replaceAll(/(\\*)"/g, String.raw`$1$1\"`).replaceAll(/(\\*)$/g, "$1$1");
+
+    return escapeMetaTwice(`"${escaped}"`);
+};
+
+/**
+ * How many characters `argument` adds to the command line, including the separating space. On Windows that is the
+ * escaped form (the platform counts UTF-16 code units, which is `String#length`); elsewhere it is the UTF-8 bytes.
+ */
+export const measureArgument = (argument: string, platform: NodeJS.Platform = process.platform): number =>
+    (platform === "win32" ? escapeWindowsCmdArgument(argument).length + 1 : Buffer.byteLength(argument) + 1);
+
+/**
+ * Length of the part of the command line every chunk shares: the program, the fixed arguments and, on Windows,
+ * the `cmd.exe /d /s /c "..."` wrapper.
+ */
+export const measurePrefix = (program: string, baseArguments: ReadonlyArray<string>, platform: NodeJS.Platform = process.platform): number => {
+    const argumentsLength = baseArguments.reduce((total, argument) => total + measureArgument(argument, platform), 0);
+
+    if (platform === "win32") {
+        return WINDOWS_WRAPPER_RESERVE + escapeMetaTwice(program).length + argumentsLength;
+    }
+
+    return Buffer.byteLength(program) + argumentsLength;
+};
+
+/**
+ * Splits `files` into chunks whose combined length (plus a shared fixed-prefix length) does not exceed
+ * `maxArgLength`. Each file counts as the command line sees it (see {@link measureArgument}). Guarantees at
+ * least one file per chunk so extremely long individual paths still make it through.
+ */
+export const chunkFiles = (
+    files: ReadonlyArray<string>,
+    fixedPrefixLength: number,
+    maxArgLength: number,
+    platform: NodeJS.Platform = process.platform,
+): string[][] => {
     const chunks: string[][] = [];
     let current: string[] = [];
     let currentLength = fixedPrefixLength;
-    const limit = maxArgLength <= 0 ? DEFAULT_MAX_ARG_LENGTH : maxArgLength;
+    const limit = maxArgLength <= 0 ? defaultMaxArgLength(platform) : maxArgLength;
 
     for (const file of files) {
-        const fileLength = Buffer.byteLength(file) + 1;
+        const fileLength = measureArgument(file, platform);
 
         if (current.length > 0 && currentLength + fileLength > limit) {
             chunks.push(current);
@@ -100,7 +150,7 @@ export const execCommand = async (command: string, files: ReadonlyArray<string>,
         throw new TaskError(command, `Empty command for staged task.`);
     }
 
-    const prefixLength = Buffer.byteLength(program) + baseArgs.reduce((total, argument) => total + Buffer.byteLength(argument) + 1, 0);
+    const prefixLength = measurePrefix(program, baseArgs);
     // A verbatim command is one invocation: the file list is not argv for it.
     const chunks = options.verbatim === true ? [[]] : chunkFiles(files, prefixLength, options.maxArgLength ?? DEFAULT_MAX_ARG_LENGTH);
     const started = Date.now();
