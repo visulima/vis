@@ -139,7 +139,8 @@ if [[ -n "${VIS_BENCH_DIR:-}" ]]; then
 else
   WORK="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/vis-commands-bench-XXXXXX")" && pwd -P)"
 fi
-if [[ $KEEP -eq 0 && -z "${VIS_BENCH_DIR:-}" ]]; then trap 'rm -rf "$WORK"' EXIT; else echo "  fixtures kept in $WORK"; fi
+REGISTRY_PID=""
+if [[ $KEEP -eq 0 && -z "${VIS_BENCH_DIR:-}" ]]; then trap 'rm -rf "$WORK"; [[ -z "$REGISTRY_PID" ]] || kill "$REGISTRY_PID" 2>/dev/null || true' EXIT; else echo "  fixtures kept in $WORK"; trap '[[ -z "$REGISTRY_PID" ]] || kill "$REGISTRY_PID" 2>/dev/null || true' EXIT; fi
 
 # A parent directory with a root marker or a config would move the native root search or silence the gate.
 for marker in lerna.json turbo.json pnpm-workspace.yaml package.json pnpm-lock.yaml package-lock.json npm-shrinkwrap.json yarn.lock bun.lock bun.lockb deno.json deno.jsonc deno.lock vis.config.ts vis.config.js vis.config.mjs vis.config.json; do
@@ -207,6 +208,17 @@ node_run() { # <dir> <args...>: a run of the Node implementation in the gate's e
   [[ "$(cat "$WORK/setup.code")" == 0 ]] || die "setting up $dir failed: node dist/bin.js $* exited $(cat "$WORK/setup.code"): $(head -c 400 "$WORK/setup.err")"
 }
 
+# The stand-in registry of the `check` family, started on first use. The harness reads its port from a fifo the
+# registry writes to once it listens.
+start_registry() {
+  [[ -z "$REGISTRY_PID" ]] || return 0
+  local fifo="$WORK/registry.fifo"
+  rm -f "$fifo"; mkfifo "$fifo"
+  "$NODE" "$BENCH_DIR/stub-registry.mjs" "$fifo" > /dev/null 2>&1 &
+  REGISTRY_PID=$!
+  read -r REGISTRY_PORT < "$fifo"
+}
+
 # fixture <family> <size>: prints the directory. Each family is its own copy, because their states conflict:
 # `replay` needs .vis/runs, which the native `run` refuses; the late-miss and cold runs change the cache.
 fixture() {
@@ -236,8 +248,18 @@ fixture() {
         chmod +x "$dir/node_modules/.bin/noopbin"
         ;;
       cold|cmp) cp -R "$WORK/base-$size" "$dir" ;;
+      check)
+        # A workspace whose root depends on 20 packages the stand-in registry knows, each one major release behind.
+        cp -R "$WORK/base-$size" "$dir"
+        "$NODE" "$BENCH_DIR/add-bench-deps.mjs" "$dir"
+        ;;
       *) die "unknown fixture family $family" ;;
     esac
+  fi
+  # The registry listens on a new port every run, so the `.npmrc` is written each time, also into a reused fixture.
+  # (`bench_scenario` has started it: a registry started here would live in the subshell of `$(fixture ...)`.)
+  if [[ "$family" == check ]]; then
+    printf 'registry=http://127.0.0.1:%s/\n' "$REGISTRY_PORT" > "$dir/.npmrc"
   fi
   printf '%s\n' "$dir"
 }
@@ -280,6 +302,13 @@ bench_scenario() {
   [[ "$mode" == late ]] && fam_dir=late
   [[ "$mode" == cold ]] && fam_dir=cold
   local envtext; envtext="$(base_env "$stubs")"
+  if [[ "$family" == check ]]; then
+    start_registry
+    # The native check hands a run to Node when a `.npmrc` carries a credential, which the `.npmrc` of the user's own
+    # home may: this family runs with an empty home of its own.
+    mkdir -p "$WORK/check-home"
+    envtext="${envtext/HOME=$HOME/HOME=$WORK/check-home}"
+  fi
 
   # A command the routing table does not hand to the binary has no native variant to time (and may write into the
   # workspace, like `sbom`): it is reported, not run.
@@ -309,6 +338,13 @@ bench_scenario() {
   elif [[ "$mode" == cold ]]; then
     prepare="$WORK/prepare-$key.sh"
     printf '#!/bin/sh\nrm -rf "%s/node_modules/.cache/vis" "%s/.vis"\n' "$dir" "$dir" > "$prepare"
+    chmod +x "$prepare"
+  fi
+  if [[ "$family" == check && -z "$mode" ]]; then
+    # `check` keeps its answer for a minute: without this every timed run after the first would read that file and
+    # never reach the registry.
+    prepare="$WORK/prepare-$key.sh"
+    printf '#!/bin/sh\nrm -f "%s/node_modules/.cache/vis/outdated-cache.json"\n' "$dir" > "$prepare"
     chmod +x "$prepare"
   fi
   prep() { [[ -n "$prepare" ]] && "$prepare" || true; }
@@ -460,7 +496,7 @@ bench_scenario() {
   # --- validate again after timing: state that drifted while timing would make the numbers meaningless ---
   if [[ -z "$mode" ]]; then
     if [[ $bin_ok -eq 1 ]]; then
-      capture "$cap/bin-after" "$dir" "$binary_env" -- "$BIN" "${args[@]}"
+      prep; capture "$cap/bin-after" "$dir" "$binary_env" -- "$BIN" "${args[@]}"
       if "${LIB[@]}" delegated "$cap/bin-after" || [[ -n "$(check_output "$cap/bin-after")" ]]; then
         echo "the binary answered differently (or delegated) after the timing: the state changed while timing" >> "$cap/notes.txt"
       fi

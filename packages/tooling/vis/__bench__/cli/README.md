@@ -149,8 +149,8 @@ Needs hyperfine 2 or newer (per-command environments, peak memory), node, python
 | native binary | `vis-native-cli <args>` | the binary alone, as the installed `bin/vis` will be. `run` is the exception: the binary only answers it with the environment the launcher hands over (`VIS_HANDOFF`, `VIS_NODE_VERSION`, `VIS_HANDBACK_STATUS`), so that variant carries it and is labelled "binary + hand-off env" in the JSON. |
 | launcher | `node bin/vis.mjs <args>` | what `npx vis` / the npm bin pays today: a Node start, the routing table, the binary. |
 | Node | `node dist/bin.js <args>` | the Node implementation alone, what the command cost before it was ported. |
-| comparators | `bun run`, `pnpm -r run`, `npm run`, `pnpm exec`, `bun x`, `bun <file>`, `pnpm why`, `bun outdated`, ... | real tools, in a separate copy of the fixture with the real `PATH`. They are only checked to exit 0, not for the same output. |
-| stub pm (floor) | the stand-in `pnpm` run directly | for the commands that hand over to a package manager (`exec`, `pm`, `why`, `outdated`, `dlx`, `info`, `install`, `add`, `remove`, `dedupe`). vis runs against stand-in package managers that print one line (no network, no install), so the number is vis's own cost on top of the spawn the stand-in costs. A real package manager adds its own start-up on top; do not read a stubbed vis row against a real tool's row as a like-for-like comparison. |
+| comparators | `bun run`, `pnpm -r run`, `npm run`, `pnpm exec`, `bun x`, `bun <file>`, `pnpm why`, ... | real tools, in a separate copy of the fixture with the real `PATH`. They are only checked to exit 0, not for the same output. |
+| stub pm (floor) | the stand-in `pnpm` run directly | for the commands that hand over to a package manager (`exec`, `pm`, `why`, `dlx`, `info`, `install`, `add`, `remove`, `dedupe`). vis runs against stand-in package managers that print one line (no network, no install), so the number is vis's own cost on top of the spawn the stand-in costs. A real package manager adds its own start-up on top; do not read a stubbed vis row against a real tool's row as a like-for-like comparison. |
 
 `run build` has three scenarios: all tasks cache hits (the native binary answers it), the last task a miss (the binary keys and looks up every task, then hands the run back with exit 75 and the launcher runs Node: launcher minus Node is the cost of the failed native attempt), and a cold run (no task cache directory: the launcher does not start the binary at all). For the miss, the "binary" column is the attempt plus the hand-back.
 
@@ -162,7 +162,7 @@ Each variant is checked first, in the same environment it will be timed in, and 
 - **Really native:** the native variants run with `VIS_FALLBACK_ENTRY_OVERRIDE` pointing at a stub entry that prints a marker. The binary delegates to that entry when it cannot answer, so a run that handed itself to Node is seen as a delegation and is not timed as a native number. A launcher run that ends in Node (the routing table says so, or the binary delegated) is still timed, because that is what the user pays, but it is marked `(Node)` in the table.
 - **Routed:** a scenario the routing table sends to Node on this base (`sbom`, today) is reported and not run.
 - **Still the same after timing:** the binary is run again after the timing, and a changed answer is a note. A base-family fixture that changed on disk is a note too.
-- `exec` (a command that is not in `node_modules/.bin`, so the package manager runs it) and `outdated` are the exception: their printed output differs from Node's (the cause is not isolated), so they are timed on the exit code only, the table says so in the command cell, and the difference is listed in the notes. `exec-local-bin` starts the bin directly and its output is compared like any other scenario.
+- `exec` (a command that is not in `node_modules/.bin`, so the package manager runs it) is the exception: its printed output differs from Node's (the cause is not isolated), so it is timed on the exit code only, the table says so in the command cell, and the difference is listed in the notes. `exec-local-bin` starts the bin directly and its output is compared like any other scenario.
 - **A real answer:** each scenario names a string the Node answer must contain (`expect` in `commands.cases.json`: a hash, a diff, listed runs, `Would remove`, ...). A fixture that makes the command print an error instead is reported as invalid, not timed.
 
 ### Why the fixture is built the way it is
@@ -173,7 +173,8 @@ The native binary answers only inside a narrow context, and outside it delegates
 - A pnpm workspace whose root is the working directory, with a `pnpm-lock.yaml` next to `pnpm-workspace.yaml`. The native root search finds the root only next to a lockfile; without it every native command delegates.
 - No `vis.config.*`, and no root marker, config or Deno file in any parent directory. The fixtures are therefore built under the system temp directory, not inside the repository (`VIS_BENCH_DIR` moves them; the script refuses a directory below a marker).
 - For `run`: an install the lockfile check accepts (`node_modules/.modules.yaml`, `node_modules/.pnpm/lock.yaml`, written after the lockfile), a root `package.json` without `engines`/`packageManager`/`volta`, no toolchain pin file, no `.vis/runs`, and an existing task cache. A `bun.lock` or `package-lock.json` next to the lockfile makes it delegate too, which is why comparators run in their own copy.
-- One copy of the workspace per scenario family (`base`, `warm` for a filled task cache, `runs` for recorded runs, and one each for the late-miss and cold runs): the states conflict. `replay` needs `.vis/runs`, which the native `run` refuses.
+- One copy of the workspace per scenario family (`base`, `warm` for a filled task cache, `runs` for recorded runs, `check`, and one each for the late-miss and cold runs): the states conflict. `replay` needs `.vis/runs`, which the native `run` refuses.
+- For `outdated` (an alias of `check`, which the binary answers): the `check` family is a workspace whose root depends on 20 packages that `stub-registry.mjs` answers, each one major release behind, with a `.npmrc` that points at that registry and a home directory of its own (the user's `~/.npmrc` may carry a credential, which hands the run to Node). The run is `outdated --no-security`: the OSV query goes to an address the environment cannot change. `check` keeps its answer for a minute, so the result cache is removed before every run, timed ones included; each run asks the registry for all 20 names.
 
 The harness checks all of this before it times anything; if the binary delegates anyway you get the reason in the table, not a fast number.
 
@@ -203,7 +204,8 @@ One machine's numbers, not a promise: Apple M4 (10 cores), macOS, Node 22.23.4, 
 | `run build`, cold (20 / 200) | n/a | 420 / 839 | 401 / 847 | |
 | `exec noopbin` (stub pm; output differs, exit code compared) | 7.4 | 34.2 | 81.5 | stub pm 2.8; real: `pnpm exec` 49.8, `bun x` 12.6, `npm exec` 134 |
 | `x hello.ts` | 34.4 | 60.9 | 46.2 | `bun hello.ts` 11.5, `node -e 0` 20.9 |
-| `why left-pad`, `pm list`, `outdated`, `remove`, `dedupe` (stub pm) | 4.5 to 4.7 | about 30 | 177 to 180 | stub pm 2.8; real: `pnpm why` 54.1, `pnpm outdated` 50.4, `bun outdated` 3.8 |
+| `why left-pad`, `pm list`, `remove`, `dedupe` (stub pm) | 4.5 to 4.7 | about 30 | 177 to 180 | stub pm 2.8; real: `pnpm why` 54.1 |
+| `outdated --no-security` (20 dependencies, stand-in registry, result cache removed per run) | 13.2 | 86.5 | 895 | taken with a load average of 30 to 60, so the launcher and Node columns are inflated; the binary and Node answer with the same bytes |
 | `install --frozen-lockfile` (stub pm) | 16.3 | 40.3 | 308 | stub pm 3.5 |
 | `dlx --no-info cowsay` (stub pm) | 4.6 | 31.1 | 82.1 | stub pm 2.8 |
 | `secrets --quiet` | delegates | 1527 (Node) | 1680 | |
