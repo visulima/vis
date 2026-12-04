@@ -39,6 +39,7 @@ vis add -D typescript @types/react     # Add as dev dependencies
 vis add react --filter app             # Add to specific workspace package
 vis add react --to web                 # Add to one package, conform to existing catalogs
 vis add react --auto-install-peers     # Recursively install non-optional peer deps
+vis add express --save-types           # Also save @types/express to devDependencies when express ships no types
 vis add -g typescript                  # Add globally (uses npm)
 vis add lodash -w                      # Add to workspace root
 vis add esbuild --run-scripts          # Opt out of the universal script block for this run
@@ -61,6 +62,7 @@ vis add lodash --no-marshall-check     # Skip the offline marshall pipeline
 | `--filter`             | `-F`  |         | Filter by workspace package name                                                                                                                                                                                                                        |
 | `--to`                 |       |         | Target a single workspace package and auto-conform the version to existing catalogs / sibling deps (syncpack#285)                                                                                                                                       |
 | `--auto-install-peers` |       | `false` | After adding, recursively install non-optional peer dependencies that aren't already in the workspace (matches nypm's `installPeerDependencies`)                                                                                                        |
+| `--save-types`         |       | `false` | After adding, save the DefinitelyTyped package to `devDependencies` for each added registry package whose installed version ships no types. See [Saving types](#saving-types).                                                       |
 | `--run-scripts`        |       | `false` | One-off opt-out: run lifecycle scripts for all packages in this install, overriding the block-by-default policy. The persistent allowlist at `security.policies.installScripts.allow` is the recommended approach for repeated runs.                    |
 | `--no-typosquat-check` |       | `false` | Skip typosquat name check before adding                                                                                                                                                                                                                 |
 | `--no-marshall-check`  |       | `false` | Skip the offline marshall pipeline (minimum release age, author, provenance, s1ngularity, metadata, downloads, expired-domains, new-bin, archived-repo). Signatures are opt-in via config and are not run here even when the marshall check is enabled. |
@@ -125,6 +127,22 @@ Two providers are supported:
 You can enable either, or both. With both enabled, the reports are merged: the provider listed in `security.primaryProvider` wins on the overall score; alerts are deduped by id. The `--no-socket-check` flag disables **all** enabled providers for one run (the name is kept for backwards compatibility).
 
 See [`vis init`](/docs/commands/init) to configure either provider, or the [Security audit guide](/docs/guides/security-audit) for a side-by-side comparison.
+
+## Saving types
+
+`--save-types` is opt-in. After the primary `add` succeeds, vis reads each added package's installed `package.json` and, when it ships no types, saves the matching `@types` package to `devDependencies` with a second package-manager run, whichever flags (`-D`, `-P`, `-O`) the main add used.
+
+```bash
+vis add express --save-types          # adds express, then the newest 4.x @types/express if express 4 ships no types
+vis add @scope/legacy --save-types    # scoped names map to @types/scope__legacy
+```
+
+- **Ships no types** means the installed package has no `types` or `typings` field, no `types` condition anywhere in `exports`, and no `.d.ts`, `.d.mts` or `.d.cts` next to its `main` (default `index.js`) or any `exports` entry.
+- **Version:** the newest stable `@types/<name>` release on the **installed major** (not the major you typed). Releases younger than the release-age window (`update.minimumReleaseAge`, then `security.policies.firstSeen`, then the package manager's own setting) are passed over unless excluded there (a release with no readable publish time is not held back). If that newest release is deprecated, which is how a stub for a package that now ships its own types looks, nothing is saved.
+- **Same checks as a typed package:** the `@types` package goes through the typosquat, marshall and Socket.dev checks (and their `--no-*-check` flags), and is looked up in the registry configured in `.npmrc`.
+- **Skips never fail the add.** When there is no `@types` release, only a deprecated stub, a failed lookup, a failed check or a failed package-manager run, vis prints `skipped @types/<name>: <reason>` and the run still exits 0. An `@types/<name>` the project already lists in any dependency field is kept as it is, and adding an `@types/*` package itself is never followed by anything.
+- **Not combinable** with `--to`, `--global` or `--filter`, because the installed package it inspects is only found when adding to the current package; vis rejects the combination before running the package manager.
+- `vis add --save-types` always runs in Node, never in the native fast path.
 
 ## Auto-install peers
 

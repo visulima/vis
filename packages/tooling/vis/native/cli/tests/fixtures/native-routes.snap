@@ -656,8 +656,10 @@
 ["add","--help"] => surface
 ["add","--no-color","-h"] => surface
 ["add","--no-marshall-check"] => add
+["add","--save-types","react","--no-marshall-check"] => add
 ["add","--version"] => add
 ["add","--version","--help"] => surface
+["add","-D","@scope/pkg@^1.2.0","--no-marshall-check","--save-types"] => add
 ["add","-D","react","@scope/pkg@^1.2.0","--no-marshall-check","-E"] => add
 ["add","-F","app","react","--no-marshall-check"] => add
 ["add","-h"] => surface
@@ -672,10 +674,13 @@
 ["add","react","--no-marshall-check","--"] => add
 ["add","react","--no-marshall-check","--auto-install-peers"] => add
 ["add","react","--no-marshall-check","--no-socket-check","--no-typosquat-check","--run-scripts"] => add
+["add","react","--no-marshall-check","--save-types"] => add
+["add","react","--no-marshall-check","--save-types=true"] => add
 ["add","react","--no-marshall-check","--to","web"] => add
 ["add","react","--no-marshall-check","-D","-D"] => add
 ["add","react","--no-marshall-check","-F","app","lodash"] => add
 ["add","react","--no-marshall-check","-r"] => add
+["add","react","--save-types"] => add
 ["add","react","-g","-w","-O","-P","--workspace","--no-marshall-check"] => add
 ["add","react","lodash","--no-marshall-check","-F","app","--filter=lib"] => add
 ["add","react@","--no-marshall-check"] => add

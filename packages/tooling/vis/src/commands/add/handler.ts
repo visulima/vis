@@ -34,6 +34,8 @@ import { conformToCatalog } from "../../util/conform-to-catalog";
 import { resolveIndentForExistingFile } from "../../util/editorconfig";
 import { parsePackageArgument, toStringArray } from "../../util/utils";
 import type { AddOptions } from "./index";
+import type { ReleaseAgeWindow } from "./save-types";
+import { saveTypes } from "./save-types";
 
 /**
  * Displays Socket.dev security reports for packages being added.
@@ -438,12 +440,39 @@ const applyConformedAdd = async ({
     );
 };
 
-const execute = async ({ argument, logger, options, visConfig, workspaceRoot: wsRoot }: Toolbox<Console, AddOptions>): Promise<void> => {
-    let packages = argument;
-
-    if (!packages || packages.length === 0) {
-        throw new Error("No packages specified. Usage: vis add <packages...>");
+/**
+ * The release-age gate for the `@types` pick, resolved the way `vis update` resolves it: the
+ * `update` config, then `security.policies.firstSeen`, then the package manager's own setting;
+ * `MARSHALL_DISABLE_MIN_RELEASE_AGE` switches it off.
+ */
+const resolveReleaseAgeWindow = async (visConfig: PreAddContext["visConfig"], root: string, pmName: string): Promise<ReleaseAgeWindow> => {
+    if (isMarshallDisabled("minReleaseAge")) {
+        return {};
     }
+
+    const { readPmNativeMinimumReleaseAge } = await import("../update/handler");
+    const native = readPmNativeMinimumReleaseAge(root, pmName);
+
+    return {
+        excludes: visConfig?.update?.minimumReleaseAgeExclude ?? visConfig?.security?.policies?.firstSeen?.exclude ?? native.excludes,
+        minutes: visConfig?.update?.minimumReleaseAge ?? visConfig?.security?.policies?.firstSeen?.minutes ?? native.minutes,
+    };
+};
+
+interface PreAddContext {
+    options: AddOptions;
+    visConfig: Toolbox<Console, AddOptions>["visConfig"];
+    workspaceRoot: string | undefined;
+}
+
+/**
+ * The checks that run before anything is added: the typosquat name check, the marshall
+ * pipeline and the Socket.dev lookup, each unless its `--no-*-check` flag skips it.
+ * Returns the package arguments to go on with (a typosquat may have been corrected), or
+ * `undefined` when a check or the user stopped the run.
+ */
+const runPreAddChecks = async (typed: string[], { options, visConfig, workspaceRoot }: PreAddContext): Promise<string[] | undefined> => {
+    let packages = typed;
 
     // Typosquat check (unless disabled)
     if ((options as Record<string, unknown>).typosquatCheck !== false) {
@@ -454,9 +483,7 @@ const execute = async ({ argument, logger, options, visConfig, workspaceRoot: ws
         );
 
         if (!result.ok) {
-            process.exitCode = 1;
-
-            return;
+            return undefined;
         }
 
         // Rebuild args with corrected names, preserving version specifiers
@@ -478,11 +505,11 @@ const execute = async ({ argument, logger, options, visConfig, workspaceRoot: ws
     // its own UX, while the marshall pipeline is offline-friendly and free.
     if ((options as Record<string, unknown>).marshallCheck !== false) {
         const resolved = await resolveExplicitPackages(packages);
-        const root = wsRoot ?? process.cwd();
+        const root = workspaceRoot ?? process.cwd();
         // The release age is checked against the version the manager will pick for what was typed, not the
         // lower bound `resolveExplicitPackages` coerces a range to, and a spec that did not resolve is still checked.
-        const minReleaseAgeTargets = packages.map((typed) => {
-            const { name, versionSpec } = parsePackageArgument(typed);
+        const minReleaseAgeTargets = packages.map((entry) => {
+            const { name, versionSpec } = parsePackageArgument(entry);
 
             return { name, spec: versionSpec };
         });
@@ -490,14 +517,12 @@ const execute = async ({ argument, logger, options, visConfig, workspaceRoot: ws
             config: visConfig?.security?.marshalls,
             minReleaseAge: resolveFirstSeen(visConfig, { packageManager: detectPm(root).name, workspaceRoot: root }),
             minReleaseAgeTargets,
-            workspaceRoot: wsRoot,
+            workspaceRoot,
         });
         const proceed = await presentMarshallFindings(findings);
 
         if (!proceed) {
-            process.exitCode = 1;
-
-            return;
+            return undefined;
         }
     }
 
@@ -524,12 +549,34 @@ const execute = async ({ argument, logger, options, visConfig, workspaceRoot: ws
             const shouldContinue = await runSocketPreCheck(packages, securityProviders, minimumScore, visConfig?.security?.acceptedRisks);
 
             if (!shouldContinue) {
-                process.exitCode = 1;
-
-                return;
+                return undefined;
             }
         }
     }
+
+    return packages;
+};
+
+const execute = async ({ argument, logger, options, visConfig, workspaceRoot: wsRoot }: Toolbox<Console, AddOptions>): Promise<void> => {
+    let packages = argument;
+
+    if (!packages || packages.length === 0) {
+        throw new Error("No packages specified. Usage: vis add <packages...>");
+    }
+
+    if (options.saveTypes && (options.to || options.global || (options.filter && toStringArray(options.filter).length > 0))) {
+        throw new VisUserError("--save-types cannot be combined with --to, --global or --filter: the installed package it inspects is only found when adding to the current package.");
+    }
+
+    const checked = await runPreAddChecks(packages, { options, visConfig, workspaceRoot: wsRoot });
+
+    if (checked === undefined) {
+        process.exitCode = 1;
+
+        return;
+    }
+
+    packages = checked;
 
     // Default to current directory; workspace root used only for PM detection
     const cwd = process.cwd();
@@ -607,6 +654,41 @@ const execute = async ({ argument, logger, options, visConfig, workspaceRoot: ws
 
     if (code !== 0) {
         process.exitCode = code;
+
+        return;
+    }
+
+    if (options.saveTypes) {
+        try {
+            await saveTypes({
+                checks: (specs) => runPreAddChecks(specs, { options, visConfig, workspaceRoot: wsRoot }),
+                install: (specs) =>
+                    runAdd(
+                        pm,
+                        {
+                            exact: options.exact || false,
+                            filter: [],
+                            global: false,
+                            optional: false,
+                            packages: specs,
+                            peer: false,
+                            saveDev: true,
+                            workspace: false,
+                            workspaceRoot: options.workspaceRoot || false,
+                        },
+                        cwd,
+                        logger,
+                        { ignoreScripts },
+                    ),
+                packages,
+                targetDirectory: options.workspaceRoot && wsRoot ? wsRoot : cwd,
+                window: await resolveReleaseAgeWindow(visConfig, wsRoot ?? cwd, pm.name),
+                workspaceRoot: wsRoot ?? cwd,
+            });
+        } catch (error) {
+            // The add already succeeded: a failed types step is a skip, never a failed run.
+            pail.info(`skipped @types: ${error instanceof Error ? error.message : String(error)}`);
+        }
     }
 };
 
