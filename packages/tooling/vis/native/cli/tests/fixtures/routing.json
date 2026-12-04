@@ -2287,6 +2287,7 @@
         {"args": ["install", "--frozen-lockfile", "-D", "--silent"], "launcher": "native", "binary": "node", "env": {"CI": "1", "COLUMNS": "80"}, "stubPackageManagers": true},
         {"args": ["install", "--no-frozen-lockfile", "--run-scripts"], "launcher": "native", "binary": "node", "env": {"CI": "1", "COLUMNS": "80"}, "stubPackageManagers": true},
         {"args": ["install", "--lockfile-only"], "launcher": "native", "binary": "node", "env": {"CI": "1", "COLUMNS": "80"}, "stubPackageManagers": true, "note": "the lockfile it writes is checked afterwards"},
-        {"args": ["install", "--offline", "--frozen-lockfile"], "launcher": "native", "binary": "native", "env": {"CI": "1", "COLUMNS": "80"}, "stubPackageManagers": true, "note": "--offline skips the lockfile check"}
+        {"args": ["install", "--offline", "--frozen-lockfile"], "launcher": "native", "binary": "native", "env": {"CI": "1", "COLUMNS": "80"}, "stubPackageManagers": true, "note": "--offline skips the lockfile check"},
+        { "args": ["run", "build"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "files": { "node_modules/.cache/vis/0123456789abcdef0123456789abcdef/code": "0", "vis.config.ts": "export default {};\n" }, "note": "in CI a config no longer sends the launcher to Node (it never read one); the binary reads it and answers only a run whose tasks all hit, and this fixture has no cache entries" }
     ]
 }

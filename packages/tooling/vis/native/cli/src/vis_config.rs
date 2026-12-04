@@ -166,6 +166,110 @@ pub(crate) fn has_vis_config(cwd: &Path) -> bool {
     any_ancestor_has(cwd, &NAMES)
 }
 
+/// What a value of an inert key must be, so a config that is wrong in a way Node's loader may trip over is not
+/// answered for.
+#[derive(Clone, Copy)]
+enum Shape {
+    Array,
+    Bool,
+    Object,
+    String,
+}
+
+impl Shape {
+    fn holds(self, value: &Value) -> bool {
+        match self {
+            Self::Array => value.is_array(),
+            Self::Bool => value.is_boolean(),
+            Self::Object => value.is_object(),
+            Self::String => value.is_string(),
+        }
+    }
+}
+
+/// The top-level keys of a `vis.config` that cannot change a `vis run <target>` in which every task is a cache hit, with
+/// the shape each must have. A key is here only when no code on the run path reads it: the config loader (which merges
+/// the secure defaults into `security` and `update`, whatever they hold), the workspace discovery, the task and cache
+/// resolution, the output renderers and the startup preflights read none of these. Each is read by the other
+/// commands only (`update`, `check`, `sync`, `release`, `secrets`, `lint`, `fmt`, ...), or by `--filter` / `--affected`
+/// selection, which the plain `run <target>` has none of, or only on a terminal (`sponsor`, `mcpPromote`), which this
+/// run never has. Everything else, an unknown key included, is Node's.
+const INERT_RUN_KEYS: [(&str, Shape); 21] = [
+    ("affectedIgnore", Shape::Array),
+    ("ai", Shape::Object),
+    ("ci", Shape::Object),
+    ("codeowners", Shape::Object),
+    ("create", Shape::Object),
+    ("defaultBase", Shape::String),
+    ("editorconfig", Shape::Bool),
+    ("fmt", Shape::Object),
+    ("generator", Shape::Object),
+    ("lint", Shape::Object),
+    ("mcpPromote", Shape::Object),
+    ("overrides", Shape::Object),
+    ("policy", Shape::Object),
+    ("release", Shape::Object),
+    ("sbom", Shape::Object),
+    ("secrets", Shape::Object),
+    ("security", Shape::Object),
+    ("sortPackageJson", Shape::Object),
+    ("sponsor", Shape::Object),
+    ("staged", Shape::Object),
+    ("update", Shape::Object),
+];
+
+/// Whether every key of the literal `config` is one that cannot change an all-hit `run`, with the shape it must have.
+fn is_inert_for_cached_run(config: &Value) -> bool {
+    config.as_object().is_some_and(|keys| {
+        keys.iter().all(|(key, value)| INERT_RUN_KEYS.iter().any(|(name, shape)| key == name && shape.holds(value)))
+    })
+}
+
+/// What a cached `vis run` finds when it looks at the workspace root's `vis.config`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RunConfig {
+    /// No config at or above the root: Node loads nothing.
+    Absent,
+    /// A config in the root that Node loads and that sets only keys that cannot change the run.
+    Inert,
+    /// Anything else, with the reason the run goes to Node.
+    Declined(&'static str),
+}
+
+/// The file extensions of a config whose `export default` Node loads whatever the `type` of the package says: the
+/// TypeScript transpiler reads `.ts` and `.mts`, and `.mjs` is a module by its name. A `.cts` or `.cjs` file is
+/// CommonJS, where `export default` is a load error; `.js` is a module or CommonJS by the package (and Node prints a
+/// warning with its process id on stderr for a typeless one); `.json` is not loaded at all.
+const RUN_CONFIG_EXTENSIONS: [&str; 3] = ["ts", "mts", "mjs"];
+
+/// The config a cached `vis run` at `root` has to deal with. Only a config in the root itself counts, and only one with
+/// an extension in [`RUN_CONFIG_EXTENSIONS`]: Node loads that one and no other, so a config above the root, a file of
+/// another name, and several files that would make the binary guess which one applies are Node's. The file is read as
+/// data (never evaluated), and one that is not a literal is user JavaScript.
+pub(crate) fn read_for_cached_run(root: &Path) -> RunConfig {
+    use crate::process::reason;
+
+    let above = root.parent().is_some_and(has_vis_config);
+
+    match config_file_in(root) {
+        None if above => RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT),
+        None => RunConfig::Absent,
+        Some(_) if above => RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT),
+        Some(path)
+            if !path
+                .extension()
+                .is_some_and(|extension| RUN_CONFIG_EXTENSIONS.iter().any(|name| extension == *name)) =>
+        {
+            RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT)
+        }
+        Some(_) => match read(root) {
+            ConfigState::Static(value) if is_inert_for_cached_run(&value) => RunConfig::Inert,
+            ConfigState::Static(_) | ConfigState::Absent => RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT),
+            ConfigState::Dynamic => RunConfig::Declined(reason::CONFIG_NODE_EVALUATES),
+        },
+    }
+}
+
 /// The value of the single `export default`, with an optional `defineConfig(...)` wrapper.
 /// Type-only imports are erased. Any other import runs a module, and any other statement
 /// may have effects, so either makes the file dynamic. The one exception is the
@@ -695,5 +799,97 @@ mod tests {
             ),
             ConfigState::Dynamic,
         );
+    }
+
+    fn run_config(name: &str, files: &[(&str, &str)]) -> RunConfig {
+        let dir = scratch(name);
+
+        for (file, source) in files {
+            fs::write(dir.join(file), source).unwrap();
+        }
+
+        let found = read_for_cached_run(&dir);
+
+        let _ = fs::remove_dir_all(&dir);
+
+        found
+    }
+
+    #[test]
+    fn a_cached_run_is_answered_for_an_absent_config_and_for_keys_that_cannot_change_it() {
+        use crate::process::reason;
+
+        assert_eq!(run_config("run-absent", &[]), RunConfig::Absent);
+        assert_eq!(run_config("run-empty", &[("vis.config.ts", "export default {};\n")]), RunConfig::Inert);
+
+        for (key, value) in INERT_RUN_KEYS.map(|(key, shape)| {
+            (
+                key,
+                match shape {
+                    Shape::Array => "[]",
+                    Shape::Bool => "false",
+                    Shape::Object => "{}",
+                    Shape::String => "'main'",
+                },
+            )
+        }) {
+            let source = format!("export default {{ {key}: {value} }};\n");
+
+            assert_eq!(run_config(&format!("run-{key}"), &[("vis.config.mjs", &source)]), RunConfig::Inert, "{key}");
+        }
+
+        for (name, source) in [
+            ("a key that changes which tasks run", "export default { tasks: {} };"),
+            ("an unknown key", "export default { somethingNew: true };"),
+            ("a key that is inert next to one that is not", "export default { sponsor: {}, run: {} };"),
+            ("an inert key with another shape", "export default { sponsor: true };"),
+            ("an empty list for an object", "export default { staged: [] };"),
+            ("the removed spelling", "export default { targetDefaults: {} };"),
+        ] {
+            assert_eq!(
+                run_config(&format!("run-{}", name.len()), &[("vis.config.ts", source)]),
+                RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT),
+                "{name}"
+            );
+        }
+
+        // Not an object literal: Node evaluates it.
+        for (name, source) in [("a function", "export default () => ({});"), ("an array", "export default [];")] {
+            assert_eq!(
+                run_config(&format!("run-dynamic-{}", name.len()), &[("vis.config.ts", source)]),
+                RunConfig::Declined(reason::CONFIG_NODE_EVALUATES),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cached_run_leaves_the_configs_node_does_not_load_to_node() {
+        use crate::process::reason;
+
+        // Node loads no `.json` config, `export default` is no CommonJS and a `.js` file depends on the package.
+        for file in ["vis.config.json", "vis.config.cts", "vis.config.cjs", "vis.config.js"] {
+            assert_eq!(
+                run_config(&format!("run-{file}"), &[(file, "export default {};")]),
+                RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT),
+                "{file}"
+            );
+        }
+
+        for file in ["vis.config.ts", "vis.config.mts", "vis.config.mjs"] {
+            assert_eq!(run_config(&format!("run-{file}"), &[(file, "export default {};")]), RunConfig::Inert, "{file}");
+        }
+
+        let outer = scratch("run-above");
+        let root = outer.join("ws");
+
+        fs::create_dir_all(&root).unwrap();
+        fs::write(outer.join("vis.config.ts"), "export default {};").unwrap();
+
+        assert_eq!(read_for_cached_run(&root), RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT));
+
+        fs::write(root.join("vis.config.ts"), "export default {};").unwrap();
+
+        assert_eq!(read_for_cached_run(&root), RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT));
     }
 }

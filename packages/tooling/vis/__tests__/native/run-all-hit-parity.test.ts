@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
-import { COLOUR_ENVIRONMENTS, DELEGATED_COLOUR_ENVIRONMENTS } from "./colour-environments";
+import { COLOUR_ENVIRONMENTS, DELEGATED_COLOUR_ENVIRONMENTS, DEVELOPER_ENVIRONMENTS, GROUPING_ENVIRONMENTS } from "./colour-environments";
 
 /**
  * `vis run &lt;target>` exists twice: the Node orchestrator and the native answer for a run in which every task
@@ -155,7 +155,7 @@ const runNative = (cwd: string, args: string[], stub: string, env: Record<string
 
 /** `node bin/vis.mjs`, the way `vis` starts when the native executable is not installed at `bin/vis`. */
 const runLauncher = (cwd: string, args: string[], stub: string, env: Record<string, string> = baseEnvironment()) =>
-    spawnSync(process.execPath, [join(packageRoot, "bin", "vis.mjs"), ...args], { cwd, encoding: "utf8", env: { ...env, VIS_FALLBACK_ENTRY_OVERRIDE: stub } });
+    spawnSync(process.execPath, [join(packageRoot, "bin", "vis.mjs"), ...args], { cwd, encoding: "utf8", env: { ...env, VIS_FALLBACK_ENTRY_OVERRIDE: stub, VIS_NATIVE_BIN: binary as string } });
 
 const mask = (text: string): string =>
     text
@@ -543,8 +543,8 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         delegated("a project declares outputs", (root) => {
             write(root, "packages/p2/project.json", JSON.stringify({ name: "p2", targets: { build: { outputs: ["{projectRoot}/dist"] } } }));
         });
-        delegated("a vis.config file exists", (root) => {
-            write(root, "vis.config.ts", "export default {};\n");
+        delegated("a vis.config sets a key that can change the run", (root) => {
+            write(root, "vis.config.ts", "export default { tasks: {} };\n");
         });
         delegated("there is no lockfile", (root) => {
             rmSync(join(root, "pnpm-lock.yaml"));
@@ -748,73 +748,6 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             reference.root = warm("colour", shape).root;
         }, 120_000);
 
-        /** The environments of a CI runner and its neighbours: the grouping compares exactly, the colour is presence based. */
-        const GROUPING_ENVIRONMENTS: Record<string, string>[] = [
-            { GITHUB_ACTIONS: "true" },
-            { GITHUB_ACTIONS: "1" },
-            { GITHUB_ACTIONS: "false" },
-            { GITHUB_ACTIONS: "TRUE" },
-            { GITHUB_WORKFLOW: "ci" },
-            { GITLAB_CI: "true" },
-            { GITLAB_CI: "1" },
-            { BUILDKITE: "true" },
-            { BUILDKITE: "1" },
-            { TF_BUILD: "True" },
-            { AGENT_NAME: "agent", TF_BUILD: "True" },
-            { TF_BUILD: "true" },
-            { TF_BUILD: "TRUE" },
-            { TF_BUILD: "yes" },
-            { AGENT_NAME: "agent", FORCE_COLOR: "0", TF_BUILD: "True" },
-            { GITHUB_ACTIONS: "true", GITLAB_CI: "true" },
-            { BUILDKITE: "true", GITLAB_CI: "true" },
-            { BUILDKITE: "true", TF_BUILD: "True" },
-            { GITHUB_ACTIONS: "true", GITLAB_CI: "true", TF_BUILD: "True" },
-            { GITHUB_ACTIONS: "true", TERM: "xterm-256color" },
-            { FORCE_COLOR: "1", GITLAB_CI: "true" },
-            { FORCE_COLOR: "0", GITLAB_CI: "true" },
-            { FORCE_COLOR: "", GITLAB_CI: "true" },
-            { FORCE_COLOR: "abc", GITHUB_ACTIONS: "true" },
-            { GITLAB_CI: "true", NO_COLOR: "1" },
-            { GITLAB_CI: "true", TERM: "dumb" },
-            { BUILDKITE: "true", TERM: "xterm-mono" },
-            { TRAVIS: "true" },
-            { DRONE: "true" },
-            { GITEA_ACTIONS: "true" },
-            { CI_NAME: "codeship" },
-            { CI_NAME: "other" },
-            { TERM: "xterm-mono" },
-            // The Linux console draws no `✓` and no `—`: Node falls back to `√` and `-`.
-            { TERM: "linux" },
-            { FORCE_COLOR: "1", TERM: "linux" },
-            { GITHUB_ACTIONS: "true", TERM: "linux" },
-            { GITLAB_CI: "true", TERM: "linux" },
-            { BUILDKITE: "true", TERM: "linux" },
-            { TERM: "linux", TF_BUILD: "True" },
-            { FORCE_COLOR: "" },
-            { FORCE_COLOR: "abc" },
-            // What a real runner sets besides the provider's marker.
-            {
-                ACTIONS_CACHE_URL: "http://127.0.0.1:1/",
-                ACTIONS_ID_TOKEN_REQUEST_URL: "http://127.0.0.1:1/",
-                ACTIONS_RUNTIME_TOKEN: "token",
-                GITHUB_ACTIONS: "true",
-                GITHUB_REF: "refs/heads/main",
-                GITHUB_REPOSITORY: "owner/repo",
-                GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567",
-                GITHUB_TOKEN: "token",
-                GITHUB_WORKFLOW: "ci",
-                RUNNER_OS: "Linux",
-            },
-            {
-                CI_COMMIT_SHA: "0123456789abcdef0123456789abcdef01234567",
-                CI_JOB_TOKEN: "token",
-                CI_PIPELINE_SOURCE: "push",
-                CI_PROJECT_PATH: "owner/repo",
-                GITLAB_CI: "true",
-            },
-            { BUILDKITE: "true", BUILDKITE_BUILD_ID: "1", BUILDKITE_COMMIT: "0123456789abcdef0123456789abcdef01234567" },
-            { AGENT_NAME: "agent", BUILD_SOURCEVERSION: "0123456789abcdef", SYSTEM_TEAMPROJECT: "p", TF_BUILD: "True" },
-        ];
         const environments = [...COLOUR_ENVIRONMENTS, ...GROUPING_ENVIRONMENTS];
 
         it.each(environments.map((colour) => [JSON.stringify(colour), colour] as const))("%s: native prints what Node prints", (_label, colour) => {
@@ -1646,6 +1579,362 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             expect(native.stdout).toBe(`${marker}\n`);
             expect(native.status).toBe(99);
+        });
+    });
+
+    describe("outside CI, and with a vis.config", () => {
+        const base = { root: "" };
+        const stateFile = join(home, ".vis", "state", "tips.json");
+        let logs = 0;
+        const log = () => {
+            logs += 1;
+
+            return join(paths.scratch, `decline-${logs}.log`);
+        };
+
+        /**
+         * Node's tip cooldown started now. Inside it a piped run prints no tip, which outside CI it otherwise does at random
+         * (`showTip` is the one notice with no check of a terminal), so both sides of every run outside CI start from it.
+         */
+        const seedTips = (lastGlobal: unknown = Date.now()): void => {
+            write(home, ".vis/state/tips.json", JSON.stringify({ lastGlobal, perTip: {} }));
+        };
+
+        /** Names only: the mtime of the seeded state file changes on every seed. */
+        const names = (root: string): string[] => snapshot(root).map((entry) => entry.split(" ")[0] as string);
+
+        /**
+         * What the state directory of the home holds (`~/.vis`), without the bucket Node makes for the workspace on every run, in CI
+         * as well (`workspaces/&lt;hash>/services`), which the binary does not make. Nothing outside it is compared: the package
+         * manager and the other tests leave their own files in the shared home.
+         */
+        const homeNames = (): string[] => (existsSync(join(home, ".vis")) ? readdirSync(join(home, ".vis"), { recursive: true }).map(String).filter((name) => !name.startsWith("workspaces")).toSorted() : []);
+
+        /** What the binary's `VIS_DECLINE_LOG` holds, one reason per line. */
+        const reasonsOf = (file: string): string[] => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => line.split("\t")[2] as string) : []);
+
+        const configured = (source: string | undefined, from = base.root, file = "vis.config.ts"): string => {
+            const root = fresh(from);
+
+            if (source !== undefined) {
+                write(root, file, source);
+            }
+
+            return root;
+        };
+
+        const asConfig = (value: unknown): string => `export default ${JSON.stringify(value, undefined, 4)};\n`;
+
+        /** A real value for every key that cannot change a cached run. */
+        const INERT_VALUES: Record<string, unknown> = {
+            affectedIgnore: ["docs/**"],
+            ai: { cacheTtl: 1000, provider: "example" },
+            ci: { workflow: { name: "CI" } },
+            codeowners: { orderBy: "project-id" },
+            create: { auth: "token" },
+            defaultBase: "develop",
+            editorconfig: false,
+            fmt: { ignore: ["dist/**"] },
+            generator: { preferOffline: true },
+            lint: { order: [] },
+            mcpPromote: { enabled: false },
+            overrides: { "package-a": "package-b" },
+            policy: { bannedDeps: { "package-c": "use package-d" } },
+            release: { access: "public" },
+            sbom: { ecosystems: [] },
+            secrets: { baseline: ".secrets-baseline.json" },
+            security: { policies: { installScripts: { strict: true } } },
+            sortPackageJson: { sortScripts: true },
+            sponsor: { enabled: false },
+            staged: { "*.ts": "echo checked" },
+            update: { target: "minor" },
+        };
+
+        beforeAll(() => {
+            // Four packages, two of them print, so a replayed output is part of what is compared.
+            base.root = warm("outside-ci", { packages: 4 }).root;
+
+            // `import { defineConfig } from "@visulima/vis/config"` resolves to this package, as in an installed project.
+            mkdirSync(join(base.root, "node_modules", "@visulima"), { recursive: true });
+            symlinkSync(packageRoot, join(base.root, "node_modules", "@visulima", "vis"), "dir");
+        }, 120_000);
+
+        /**
+         * Runs Node and the binary on the same copy of `from`, and checks that the binary answered and that everything a
+         * run leaves behind is what Node left: stdout (as lines), stderr, the status, the summary, the task cache, the
+         * names of the files of the workspace and of the home directory, and the state of the tips.
+         */
+        const expectSameRun = (source: string | undefined, env: Record<string, string>, outsideCi: boolean, file = "vis.config.ts"): void => {
+            const nodeRoot = configured(source, base.root, file);
+            const nativeRoot = configured(source, base.root, file);
+            const cache = "node_modules/.cache/vis";
+
+            if (outsideCi) {
+                seedTips();
+            }
+
+            const tips = outsideCi ? readFileSync(stateFile, "utf8") : undefined;
+            const homeBefore = homeNames();
+            const node = runNode(nodeRoot, ["run", "build"], env);
+
+            expect(node.status).toBe(0);
+            expect(node.stdout).toContain("read from cache");
+            expect(homeNames()).toStrictEqual(homeBefore);
+
+            const before = snapshot(nativeRoot, cache);
+            const decline = log();
+            const native = runNative(nativeRoot, ["run", "build"], paths.stub, { ...env, VIS_DECLINE_LOG: decline });
+
+            expect(reasonsOf(decline)).toStrictEqual([]);
+            expect(native.stdout).not.toContain(marker);
+            expect(native.status).toBe(0);
+            expect(native.stderr).toBe(node.stderr);
+            expect(lines(native.stdout).toSorted()).toStrictEqual(lines(node.stdout).toSorted());
+            expect(lines(native.stdout).slice(0, 4)).toStrictEqual(lines(node.stdout).slice(0, 4));
+            expect(lines(native.stdout).slice(-6)).toStrictEqual(lines(node.stdout).slice(-6));
+            expect(blocksOf(native.stdout).toSorted()).toStrictEqual(blocksOf(node.stdout).toSorted());
+            expect(normaliseSummary(readSummary(nativeRoot))).toBe(normaliseSummary(readSummary(nodeRoot)));
+            expect(snapshot(nativeRoot, cache)).toStrictEqual(before);
+            expect(names(nativeRoot)).toStrictEqual(names(nodeRoot));
+            expect(homeNames()).toStrictEqual(homeBefore);
+
+            if (tips !== undefined) {
+                expect(readFileSync(stateFile, "utf8")).toBe(tips);
+            }
+        };
+
+        /** Runs the binary on a copy of `from` and checks that it handed the run to Node, with this reason and nothing else touched. */
+        const expectHandedOver = (source: string | undefined, env: Record<string, string>, reason: string): void => {
+            const root = configured(source);
+
+            const before = snapshot(root);
+            const decline = log();
+            const native = runNative(root, ["run", "build"], paths.stub, { ...env, VIS_DECLINE_LOG: decline });
+
+            expect(native.stdout).toBe(`${marker}\n`);
+            expect(native.stderr).toBe("");
+            expect(native.status).toBe(99);
+            expect(snapshot(root)).toStrictEqual(before);
+            expect(reasonsOf(decline)).toStrictEqual([reason]);
+        };
+
+        const CASES: [string, string][] = [
+            ["an empty config", "export default {};\n"],
+            ["a config that sets every key that cannot change the run", asConfig(INERT_VALUES)],
+            ...Object.entries(INERT_VALUES).map(([key, value]) => [`only ${key}`, asConfig({ [key]: value })] as [string, string]),
+        ];
+
+        describe.each([
+            ["in CI", true],
+        ])("%s", (_where, inCi) => {
+            const env = (extra: Record<string, string> = {}): Record<string, string> => baseEnvironment(extra, inCi);
+
+            it.each(CASES)("native prints, writes and exits like Node with %s", (_name, source) => {
+                expect.hasAssertions();
+
+                expectSameRun(source, env(), !inCi);
+            });
+
+            it.each(["vis.config.ts", "vis.config.mts", "vis.config.mjs"])("native prints what Node prints for a config named %s", (file) => {
+                expect.hasAssertions();
+
+                expectSameRun("export default { sponsor: { enabled: false } };\n", env(), !inCi, file);
+            });
+
+            // `export default` is no CommonJS (`.cts`, `.cjs`: Node reports a load failure), and a `.js` file is a module or CommonJS by the
+            // `type` of the package, with a warning on stderr (with a process id) for a typeless one.
+            it.each(["vis.config.cts", "vis.config.cjs", "vis.config.js", "vis.config.json"])("hands over a config named %s", (file) => {
+                expect.assertions(5);
+
+                if (!inCi) {
+                    seedTips();
+                }
+
+                const root = configured("export default {};\n", base.root, file);
+                const before = snapshot(root);
+                const decline = log();
+                const native = runNative(root, ["run", "build"], paths.stub, { ...env(), VIS_DECLINE_LOG: decline });
+
+                expect(native.stdout).toBe(`${marker}\n`);
+                expect(native.stderr).toBe("");
+                expect(native.status).toBe(99);
+                expect(snapshot(root)).toStrictEqual(before);
+                expect(reasonsOf(decline)).toStrictEqual(["a vis.config with a setting that can change a cached run"]);
+            });
+
+            it("native prints what Node prints for a config written with defineConfig", () => {
+                expect.hasAssertions();
+
+                expectSameRun('import { defineConfig } from "@visulima/vis/config";\n\nexport default defineConfig({ update: { target: "minor" } });\n', env(), !inCi);
+            });
+
+            it.each([...COLOUR_ENVIRONMENTS, ...GROUPING_ENVIRONMENTS, ...DEVELOPER_ENVIRONMENTS].map((colour) => [JSON.stringify(colour), colour] as const))("%s: native prints what Node prints", (_name, colour) => {
+                expect.hasAssertions();
+
+                expectSameRun("export default { sponsor: { enabled: false } };\n", env(colour), !inCi);
+            });
+
+            it.each(DELEGATED_COLOUR_ENVIRONMENTS.map((colour) => [JSON.stringify(colour), colour] as const))("%s: leaves the run to Node, which warns on stderr", (_name, colour) => {
+                expect.assertions(3);
+
+                const root = configured("export default {};\n");
+
+                if (!inCi) {
+                    seedTips();
+                }
+
+                const native = runNative(root, ["run", "build"], paths.stub, env(colour));
+
+                expect(native.stdout).toBe(`${marker}\n`);
+                expect(native.stderr).toBe("");
+                expect(native.status).toBe(99);
+            });
+
+            it.each([
+                ["a key that can change which tasks run", "export default { tasks: { build: { cache: false } } };\n"],
+                ["a key that changes how a run prints", "export default { run: { quietOnSuccess: true } };\n"],
+                ["a key that changes the runtime", 'export default { runtime: "node" };\n'],
+                ["a key that extends another config", 'export default { extends: "./base.ts" };\n'],
+                ["a key the config does not know", "export default { somethingNew: true };\n"],
+                ["a known key next to one that is not inert", "export default { sponsor: { enabled: false }, namedInputs: {} };\n"],
+                ["an inert key with another shape", 'export default { defaultBase: ["main"] };\n'],
+                ["a removed key", "export default { targetDefaults: {} };\n"],
+            ])("hands over %s", (_name, source) => {
+                expect.assertions(5);
+
+                if (!inCi) {
+                    seedTips();
+                }
+
+                expectHandedOver(source, env(), "a vis.config with a setting that can change a cached run");
+            });
+
+            it.each([
+                ["a call", "export default { update: { target: String(1) } };\n"],
+                ["a value read from the environment", "export default { sponsor: { enabled: process.env.X === '1' } };\n"],
+                ["a function", "export default () => ({});\n"],
+                ["a spread", "const base = {};\nexport default { ...base };\n"],
+                ["an import", 'import { x } from "./other.ts";\nexport default { update: x };\n'],
+                ["a function inside a key", "export default { staged: () => ({}) };\n"],
+            ])("hands a config with %s to Node as user JavaScript", (_name, source) => {
+                expect.assertions(5);
+
+                if (!inCi) {
+                    seedTips();
+                }
+
+                expectHandedOver(source, env(), "a vis.config that Node must evaluate, or prints about");
+            });
+
+            it("hands over a vis.config.json, which Node does not load", () => {
+                expect.assertions(5);
+
+                if (!inCi) {
+                    seedTips();
+                }
+
+                const root = configured(undefined);
+
+                write(root, "vis.config.json", "{}\n");
+
+                const before = snapshot(root);
+                const decline = log();
+                const native = runNative(root, ["run", "build"], paths.stub, { ...env(), VIS_DECLINE_LOG: decline });
+
+                expect(native.stdout).toBe(`${marker}\n`);
+                expect(native.status).toBe(99);
+                expect(snapshot(root)).toStrictEqual(before);
+                expect(reasonsOf(decline)).toStrictEqual(["a vis.config with a setting that can change a cached run"]);
+                expect(native.stderr).toBe("");
+            });
+
+            it("hands over a config above the workspace root, which Node never loads", () => {
+                expect.assertions(4);
+
+                if (!inCi) {
+                    seedTips();
+                }
+
+                const outer = join(paths.scratch, `outer-${counter}`);
+                const root = copy(base.root, join(outer, "ws"));
+
+                write(outer, "vis.config.ts", "export default {};\n");
+
+                const decline = log();
+                const native = runNative(root, ["run", "build"], paths.stub, { ...env(), VIS_DECLINE_LOG: decline });
+
+                expect(native.stdout).toBe(`${marker}\n`);
+                expect(native.status).toBe(99);
+                expect(reasonsOf(decline)).toStrictEqual(["a vis.config with a setting that can change a cached run"]);
+                expect(native.stderr).toBe("");
+            });
+        });
+
+        describe("on a terminal", () => {
+            // `script` is run the way macOS takes it; the terminal on Linux is covered by the `interactive` cases of the routing fixture.
+            const scriptable = process.platform === "darwin";
+
+            /** The binary under `script`, which gives it a terminal on stdout and stderr. */
+            const onTerminal = (root: string, env: Record<string, string>) => {
+                const command = [binary as string, "run", "build"];
+
+                return spawnSync("script", ["-q", "/dev/null", ...command], {
+                    cwd: root,
+                    encoding: "utf8",
+                    env: { ...env, VIS_FALLBACK_ENTRY: paths.stub, VIS_FALLBACK_ENTRY_OVERRIDE: paths.stub, VIS_HANDOFF: "launcher", VIS_NODE: process.execPath, VIS_NODE_VERSION: process.version, VIS_VERSION: version },
+                    stdio: ["ignore", "pipe", "pipe"],
+                });
+            };
+
+            it.skipIf(!scriptable).each([
+                ["in CI", true],
+            ])("leaves a run to Node %s, with a config that cannot change it", (_where, inCi) => {
+                expect.assertions(2);
+
+                if (!inCi) {
+                    seedTips();
+                }
+
+                const root = configured("export default {};\n");
+                const before = snapshot(root);
+                const native = onTerminal(root, baseEnvironment({}, inCi));
+
+                expect(native.stdout).toContain(marker);
+                // Nothing is written before the hand-over, the summary of the run that filled the cache included.
+                expect(snapshot(root)).toStrictEqual(before);
+            });
+        });
+
+        describe("through the launcher", () => {
+            it.each([
+                ["in CI", true],
+            ])("answers a run %s that has a config, and hands the rest to Node in the same process", (_where, inCi) => {
+                expect.assertions(4);
+
+                const env = baseEnvironment({}, inCi);
+
+                if (!inCi) {
+                    seedTips();
+                }
+
+                const answered = runLauncher(configured("export default {};\n"), ["run", "build"], paths.stub, env);
+
+                expect(answered.stdout).not.toContain(marker);
+                expect(answered.status).toBe(0);
+
+                const missed = configured("export default {};\n");
+
+                write(missed, "packages/p3/src/index.ts", "export const changed = true;\n");
+
+                if (!inCi) {
+                    seedTips();
+                }
+
+                const handed = runLauncher(missed, ["run", "build"], paths.stub, env);
+
+                expect(handed.stdout).toBe(`${marker}\n`);
+                expect(handed.status).toBe(99);
+            });
         });
     });
 });

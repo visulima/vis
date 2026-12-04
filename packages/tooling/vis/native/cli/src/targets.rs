@@ -47,7 +47,7 @@ pub fn script_targets(root: &Path) -> Targets {
     targets_of(root, workspace::project_directories(root))
 }
 
-/// Like [`script_targets`], but a workspace with `limit` project directories or more is Node's, without a manifest
+/// Like [`script_targets_vetted`], but a workspace with `limit` project directories or more is Node's, without a manifest
 /// read (see `workspace::project_directories_below`).
 pub fn script_targets_below(root: &Path, limit: usize) -> Targets {
     targets_of(root, workspace::project_directories_below(root, limit))

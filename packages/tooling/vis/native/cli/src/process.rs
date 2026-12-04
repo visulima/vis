@@ -54,6 +54,10 @@ pub(crate) mod reason {
     /// A literal `vis.config` that sets something only Node handles (a key it owns, a form or shape the native
     /// reader does not take): a parity gap, so [`Kind::of`] does not name it.
     pub(crate) const CONFIG_STATIC_NODE_ONLY: &str = "a literal vis.config with a setting or shape only Node handles";
+    /// A literal `vis.config` for a cached `run` that sets a key outside the list of keys that cannot change such a run
+    /// (or sets one with another shape, or sits above the root, or has a name whose loading depends on the package or is
+    /// no load at all: `.json`, `.js`, `.cts`, `.cjs`): a parity gap, so [`Kind::of`] does not name it.
+    pub(crate) const RUN_CONFIG_NOT_INERT: &str = "a vis.config with a setting that can change a cached run";
     /// The questions Node asks on a terminal when `init` is run by hand: a terminal UI.
     pub(crate) const INIT_PROMPT: &str = "stdin is a terminal: Node asks the questions";
     /// A prompt Node shows before it edits: a terminal UI.
@@ -240,6 +244,7 @@ mod kind_tests {
         assert_eq!(Kind::of(reason::PROMPT_BEFORE_EDIT), Kind::Js);
         assert_eq!(Kind::of(reason::INIT_PROMPT), Kind::Js);
         assert_eq!(Kind::of(reason::CONFIG_STATIC_NODE_ONLY), Kind::Parity);
+        assert_eq!(Kind::of(reason::RUN_CONFIG_NOT_INERT), Kind::Parity);
         assert_eq!(Kind::of(reason::CHANGELOG_FORMATTER), Kind::Ruled);
         assert_eq!(Kind::of(reason::ATTEST_VERIFY_LEAF), Kind::Ruled);
         assert_eq!(Kind::of(reason::ADD_SAVE_TYPES), Kind::Ruled);
@@ -285,6 +290,7 @@ mod kind_tests {
             CONFIG_ONLY_NODE_READS => Kind::Js,
             CONFIG_NODE_EVALUATES => Kind::Js,
             CONFIG_STATIC_NODE_ONLY => Kind::Parity,
+            RUN_CONFIG_NOT_INERT => Kind::Parity,
             INIT_PROMPT => Kind::Js,
             PROMPT_BEFORE_EDIT => Kind::Js,
             CHANGELOG_FORMATTER => Kind::Ruled,
