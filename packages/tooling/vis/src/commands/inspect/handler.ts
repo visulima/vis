@@ -136,7 +136,7 @@ const execute = async ({ argument, options, workspaceRoot: wsRoot }: Toolbox<Con
     }
 
     if (should(only, "provenance")) {
-        const results = await runProvenanceMarshall(target);
+        const results = await runProvenanceMarshall(target, { workspaceRoot: wsRoot });
 
         for (const result of results) {
             findings.add({
@@ -165,7 +165,7 @@ const execute = async ({ argument, options, workspaceRoot: wsRoot }: Toolbox<Con
     }
 
     if (should(only, "newBin")) {
-        const results = await runNewBinMarshall(target);
+        const results = await runNewBinMarshall(target, { workspaceRoot: wsRoot });
 
         for (const result of results) {
             const list = result.newBins.map((bin) => bin.command).join(", ");

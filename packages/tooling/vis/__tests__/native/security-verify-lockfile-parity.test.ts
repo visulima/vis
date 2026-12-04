@@ -8,6 +8,7 @@ import { dirname, join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { DELEGATED_COLOUR_ENVIRONMENTS, SHORT_COLOUR_ENVIRONMENTS } from "./colour-environments";
+import { PACKUMENT_CACHE_VERSION, packumentCacheFile } from "./packument-cache";
 import type { Files, Outcome, Result } from "./workspace-parity-harness";
 import { binary, Harness, nodeEntry, workspaceFiles } from "./workspace-parity-harness";
 
@@ -921,13 +922,13 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
         });
 
         describe("the packument cache", () => {
-            const entry = (name: string, releases: Record<string, Release>, extra: Record<string, unknown> = {}): string => JSON.stringify({ cacheVersion: 3, createdAt: Date.now(), packument: packument(name, releases), ttlMs: 1_800_000, ...extra });
+            const entry = (name: string, releases: Record<string, Release>, extra: Record<string, unknown> = {}): string => JSON.stringify({ cacheVersion: PACKUMENT_CACHE_VERSION, createdAt: Date.now(), packument: packument(name, releases), ttlMs: 1_800_000, ...extra });
 
             it("answers from a fresh entry without a request", async () => {
                 expect.hasAssertions();
 
                 // The stub's `clean` is clean; the cached one lost its provenance, so only the cache can make this fail.
-                const { requests, result } = await answered(lockOf([{ name: "clean", version: "2.0.0" }, { name: "never-signed", version: "1.0.0" }]), ["--json"], { home: { [`${CACHE}/clean.json`]: entry("clean", { "1.0.0": { provenance: true }, "2.0.0": { time: settled(10) } }) } });
+                const { requests, result } = await answered(lockOf([{ name: "clean", version: "2.0.0" }, { name: "never-signed", version: "1.0.0" }]), ["--json"], { home: { [`${CACHE}/${packumentCacheFile("clean", base)}`]: entry("clean", { "1.0.0": { provenance: true }, "2.0.0": { time: settled(10) } }) } });
 
                 expect(result.status).toBe(1);
                 expect(paths(requests)).toStrictEqual(["/never-signed"]);
@@ -936,7 +937,7 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
             it("asks again when the entry has expired and writes a new one", async () => {
                 expect.hasAssertions();
 
-                const { requests } = await answered(lockOf(CLEAN), [], { home: { [`${CACHE}/clean.json`]: entry("clean", { "1.0.0": {} }, { createdAt: 1 }) } });
+                const { requests } = await answered(lockOf(CLEAN), [], { home: { [`${CACHE}/${packumentCacheFile("clean", base)}`]: entry("clean", { "1.0.0": {} }, { createdAt: 1 }) } });
 
                 expect(paths(requests)).toStrictEqual(["/clean", "/never-signed"]);
             });
@@ -944,7 +945,7 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
             it("asks again when the entry was written by another version", async () => {
                 expect.hasAssertions();
 
-                const { requests } = await answered(lockOf(CLEAN), [], { home: { [`${CACHE}/clean.json`]: entry("clean", { "1.0.0": {} }, { cacheVersion: 2 }) } });
+                const { requests } = await answered(lockOf(CLEAN), [], { home: { [`${CACHE}/${packumentCacheFile("clean", base)}`]: entry("clean", { "1.0.0": {} }, { cacheVersion: PACKUMENT_CACHE_VERSION - 1 }) } });
 
                 expect(paths(requests)).toStrictEqual(["/clean", "/never-signed"]);
             });
@@ -952,13 +953,13 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
             it("removes an entry of another version for a package the registry does not know", async () => {
                 expect.hasAssertions();
 
-                await answered(lockOf([{ name: "gone", version: "1.0.0" }]), [], { home: { [`${CACHE}/gone.json`]: entry("gone", { "1.0.0": {} }, { cacheVersion: 2 }) } });
+                await answered(lockOf([{ name: "gone", version: "1.0.0" }]), [], { home: { [`${CACHE}/${packumentCacheFile("gone", base)}`]: entry("gone", { "1.0.0": {} }, { cacheVersion: PACKUMENT_CACHE_VERSION - 1 }) } });
             });
 
             it("hands over an entry that is not JSON, which Node deletes", () => {
                 expect.hasAssertions();
 
-                declined(lockOf(CLEAN), [], { home: { [`${CACHE}/clean.json`]: "not json" } });
+                declined(lockOf(CLEAN), [], { home: { [`${CACHE}/${packumentCacheFile("clean", base)}`]: "not json" } });
             });
         });
 

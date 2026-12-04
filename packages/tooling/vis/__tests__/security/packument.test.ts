@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -155,7 +156,7 @@ describe(getPackument, () => {
 
         // Simulate an entry written by a pre-`scripts` binary (cacheVersion 1).
         const cacheFiles = readdirSync(homeOverride, { recursive: true, withFileTypes: true })
-            .filter((d) => d.isFile() && d.name === "demo.json")
+            .filter((d) => d.isFile() && d.name.startsWith("demo@") && d.name.endsWith(".json"))
             .map((d) => join(d.parentPath, d.name));
         const stale = JSON.parse(readFileSync(cacheFiles[0] as string, "utf8")) as { cacheVersion: number };
 
@@ -185,7 +186,7 @@ describe(getPackument, () => {
         // no `cacheVersion` field at all and a scripts-less packument. Such
         // an entry must not blind the s1ngularity marshall.
         const cacheFiles = readdirSync(homeOverride, { recursive: true, withFileTypes: true })
-            .filter((d) => d.isFile() && d.name === "demo.json")
+            .filter((d) => d.isFile() && d.name.startsWith("demo@") && d.name.endsWith(".json"))
             .map((d) => join(d.parentPath, d.name));
         const entry = JSON.parse(readFileSync(cacheFiles[0] as string, "utf8")) as {
             cacheVersion?: number;
@@ -248,6 +249,112 @@ describe(getPackument, () => {
         const [url] = fetchSpy.mock.calls[0] as [string, RequestInit];
 
         expect(url).toBe("https://registry.npmjs.org/@scope%2fdemo");
+    });
+
+    describe("the registry the packument came from", () => {
+        const REGISTRY_A = "https://registry-a.example.test/";
+        const REGISTRY_B = "https://registry-b.example.test/npm";
+
+        /** A registry per origin: each answers `demo` with a packument that names the registry, so a mix-up shows. */
+        const stubRegistries = (): ReturnType<typeof vi.fn> => {
+            const handler = vi.fn(async (url: string) => {
+                const { origin } = new URL(url);
+
+                return {
+                    json: async () => { return { name: "demo", versions: { "1.0.0": { readme: `from ${origin}${new URL(url).pathname}`, version: "1.0.0" } } }; },
+                    ok: true,
+                    status: 200,
+                };
+            });
+
+            vi.stubGlobal("fetch", handler);
+
+            return handler;
+        };
+
+        const readme = (packument: Awaited<ReturnType<typeof getPackument>>): string | undefined => packument?.versions["1.0.0"]?.readme;
+
+        const cacheNames = (): string[] =>
+            readdirSync(homeOverride, { recursive: true, withFileTypes: true })
+                .filter((d) => d.isFile() && d.name.endsWith(".json"))
+                .map((d) => d.name)
+                .toSorted();
+
+        it("answers each registry from its own entry for one package name", async () => {
+            expect.assertions(5);
+
+            const fetchSpy = stubRegistries();
+
+            expect(readme(await getPackument("demo", { registryUrl: REGISTRY_A }))).toBe("from https://registry-a.example.test/demo");
+            expect(readme(await getPackument("demo", { registryUrl: REGISTRY_B }))).toBe("from https://registry-b.example.test/npm/demo");
+
+            // Both are cached now, so the second round asks nobody and still gets its own answer.
+            expect(readme(await getPackument("demo", { registryUrl: REGISTRY_A }))).toBe("from https://registry-a.example.test/demo");
+            expect(readme(await getPackument("demo", { registryUrl: REGISTRY_B }))).toBe("from https://registry-b.example.test/npm/demo");
+            expect(fetchSpy).toHaveBeenCalledTimes(2);
+        });
+
+        it("does not answer an offline lookup for one registry with the entry of another", async () => {
+            expect.assertions(3);
+
+            const fetchSpy = stubRegistries();
+
+            await getPackument("demo", { registryUrl: REGISTRY_A });
+
+            await expect(getPackument("demo", { offline: true, registryUrl: REGISTRY_B })).resolves.toBeUndefined();
+            await expect(getPackument("demo", { offline: true, registryUrl: REGISTRY_A })).resolves.toBeDefined();
+            expect(fetchSpy).toHaveBeenCalledTimes(1);
+        });
+
+        it("resolves the registry of a workspace before it reads the cache, so a private registry never gets the public entry", async () => {
+            expect.assertions(3);
+
+            // The `.npmrc` reader sits behind a dynamic import of the whole catalog module; its answer is all this test needs.
+            vi.doMock(import("../../src/util/catalog"), () => ({ getRegistryForPackage: () => { return { token: undefined, url: "https://private.example.test/" }; }, loadNpmrc: () => { return {}; } } as never));
+
+            try {
+                const fetchSpy = stubRegistries();
+
+                expect(readme(await getPackument("demo"))).toBe("from https://registry.npmjs.org/demo");
+                expect(readme(await getPackument("demo", { workspaceRoot: homeOverride }))).toBe("from https://private.example.test/demo");
+                expect(fetchSpy).toHaveBeenCalledTimes(2);
+            } finally {
+                vi.doUnmock("../../src/util/catalog");
+            }
+        });
+
+        it("names the file by the registry, one trailing slash aside, and never by its token", async () => {
+            expect.assertions(4);
+
+            const fetchSpy = stubRegistries();
+
+            await getPackument("demo", { authToken: "s3cret-token", registryUrl: "https://registry-a.example.test" });
+            await getPackument("demo", { authToken: "other-token", registryUrl: REGISTRY_A });
+
+            // `https://x` and `https://x/` are one registry: one fetch, one file.
+            expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+            const names = cacheNames();
+
+            expect(names).toHaveLength(1);
+            expect(names[0]).toBe(`demo@${createHash("sha256").update("https://registry-a.example.test").digest("hex").slice(0, 12)}.json`);
+            expect(readFileSync(join(homeOverride, ".vis/cache/packuments", names[0] as string), "utf8")).not.toContain("s3cret-token");
+        });
+
+        it("ignores an entry written under the old name, which had no registry in it", async () => {
+            expect.assertions(2);
+
+            const fetchSpy = stubRegistries();
+
+            mkdirSync(join(homeOverride, ".vis/cache/packuments"), { recursive: true });
+            writeFileSync(
+                join(homeOverride, ".vis/cache/packuments/demo.json"),
+                JSON.stringify({ cacheVersion: 3, createdAt: Date.now(), packument: { name: "demo", versions: { "1.0.0": { readme: "from the old cache", version: "1.0.0" } } }, ttlMs: 1_800_000 }),
+            );
+
+            expect(readme(await getPackument("demo", { registryUrl: REGISTRY_A }))).toBe("from https://registry-a.example.test/demo");
+            expect(fetchSpy).toHaveBeenCalledTimes(1);
+        });
     });
 });
 
