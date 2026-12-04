@@ -29,6 +29,21 @@ export const REFERENCE_FILE = resolve(COMMANDS_DOCS, "reference.mdx");
 /** Commands whose detail page carries a different file name than the command: `upgrade.mdx` documents `self-update` (the page predates the command's name). */
 export const PAGE_FOR_COMMAND: Record<string, string> = { "self-update": "upgrade" };
 
+/**
+ * Options a command reads from its own argument list instead of declaring them, so the manifest does not carry them.
+ * `vis x` reads these two only before the file name.
+ */
+const UNDECLARED_OPTIONS: Record<string, ManifestOption[]> = {
+    x: [
+        { defaultValue: false, description: "Run the file on plain Node with no augmentation. Read only before the file name.", name: "node", type: "boolean" },
+        {
+            description: "Run under `node` or `bun`. Overrides `VIS_RUNTIME` and the lockfile detection. Read only before the file name.",
+            name: "runtime",
+            type: "string",
+        },
+    ],
+};
+
 /** The `docs/commands/<page>.mdx` file stem for a command's first word. */
 export const pageFor = (word: string): string => PAGE_FOR_COMMAND[word] ?? word;
 
@@ -119,6 +134,8 @@ const optionsTable = (options: ManifestOption[]): string[] => {
     ];
 };
 
+const optionsOf = (command: ManifestCommand): ManifestOption[] => [...(command.options ?? []), ...(UNDECLARED_OPTIONS[commandPath(command)] ?? [])];
+
 const argumentList = (command: ManifestCommand): ManifestArgument[] =>
     [...(command.argument === undefined ? [] : [command.argument]), ...(command.arguments ?? [])].filter((argument) => argument.hidden !== true);
 
@@ -131,7 +148,8 @@ const usageLine = (command: ManifestCommand): string => {
         parts.push(argument.required === true ? `<${name}>` : `[${name}]`);
     }
 
-    if ((command.options ?? []).some((option) => option.hidden !== true)) {
+    // The native help prints `[options]` for any command whose manifest entry has an options list, even an empty one.
+    if (command.options !== undefined || UNDECLARED_OPTIONS[commandPath(command)] !== undefined) {
         parts.push("[options]");
     }
 
@@ -161,7 +179,7 @@ const commandSection = (command: ManifestCommand, detailPage: (word: string) => 
         lines.push(`**Argument** \`${argument.name}\`${argument.required === true ? " (required)" : ""}: ${escapeText(argument.description)}${choices}`, "");
     }
 
-    lines.push(...optionsTable(command.options ?? []));
+    lines.push(...optionsTable(optionsOf(command)));
 
     const word = path.split(" ")[0] as string;
 

@@ -5,7 +5,7 @@ description: "Run a TypeScript or JavaScript file directly under Node or Bun, wi
 
 # vis x
 
-Runs a single file under the selected runtime. TypeScript and JSX files run as they are: enums, decorators and the rest of the TypeScript surface work, and there is no build step or separate loader to install. `.env` files are loaded and the configured polyfills are applied before the file starts. The exit code of the file becomes the exit code of `vis x`.
+Runs a single file under the selected runtime. TypeScript and JSX files run as they are: enums, decorators and the rest of the TypeScript surface work, and there is no build step or separate loader to install. Under Node, `.env` files are loaded and the configured polyfills are applied before the file starts; under Bun the file runs with `bun run` as it is, and vis adds no loader or polyfills. The exit code of the file becomes the exit code of `vis x`.
 
 `vis x` runs a file you already have. The `visx` and `vx` binaries are a different thing: they are shorthand for [`vis dlx`](./dlx) and run a package from the registry.
 
@@ -53,7 +53,7 @@ Any other runtime name is an error. Choosing Bun when `bun` is not on the `PATH`
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `VIS_RUNTIME`            | Runtime to use (`node` or `bun`) when `--runtime` is not given.                                                                                                                                                                                           |
 | `VIS_UNFLAG`             | Opt in to the experimental Node flags the running Node version needs (for example for `node:sqlite` or web storage): `all`, `1`, `true` or empty enables every one, a comma list such as `sqlite,webstorage` picks some. `vis x` restarts Node with them. |
-| `VIS_POLYFILL`           | Polyfills to load before the file runs.                                                                                                                                                                                                                   |
+| `VIS_POLYFILL`           | Polyfills to load before the file runs (Node only).                                                                                                                                                                                                       |
 | `VIS_AUGMENT_SUBPROCESS` | Also load the TypeScript loader in Node processes that the file starts.                                                                                                                                                                                   |
 
 ## See also

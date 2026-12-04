@@ -5,7 +5,7 @@ description: "Extract a workspace package into a standalone git repository, keep
 
 # vis split
 
-Copies one package out of the monorepo into a new git repository with `git subtree split`. Only the commits that touched the package's directory are carried over, so the new repository starts with that package's history. The monorepo is left untouched unless you pass `--remove`.
+Copies one package out of the monorepo into a new git repository with `git subtree split`. Only the commits that touched the package's directory are carried over, so the new repository starts with that package's history. `--remove` is what deletes the package from the monorepo. The new repository is created in `--output`, wherever that points, so give it a directory outside the monorepo to leave the working tree as it is.
 
 The reverse operation is [`vis import`](./import).
 

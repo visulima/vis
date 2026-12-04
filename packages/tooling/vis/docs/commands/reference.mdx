@@ -671,7 +671,7 @@ See [`vis migrate`](/docs/commands/migrate) for examples and details.
 Audit the workspace for stray gitleaks/secretlint/sherif/syncpack references (exit 1 on issues)
 
 ```bash
-vis migrate verify
+vis migrate verify [options]
 ```
 
 See [`vis migrate`](/docs/commands/migrate) for examples and details.
@@ -831,7 +831,7 @@ See [`vis release`](/docs/commands/release) for examples and details.
 CI: print setup checklist for tokens (VIS_GH_TOKEN, NPM_TOKEN, OIDC) and workflow permissions
 
 ```bash
-vis release ci setup
+vis release ci setup [options]
 ```
 
 See [`vis release`](/docs/commands/release) for examples and details.
@@ -1330,10 +1330,15 @@ See [`vis staged`](/docs/commands/staged) for examples and details.
 Run a TypeScript/JavaScript file directly under the selected runtime (node \| bun)
 
 ```bash
-vis x [file]
+vis x [file] [options]
 ```
 
 **Argument** `file`: File to run, with any args to forward to it
+
+| Option | Alias | Type | Default | Description |
+| ------ | ----- | ---- | ------- | ----------- |
+| `--node` |  | `boolean` | `false` | Run the file on plain Node with no augmentation. Read only before the file name. |
+| `--runtime` |  | `string` |  | Run under `node` or `bun`. Overrides `VIS_RUNTIME` and the lockfile detection. Read only before the file name. |
 
 See [`vis x`](/docs/commands/x) for examples and details.
 
@@ -1923,7 +1928,7 @@ See [`vis security`](/docs/commands/security) for examples and details.
 AI-assisted commands: provider detection and failure-fix proposals (cache management lives under `vis cache`)
 
 ```bash
-vis ai
+vis ai [options]
 ```
 
 See [`vis ai`](/docs/commands/ai) for examples and details.
@@ -1933,7 +1938,7 @@ See [`vis ai`](/docs/commands/ai) for examples and details.
 Print the machine-readable AI subcommand catalogue (JSON to stdout, designed for AI agents)
 
 ```bash
-vis ai discover-help
+vis ai discover-help [options]
 ```
 
 See [`vis ai`](/docs/commands/ai) for examples and details.
@@ -2011,7 +2016,7 @@ See [`vis ai`](/docs/commands/ai) for examples and details.
 Test the best available AI provider with a quick prompt
 
 ```bash
-vis ai test
+vis ai test [options]
 ```
 
 See [`vis ai`](/docs/commands/ai) for examples and details.
@@ -2745,7 +2750,7 @@ vis help [command] [options]
 Output the version number
 
 ```bash
-vis version
+vis version [options]
 ```
 
 **Aliases:** `v`, `V`
