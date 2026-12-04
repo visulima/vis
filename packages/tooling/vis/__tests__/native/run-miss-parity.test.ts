@@ -1,0 +1,754 @@
+import type { SpawnSyncReturns } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve as resolvePath } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
+import { COLOUR_ENVIRONMENTS } from "./colour-environments";
+
+/**
+ * `vis run &lt;target>` for a run of one task that misses the cache: the native binary runs the task itself
+ * (`native/cli/src/run/miss.rs`) and must print, write and exit like the Node CLI. Each case generates a one-package
+ * workspace twice and runs Node in one copy and the binary in the other: stdout (durations masked), stderr, the exit
+ * status, `.vis/last-summary.json` field by field, `.vis/last-failures/` and the cache entry byte by byte must match.
+ * The entries each side writes must replay on the other side. Every shape the binary does not answer must reach
+ * Node before the task starts: such a task writes a marker file, which must not exist after the binary handed over.
+ *
+ * Tasks print to one stream only: the order in which the lines of two pipes arrive is not fixed, in Node either.
+ *
+ * The binary's fallback entry is a stub that prints a marker, so a run that quietly delegated is caught.
+ */
+
+const packageRoot = resolvePath(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const binary = resolveNativeBinary(packageRoot);
+const nodeEntry = join(packageRoot, "dist", "bin.js");
+const marker = "NATIVE-DELEGATED";
+const { version } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { version: string };
+
+const write = (root: string, file: string, content: string): void => {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), content);
+};
+
+/** A pnpm workspace with one package whose `build` script is `script`, a fresh install marker and no config. */
+const generate = (root: string, script: string, extra: Record<string, string> = {}): string => {
+    write(root, "package.json", JSON.stringify({ name: "root", private: true }, undefined, 2));
+    write(root, "pnpm-workspace.yaml", 'packages:\n  - "packages/*"\n');
+    write(root, "pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+    write(root, "node_modules/.modules.yaml", "layoutVersion: 5\n");
+
+    const now = Date.now() / 1000;
+
+    utimesSync(join(root, "pnpm-lock.yaml"), now - 60, now - 60);
+    utimesSync(join(root, "node_modules/.modules.yaml"), now - 30, now - 30);
+
+    write(root, "packages/p1/package.json", JSON.stringify({ name: "p1", scripts: { build: script }, version: "1.0.0" }, undefined, 2));
+    write(root, "packages/p1/src/index.ts", "export const value = 1;\n");
+
+    for (const [file, content] of Object.entries(extra)) {
+        write(root, file, content);
+    }
+
+    return root;
+};
+
+const home = mkdtempSync(join(tmpdir(), "vis-run-miss-home-"));
+
+/**
+ * An environment built from scratch: CI, the `PATH` that finds `node` and `npm`, and on macOS the text encoding variable
+ * the Node runtime would otherwise rewrite (which the binary then leaves to Node).
+ */
+const baseEnvironment = (extra: Record<string, string> = {}): Record<string, string> => {
+    const env: Record<string, string> = { CI: "1", HOME: home, PATH: process.env["PATH"] ?? "" };
+    const encoding = process.env["__CF_USER_TEXT_ENCODING"];
+
+    if (encoding !== undefined) {
+        env["__CF_USER_TEXT_ENCODING"] = encoding;
+    }
+
+    return { ...env, ...extra };
+};
+
+/** How a case starts its two sides. */
+interface Start {
+    /** The binary is started on its own (installed as `bin/vis`), not by the launcher. */
+    alone?: boolean;
+    /** A soft limit of open files both sides start under. */
+    openFiles?: number;
+}
+
+/** `command` and `args` as `spawnSync` takes them, under the soft limit of open files of `start`. */
+const launch = (command: string, args: string[], start: Start): [string, string[]] =>
+    (start.openFiles === undefined ? [command, args] : ["/bin/sh", ["-c", `ulimit -S -n ${String(start.openFiles)}; exec "$0" "$@"`, command, ...args]]);
+
+/**
+ * The environment the binary hands to the Node CLI when it starts on its own: the one it was started with, and what it
+ * fills in for itself.
+ */
+const aloneEnvironment = (stub: string, declineLog: string, env: Record<string, string>): Record<string, string> => {
+    return { ...env, VIS_DECLINE_LOG: declineLog, VIS_FALLBACK_ENTRY: stub, VIS_FALLBACK_ENTRY_OVERRIDE: stub, VIS_VERSION: version };
+};
+
+/**
+ * The binary's environment, with a stub as its fallback and a log of the reason it hands a run over for: as the
+ * launcher starts it, or on its own.
+ */
+const nativeEnvironment = (stub: string, declineLog: string, env: Record<string, string>, start: Start = {}): Record<string, string> => {
+    if (start.alone) {
+        return aloneEnvironment(stub, declineLog, env);
+    }
+
+    return {
+        ...env,
+        VIS_DECLINE_LOG: declineLog,
+        VIS_FALLBACK_ENTRY: stub,
+        VIS_FALLBACK_ENTRY_OVERRIDE: stub,
+        VIS_HANDOFF: "launcher",
+        VIS_LAUNCHER: "node",
+        VIS_NODE: process.execPath,
+        VIS_NODE_VERSION: process.version,
+        VIS_VERSION: version,
+    };
+};
+
+/** Durations and times, which differ from run to run. */
+const mask = (text: string): string =>
+    text
+        .replaceAll(/section_(start|end):\d+:/g, "section_$1:T:")
+        .replaceAll(/\(\d+ (?:h|ms|[ms])(?: \d+ (?:h|ms|[ms]))?\)/g, "(N)")
+        .replaceAll(/Took \d+ (?:h|ms|[ms])(?: \d+ (?:h|ms|[ms]))?/g, "Took N")
+        .replaceAll(/· \d+\.\ds/g, "· Ns");
+
+/** The summary with every run-specific value replaced; key order is kept. */
+const normaliseSummary = (text: string): string => {
+    const summary = JSON.parse(text) as Record<string, unknown> & { tasks: Record<string, unknown>[] };
+
+    for (const field of ["startTime", "endTime", "id", "duration"]) {
+        expect(summary[field]).toBeDefined();
+
+        summary[field] = "MASKED";
+    }
+
+    for (const task of summary.tasks) {
+        for (const field of ["startTime", "endTime", "duration"]) {
+            expect(task[field]).toBeDefined();
+
+            task[field] = "MASKED";
+        }
+    }
+
+    return JSON.stringify(summary, undefined, 2);
+};
+
+const readSummary = (root: string): string => readFileSync(join(root, ".vis", "last-summary.json"), "utf8");
+
+const cacheDirectory = (root: string): string => join(root, "node_modules", ".cache", "vis");
+
+/**
+ * Each entry of the cache: its name, and for each file its name, mode and bytes. A leftover temporary or trash entry
+ * fails the test, except that Node's own replaced entry may still be on its way out (`Cache.put` does not wait for
+ * its removal) when `nodeTrash` is set.
+ */
+const entries = (root: string, nodeTrash = false): { files: { content: string; mode: string; name: string }[]; name: string }[] => {
+    const directory = cacheDirectory(root);
+
+    if (!existsSync(directory)) {
+        return [];
+    }
+
+    return readdirSync(directory)
+        .filter((name) => !(nodeTrash && name.includes(".trash-")))
+        .toSorted()
+        .map((name) => {
+            expect(name).toMatch(/^[\da-f]{32}$/);
+
+            const entry = join(directory, name);
+
+            return {
+                files: readdirSync(entry)
+                    .toSorted()
+                    .map((file) => {
+                        return { content: readFileSync(join(entry, file)).toString("base64"), mode: statSync(join(entry, file)).mode.toString(8).slice(-3), name: file };
+                    }),
+                name,
+            };
+        });
+};
+
+/** The failure logs, their times masked. */
+const failureLogs = (root: string): Record<string, string> => {
+    const directory = join(root, ".vis", "last-failures");
+
+    if (!existsSync(directory)) {
+        return {};
+    }
+
+    return Object.fromEntries(
+        readdirSync(directory).map((name) => [name, readFileSync(join(directory, name), "utf8").replace(/"timestamp": "[^"]+"/, '"timestamp": "T"')]),
+    );
+};
+
+const runnable = Boolean(binary) && process.platform !== "win32" && existsSync(nodeEntry);
+
+/**
+ * Whether the binary can rule out npm's `script-shell` setting on this machine: it reads only the npm majors and the
+ * config files it knows, and hands every run to Node elsewhere (an npm that is not 10 or 11, a built-in or global
+ * npmrc that moves the files). The cases below then compare nothing, so they are skipped with that reason.
+ */
+const readsNpmConfig = ((): boolean => {
+    if (!runnable) {
+        return false;
+    }
+
+    const root = generate(mkdtempSync(join(tmpdir(), "vis-run-miss-probe-")), "true");
+    const log = join(root, "declines.log");
+
+    spawnSync(binary as string, ["run", "build"], {
+        cwd: root,
+        env: { ...baseEnvironment(), VIS_DECLINE_LOG: log, VIS_FALLBACK_ENTRY: join(root, "none.mjs"), VIS_HANDOFF: "launcher", VIS_NODE_VERSION: process.version, VIS_VERSION: version },
+    });
+
+    const declined = existsSync(log) && readFileSync(log, "utf8").includes("an npm script-shell setting the binary cannot rule out");
+
+    rmSync(root, { force: true, recursive: true });
+
+    return !declined;
+})();
+
+describe.skipIf(!runnable || !readsNpmConfig)("vis run, one task that misses: native vs Node", { timeout: 120_000 }, () => {
+    const paths = { declineLog: "", scratch: "", stub: "" };
+    let counter = 0;
+
+    beforeAll(() => {
+        paths.scratch = realpathSync(mkdtempSync(join(tmpdir(), "vis-run-miss-")));
+        paths.stub = join(paths.scratch, "stub.mjs");
+        paths.declineLog = join(paths.scratch, "declines.log");
+
+        writeFileSync(paths.stub, `console.log("${marker}");\nprocess.exit(99);\n`);
+    });
+
+    afterAll(() => {
+        rmSync(paths.scratch, { force: true, recursive: true });
+        rmSync(home, { force: true, recursive: true });
+    });
+
+    const workspace = (script: string, extra?: Record<string, string>): string => {
+        counter += 1;
+
+        return generate(join(paths.scratch, `w${counter}`), script, extra);
+    };
+
+    const copy = (from: string): string => {
+        counter += 1;
+
+        const to = join(paths.scratch, `w${counter}`);
+
+        cpSync(from, to, { preserveTimestamps: true, recursive: true });
+
+        return to;
+    };
+
+    /** The Node CLI; for a case that starts the binary on its own, with the environment the binary would hand it. */
+    const runNode = (cwd: string, args: string[], env: Record<string, string> = baseEnvironment(), start: Start = {}): SpawnSyncReturns<string> => {
+        const [command, argv] = launch(process.execPath, [nodeEntry, ...args], start);
+
+        return spawnSync(command, argv, {
+            cwd,
+            encoding: "utf8",
+            env: start.alone ? { ...aloneEnvironment(paths.stub, paths.declineLog, env), VIS_LAUNCHER: "native" } : env,
+        });
+    };
+
+    const runNative = (cwd: string, args: string[], env: Record<string, string> = baseEnvironment(), start: Start = {}): SpawnSyncReturns<string> => {
+        const [command, argv] = launch(binary as string, args, start);
+
+        return spawnSync(command, argv, { cwd, encoding: "utf8", env: nativeEnvironment(paths.stub, paths.declineLog, env, start) });
+    };
+
+    /** The reasons the binary named since the last call. */
+    const takeDeclines = (): string => {
+        const text = existsSync(paths.declineLog) ? readFileSync(paths.declineLog, "utf8") : "";
+
+        rmSync(paths.declineLog, { force: true });
+
+        return text;
+    };
+
+    /** Runs the same fresh workspace through Node and the binary, and checks that they printed, wrote and ended alike. */
+    const expectParity = (
+        script: string,
+        args: string[] = ["run", "build"],
+        env: Record<string, string> = baseEnvironment(),
+        start: Start = {},
+        files: Record<string, string> = {},
+    ) => {
+        const nodeRoot = workspace(script, files);
+        const nativeRoot = copy(nodeRoot);
+        const node = runNode(nodeRoot, args, env, start);
+
+        takeDeclines();
+
+        const native = runNative(nativeRoot, args, env, start);
+
+        expect(takeDeclines()).toBe("");
+        expect(native.stdout).not.toContain(marker);
+        expect(native.status).toBe(node.status);
+        // Each side runs in a copy of its own, which a task may print.
+        expect(mask(native.stdout.replaceAll(nativeRoot, "ROOT"))).toBe(mask(node.stdout.replaceAll(nodeRoot, "ROOT")));
+        expect(native.stderr).toBe(node.stderr);
+        expect(normaliseSummary(readSummary(nativeRoot))).toBe(normaliseSummary(readSummary(nodeRoot)));
+        expect(entries(nativeRoot)).toStrictEqual(entries(nodeRoot, true));
+        expect(failureLogs(nativeRoot)).toStrictEqual(failureLogs(nodeRoot));
+
+        return { native, nativeRoot, node, nodeRoot };
+    };
+
+    const BOUNDARY = 256 * 1024;
+
+    // Each script prints to one stream; `printf` with octal escapes keeps the bytes exact.
+    const outputs: [string, string][] = [
+        ["stdout only", "echo hello && echo world"],
+        ["stderr only", "echo oops >&2 && echo again >&2"],
+        ["no output", "true"],
+        ["no trailing line break", "printf partial"],
+        ["CRLF line ends", String.raw`printf 'one\r\ntwo\r\n'`],
+        ["blank lines and indentation", String.raw`printf '\n\n  indented\n\n'`],
+        ["multibyte text", String.raw`printf 'caf\303\251 \342\234\223 \360\237\230\200\n'`],
+        ["a 300 KB output, cut to the last 256K", "awk 'BEGIN { for (i = 0; i < 30000; i++) print \"line-\" i }'"],
+        // `a`, an emoji (two UTF-16 units) and a line break, then a line two units short of the limit: the cut falls
+        // between the halves of the emoji.
+        [
+            "a cut between the halves of a surrogate pair",
+            String.raw`printf 'a\360\237\230\200\n'; head -c ${String(BOUNDARY - 3)} /dev/zero | tr '\000' b; echo`,
+        ],
+    ];
+
+    describe.each(outputs)("a task with %s", (_name, script) => {
+        it("prints, writes and exits like Node", () => {
+            expect.hasAssertions();
+
+            const { nativeRoot, node, nodeRoot } = expectParity(script);
+
+            expect(node.status).toBe(0);
+            expect(entries(nativeRoot)).toHaveLength(1);
+            expect(entries(nativeRoot)[0]?.files.map((file) => file.name)).toStrictEqual([".commit", "code", "terminalOutput"]);
+            expect(JSON.parse(readSummary(nodeRoot)).tasks[0].cacheStatus).toBe("MISS");
+        });
+
+        it("writes an entry Node replays, and replays the entry Node wrote", () => {
+            expect.hasAssertions();
+
+            const nodeRoot = workspace(script);
+            const nativeRoot = copy(nodeRoot);
+
+            runNode(nodeRoot, ["run", "build"]);
+            runNative(nativeRoot, ["run", "build"]);
+
+            // Node hits the binary's entry, the binary hits Node's: both print the same hit.
+            const nodeHit = runNode(nativeRoot, ["run", "build"]);
+            const nativeHit = runNative(nodeRoot, ["run", "build"]);
+
+            expect(nodeHit.status).toBe(0);
+            expect(nodeHit.stdout).toContain("read from cache");
+            expect(nativeHit.stdout).not.toContain(marker);
+            expect(mask(nativeHit.stdout)).toBe(mask(nodeHit.stdout));
+            expect(JSON.parse(readSummary(nativeRoot)).tasks[0].hash).toBe(JSON.parse(readSummary(nodeRoot)).tasks[0].hash);
+        });
+    });
+
+    it("cuts the output between the halves of a surrogate pair, and writes the lone half like Node in the entry, the log and the error", () => {
+        expect.hasAssertions();
+
+        const notice = "[...output truncated, showing last 256KB...]\n";
+        const script = String.raw`printf 'a\360\237\230\200\n'; head -c ${String(BOUNDARY - 3)} /dev/zero | tr '\000' b; echo`;
+        const { nativeRoot } = expectParity(script);
+        const [entry] = entries(nativeRoot);
+        const output = Buffer.from(entry!.files.find((file) => file.name === "terminalOutput")!.content, "base64").toString("utf8");
+
+        // The cut kept the low half of the pair, which UTF-8 writes as U+FFFD.
+        expect(output.startsWith(`${notice}\uFFFD\nbbb`)).toBe(true);
+
+        const { nativeRoot: failedRoot } = expectParity(`${script}; exit 1`);
+        const log = Object.values(failureLogs(failedRoot))[0]!;
+
+        expect(log).toContain(String.raw`"terminalOutput": "[...output truncated, showing last 256KB...]\n\ude00\nbbb`);
+    });
+
+    it("prints a task that exits with another code, its log and its error like Node", () => {
+        expect.hasAssertions();
+
+        const { native } = expectParity("echo out-line && echo second && exit 3");
+
+        expect(native.status).toBe(1);
+        expect(native.stderr).toBe("Some tasks failed.\n  p1:build (exit 3):\n    out-line\n    second\n    \n");
+    });
+
+    it("prints the error with the last 2000 characters of a long failed output like Node", () => {
+        expect.hasAssertions();
+
+        expectParity("awk 'BEGIN { for (i = 0; i < 400; i++) print \"failure-line-\" i; exit 2 }'");
+    });
+
+    it("prints the output of a failed task that holds a JavaScript error as it is, where Node prints a code frame", () => {
+        expect.hasAssertions();
+
+        const script = String.raw`printf 'TypeError: boom\n    at foo (/tmp/x.js:1:1)\n'; exit 1`;
+        const root = workspace(script);
+        const native = runNative(root, ["run", "build"]);
+
+        expect(native.stdout).not.toContain(marker);
+        expect(native.status).toBe(1);
+        expect(native.stdout).toContain(`${"—".repeat(80)}\n✖ p1:build\nTypeError: boom\n    at foo (/tmp/x.js:1:1)\n${"—".repeat(80)}\n`);
+
+        // The known difference: Node renders the error first, with a frame of its own.
+        const node = runNode(workspace(script), ["run", "build"]);
+
+        expect(node.stdout).toContain("✖ TypeError: boom");
+        expect(native.stdout).not.toContain("✖ TypeError: boom");
+    });
+
+    it("runs a task that changes its own input and leaves the entry unwritten, like Node", () => {
+        expect.hasAssertions();
+
+        const { native, nativeRoot } = expectParity("echo changed >> src/index.ts && echo done");
+
+        expect(native.stdout).toContain("caching skipped");
+        expect(entries(nativeRoot)).toStrictEqual([]);
+    });
+
+    it("replaces an existing entry with --no-cache, as Node does, and leaves no temporary or trash entry", () => {
+        expect.hasAssertions();
+
+        const nodeRoot = workspace("echo fresh-output");
+
+        // Node writes the entry; another output stored in it shows whether the next run replaced it.
+        runNode(nodeRoot, ["run", "build"]);
+
+        const [entry] = entries(nodeRoot);
+
+        writeFileSync(join(cacheDirectory(nodeRoot), entry!.name, "terminalOutput"), "stale\n");
+
+        const nativeRoot = copy(nodeRoot);
+        const node = runNode(nodeRoot, ["run", "build", "--no-cache"]);
+        const native = runNative(nativeRoot, ["run", "build", "--no-cache"]);
+
+        expect(native.stdout).not.toContain(marker);
+        expect(mask(native.stdout)).toBe(mask(node.stdout));
+        expect(native.stdout).toContain("fresh-output");
+        expect(readdirSync(cacheDirectory(nativeRoot))).toStrictEqual([entry!.name]);
+        expect(readFileSync(join(cacheDirectory(nativeRoot), entry!.name, "terminalOutput"), "utf8")).toBe("fresh-output\n");
+        expect(entries(nativeRoot)).toStrictEqual(entries(nodeRoot, true));
+    });
+
+    it("misses on both sides after a source change", () => {
+        expect.hasAssertions();
+
+        const nodeRoot = workspace("echo built");
+
+        runNode(nodeRoot, ["run", "build"]);
+
+        const nativeRoot = copy(nodeRoot);
+
+        for (const root of [nodeRoot, nativeRoot]) {
+            write(root, "packages/p1/src/index.ts", "export const value = 2;\n");
+        }
+
+        const node = runNode(nodeRoot, ["run", "build"]);
+        const native = runNative(nativeRoot, ["run", "build"]);
+
+        expect(node.stdout).not.toContain("[cache]");
+        expect(mask(native.stdout)).toBe(mask(node.stdout));
+        expect(entries(nativeRoot)).toStrictEqual(entries(nodeRoot, true));
+        expect(entries(nativeRoot)).toHaveLength(2);
+    });
+
+    it("gives the task the same environment as Node", () => {
+        expect.hasAssertions();
+
+        const root = workspace("env | LC_ALL=C sort");
+        // The decline log and the stub entry are this test's own variables on the binary's side.
+        const own = /^(?:VIS_DECLINE_LOG|VIS_FALLBACK_ENTRY_OVERRIDE)=.*\n/gm;
+        // Started like the launcher starts it, which runs the Node CLI in its own process when the run comes back.
+        const native = runNative(root, ["run", "build", "--no-cache"], baseEnvironment({ VIS_HANDBACK_STATUS: "75", VIS_LAUNCHER: "node" }));
+        const node = runNode(root, ["run", "build", "--no-cache"], baseEnvironment({ VIS_LAUNCHER: "node" }));
+
+        expect(native.stdout).not.toContain(marker);
+        expect(native.stdout).toContain("VIS_TASK_SLOTS=3\n");
+        expect(mask(native.stdout.replaceAll(own, ""))).toBe(mask(node.stdout));
+    });
+
+    it("answers a binary started on its own like the Node CLI it would hand the run to", () => {
+        expect.hasAssertions();
+
+        expectParity("echo hello", ["run", "build"], baseEnvironment(), { alone: true });
+        expectParity("echo bad && exit 4", ["run", "build"], baseEnvironment(), { alone: true });
+
+        // The environment, in one workspace: the entry holds the paths the task printed.
+        const root = workspace("env | LC_ALL=C sort");
+        const native = runNative(root, ["run", "build", "--no-cache"], baseEnvironment(), { alone: true });
+        const node = runNode(root, ["run", "build", "--no-cache"], baseEnvironment(), { alone: true });
+
+        expect(native.stdout).not.toContain(marker);
+        expect(native.stdout).toContain("VIS_LAUNCHER=native\n");
+        expect(mask(native.stdout)).toBe(mask(node.stdout));
+    });
+
+    it("gives the task the limit of open files and the umask the Node runtime gives it", () => {
+        expect.hasAssertions();
+
+        const { native } = expectParity("ulimit -n; umask", ["run", "build"], baseEnvironment(), { openFiles: 512 });
+
+        expect(native.stdout).not.toContain("\n512\n");
+    });
+
+    it("answers a run under a vis.config that cannot change it like Node", () => {
+        expect.hasAssertions();
+
+        const config = { "vis.config.ts": 'export default { defaultBase: "main", release: {}, sponsor: {} };\n' };
+
+        expectParity("echo configured", ["run", "build"], baseEnvironment(), {}, config);
+        expectParity("echo configured && exit 2", ["run", "build"], baseEnvironment(), {}, config);
+    });
+
+    it("gives the task the same signal dispositions as Node", () => {
+        expect.hasAssertions();
+
+        expectParity("(yes 2>/dev/null; echo $? > code) | head -n 1; cat code");
+    });
+
+    it.each([["--parallel=5"], ["--parallel=1"]])("passes %s on as VIS_TASK_SLOTS, like Node", (flag) => {
+        expect.hasAssertions();
+
+        expectParity("echo slots=$VIS_TASK_SLOTS", ["run", "build", "--no-cache", flag]);
+        expectParity("echo slots=$VIS_TASK_SLOTS", ["run", "build", flag]);
+    });
+
+    it.each(COLOUR_ENVIRONMENTS.map((environment) => [JSON.stringify(environment), environment] as const))(
+        "prints a success and a failure like Node under %s",
+        (_name, environment) => {
+            expect.hasAssertions();
+
+            expectParity("echo hello", ["run", "build"], baseEnvironment(environment));
+            expectParity("echo bad && exit 4", ["run", "build"], baseEnvironment(environment));
+        },
+    );
+
+    /** Starts `command` in `cwd`, waits for the task's marker file, sends SIGINT and returns what the run ended with. */
+    const interrupt = async (cwd: string, command: string[], env: Record<string, string>, signal: NodeJS.Signals) => {
+        const child = spawn(command[0]!, command.slice(1), { cwd, env });
+        let stdout = "";
+        let stderr = "";
+
+        child.stdout.on("data", (chunk: Buffer) => {
+            stdout += chunk.toString();
+        });
+        child.stderr.on("data", (chunk: Buffer) => {
+            stderr += chunk.toString();
+        });
+
+        const deadline = Date.now() + 20_000;
+
+        while (!existsSync(join(cwd, "packages/p1/started")) && Date.now() < deadline) {
+            await new Promise((resolve) => {
+                setTimeout(resolve, 20);
+            });
+        }
+
+        child.kill(signal);
+
+        const status = await new Promise<number | null>((resolve) => {
+            child.on("close", resolve);
+        });
+
+        // The task would write `late` after its sleep: a child that outlived the run writes it.
+        await new Promise((resolve) => {
+            setTimeout(resolve, 1500);
+        });
+
+        return { late: existsSync(join(cwd, "packages/p1/late")), status, stderr, stdout };
+    };
+
+    it.each([["SIGINT"], ["SIGTERM"]] as const)("stops the task on %s like Node: no entry, no summary, no orphan", async (signal) => {
+        expect.hasAssertions();
+
+        const script = "echo started > started; sleep 1; echo late > late";
+        const nodeRoot = workspace(script);
+        const nativeRoot = copy(nodeRoot);
+        const node = await interrupt(nodeRoot, [process.execPath, nodeEntry, "run", "build"], baseEnvironment(), signal);
+        const native = await interrupt(nativeRoot, [binary as string, "run", "build"], nativeEnvironment(paths.stub, paths.declineLog, baseEnvironment()), signal);
+
+        expect(native.stdout).not.toContain(marker);
+        expect(native.status).toBe(node.status);
+        expect(mask(native.stdout)).toBe(mask(node.stdout));
+        expect(native.stderr).toBe(node.stderr);
+        expect(native.late).toBe(false);
+        expect(node.late).toBe(false);
+        expect(entries(nativeRoot)).toStrictEqual([]);
+        expect(existsSync(join(nativeRoot, ".vis", "last-summary.json"))).toBe(false);
+        expect(existsSync(join(nodeRoot, ".vis", "last-summary.json"))).toBe(false);
+    });
+
+    it.each([["SIGINT"], ["SIGTERM"]] as const)("passes %s sent to the launcher on to the binary, which stops the task like Node", async (signal) => {
+        expect.hasAssertions();
+
+        const script = "echo started > started; sleep 1; echo late > late";
+        const nodeRoot = workspace(script);
+        const nativeRoot = copy(nodeRoot);
+        const launcher = join(packageRoot, "bin", "vis.mjs");
+        const node = await interrupt(nodeRoot, [process.execPath, launcher, "run", "build"], { ...baseEnvironment(), VIS_NATIVE_BIN: join(paths.scratch, "no-binary") }, signal);
+        const native = await interrupt(nativeRoot, [process.execPath, launcher, "run", "build"], { ...baseEnvironment(), VIS_FALLBACK_ENTRY_OVERRIDE: paths.stub, VIS_NATIVE_BIN: binary as string }, signal);
+
+        expect(native.stdout).not.toContain(marker);
+        expect(native.status).toBe(node.status);
+        expect(mask(native.stdout)).toBe(mask(node.stdout));
+        expect(native.late).toBe(false);
+        expect(node.late).toBe(false);
+        expect(entries(nativeRoot)).toStrictEqual([]);
+        expect(existsSync(join(nativeRoot, ".vis", "last-summary.json"))).toBe(false);
+    });
+
+    /** The binary hands the run to Node before the task starts: the stub answers and the task's marker is never written. */
+    const expectHandedOver = (root: string, args: string[], env: Record<string, string>, reason?: string): void => {
+        takeDeclines();
+
+        const native = runNative(root, args, env);
+
+        expect(native.stdout).toBe(`${marker}\n`);
+        expect(existsSync(join(root, "packages/p1/ran"))).toBe(false);
+        expect(existsSync(join(root, ".vis", "last-summary.json"))).toBe(false);
+
+        if (reason !== undefined) {
+            expect(takeDeclines()).toContain(reason);
+        }
+    };
+
+    const RAN = "echo ran > ran";
+
+    it.each([
+        ["an npm_config_script_shell variable", {}, { npm_config_script_shell: "/bin/bash" }, "an npm script-shell setting the binary cannot rule out"],
+        ["a script-shell in the project .npmrc", { ".npmrc": "script-shell=/bin/bash\n" }, {}, "an npm script-shell setting the binary cannot rule out"],
+        ["a userconfig that moves the user .npmrc", {}, { npm_config_userconfig: "/elsewhere/.npmrc" }, "an npm script-shell setting the binary cannot rule out"],
+        ["a PREFIX that moves the global npmrc", {}, { PREFIX: "/elsewhere" }, "an npm script-shell setting the binary cannot rule out"],
+        ["an input path that is not ASCII", { "packages/p1/src/über.ts": "export {};\n" }, {}, "a task id or input path with characters the binary does not lay out"],
+        ["a vis.config the binary cannot read", { "vis.config.ts": "export default { taskRunner: { parallel: 2 } };\n" }, {}, undefined],
+        ["a remote cache", {}, { TURBO_API: "https://cache.example" }, undefined],
+    ])("hands a run with %s to Node before the task starts", (_name, files, env, reason) => {
+        expect.hasAssertions();
+
+        expectHandedOver(workspace(RAN, files), ["run", "build"], baseEnvironment(env), reason);
+    });
+
+    it("hands a run to Node when an entry has expired, run history exists, or a pin is not met", () => {
+        expect.hasAssertions();
+
+        const expired = workspace(RAN, { "node_modules/.cache/vis/0123456789abcdef0123456789abcdef/code": "0" });
+        const old = Date.now() / 1000 - 8 * 24 * 60 * 60;
+
+        utimesSync(join(cacheDirectory(expired), "0123456789abcdef0123456789abcdef"), old, old);
+        expectHandedOver(expired, ["run", "build"], baseEnvironment());
+        expectHandedOver(workspace(RAN, { ".vis/runs/old.json": "{}" }), ["run", "build"], baseEnvironment());
+        expectHandedOver(workspace(RAN, { "package.json": JSON.stringify({ engines: { node: "<1.0.0" }, name: "root", private: true }) }), ["run", "build"], baseEnvironment());
+    });
+
+    it("hands --no-cache over an entry that holds outputs to Node", () => {
+        expect.hasAssertions();
+
+        // The task counts its runs in the root, outside the files its key covers.
+        const root = workspace('echo ran >> "$INIT_CWD/runs.log"');
+
+        runNode(root, ["run", "build"]);
+
+        const [entry] = entries(root);
+
+        writeFileSync(join(cacheDirectory(root), entry!.name, "outputs-manifest.json"), "{}");
+
+        const native = runNative(root, ["run", "build", "--no-cache"]);
+
+        expect(native.stdout).toBe(`${marker}\n`);
+        expect(readFileSync(join(root, "runs.log"), "utf8")).toBe("ran\n");
+    });
+
+    it("hands a run to Node when there is no VIS_VERSION to pass on to the task", () => {
+        expect.hasAssertions();
+
+        takeDeclines();
+
+        const root = workspace(RAN);
+        const native = spawnSync(binary as string, ["run", "build"], {
+            cwd: root,
+            encoding: "utf8",
+            env: { ...baseEnvironment(), VIS_DECLINE_LOG: paths.declineLog, VIS_FALLBACK_ENTRY: paths.stub, VIS_FALLBACK_ENTRY_OVERRIDE: paths.stub },
+        });
+
+        expect(native.stdout).toBe(`${marker}\n`);
+        expect(existsSync(join(root, "packages/p1/ran"))).toBe(false);
+        expect(takeDeclines()).toContain("an environment the binary cannot hand a task the way Node does");
+    });
+
+    it.skipIf(process.platform !== "darwin")("hands a run to Node when the Node runtime would rewrite the macOS text encoding variable", () => {
+        expect.hasAssertions();
+
+        expectHandedOver(workspace(RAN), ["run", "build"], baseEnvironment({ __CF_USER_TEXT_ENCODING: "garbage" }), "an environment the binary cannot hand a task the way Node does");
+    });
+
+    it("hands a run of two tasks that miss to Node, and --no-cache with two tasks", () => {
+        expect.hasAssertions();
+
+        const root = workspace(RAN, { "packages/p2/package.json": JSON.stringify({ name: "p2", scripts: { build: "echo ran > ran" }, version: "1.0.0" }), "packages/p2/src/index.ts": "export {};\n" });
+
+        expectHandedOver(root, ["run", "build"], baseEnvironment());
+        expectHandedOver(root, ["run", "build", "--no-cache"], baseEnvironment(), "`run` with `--no-cache` or `--parallel` and more than one task");
+    });
+
+    it.each([[["run", "build", "--parallel=0"]], [["run", "build", "--parallel=05"]], [["run", "build", "--no-cache", "--no-cache"]]])("hands `vis %j` to Node", (args) => {
+        expect.hasAssertions();
+
+        expectHandedOver(workspace(RAN), args, baseEnvironment());
+    });
+
+    it.skipIf(process.getuid?.() === 0)("hands a run whose .vis or cache directory cannot be written to Node", () => {
+        expect.hasAssertions();
+
+        const visRoot = workspace(RAN, { ".vis/keep": "" });
+
+        chmodSync(join(visRoot, ".vis"), 0o555);
+        expectHandedOver(visRoot, ["run", "build"], baseEnvironment(), "a cache or `.vis` directory the binary cannot write");
+        chmodSync(join(visRoot, ".vis"), 0o755);
+
+        const cacheRoot = workspace(RAN, { "node_modules/.cache/vis/.keep": "" });
+
+        chmodSync(cacheDirectory(cacheRoot), 0o555);
+        expectHandedOver(cacheRoot, ["run", "build"], baseEnvironment(), "a cache or `.vis` directory the binary cannot write");
+        chmodSync(cacheDirectory(cacheRoot), 0o755);
+    });
+
+    it("keys a busier workspace exactly as Node does (the key layouts must not drift apart)", () => {
+        expect.hasAssertions();
+
+        const files = {
+            ".env": "A=1\n",
+            "packages/p1/A.md": "# a\n",
+            "packages/p1/src/a-b.ts": "export {};\n",
+            "packages/p1/src/a.b.ts": "export {};\n",
+            "packages/p1/src/a_b.ts": "export {};\n",
+            "packages/p1/src/Zed/inner.ts": "export {};\n",
+            "tsconfig.json": '{ "compilerOptions": { "strict": true } }\n',
+        };
+        const nodeRoot = workspace("echo keyed", files);
+        const nativeRoot = copy(nodeRoot);
+
+        runNode(nodeRoot, ["run", "build"]);
+        runNative(nativeRoot, ["run", "build"]);
+
+        const task = (root: string) => JSON.parse(readSummary(root)).tasks[0] as { hash: string; hashDetails: Record<string, unknown> };
+
+        expect(task(nativeRoot).hashDetails).toStrictEqual(task(nodeRoot).hashDetails);
+        expect(task(nativeRoot).hash).toBe(task(nodeRoot).hash);
+        expect(task(nativeRoot).hashDetails["layout"]).toBe(2);
+        expect(entries(nativeRoot).map((entry) => entry.name)).toStrictEqual([task(nodeRoot).hash]);
+    });
+});
