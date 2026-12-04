@@ -102,12 +102,19 @@ export interface RunMarshallPipelineOptions {
     workspaceRoot?: string;
 }
 
+const AUTHOR_THRESHOLD_SETTINGS: Record<AuthorFinding["kind"], string> = {
+    "dormant-maintainer": "security.marshalls.author.dormantErrorDays / dormantWarnDays",
+    "new-publisher": "security.marshalls.author.newPublisherWindowDays",
+    "recent-version": "security.marshalls.author.recentVersionErrorDays / recentVersionWarnDays (0 turns the recent-version check off)",
+};
+
 const formatAuthorFinding = (finding: AuthorFinding): MarshallFinding => {
     return {
         marshall: "author",
         message: finding.message,
         packageName: finding.packageName,
         severity: finding.severity,
+        suggestedAction: `This check is on by default and is separate from the release-age check, so security.policies.firstSeen.minutes does not affect it. Change the limits with ${AUTHOR_THRESHOLD_SETTINGS[finding.kind]}; allow one package with security.marshalls.author.allowlist, turn the whole author check off with security.marshalls.author.enabled: false, or skip it for one run with MARSHALL_DISABLE_AUTHOR=1.`,
     };
 };
 

@@ -561,7 +561,7 @@ mod tests {
 
     #[test]
     fn a_version_inside_the_default_release_age_is_node_s_and_the_marshalls_that_are_off_do_not_hide_it() {
-        // `pkg@1.2.0` was published an hour ago: nothing but the release-age check finds it, so it must be what hands the run over.
+        // `pkg@1.2.0` was published an hour ago: the author check (7-day error) finds it first, and the release-age check too.
         let fresh = packument(
             &json!({ "1.0.0": entry("amy", &json!({})), "1.2.0": entry("amy", &json!({})) }),
             &json!({ "1.0.0": ago(100.0), "1.2.0": ago(1.0 / 24.0) }),
@@ -569,9 +569,9 @@ mod tests {
         let world = World::new(&[("/pkg", (200, fresh.to_string()))]);
         let reason = world.run(all_on(), world.dns).unwrap_err();
 
-        assert!(reason.contains("pkg@1.2.0") && reason.contains("minReleaseAge"), "{reason}");
+        assert!(reason.contains("pkg@1.2.0") && reason.contains("author"), "{reason}");
 
-        // Turning off `author` through the environment, which is how a fresh version reaches the others, does not let it through.
+        // Turning off `author` through the environment does not let it through: the release-age check, a separate gate, still finds it.
         let mut off = all_on();
 
         off.packument.author = false;

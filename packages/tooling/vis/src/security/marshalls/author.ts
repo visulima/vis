@@ -64,6 +64,18 @@ const DEFAULT_THRESHOLDS: Required<AuthorThresholds> = {
     recentVersionWarnDays: 30,
 };
 
+/**
+ * The defaults with every threshold the caller actually set laid over them.
+ * A key that is present but `undefined` (what the pipeline passes for a
+ * threshold the config leaves out) must not replace its default: `age < undefined`
+ * is always false, which would silently turn the check off.
+ */
+const resolveThresholds = (overrides: AuthorThresholds | undefined): Required<AuthorThresholds> => {
+    const set = Object.entries(overrides ?? {}).filter(([, value]) => value !== undefined);
+
+    return { ...DEFAULT_THRESHOLDS, ...Object.fromEntries(set) };
+};
+
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const daysBetween = (laterMs: number, earlierMs: number): number => (laterMs - earlierMs) / MS_PER_DAY;
@@ -253,7 +265,7 @@ export const runAuthorMarshall = async (packages: { name: string; version: strin
     }
 
     const allowlist = new Set(options.allowlist);
-    const thresholds: Required<AuthorThresholds> = { ...DEFAULT_THRESHOLDS, ...options.thresholds };
+    const thresholds = resolveThresholds(options.thresholds);
     const now = options.now ?? (() => Date.now());
     const concurrency = options.concurrency ?? DEFAULT_MARSHALL_CONCURRENCY;
 
