@@ -9,5 +9,8 @@
 /packages/tooling/vis/native/cli/tests/golden/*.windows.txt -text
 /packages/tooling/vis/__tests__/util/__snapshots__/*.yml text eol=lf
 
+# The reference page is compared byte for byte against what the generator writes: a Windows checkout must keep LF.
+/packages/tooling/vis/docs/commands/reference.mdx text eol=lf
+
 # Captured Node output of `vis run` keeps its bytes: cache entries, summaries and stdout with `\r` in them. No line-ending conversion.
 /packages/tooling/vis/native/cli/tests/fixtures/windows-node/run/** -text

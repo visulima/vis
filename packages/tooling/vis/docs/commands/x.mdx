@@ -1,0 +1,63 @@
+---
+title: "vis x"
+description: "Run a TypeScript or JavaScript file directly under Node or Bun, with no build step"
+---
+
+# vis x
+
+Runs a single file under the selected runtime. TypeScript and JSX files run as they are: enums, decorators and the rest of the TypeScript surface work, and there is no build step or separate loader to install. Under Node, `.env` files are loaded and the configured polyfills are applied before the file starts; under Bun the file runs with `bun run` as it is, and vis adds no loader or polyfills. The exit code of the file becomes the exit code of `vis x`.
+
+`vis x` runs a file you already have. The `visx` and `vx` binaries are a different thing: they are shorthand for [`vis dlx`](./dlx) and run a package from the registry.
+
+## Usage
+
+```bash
+vis x <file> [args...]
+```
+
+Everything after the file name is passed to the file. Flags meant for the file go after the file name; a single `--` right after the file name is dropped, so `vis x task.ts -- --watch` and `vis x task.ts --watch` both hand `--watch` to `task.ts`.
+
+## Examples
+
+```bash
+vis x script.ts                    # run a TypeScript file
+vis x --runtime bun server.ts      # run it under Bun
+vis x build.ts foo bar             # forward positional arguments to the file
+vis x task.ts -- --watch           # forward flags to the file
+vis x --node legacy.js             # plain Node, no vis loader or preload
+```
+
+## Choosing the runtime
+
+`vis x` picks the runtime in this order:
+
+1. `--runtime node|bun`, placed before the file name.
+2. The `VIS_RUNTIME` environment variable.
+3. The lockfile of the nearest directory (from the current one upwards) that holds one: `bun.lock` or `bun.lockb` selects Bun, `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json` or `npm-shrinkwrap.json` selects Node.
+4. Node, when no lockfile is found.
+
+Any other runtime name is an error. Choosing Bun when `bun` is not on the `PATH` is an error as well.
+
+## Options
+
+`--runtime` and `--node` are read only **before** the file name; after it, every token belongs to the file.
+
+| Option      | Default | Description                                                                                   |
+| ----------- | ------- | --------------------------------------------------------------------------------------------- |
+| `--runtime` | auto    | Run under `node` or `bun`. Overrides `VIS_RUNTIME` and the lockfile detection.                |
+| `--node`    | `false` | Run the file on plain Node with no vis augmentation: no TypeScript loader, preload or `.env`. |
+
+## Environment variables
+
+| Variable                 | Description                                                                                                                                                                                                                                               |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VIS_RUNTIME`            | Runtime to use (`node` or `bun`) when `--runtime` is not given.                                                                                                                                                                                           |
+| `VIS_UNFLAG`             | Opt in to the experimental Node flags the running Node version needs (for example for `node:sqlite` or web storage): `all`, `1`, `true` or empty enables every one, a comma list such as `sqlite,webstorage` picks some. `vis x` restarts Node with them. |
+| `VIS_POLYFILL`           | Polyfills to load before the file runs (Node only).                                                                                                                                                                                                       |
+| `VIS_AUGMENT_SUBPROCESS` | Also load the TypeScript loader in Node processes that the file starts.                                                                                                                                                                                   |
+
+## See also
+
+- [`vis exec`](./exec): run a package binary from the project
+- [`vis dlx`](./dlx): download and run a package binary (also `visx` and `vx`)
+- [Command reference](./reference#vis-x)
