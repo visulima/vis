@@ -62,6 +62,8 @@ pub(crate) mod reason {
     pub(crate) const CHANGELOG_FORMATTER: &str = "a changelog formatter other than the default";
     /// `attest verify`, whose one implementation is Node's.
     pub(crate) const ATTEST_VERIFY_LEAF: &str = "the subject is named like the `verify` leaf";
+    /// `add --save-types`, which reads the installed packages and asks the registry after the manager ran: Node's for good.
+    pub(crate) const ADD_SAVE_TYPES: &str = "`add --save-types` reads the installed packages after the manager ran";
 }
 
 /// The reason a `vis.config` that `state` describes is handed to Node: `evaluated` (user JavaScript, `J`) when Node must
@@ -88,7 +90,7 @@ impl Kind {
             | reason::CONFIG_NODE_EVALUATES
             | reason::INIT_PROMPT
             | reason::PROMPT_BEFORE_EDIT => Self::Js,
-            reason::CHANGELOG_FORMATTER | reason::ATTEST_VERIFY_LEAF => Self::Ruled,
+            reason::CHANGELOG_FORMATTER | reason::ATTEST_VERIFY_LEAF | reason::ADD_SAVE_TYPES => Self::Ruled,
             _ => Self::Parity,
         }
     }
@@ -221,6 +223,7 @@ mod kind_tests {
         assert_eq!(Kind::of(reason::CONFIG_STATIC_NODE_ONLY), Kind::Parity);
         assert_eq!(Kind::of(reason::CHANGELOG_FORMATTER), Kind::Ruled);
         assert_eq!(Kind::of(reason::ATTEST_VERIFY_LEAF), Kind::Ruled);
+        assert_eq!(Kind::of(reason::ADD_SAVE_TYPES), Kind::Ruled);
         assert_eq!(Kind::of("a shape nobody named"), Kind::Parity);
     }
 
@@ -267,6 +270,7 @@ mod kind_tests {
             PROMPT_BEFORE_EDIT => Kind::Js,
             CHANGELOG_FORMATTER => Kind::Ruled,
             ATTEST_VERIFY_LEAF => Kind::Ruled,
+            ADD_SAVE_TYPES => Kind::Ruled,
         };
 
         for (name, text, kind) in table {

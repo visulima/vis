@@ -2764,6 +2764,10 @@
           "Add to one package, auto-conforming the version to existing catalogs / sibling deps"
         ],
         [
+          "vis add express --save-types",
+          "Add a package and, when it ships no types, its @types package as a dev dependency"
+        ],
+        [
           "vis add -g typescript",
           "Add globally (uses npm)"
         ],
@@ -2854,6 +2858,11 @@
           "alias": "P",
           "description": "Add as peer dependency",
           "name": "save-peer",
+          "type": "boolean"
+        },
+        {
+          "description": "Also save the DefinitelyTyped package (newest release on the installed major) to devDependencies for each added package that ships no types",
+          "name": "save-types",
           "type": "boolean"
         },
         {

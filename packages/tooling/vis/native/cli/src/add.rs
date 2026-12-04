@@ -51,6 +51,15 @@ struct Flags {
 ///
 /// `raw` is the untouched argv, handed to Node as it arrived; `args` is the lossy view used for parsing.
 pub fn run(args: &[String], raw: &[OsString]) -> ! {
+    // The typings it saves are found in the installed packages after the manager ran, which only Node does.
+    if asks_for_save_types(args) {
+        crate::process::delegate_because(
+            crate::process::reason::ADD_SAVE_TYPES,
+            crate::process::Kind::of(crate::process::reason::ADD_SAVE_TYPES),
+            raw,
+        );
+    }
+
     let Some(plan) = plan(args, raw) else {
         crate::process::delegate_because(
             "an `add` shape the binary does not answer",
@@ -73,6 +82,14 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
     }
 
     plan.run.run_inherited(raw, |code| code)
+}
+
+/// Whether the arguments after `add`, up to a `--`, carry `--save-types` (also written with a value).
+fn asks_for_save_types(args: &[String]) -> bool {
+    args.iter()
+        .skip(1)
+        .take_while(|token| token.as_str() != "--")
+        .any(|token| token == "--save-types" || token.starts_with("--save-types="))
 }
 
 /// The manager to run, and the packages the marshall check looks up first (none with `--no-marshall-check`).
@@ -302,10 +319,21 @@ pub(crate) fn is_typosquat(argument: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, parse_package_argument, Flags};
+    use super::{asks_for_save_types, parse, parse_package_argument, Flags};
 
     fn tokens(list: &[&str]) -> Vec<String> {
         list.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    #[test]
+    fn save_types_is_seen_before_a_double_dash_only_and_is_never_a_native_flag() {
+        assert!(asks_for_save_types(&tokens(&["add", "express", "--save-types"])));
+        assert!(asks_for_save_types(&tokens(&["add", "--save-types", "express", "-D"])));
+        assert!(asks_for_save_types(&tokens(&["add", "express", "--save-types=true"])));
+        assert!(!asks_for_save_types(&tokens(&["add", "express", "-D"])));
+        assert!(!asks_for_save_types(&tokens(&["add", "express", "--", "--save-types"])));
+        assert!(!asks_for_save_types(&tokens(&["add", "express", "--save-typesx"])));
+        assert!(parse(&tokens(&["add", "express", "--save-types"])).is_none());
     }
 
     #[test]

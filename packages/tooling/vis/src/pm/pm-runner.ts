@@ -637,8 +637,13 @@ const stripVersionRange = (spec: string): string => {
 };
 
 interface InstalledManifest {
+    exports?: unknown;
+    main?: string;
     peerDependencies?: Record<string, string>;
     peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+    types?: string;
+    typings?: string;
+    version?: string;
 }
 
 interface WorkspaceManifest {
@@ -654,15 +659,15 @@ interface WorkspaceManifest {
  * pnpm's symlink-into-.pnpm layout (the symlink resolves) and the
  * hoisted layouts used by npm/yarn/bun.
  */
-const findInstalledManifest = (from: string, name: string): InstalledManifest | undefined => {
+const findInstalledPackage = (from: string, name: string): { directory: string; manifest: InstalledManifest } | undefined => {
     let dir = from;
 
     while (true) {
-        const candidate = join(dir, "node_modules", name, "package.json");
-        const manifest = readJson(candidate) as InstalledManifest | undefined;
+        const directory = join(dir, "node_modules", name);
+        const manifest = readJson(join(directory, "package.json")) as InstalledManifest | undefined;
 
         if (manifest) {
-            return manifest;
+            return { directory, manifest };
         }
 
         const parent = dirname(dir);
@@ -674,6 +679,8 @@ const findInstalledManifest = (from: string, name: string): InstalledManifest | 
         dir = parent;
     }
 };
+
+const findInstalledManifest = (from: string, name: string): InstalledManifest | undefined => findInstalledPackage(from, name)?.manifest;
 
 const collectExistingDeps = (cwd: string): Set<string> => {
     const manifest = readJson(join(cwd, "package.json")) as WorkspaceManifest | undefined;
@@ -1153,6 +1160,7 @@ export type { CorepackMode, InfoOptions, InstallBackend, InstallerInfo, PmInfo, 
 export {
     detectLockfileDrift,
     detectPm,
+    findInstalledPackage,
     resolveInfo,
     resolveInstaller,
     runAdd,

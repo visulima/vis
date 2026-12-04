@@ -65,6 +65,12 @@ const addOptionDefinitions = {
         description: "Add as peer dependency",
         type: Boolean,
     },
+    "save-types": {
+        defaultValue: false,
+        description:
+                "Also save the DefinitelyTyped package (newest release on the installed major) to devDependencies for each added package that ships no types",
+        type: Boolean,
+    },
     to: {
         description: "Target a single workspace package and auto-conform the version to existing catalogs / sibling deps (syncpack#285)",
         type: String,
@@ -94,6 +100,7 @@ const add = defineCommand({
         ["vis add -D typescript @types/react", "Add as dev dependencies"],
         ["vis add react --filter app", "Add to specific workspace package"],
         ["vis add react --to web", "Add to one package, auto-conforming the version to existing catalogs / sibling deps"],
+        ["vis add express --save-types", "Add a package and, when it ships no types, its @types package as a dev dependency"],
         ["vis add -g typescript", "Add globally (uses npm)"],
         ["vis add lodash -w", "Add to workspace root"],
         ["vis add lodash --no-socket-check", "Add without Socket.dev check"],

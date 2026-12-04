@@ -2255,6 +2255,11 @@
         {"args": ["outdated"], "launcher": "node", "binary": "node", "env": {"CI": "1", "COLUMNS": "80", "NODE_OPTIONS": "x"}},
         {"args": ["outdated"], "launcher": "node", "env": {"DEBUG": "1"}},
         {"args": ["outdated"], "launcher": "node", "env": {}},
-        {"args": ["outdated", "--help"], "launcher": "native", "binary": "native"}
+        {"args": ["outdated", "--help"], "launcher": "native", "binary": "native"},
+        { "args": ["add", "react", "--save-types"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true, "note": "the flag reads the installed packages after the manager ran, which only Node does" },
+        { "args": ["add", "react", "--no-marshall-check", "--save-types"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true, "note": "no marshall check, but the flag still belongs to Node" },
+        { "args": ["add", "-D", "@scope/pkg@^1.2.0", "--no-marshall-check", "--save-types"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["add", "--save-types", "react", "--no-marshall-check"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["add", "react", "--no-marshall-check", "--save-types=true"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true }
     ]
 }
