@@ -1,0 +1,1035 @@
+{
+    "note": "renderToString(<Text dimColor>{\"  ⓘ \" + message}</Text>, { columns: 80 }) of @visulima/tui, plain and with colour",
+    "cases": [
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/src/index.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/src/index.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/src/index.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own inputs (packages/p1/src/index.ts, packages/p1/package.json)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own inputs\n(packages/p1/src/index.ts, packages/p1/package.json)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own inputs \u001b[22m\n\u001b[2m(packages/p1/src/index.ts, packages/p1/package.json)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/a.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/a.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/a.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/aa.ts)\n",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/aa.ts)\u001b[22m\n"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/aaa.ts)\n",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/aaa.ts)\u001b[22m\n"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\u001b[22m\n\u001b[2mbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own inputs (packages/p1/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ts, packages/p1/x y z.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own inputs\n(packages/p1/ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\ncccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nccccccccccccccccccccccccccccccccccccccccccccccccccccc.ts, packages/p1/x y z.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own inputs \u001b[22m\n\u001b[2m(packages/p1/ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\u001b[22m\n\u001b[2mcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\u001b[22m\n\u001b[2mccccccccccccccccccccccccccccccccccccccccccccccccccccc.ts, packages/p1/x y z.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own inputs (packages/p1/with  two  spaces.ts, packages/p1/a.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own inputs (packages/p1/with\n  two  spaces.ts, packages/p1/a.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own inputs (packages/p1/with\u001b[22m\n\u001b[2m  two  spaces.ts, packages/p1/a.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own inputs (packages/p1/src/f0.ts, packages/p1/src/f1.ts, packages/p1/src/f2.ts, packages/p1/src/f3.ts, packages/p1/src/f4.ts, packages/p1/src/f5.ts, packages/p1/src/f6.ts, packages/p1/src/f7.ts, packages/p1/src/f8.ts, packages/p1/src/f9.ts, packages/p1/src/f10.ts, packages/p1/src/f11.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own inputs\n(packages/p1/src/f0.ts, packages/p1/src/f1.ts, packages/p1/src/f2.ts,\npackages/p1/src/f3.ts, packages/p1/src/f4.ts, packages/p1/src/f5.ts,\npackages/p1/src/f6.ts, packages/p1/src/f7.ts, packages/p1/src/f8.ts,\npackages/p1/src/f9.ts, packages/p1/src/f10.ts, packages/p1/src/f11.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own inputs \u001b[22m\n\u001b[2m(packages/p1/src/f0.ts, packages/p1/src/f1.ts, packages/p1/src/f2.ts, \u001b[22m\n\u001b[2mpackages/p1/src/f3.ts, packages/p1/src/f4.ts, packages/p1/src/f5.ts, \u001b[22m\n\u001b[2mpackages/p1/src/f6.ts, packages/p1/src/f7.ts, packages/p1/src/f8.ts, \u001b[22m\n\u001b[2mpackages/p1/src/f9.ts, packages/p1/src/f10.ts, packages/p1/src/f11.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/_ icii_.ea_caa_.ae_gec_  _ceecaaicaecg_eg..gecie___c__.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/_ icii_.ea_caa_.ae_gec_  _ceecaaicaecg_eg..gecie___c__.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_ icii_.ea_caa_.ae_gec_  _ceecaaicaecg_eg..gecie___c__.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/gg_i.a__i.gae ai.i._-  .e.c_.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/gg_i.a__i.gae ai.i._-  .e.c_.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/gg_i.a__i.gae ai.i._-  .e.c_.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/aega.aaecci/_ iiaaeicai__ac.ie..ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/aega.aaecci/_ iiaaeicai__ac.ie..ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/aega.aaecci/_ iiaaeicai__ac.ie..ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/.gaa_a_ i.g.aca_iaegg_ccieia..ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/.gaa_a_ i.g.aca_iaegg_ccieia..ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/.gaa_a_ i.g.aca_iaegg_ccieia..ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/eig aceea.cgeagc._ccgc.egcacegaa_  a_.aici.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/eig\naceea.cgeagc._ccgc.egcacegaa_  a_.aici.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/eig \u001b[22m\n\u001b[2maceea.cgeagc._ccgc.egcacegaa_  a_.aici.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/ce_aega gca.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/ce_aega gca.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/ce_aega gca.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/egg_igiaace..eggeg.gaac..aaa. aacg_aae.ia.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/egg_igiaace..eggeg.gaac..aaa. aacg_aae.ia.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/egg_igiaace..eggeg.gaac..aaa. aacg_aae.ia.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/gia_g_a.caacigegcaaiec_ia iac_.i.ega_ia  .g___e_caa.ce.a.a_.g_aa._c_ga.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/gia_g_a.caacigegcaaiec_ia iac_.i.ega_ia\n.g___e_caa.ce.a.a_.g_aa._c_ga.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/gia_g_a.caacigegcaaiec_ia iac_.i.ega_ia  \u001b[22m\n\u001b[2m.g___e_caa.ce.a.a_.g_aa._c_ga.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/.__cccci_ae_.i_ c_e__eaig.aag.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/.__cccci_ae_.i_ c_e__eaig.aag.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/.__cccci_ae_.i_ c_e__eaig.aag.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/._.i_c. e.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/._.i_c. e.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/._.i_c. e.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/iea .e..igc_-a._caag._i  eea_ea._.c_..i_e.__iggcgigi.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/iea\n.e..igc_-a._caag._i  eea_ea._.c_..i_e.__iggcgigi.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/iea \u001b[22m\n\u001b[2m.e..igc_-a._caag._i  eea_ea._.c_..i_e.__iggcgigi.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/_icc.c..ieaeaejiieacag.i_i_ .e.__ia.cac_aa.cciexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/_icc.c..ieaeaejiieacag.i_i_\n.e.__ia.cac_aa.cciexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_icc.c..ieaeaejiieacag.i_i_ \u001b[22m\n\u001b[2m.e.__ia.cac_aa.cciexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/gg.cc.c.eci.eec _e.aii_iegi._e.ee.iccieggiagi.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/gg.cc.c.eci.eec _e.aii_iegi._e.ee.iccieggiagi.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/gg.cc.c.eci.eec _e.aii_iegi._e.ee.iccieggiagi.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/i_g._e.e_aigeaeac .giaeg.gca.cccg._i__..d  gigeececag..ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/i_g._e.e_aigeaeac .giaeg.gca.cccg._i__..d\ngigeececag..ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/i_g._e.e_aigeaeac .giaeg.gca.cccg._i__..d  \u001b[22m\n\u001b[2mgigeececag..ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/gc.c_cigacige_e iaacgcegeceeai_.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/gc.c_cigacige_e iaacgcegeceeai_.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/gc.c_cigacige_e iaacgcegeceeai_.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/. _ggaaiagaae_eieceec  c_.giig.i_e.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/. _ggaaiagaae_eieceec  c_.giig.i_e.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/. _ggaaiagaae_eieceec  c_.giig.i_e.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/e.ihag__aeg .ccgcg.cg.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/e.ihag__aeg .ccgcg.cg.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/e.ihag__aeg .ccgcg.cg.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/ie.aecacicg_cicc_._eii..c e._iei.ai.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/ie.aecacicg_cicc_._eii..c e._iei.ai.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/ie.aecacicg_cicc_._eii..c e._iei.ai.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/g .xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/g\n.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/g \u001b[22m\n\u001b[2m.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/ecg_e_..ia_.aag.cgge_eaaagca_ acg.giaeeiec.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/ecg_e_..ia_.aag.cgge_eaaagca_ acg.giaeeiec.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/ecg_e_..ia_.aag.cgge_eaaagca_ acg.giaeeiec.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/.gi_cceeigi.egc eca_.acaic...gce._.iagi  e.gi_a_ic.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/.gi_cceeigi.egc eca_.acaic...gce._.iagi  e.gi_a_ic.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/.gi_cceeigi.egc eca_.acaic...gce._.iagi  e.gi_a_ic.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/a_.a.iia_.icei.igec.ciaca .a.e.__..agaee_aeag.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/a_.a.iia_.icei.igec.ciaca .a.e.__..agaee_aeag.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/a_.a.iia_.icei.igec.ciaca .a.e.__..agaee_aeag.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/g.gcgi_ig_c_cccca.e cgcge  .gaeicee.gaxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/g.gcgi_ig_c_cccca.e cgcge\n.gaeicee.gaxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/g.gcgi_ig_c_cccca.e cgcge  \u001b[22m\n\u001b[2m.gaeicee.gaxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/a.e__ee_ii.a.i_geiiga aaca..iigceee  gacagge.gc._c._eceig..-__a__a.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/a.e__ee_ii.a.i_geiiga aaca..iigceee\ngacagge.gc._c._eceig..-__a__a.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/a.e__ee_ii.a.i_geiiga aaca..iigceee  \u001b[22m\n\u001b[2mgacagge.gc._c._eceig..-__a__a.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/_eca_ieig_ig.ac_ic.e.c_.gcege gia_eeecggggiegi_acgiee.cec  gaiacg.acae.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/_eca_ieig_ig.ac_ic.e.c_.gcege gia_eeecggggiegi_acgiee.cec\ngaiacg.acae.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_eca_ieig_ig.ac_ic.e.c_.gcege gia_eeecggggiegi_acgiee.cec  \u001b[22m\n\u001b[2mgaiacg.acae.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/gi_.e___.a/.a aceccxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/gi_.e___.a/.a\naceccxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/gi_.e___.a/.a \u001b[22m\n\u001b[2maceccxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/eei__ahgaa_ec cea__..ceaa_a__._gagee.eg  e_a_aiee_.gaa.eg_.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/eei__ahgaa_ec cea__..ceaa_a__._gagee.eg  e_a_aiee_.gaa.eg_.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/eei__ahgaa_ec cea__..ceaa_a__._gagee.eg  e_a_aiee_.gaa.eg_.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/eei.eeg_ibei..icii__ge. agaaf.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/eei.eeg_ibei..icii__ge. agaaf.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/eei.eeg_ibei..icii__ge. agaaf.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/..e.eigc_._g_c.c_g.ie__ cag.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/..e.eigc_._g_c.c_g.ie__ cag.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/..e.eigc_._g_c.c_g.ie__ cag.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/_ec_e ae_gageaca..ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/_ec_e ae_gageaca..ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_ec_e ae_gageaca..ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/__ciacieceacig_ee..c. ieca.gigg__ee__g..icc  gxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/__ciacieceacig_ee..c. ieca.gigg__ee__g..icc\ngxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/__ciacieceacig_ee..c. ieca.gigg__ee__g..icc  \u001b[22m\n\u001b[2mgxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/ee_eieiaaae .c_.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/ee_eieiaaae .c_.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/ee_eieiaaae .c_.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aiaee_egg.c_cae._aeii gecc._ea_.aegiac..ceacgc.__  cg.iecie..ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aiaee_egg.c_cae._aeii gecc._ea_.aegiac..ceacgc.__  cg.iecie..ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aiaee_egg.c_cae._aeii gecc._ea_.aegiac..ceacgc.__  cg.iecie..ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/ec_ae.agcae.ei..__ei_ gxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/ec_ae.agcae.ei..__ei_\ngxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/ec_ae.agcae.ei..__ei_ \u001b[22m\n\u001b[2mgxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/caaaaggca ceicg_gc.e_ea..a..ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/caaaaggca ceicg_gc.e_ea..a..ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/caaaaggca ceicg_gc.e_ea..a..ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/.__ac/_cgcaegigce eec.ei_e.i__e.eeececige__iaxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/.__ac/_cgcaegigce\neec.ei_e.i__e.eeececige__iaxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/.__ac/_cgcaegigce \u001b[22m\n\u001b[2meec.ei_e.i__e.eeececige__iaxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/._gcgacgg c_i.a._i_cg_eiiei.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/._gcgacgg c_i.a._i_cg_eiiei.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/._gcgacgg c_i.a._i_cg_eiiei.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/acceaiace.g aiace_ac.ii._cgca_.ae_ea.agxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/acceaiace.g\naiace_ac.ii._cgca_.ae_ea.agxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/acceaiace.g \u001b[22m\n\u001b[2maiace_ac.ii._cgca_.ae_ea.agxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/.e.e.e_ igg.e.ice_eia__ag___ec._ic_  ag_.cxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/.e.e.e_ igg.e.ice_eia__ag___ec._ic_\nag_.cxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/.e.e.e_ igg.e.ice_eia__ag___ec._ic_  \u001b[22m\n\u001b[2mag_.cxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/agaeagccccg.g__g_gc.aiae. c.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/agaeagccccg.g__g_gc.aiae. c.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/agaeagccccg.g__g_gc.aiae. c.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/._.g__a.eie__ageeecac.iiegca. gie__g.g.iiigc_.a_ggc.g.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/._.g__a.eie__ageeecac.iiegca. gie__g.g.iiigc_.a_ggc.g.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/._.g__a.eie__ageeecac.iiegca. gie__g.g.iiigc_.a_ggc.g.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/eg_eie.ge.e_e.ag_..__gc ag.eagcea.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/eg_eie.ge.e_e.ag_..__gc ag.eagcea.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/eg_eie.ge.e_e.ag_..__gc ag.eagcea.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/.g.ca.iggic__gicaec _a.e._e_ieab.gigcg_gaec.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/.g.ca.iggic__gicaec\n_a.e._e_ieab.gigcg_gaec.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/.g.ca.iggic__gicaec \u001b[22m\n\u001b[2m_a.e._e_ieab.gigcg_gaec.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/_ca.cceegec.ie_g_c.ii agec.iiagii._icg..a__agg.ac  _icegea.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/_ca.cceegec.ie_g_c.ii agec.iiagii._icg..a__agg.ac  _icegea.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_ca.cceegec.ie_g_c.ii agec.iiagii._icg..a__agg.ac  _icegea.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/c_eiiceiac___aag_agaa.e _.e..ig  gc.gcigc_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/c_eiiceiac___aag_agaa.e _.e..ig\ngc.gcigc_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/c_eiiceiac___aag_agaa.e _.e..ig  \u001b[22m\n\u001b[2mgc.gcigc_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/.eeig _c_gixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/.eeig\n_c_gixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nx.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/.eeig \u001b[22m\n\u001b[2m_c_gixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mx.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/cggeeei._ca_cc..g ccac_igigaggg  ixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/cggeeei._ca_cc..g ccac_igigaggg\nixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/cggeeei._ca_cc..g ccac_igigaggg  \u001b[22m\n\u001b[2mixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/__c__c..ccgeg egai..ec_.aa.g.gi.eae_c.icixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/__c__c..ccgeg\negai..ec_.aa.g.gi.eae_c.icixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/__c__c..ccgeg \u001b[22m\n\u001b[2megai..ec_.aa.g.gi.eae_c.icixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/gicc__gcgii_aieaegia_ ei_.igccga._h.e_iaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/gicc__gcgii_aieaegia_ ei_.igccga._h.e_iaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/gicc__gcgii_aieaegia_ ei_.igccga._h.e_iaa.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/aca_ieca._i.cig.ee_i.ig i_a.gi___iaeiig.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/aca_ieca._i.cig.ee_i.ig i_a.gi___iaeiig.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aca_ieca._i.cig.ee_i.ig i_a.gi___iaeiig.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/gca ._.  a.eg...ccccaiaa.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/gca\n._.  a.eg...ccccaiaa.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/gca \u001b[22m\n\u001b[2m._.  a.eg...ccccaiaa.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/.ee igi_.ecag.e.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/.ee igi_.ecag.e.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/.ee igi_.ecag.e.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/iaega.c .ecegg..gigee_g_e.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/iaega.c .ecegg..gigee_g_e.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/iaega.c .ecegg..gigee_g_e.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/eeg_ceaagaiea__ici.igii_. iaa.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/eeg_ceaagaiea__ici.igii_. iaa.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/eeg_ceaagaiea__ici.igii_. iaa.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/_ai_ec. cega.e_iai.a_igc_.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/_ai_ec. cega.e_iai.a_igc_.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_ai_ec. cega.e_iai.a_igc_.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/a.e.i aeg____gcceci/ccciigc._xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/a.e.i\naeg____gcceci/ccciigc._xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/a.e.i \u001b[22m\n\u001b[2maeg____gcceci/ccciigc._xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aig .ee__....gcag.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/aig\n.ee__....gcag.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/aig \u001b[22m\n\u001b[2m.ee__....gcag.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/acg.gegie ggae.a.  gi_geaag_a__eai.ixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/acg.gegie ggae.a.\ngi_geaag_a__eai.ixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/acg.gegie ggae.a.  \u001b[22m\n\u001b[2mgi_geaag_a__eai.ixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/.i.__i._ig_ cce.gea._gg_egici_i.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/.i.__i._ig_ cce.gea._gg_egici_i.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/.i.__i._ig_ cce.gea._gg_egici_i.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/iaia_..cag_ea.c c..gg_.__eaie..e_gi  aec._ee..xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/iaia_..cag_ea.c c..gg_.__eaie..e_gi\naec._ee..xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/iaia_..cag_ea.c c..gg_.__eaie..e_gi  \u001b[22m\n\u001b[2maec._ee..xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/ccacc.iaci.ece_a_cg.g.a_g ieac_iegcieia.aeieicg  .giicc_cgi_e_aca_.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/ccacc.iaci.ece_a_cg.g.a_g\nieac_iegcieia.aeieicg  .giicc_cgi_e_aca_.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/ccacc.iaci.ece_a_cg.g.a_g \u001b[22m\n\u001b[2mieac_iegcieia.aeieicg  .giicc_cgi_e_aca_.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/ae.cgaai__e.i aa.agcaaeccige_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/ae.cgaai__e.i\naa.agcaaeccige_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/ae.cgaai__e.i \u001b[22m\n\u001b[2maa.agcaaeccige_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/..aeei. c.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/..aeei. c.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/..aeei. c.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/cggc.ai.ee.__g_cg_g.c._.. ___e.i_._ie_.e.i.ea.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/cggc.ai.ee.__g_cg_g.c._.. ___e.i_._ie_.e.i.ea.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/cggc.ai.ee.__g_cg_g.c._.. ___e.i_._ie_.e.i.ea.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/_ge gcg_c_a.__a_gai.icac_ia.i.e...ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/_ge\ngcg_c_a.__a_gai.icac_ia.i.e...ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/_ge \u001b[22m\n\u001b[2mgcg_c_a.__a_gai.icac_ia.i.e...ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/cee_ci.._ci __i.gi.._e_c.egae_iggcj.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/cee_ci.._ci __i.gi.._e_c.egae_iggcj.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/cee_ci.._ci __i.gi.._e_c.egae_iggcj.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/gcicic_aggaga_iccegeii_i_gg g_c_..ee.gciaei_c_ggea..ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/gcicic_aggaga_iccegeii_i_gg g_c_..ee.gciaei_c_ggea..ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/gcicic_aggaga_iccegeii_i_gg g_c_..ee.gciaei_c_ggea..ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/ee.a_.eii_ig.gc c.eea..agag  i.ici.gaga_c..ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/ee.a_.eii_ig.gc c.eea..agag  i.ici.gaga_c..ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/ee.a_.eii_ig.gc c.eea..agag  i.ici.gaga_c..ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/c_ggcce__.cgica_ga._e__eii_ge i.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/c_ggcce__.cgica_ga._e__eii_ge i.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/c_ggcce__.cgica_ga._e__eii_ge i.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/caiaicg_ci._aeiga_c b_g.gee._aici.gcaegeieec..ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/caiaicg_ci._aeiga_c b_g.gee._aici.gcaegeieec..ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/caiaicg_ci._aeiga_c b_g.gee._aici.gcaegeieec..ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/cicige..i_.e_e.gei_ae._ eie  ega_ac_a_gcceifeg_..ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/cicige..i_.e_e.gei_ae._ eie  ega_ac_a_gcceifeg_..ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/cicige..i_.e_e.gei_ae._ eie  ega_ac_a_gcceifeg_..ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/i_e ia_ieicgccae.aec.aiicc.g_c_.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/i_e\nia_ieicgccae.aec.aiicc.g_c_.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/i_e \u001b[22m\n\u001b[2mia_ieicgccae.aec.aiicc.g_c_.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/egcgie. ixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/egcgie.\nixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/egcgie. \u001b[22m\n\u001b[2mixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/_acia_c i.g_eggeicg..eegii_ge_eaei_ea.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/_acia_c i.g_eggeicg..eegii_ge_eaei_ea.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_acia_c i.g_eggeicg..eegii_ge_eaei_ea.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/iec__eeige.gic._i ge_ege.cc.gag.ia._g.ic..eiia.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/iec__eeige.gic._i\nge_ege.cc.gag.ia._g.ic..eiia.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/iec__eeige.gic._i \u001b[22m\n\u001b[2mge_ege.cc.gag.ia._g.ic..eiia.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/a_ic_iae.a.eb_.__ .gaeggca_aiccg.gg  ii_.eai..iieecg..ci._ig_ixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/a_ic_iae.a.eb_.__ .gaeggca_aiccg.gg\nii_.eai..iieecg..ci._ig_ixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/a_ic_iae.a.eb_.__ .gaeggca_aiccg.gg  \u001b[22m\n\u001b[2mii_.eai..iieecg..ci._ig_ixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/_g_a._g__acg_eaicgcca cxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/_g_a._g__acg_eaicgcca\ncxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_g_a._g__acg_eaicgcca \u001b[22m\n\u001b[2mcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/.aicac._g_e_ii..ee_gg cii.g_i_a.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/.aicac._g_e_ii..ee_gg cii.g_i_a.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/.aicac._g_e_ii..ee_gg cii.g_i_a.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/._ce_a.icc.ageeicg.i..a g.._i.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/._ce_a.icc.ageeicg.i..a g.._i.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/._ce_a.icc.ageeicg.i..a g.._i.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/__g_ia_cacca.cc.cg. egcaccae.c_ce_e  e_i_accceagac_cgiae.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/__g_ia_cacca.cc.cg. egcaccae.c_ce_e  e_i_accceagac_cgiae.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/__g_ia_cacca.cc.cg. egcaccae.c_ce_e  e_i_accceagac_cgiae.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/g_bii_aceg_g.ea_cee.g.a _.aie__ec.eeie.a_c_.cgagci.cg.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/g_bii_aceg_g.ea_cee.g.a _.aie__ec.eeie.a_c_.cgagci.cg.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/g_bii_aceg_g.ea_cee.g.a _.aie__ec.eeie.a_c_.cgagci.cg.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/_g_.iii_. e.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/_g_.iii_. e.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_g_.iii_. e.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/ag_e.gg._g_aaec.ag.i_ceci .a.ei.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/ag_e.gg._g_aaec.ag.i_ceci .a.ei.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/ag_e.gg._g_aaec.ag.i_ceci .a.ei.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aeggeiigcieii .a_caeig.ge_ei..egacci.gec.i.  iii.e.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aeggeiigcieii .a_caeig.ge_ei..egacci.gec.i.  iii.e.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aeggeiigcieii .a_caeig.ge_ei..egacci.gec.i.  iii.e.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/e..egai eccig_ai._ae_gaiiga.cgga_ecg.  iae.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/e..egai eccig_ai._ae_gaiiga.cgga_ecg.  iae.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/e..egai eccig_ai._ae_gaiiga.cgga_ecg.  iae.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/iic__.ccag. g_gi_ieaac._gg_e.ccececca  ace.i_a_.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/iic__.ccag. g_gi_ieaac._gg_e.ccececca\nace.i_a_.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/iic__.ccag. g_gi_ieaac._gg_e.ccececca  \u001b[22m\n\u001b[2mace.i_a_.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/.iicgca iaiaei_.i.eg._geiacga.icg_i  ai_ceea_aaicgaga.cee_c._i.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/.iicgca iaiaei_.i.eg._geiacga.icg_i  ai_ceea_aaicgaga.cee_c._i.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/.iicgca iaiaei_.i.eg._geiacga.icg_i  ai_ceea_aaicgaga.cee_c._i.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/iig.gacic__ge.g.c.ic. i_gcii_acii.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/iig.gacic__ge.g.c.ic. i_gcii_acii.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/iig.gacic__ge.g.c.ic. i_gcii_acii.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/a__ceicea_g ._c..aecgi.accc___.e_  _igiie.icgaii_c.geig__acagc.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/a__ceicea_g ._c..aecgi.accc___.e_  _igiie.icgaii_c.geig__acagc.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/a__ceicea_g ._c..aecgi.accc___.e_  _igiie.icgaii_c.geig__acagc.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/aigeeagei.ga_icc.ee ia_.eae__ac.ca..ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/aigeeagei.ga_icc.ee ia_.eae__ac.ca..ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aigeeagei.ga_icc.ee ia_.eae__ac.ca..ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/.aceeaa.i aacaaeaeg.e.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/.aceeaa.i aacaaeaeg.e.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/.aceeaa.i aacaaeaeg.e.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/eaaaaaca_ag_age ag_ca_g.cgicieieaeei_cea.cg.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/eaaaaaca_ag_age\nag_ca_g.cgicieieaeei_cea.cg.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/eaaaaaca_ag_age \u001b[22m\n\u001b[2mag_ca_g.cgicieieaeei_cea.cg.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/.ee.ci_..ac_i._.c_...cggiig _.i_icgaaiggcaic.cc..e.cega.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/.ee.ci_..ac_i._.c_...cggiig _.i_icgaaiggcaic.cc..e.cega.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/.ee.ci_..ac_i._.c_...cggiig _.i_icgaaiggcaic.cc..e.cega.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/gcgg_ie_ca_iaccec/icgii ageg..ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/gcgg_ie_ca_iaccec/icgii ageg..ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/gcgg_ie_ca_iaccec/icgii ageg..ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/ge_aie_ecc_e_aaii_c _.g.__g.gcai.ia.c.i.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/ge_aie_ecc_e_aaii_c _.g.__g.gcai.ia.c.i.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/ge_aie_ecc_e_aaii_c _.g.__g.gcai.ia.c.i.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/ggag.eigi.ag_f. a.iig_a.i_gc_cc_..ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/ggag.eigi.ag_f. a.iig_a.i_gc_cc_..ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/ggag.eigi.ag_f. a.iig_a.i_gc_cc_..ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/gi. ieg_caegaege_cge_.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/gi. ieg_caegaege_cge_.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/gi. ieg_caegaege_cge_.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/a_cicegee gec.g.c__i__ecic..ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/a_cicegee gec.g.c__i__ecic..ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/a_cicegee gec.g.c__i__ecic..ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/a ce.ac_..ieigicg  ._eie__ec_i.ceic.agg_.g.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/a ce.ac_..ieigicg\n._eie__ec_i.ceic.agg_.g.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/a ce.ac_..ieigicg  \u001b[22m\n\u001b[2m._eie__ec_i.ceic.agg_.g.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/ggc_ga_eiia_i.gaiacac _egaee.e.ca..aa_exxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/ggc_ga_eiia_i.gaiacac\n_egaee.e.ca..aa_exxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/ggc_ga_eiia_i.gaiacac \u001b[22m\n\u001b[2m_egaee.e.ca..aa_exxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/cea_icaeeeice_e_gga _gecieii_.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/cea_icaeeeice_e_gga _gecieii_.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/cea_icaeeeice_e_gga _gecieii_.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/c.gegaeec_.e_ aiieic__.iai._gcg_geixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/c.gegaeec_.e_\naiieic__.iai._gcg_geixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/c.gegaeec_.e_ \u001b[22m\n\u001b[2maiieic__.iai._gcg_geixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aeii.ai.a ig.ei_g_aecai.iia_.gac.ea.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aeii.ai.a ig.ei_g_aecai.iia_.gac.ea.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aeii.ai.a ig.ei_g_aecai.iia_.gac.ea.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/acgcicag.i_caae.ace _.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/acgcicag.i_caae.ace _.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/acgcicag.i_caae.ace _.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/.eic.__g_eceg_icii.ie ca-g_ai_geae_g.ie.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/.eic.__g_eceg_icii.ie ca-g_ai_geae_g.ie.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/.eic.__g_eceg_icii.ie ca-g_ai_geae_g.ie.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/_i__.ec...ig._ga_cige_i.iac .gc_gaccc.ici._ai.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/_i__.ec...ig._ga_cige_i.iac .gc_gaccc.ici._ai.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_i__.ec...ig._ga_cige_i.iac .gc_gaccc.ici._ai.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/__aeia.gggiiegc..i_._ ieaeixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/__aeia.gggiiegc..i_._\nieaeixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/__aeia.gggiiegc..i_._ \u001b[22m\n\u001b[2mieaeixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/ii__iacg_ accacieaaeiccec_i.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/ii__iacg_ accacieaaeiccec_i.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/ii__iacg_ accacieaaeiccec_i.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/igeaie.g_ggieeiigca i.gi_eiag.i_a.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/igeaie.g_ggieeiigca i.gi_eiag.i_a.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/igeaie.g_ggieeiigca i.gi_eiag.i_a.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/_ae _eea_ii.ii..ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/_ae _eea_ii.ii..ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_ae _eea_ii.ii..ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/ie_g.ag .gaaig.i.  iaai.gig___ieeaccc..ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/ie_g.ag .gaaig.i.  iaai.gig___ieeaccc..ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/ie_g.ag .gaaig.i.  iaai.gig___ieeaccc..ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/_..ea.ggg_igei.cca.icgc i_aieggegcagi.gaceicciheg.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/_..ea.ggg_igei.cca.icgc i_aieggegcagi.gaceicciheg.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_..ea.ggg_igei.cca.icgc i_aieggegcagi.gaceicciheg.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/_g_icig_aaae.c. cgeeigeba_g.c._xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/_g_icig_aaae.c.\ncgeeigeba_g.c._xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/_g_icig_aaae.c. \u001b[22m\n\u001b[2mcgeeigeba_g.c._xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/_eagec.i.eeeiggg_.ca_c_.cc. _e_ece__gag_cigee.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/_eagec.i.eeeiggg_.ca_c_.cc. _e_ece__gag_cigee.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_eagec.i.eeeiggg_.ca_c_.cc. _e_ece__gag_cigee.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/_ei_._caega ic_aaeia_-c.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/_ei_._caega ic_aaeia_-c.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_ei_._caega ic_aaeia_-c.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/._aa_caec.__..cg..g aec.ceg_..cg_c._.a...__aec.g_.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/._aa_caec.__..cg..g aec.ceg_..cg_c._.a...__aec.g_.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/._aa_caec.__..cg..g aec.ceg_..cg_c._.a...__aec.g_.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/_ii__.. gci_.  acaae.g.igee_icggege_cg.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/_ii__.. gci_.  acaae.g.igee_icggege_cg.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_ii__.. gci_.  acaae.g.igee_icggege_cg.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/g_ec_ cca..._eece.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/g_ec_\n cca..._eece.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/g_ec_\u001b[22m\n\u001b[2m cca..._eece.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/gc_aegcgeiee_ g  ca.g_.gig_aaeeca_aiacc....ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/gc_aegcgeiee_ g  ca.g_.gig_aaeeca_aiacc....ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/gc_aegcgeiee_ g  ca.g_.gig_aaeeca_aiacc....ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/..gaege_gagac._aceac_gcai .i.a_acc.gaeg.agce.ai__ge  __aieeac.eg.igie_iicia_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/..gaege_gagac._aceac_gcai .i.a_acc.gaeg.agce.ai__ge\n__aieeac.eg.igie_iicia_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/..gaege_gagac._aceac_gcai .i.a_acc.gaeg.agce.ai__ge  \u001b[22m\n\u001b[2m__aieeac.eg.igie_iicia_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/g_ae_ig.eg.ccgaii eacaei_ac.ec_._acg_  c.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/g_ae_ig.eg.ccgaii eacaei_ac.ec_._acg_  c.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/g_ae_ig.eg.ccgaii eacaei_ac.ec_._acg_  c.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/_aaia_i_iig.gii _gg._.c.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/_aaia_i_iig.gii _gg._.c.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_aaia_i_iig.gii _gg._.c.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/cagi.aaaaicgeg_ca_.aa .i.a-  iiic.ecc_cc_ea_i.__a_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/cagi.aaaaicgeg_ca_.aa .i.a-\niiic.ecc_cc_ea_i.__a_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/cagi.aaaaicgeg_ca_.aa .i.a-  \u001b[22m\n\u001b[2miiic.ecc_cc_ea_i.__a_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/gag _.aeeaia.ce.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/gag _.aeeaia.ce.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/gag _.aeeaia.ce.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/ice..aegic_.e_g..ce_iaeg_.c _ega_gg_aeeaaga.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/ice..aegic_.e_g..ce_iaeg_.c\n_ega_gg_aeeaaga.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/ice..aegic_.e_g..ce_iaeg_.c \u001b[22m\n\u001b[2m_ega_gg_aeeaaga.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/eea...e .g.geagg_ieaae_c.ccaaigg.i..a  _eceggi.c.iac_i.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/eea...e .g.geagg_ieaae_c.ccaaigg.i..a\n_eceggi.c.iac_i.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/eea...e .g.geagg_ieaae_c.ccaaigg.i..a  \u001b[22m\n\u001b[2m_eceggi.c.iac_i.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/ieaa_g.aegegi.gi_g.._egegiecc ccc_a_geaceii.a._g_e_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/ieaa_g.aegegi.gi_g.._egegiecc\nccc_a_geaceii.a._g_e_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/ieaa_g.aegegi.gi_g.._egegiecc \u001b[22m\n\u001b[2mccc_a_geaceii.a._g_e_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/_ge_gg_gig_c.agaeae_.c. _eaai.aa.eg  gg/_cg_eig._eaeg_gie_cgag.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/_ge_gg_gig_c.agaeae_.c. _eaai.aa.eg\ngg/_cg_eig._eaeg_gie_cgag.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/_ge_gg_gig_c.agaeae_.c. _eaai.aa.eg  \u001b[22m\n\u001b[2mgg/_cg_eig._eaeg_gie_cgag.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/egi_i_ag.e_ic..gceacc.ge.ec__ ge.gf._a_.gagg_ic.giaecag  ii_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/egi_i_ag.e_ic..gceacc.ge.ec__ ge.gf._a_.gagg_ic.giaecag\nii_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/egi_i_ag.e_ic..gceacc.ge.ec__ ge.gf._a_.gagg_ic.giaecag  \u001b[22m\n\u001b[2mii_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/.a.ea__acaeai a.g.aac  aiie_aegaeg_g.axxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/.a.ea__acaeai a.g.aac\naiie_aegaeg_g.axxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/.a.ea__acaeai a.g.aac  \u001b[22m\n\u001b[2maiie_aegaeg_g.axxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/g_ggi.age__ ccccaiea._ce.eaegi_ic.giexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/g_ggi.age__\nccccaiea._ce.eaegi_ic.giexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/g_ggi.age__ \u001b[22m\n\u001b[2mccccaiea._ce.eaegi_ic.giexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/.ag_ac__i__aegeceeca.ic._ _ega_gaaa_giae  ae.eaegi__iee_i.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/.ag_ac__i__aegeceeca.ic._ _ega_gaaa_giae\nae.eaegi__iee_i.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/.ag_ac__i__aegeceeca.ic._ _ega_gaaa_giae  \u001b[22m\n\u001b[2mae.eaegi__iee_i.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/aiageii__ee.adg a.iicea_ic_.c._.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/aiageii__ee.adg a.iicea_ic_.c._.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/aiageii__ee.adg a.iicea_ic_.c._.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/_ea.aiigeageigcac.i_.g_ .c...g..__agcia.gcagaece._cxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/_ea.aiigeageigcac.i_.g_\n.c...g..__agcia.gcagaece._cxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/_ea.aiigeageigcac.i_.g_ \u001b[22m\n\u001b[2m.c...g..__agcia.gcagaece._cxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/cg_ ciaac_igc.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/cg_\nciaac_igc.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/cg_ \u001b[22m\n\u001b[2mciaac_igc.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/ce_ eca._cci_ecg.ccggeaii  ieaeg_ae_iie_e..gic.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/ce_\neca._cci_ecg.ccggeaii  ieaeg_ae_iie_e..gic.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/ce_ \u001b[22m\n\u001b[2meca._cci_ecg.ccggeaii  ieaeg_ae_iie_e..gic.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/ec_i_geacaa_c_ca_cc e.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/ec_i_geacaa_c_ca_cc e.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/ec_i_geacaa_c_ca_cc e.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/eg. cacgeecc_c_ge_gacgaic.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/eg. cacgeecc_c_ge_gacgaic.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/eg. cacgeecc_c_ge_gacgaic.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/gac.g_ceiice_c_ga_.i_acia.c .g.ecagig.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/gac.g_ceiice_c_ga_.i_acia.c .g.ecagig.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/gac.g_ceiice_c_ga_.i_acia.c .g.ecagig.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/ecae_eia_e__c ecgicee.ciiee.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/ecae_eia_e__c ecgicee.ciiee.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/ecae_eia_e__c ecgicee.ciiee.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/e__a_ aee.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/e__a_ aee.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/e__a_ aee.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/cc_e_ .iggic.ii.egee.ie_icciaga.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/cc_e_ .iggic.ii.egee.ie_icciaga.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/cc_e_ .iggic.ii.egee.ie_icciaga.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/e_.gg_egg.eiagiage._a.e ceee.iaagge.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/e_.gg_egg.eiagiage._a.e ceee.iaagge.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/e_.gg_egg.eiagiage._a.e ceee.iaagge.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/ciiceaaei_g_e._eigg.aai g_c.ei__ecagg_..eci...ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/ciiceaaei_g_e._eigg.aai\ng_c.ei__ecagg_..eci...ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/ciiceaaei_g_e._eigg.aai \u001b[22m\n\u001b[2mg_c.ei__ecagg_..eci...ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/c.ggcee.c .acac._eag.gecgi.e._e.g.g_.  aa__ccgaacg.a_cgieccc.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/c.ggcee.c .acac._eag.gecgi.e._e.g.g_.  aa__ccgaacg.a_cgieccc.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/c.ggcee.c .acac._eag.gecgi.e._e.g.g_.  aa__ccgaacg.a_cgieccc.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/_i_i__ag__ceee_cgi_cga.ci i.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/_i_i__ag__ceee_cgi_cga.ci i.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_i_i__ag__ceee_cgi_cga.ci i.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/ea_igacaeaeci..iae.ea a_ia.__aaceg_._c..iai_gxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/ea_igacaeaeci..iae.ea\na_ia.__aaceg_._c..iai_gxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/ea_igacaeaeci..iae.ea \u001b[22m\n\u001b[2ma_ia.__aaceg_._c..iai_gxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/iiaecg.ae_ai.geggig ce__e_aca._eaeg_.  _ce.aa._i__geeceaagi_gc._.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/iiaecg.ae_ai.geggig ce__e_aca._eaeg_.\n_ce.aa._i__geeceaagi_gc._.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/iiaecg.ae_ai.geggig ce__e_aca._eaeg_.  \u001b[22m\n\u001b[2m_ce.aa._i__geeceaagi_gc._.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/e_.g_e. i.cgec_g_g_egg._eg.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/e_.g_e.\ni.cgec_g_g_egg._eg.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/e_.g_e. \u001b[22m\n\u001b[2mi.cgec_g_g_egg._eg.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/c_cg_geic.ii.iacageac c.icg_ge.icag_..gac.___.gge.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/c_cg_geic.ii.iacageac\nc.icg_ge.icag_..gac.___.gge.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/c_cg_geic.ii.iacageac \u001b[22m\n\u001b[2mc.icg_ge.icag_..gac.___.gge.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/a a.icgcee_.._ixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/a\na.icgcee_.._ixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input (packages/p1/a \u001b[22m\n\u001b[2ma.icgcee_.._ixxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "@acme/app:test: caching skipped — task modified its own input (packages/p1/cgecgc_ega.a.i_.a_aeae.ie.i_. eec.egcea.ts)",
+            "plain": "  ⓘ @acme/app:test: caching skipped — task modified its own input\n(packages/p1/cgecgc_ega.a.i_.a_aeae.ie.i_. eec.egcea.ts)",
+            "colour": "\u001b[2m  ⓘ @acme/app:test: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/cgecgc_ega.a.i_.a_aeae.ie.i_. eec.egcea.ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/_.ijga.e.ae g_ecc.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/_.ijga.e.ae g_ecc.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/_.ijga.e.ae g_ecc.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/aegga ic_aiec.e.aggc__caicaae__xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/aegga\nic_aiec.e.aggc__caicaae__xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/aegga \u001b[22m\n\u001b[2mic_aiec.e.aggc__caicaae__xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001b[22m\n\u001b[2mxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/_e.iic. aiacic.gge_eagea_gaeii.cggc  e__ea_ac_ae_ice.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/_e.iic. aiacic.gge_eagea_gaeii.cggc\ne__ea_ac_ae_ice.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/_e.iic. aiacic.gge_eagea_gaeii.cggc  \u001b[22m\n\u001b[2me__ea_ac_ae_ice.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/i_caacgc..ce_eci.ggaac.cigc a_..ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/i_caacgc..ce_eci.ggaac.cigc a_..ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/i_caacgc..ce_eci.ggaac.cigc a_..ts)\u001b[22m"
+        },
+        {
+            "message": "p1:build: caching skipped — task modified its own input (packages/p1/ciiee.geigc gieaac_gi..accgigggeg.aggea.ts)",
+            "plain": "  ⓘ p1:build: caching skipped — task modified its own input\n(packages/p1/ciiee.geigc gieaac_gi..accgigggeg.aggea.ts)",
+            "colour": "\u001b[2m  ⓘ p1:build: caching skipped — task modified its own input \u001b[22m\n\u001b[2m(packages/p1/ciiee.geigc gieaac_gi..accgigggeg.aggea.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/__aaic_ga acg.aiee.ee  _i.ieia_iai.c.g.aca_aaiccec.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/__aaic_ga acg.aiee.ee\n_i.ieia_iai.c.g.aca_aaiccec.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/__aaic_ga acg.aiee.ee  \u001b[22m\n\u001b[2m_i.ieia_iai.c.g.aca_aaiccec.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/g.e_..a.ag_ eia_..ee_g_ai.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/g.e_..a.ag_ eia_..ee_g_ai.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/g.e_..a.ag_ eia_..ee_g_ai.ts)\u001b[22m"
+        },
+        {
+            "message": "a-very-long-project-name-for-the-test:build: caching skipped — task modified its own input (packages/p1/aiic..ig_g__eaeecieee a.ts)",
+            "plain": "  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task\nmodified its own input (packages/p1/aiic..ig_g__eaeecieee a.ts)",
+            "colour": "\u001b[2m  ⓘ a-very-long-project-name-for-the-test:build: caching skipped — task \u001b[22m\n\u001b[2mmodified its own input (packages/p1/aiic..ig_g__eaeecieee a.ts)\u001b[22m"
+        }
+    ]
+}

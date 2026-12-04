@@ -1,12 +1,15 @@
-//! What `vis run` prints for a run whose tasks all hit: the static renderer's lines, in the colour and the log grouping
-//! of the environment, and the checks that every line fits the 80 columns Node renders them in.
+//! What `vis run` prints: the static renderer's lines for a run whose tasks all hit, or for a run of one task that
+//! ran, in the colour and the log grouping of the environment, and the checks that every line fits the 80 columns
+//! Node renders them in.
 
 use std::env;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::js::is_js_whitespace;
 
-use super::{Answer, MAX_TASKS};
+use super::duration::format_ms;
+use super::wrap::notice;
+use super::{Answer, Finished, Status, MAX_TASKS};
 
 /// Tasks in flight at once under the default `--parallel`; only the order of the printed lines uses it.
 const DEFAULT_PARALLEL: usize = 3;
@@ -14,7 +17,7 @@ const DEFAULT_PARALLEL: usize = 3;
 /// The longest title the static header renders on one line (the rest wraps in Node).
 const MAX_TITLE_WIDTH: usize = 60;
 
-/// Rendered width the task lines must stay under: `✓  <id> [cache] (<n> ms)`.
+/// Rendered width the task lines must stay under: `✓  <id> [cache] (<n> ms)`, or `✖  <id> (<duration>)`.
 const MAX_ID_WIDTH: usize = 50;
 
 /// The separator under and over the output of a task: 80 columns, the width Node uses off a terminal.
@@ -59,19 +62,14 @@ pub(super) struct Look {
     pub(super) grouping: Grouping,
 }
 
-/// `(durationMs / 1000).toFixed(1)` for a duration below one second: JavaScript rounds an exact tie up,
-/// Rust rounds it to even.
+/// `(durationMs / 1000).toFixed(1)`: JavaScript rounds an exact tie up, Rust rounds it to even. A tie is a value of
+/// whole and three quarter or one quarter seconds, which is a millisecond count of 250 modulo 500.
 fn seconds_text(milliseconds: u64) -> String {
     if milliseconds % 500 == 250 {
         return format!("{:.1}", (milliseconds + 50) as f64 / 1000.0);
     }
 
     format!("{:.1}", milliseconds as f64 / 1000.0)
-}
-
-/// `formatMs` for a duration below one second.
-fn duration_text(milliseconds: u64) -> String {
-    format!("{milliseconds} ms")
 }
 
 impl Look {
@@ -99,6 +97,15 @@ impl Look {
         }
     }
 
+    /// `\u{2716}` or its fallback `\u{d7}`.
+    fn cross_glyph(&self) -> char {
+        if self.unicode {
+            '\u{2716}'
+        } else {
+            '\u{d7}'
+        }
+    }
+
     /// The success tick, green off a plain log.
     fn tick(&self) -> String {
         let glyph = self.tick_glyph();
@@ -106,36 +113,66 @@ impl Look {
         self.paint(&glyph.to_string(), &format!("\u{1b}[32m{glyph}\u{1b}[39m"))
     }
 
-    /// The stored output of a task, set off from the rest of the log the way the environment's grouping does it
-    /// (`logCommandOutputCI`, for a task that succeeded).
-    fn output_block(&self, id: &str, trimmed: &str, out: &mut String) {
-        let tick = self.tick();
+    /// The failure cross, red off a plain log.
+    fn cross(&self) -> String {
+        let glyph = self.cross_glyph();
+
+        self.paint(&glyph.to_string(), &format!("\u{1b}[31m{glyph}\u{1b}[39m"))
+    }
+
+    /// `getStatusIcon`: the cross for a failure, the tick otherwise.
+    fn icon(&self, status: Status) -> String {
+        if status == Status::Failure {
+            self.cross()
+        } else {
+            self.tick()
+        }
+    }
+
+    /// The output of a task, set off from the rest of the log the way the environment's grouping does it
+    /// (`logCommandOutputCI`): collapsed where the grouping can, except for a failure.
+    fn output_block(&self, id: &str, status: Status, trimmed: &str, out: &mut String) {
+        let icon = self.icon(status);
+        let failed = status == Status::Failure;
 
         match self.grouping {
             Grouping::Separators => {
                 let dashes = if self.unicode { "\u{2014}" } else { "-" }.repeat(SEPARATOR_WIDTH);
                 let separator = self.paint(&dashes, &format!("\u{1b}[2m{dashes}\u{1b}[22m"));
-                let label = self.paint(
-                    &format!("{} [cache] {id}", self.tick_glyph()),
-                    &format!("{tick} \u{1b}[36m[cache]\u{1b}[39m \u{1b}[1m{id}\u{1b}[22m"),
-                );
+                let glyph = if failed { self.cross_glyph() } else { self.tick_glyph() };
+                let label = if status == Status::Hit {
+                    self.paint(
+                        &format!("{glyph} [cache] {id}"),
+                        &format!("{icon} \u{1b}[36m[cache]\u{1b}[39m \u{1b}[1m{id}\u{1b}[22m"),
+                    )
+                } else {
+                    self.paint(&format!("{glyph} {id}"), &format!("{icon} \u{1b}[1m{id}\u{1b}[22m"))
+                };
 
                 out.push_str(&format!("{separator}\n{label}\n{trimmed}\n{separator}\n"));
             }
-            Grouping::Github => out.push_str(&format!("::group::{tick} {id}\n{trimmed}\n::endgroup::\n")),
+            Grouping::Github => out.push_str(&format!("::group::{icon} {id}\n{trimmed}\n::endgroup::\n")),
             Grouping::Gitlab => {
                 let key = gitlab_section_key(id);
                 let erase = "\u{1b}[0K";
+                let collapsed = if failed { "" } else { "[collapsed=true]" };
 
                 out.push_str(&format!(
-                    "{erase}section_start:{}:{key}[collapsed=true]\r{erase}{tick} {id}\n{trimmed}\n",
+                    "{erase}section_start:{}:{key}{collapsed}\r{erase}{icon} {id}\n{trimmed}\n",
                     unix_seconds()
                 ));
                 out.push_str(&format!("{erase}section_end:{}:{key}\r{erase}\n", unix_seconds()));
             }
-            Grouping::Buildkite => out.push_str(&format!("--- {tick} {id}\n{trimmed}\n")),
-            Grouping::Azure => out.push_str(&format!("##[group]{tick} {id}\n{trimmed}\n##[endgroup]\n")),
+            Grouping::Buildkite => {
+                out.push_str(&format!("{} {icon} {id}\n{trimmed}\n", if failed { "+++" } else { "---" }));
+            }
+            Grouping::Azure => out.push_str(&format!("##[group]{icon} {id}\n{trimmed}\n##[endgroup]\n")),
         }
+    }
+
+    /// `> <id>`: a task starts.
+    pub(super) fn start_line(&self, id: &str) -> String {
+        format!("{} {id}\n", self.paint(">", "\u{1b}[2m>\u{1b}[22m"))
     }
 }
 
@@ -188,77 +225,137 @@ pub(super) fn layout_fits(target: &str, ids: &[&str]) -> bool {
 
 impl Answer {
     fn description(&self) -> String {
-        describe(&self.target, self.hits.len(), &self.hits[0].key.id)
+        describe(&self.target, self.tasks.len(), &self.tasks[0].key.id)
     }
 
-    /// Whether the times fit what the renderer prints (`formatMs` below one second).
+    /// Whether the times of a run of hits fit what the renderer prints for it (`formatMs` below one second, which is
+    /// all a lookup ever takes; the run is Node's otherwise).
     pub(super) fn fits(&self) -> bool {
-        self.milliseconds < 1000 && self.hits.iter().all(|hit| hit.milliseconds < 1000)
+        self.milliseconds < 1000 && self.tasks.iter().all(|task| task.milliseconds < 1000)
+    }
+
+    /// The header the static renderer prints before the first task starts.
+    pub(super) fn header(&self) -> String {
+        format!(
+            "{}  Running {}\n  With additional flags:\n    --visOptions={{}}\n\n",
+            self.look.banner("37"),
+            self.description()
+        )
+    }
+
+    /// What the renderer prints when `task` ends: the notice of an input the task changed itself, the line of the
+    /// task, and its output (`endTasks`, then `printTaskTerminalOutput`). A failure's output is printed as it is:
+    /// the source-mapped error frame Node prints for an output that holds a JavaScript error and its stack is not
+    /// reproduced.
+    pub(super) fn finished(&self, task: &Finished) -> String {
+        let look = self.look;
+        let mut out = String::new();
+
+        if !task.self_modified.is_empty() {
+            let plural = if task.self_modified.len() == 1 { "" } else { "s" };
+            let message = format!(
+                "{}: caching skipped \u{2014} task modified its own input{plural} ({})",
+                task.key.id,
+                task.self_modified.join(", ")
+            );
+
+            out.push_str(&notice(&message, look.colour));
+        }
+
+        let duration = format_ms(task.milliseconds);
+        let tail = if task.status == Status::Hit {
+            look.paint(
+                &format!(" [cache] ({duration})"),
+                &format!("\u{1b}[36m [cache]\u{1b}[2m\u{1b}[39m ({duration})\u{1b}[22m"),
+            )
+        } else {
+            look.paint(&format!(" ({duration})"), &format!("\u{1b}[2m ({duration})\u{1b}[22m"))
+        };
+
+        out.push_str(&format!("{}  {}{tail}\n", look.icon(task.status), task.key.id));
+
+        let trimmed = task.terminal_output.trim_matches(is_js_whitespace);
+
+        if !trimmed.is_empty() {
+            look.output_block(&task.key.id, task.status, trimmed, &mut out);
+        }
+
+        out
+    }
+
+    /// What the renderer prints after the last task (`endCommand`), and the timing line the command prints after it.
+    pub(super) fn footer(&self) -> String {
+        let look = self.look;
+        let description = self.description();
+        let took = format_ms(self.milliseconds);
+        let count = |status: Status| self.tasks.iter().filter(|task| task.status == status).count();
+        let (cached, succeeded, failed) = (count(Status::Hit), count(Status::Success), count(Status::Failure));
+        let mut out = String::from("\n");
+
+        if failed == 0 {
+            let note = if cached > 0 { format!(" ({cached} read from cache)") } else { String::new() };
+
+            out.push_str(&format!(
+                "{}  Successfully ran {description}\n\n   {}  {} tasks completed{}\n",
+                look.banner("32"),
+                look.tick(),
+                succeeded + cached,
+                look.paint(
+                    &format!("{note}  \u{b7}  Took {took}"),
+                    &format!("\u{1b}[2m{note}  \u{b7}  Took {took}\u{1b}[22m")
+                )
+            ));
+        } else {
+            let plural = if failed == 1 { "" } else { "s" };
+
+            out.push_str(&format!(
+                "{}  Ran {description}\n\n   {} task{plural} failed:\n",
+                look.banner("31"),
+                look.paint(&failed.to_string(), &format!("\u{1b}[31m{failed}\u{1b}[39m"))
+            ));
+
+            for task in self.tasks.iter().filter(|task| task.status == Status::Failure) {
+                out.push_str(&format!("      {}  {}\n", look.cross(), task.key.id));
+            }
+
+            out.push_str(&format!(
+                "   {}\n",
+                look.paint(&format!("    Took {took}"), &format!("\u{1b}[2m    Took {took}\u{1b}[22m"))
+            ));
+        }
+
+        // `formatTimingSummary`: the counts that are not zero, then the seconds.
+        let mut parts: Vec<String> = [(succeeded, "succeeded"), (cached, "cached"), (failed, "failed")]
+            .iter()
+            .filter(|(number, _)| *number > 0)
+            .map(|(number, name)| format!("{number} {name}"))
+            .collect();
+
+        parts.push(format!("{}s", seconds_text(self.milliseconds)));
+        out.push_str(&format!("\n  {}\n", parts.join(" \u{b7} ")));
+
+        out
     }
 
     /// What the static renderer prints for a run whose tasks all hit, off a terminal, in the colour and
     /// grouping of the environment.
     pub(super) fn stdout(&self) -> String {
-        let look = self.look;
-        let mut out = String::new();
-        let description = self.description();
-
-        out.push_str(&format!(
-            "{}  Running {description}\n  With additional flags:\n    --visOptions={{}}\n\n",
-            look.banner("37")
-        ));
-
-        let finish = |index: usize, out: &mut String| {
-            let hit = &self.hits[index];
-
-            out.push_str(&format!(
-                "{}  {}{}\n",
-                look.tick(),
-                hit.key.id,
-                look.paint(
-                    &format!(" [cache] ({})", duration_text(hit.milliseconds)),
-                    &format!("\u{1b}[36m [cache]\u{1b}[2m\u{1b}[39m ({})\u{1b}[22m", duration_text(hit.milliseconds))
-                )
-            ));
-
-            let trimmed = hit.terminal_output.trim_matches(is_js_whitespace);
-
-            if !trimmed.is_empty() {
-                look.output_block(&hit.key.id, trimmed, out);
-            }
-        };
+        let mut out = self.header();
 
         // Three tasks start, then each one that ends is followed by the start of the next.
-        let start =
-            |id: &str, out: &mut String| out.push_str(&format!("{} {id}\n", look.paint(">", "\u{1b}[2m>\u{1b}[22m")));
-
-        for hit in self.hits.iter().take(DEFAULT_PARALLEL) {
-            start(&hit.key.id, &mut out);
+        for task in self.tasks.iter().take(DEFAULT_PARALLEL) {
+            out.push_str(&self.look.start_line(&task.key.id));
         }
 
-        for index in 0..self.hits.len() {
-            finish(index, &mut out);
+        for (index, task) in self.tasks.iter().enumerate() {
+            out.push_str(&self.finished(task));
 
-            if let Some(next) = self.hits.get(index + DEFAULT_PARALLEL) {
-                start(&next.key.id, &mut out);
+            if let Some(next) = self.tasks.get(index + DEFAULT_PARALLEL) {
+                out.push_str(&self.look.start_line(&next.key.id));
             }
         }
 
-        let count = self.hits.len();
-
-        out.push_str(&format!(
-            "\n{}  Successfully ran {description}\n\n   {}  {count} tasks completed{}\n\n",
-            look.banner("32"),
-            look.tick(),
-            look.paint(
-                &format!(" ({count} read from cache)  \u{b7}  Took {}", duration_text(self.milliseconds)),
-                &format!(
-                    "\u{1b}[2m ({count} read from cache)  \u{b7}  Took {}\u{1b}[22m",
-                    duration_text(self.milliseconds)
-                )
-            )
-        ));
-        out.push_str(&format!("  {count} cached \u{b7} {}s\n", seconds_text(self.milliseconds)));
+        out.push_str(&self.footer());
 
         out
     }
@@ -276,6 +373,48 @@ mod tests {
         assert_eq!(seconds_text(250), "0.3");
         assert_eq!(seconds_text(750), "0.8");
         assert_eq!(seconds_text(999), "1.0");
+        assert_eq!(seconds_text(1050), "1.1");
+        assert_eq!(seconds_text(1150), "1.1");
+        assert_eq!(seconds_text(1250), "1.3");
+        assert_eq!(seconds_text(12_345), "12.3");
+    }
+
+    #[test]
+    fn a_task_that_ran_is_grouped_like_node_groups_it() {
+        let block = |grouping: Grouping, colour: bool, status: Status| {
+            let mut out = String::new();
+
+            Look { colour, unicode: true, grouping }.output_block("p1:build", status, "out", &mut out);
+
+            out
+        };
+        let separator = "\u{2014}".repeat(80);
+
+        // Printed by the Node CLI for a task that ran (`echo`, and `exit 3`).
+        assert_eq!(
+            block(Grouping::Separators, false, Status::Success),
+            format!("{separator}\n\u{2713} p1:build\nout\n{separator}\n")
+        );
+        assert_eq!(
+            block(Grouping::Separators, true, Status::Failure),
+            format!("\u{1b}[2m{separator}\u{1b}[22m\n\u{1b}[31m\u{2716}\u{1b}[39m \u{1b}[1mp1:build\u{1b}[22m\nout\n\u{1b}[2m{separator}\u{1b}[22m\n")
+        );
+        assert_eq!(
+            block(Grouping::Github, true, Status::Failure),
+            "::group::\u{1b}[31m\u{2716}\u{1b}[39m p1:build\nout\n::endgroup::\n"
+        );
+        assert_eq!(
+            block(Grouping::Buildkite, true, Status::Success),
+            "--- \u{1b}[32m\u{2713}\u{1b}[39m p1:build\nout\n"
+        );
+        assert_eq!(
+            block(Grouping::Buildkite, true, Status::Failure),
+            "+++ \u{1b}[31m\u{2716}\u{1b}[39m p1:build\nout\n"
+        );
+        assert_eq!(block(Grouping::Azure, false, Status::Failure), "##[group]\u{2716} p1:build\nout\n##[endgroup]\n");
+        assert!(block(Grouping::Gitlab, false, Status::Success).contains(":p1_build_6324d7[collapsed=true]\r"));
+        assert!(block(Grouping::Gitlab, false, Status::Failure).contains(":p1_build_6324d7\r"));
+        assert_eq!(Look { colour: false, unicode: false, grouping: Grouping::Github }.cross(), "\u{d7}");
     }
 
     #[test]
@@ -291,8 +430,8 @@ mod tests {
         let colour = Look { colour: true, unicode: true, grouping: Grouping::Azure };
         let mut out = String::new();
 
-        plain.output_block("p:build", "out", &mut out);
-        colour.output_block("p:build", "out", &mut out);
+        plain.output_block("p:build", Status::Hit, "out", &mut out);
+        colour.output_block("p:build", Status::Hit, "out", &mut out);
 
         assert_eq!(out, "::group::\u{2713} p:build\nout\n::endgroup::\n##[group]\u{1b}[32m\u{2713}\u{1b}[39m p:build\nout\n##[endgroup]\n");
         assert_eq!(plain.banner("37"), " VIS  \u{2022}");
@@ -305,8 +444,8 @@ mod tests {
         let unicode = Look { colour: false, unicode: true, grouping: Grouping::Separators };
         let (mut plain, mut fancy) = (String::new(), String::new());
 
-        ascii.output_block("p:build", "out", &mut plain);
-        unicode.output_block("p:build", "out", &mut fancy);
+        ascii.output_block("p:build", Status::Hit, "out", &mut plain);
+        unicode.output_block("p:build", Status::Hit, "out", &mut fancy);
 
         assert_eq!(plain, format!("{0}\n\u{221a} [cache] p:build\nout\n{0}\n", "-".repeat(80)));
         assert_eq!(fancy, format!("{0}\n\u{2713} [cache] p:build\nout\n{0}\n", "\u{2014}".repeat(80)));

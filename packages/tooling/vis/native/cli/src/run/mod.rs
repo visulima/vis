@@ -43,9 +43,11 @@ use crate::targets::{script_targets_below, Targets};
 use crate::text::is_ascii_graphic;
 use crate::toolchain::{self, Versions};
 
+mod duration;
 mod preflight;
 mod render;
 mod summary_json;
+mod wrap;
 
 #[cfg(test)]
 use preflight::is_cerebro_variable;
@@ -72,21 +74,38 @@ fn is_target_word(text: &str) -> bool {
     !text.starts_with('-') && !text.is_empty() && is_ascii_graphic(text)
 }
 
-/// One task that hit, with the times its lookup took.
-struct Hit {
+/// How a task of the run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Status {
+    /// Its entry was in the cache.
+    Hit,
+    /// It ran and exited 0 (or was interrupted, which Node reports the same way).
+    Success,
+    /// It ran and exited with another code.
+    Failure,
+}
+
+/// One task of the run as it ended: a hit with the times its lookup took, or a task that ran.
+struct Finished {
     key: TaskKey,
     /// Position of the task in the task graph (project order).
     graph_index: usize,
+    status: Status,
+    /// The exit code: the stored one of a hit, the child's of a task that ran.
+    code: i64,
     terminal_output: String,
+    /// The inputs a task that ran changed while it ran, in the order of its key; its entry was not written.
+    self_modified: Vec<String>,
     started: SystemTime,
     ended: SystemTime,
     milliseconds: u64,
 }
 
-/// The whole answer, built before anything is printed or written.
+/// The whole answer of a run of hits, built before anything is printed or written; for a task that runs, the parts
+/// it prints as it goes.
 struct Answer {
     look: Look,
-    hits: Vec<Hit>,
+    tasks: Vec<Finished>,
     target: String,
     started: SystemTime,
     ended: SystemTime,
@@ -127,7 +146,7 @@ fn keys_of(keyer: &TaskKeyer) -> Option<Vec<String>> {
 /// task's key reads only its own project's files and the global inputs, and the tasks are independent: they are
 /// worked on side by side and the first one that is not a clean hit stops the rest, which is `None`. Nothing
 /// is printed or written before every task has hit.
-fn look_up_all(keyer: &TaskKeyer, cache: &Path) -> Option<Vec<Hit>> {
+fn look_up_all(keyer: &TaskKeyer, cache: &Path) -> Option<Vec<Finished>> {
     (0..keyer.tasks().len())
         .into_par_iter()
         .map(|graph_index| {
@@ -141,10 +160,13 @@ fn look_up_all(keyer: &TaskKeyer, cache: &Path) -> Option<Vec<Hit>> {
                 return None;
             }
 
-            Some(Hit {
+            Some(Finished {
                 key,
                 graph_index,
+                status: Status::Hit,
+                code: entry.code,
                 terminal_output: entry.terminal_output,
+                self_modified: Vec::new(),
                 started: lookup_started,
                 ended: SystemTime::now(),
                 milliseconds: lookup_clock.elapsed().as_millis() as u64,
@@ -155,7 +177,7 @@ fn look_up_all(keyer: &TaskKeyer, cache: &Path) -> Option<Vec<Hit>> {
 
 /// Gives the tasks, in project order, the lookup times in the order the lookups began: the lookups ran side by side,
 /// and the summary lists tasks by start time.
-fn sort_times(hits: &mut [Hit]) {
+fn sort_times(hits: &mut [Finished]) {
     let mut times: Vec<(SystemTime, SystemTime, u64)> =
         hits.iter().map(|hit| (hit.started, hit.ended, hit.milliseconds)).collect();
 
@@ -224,7 +246,7 @@ struct Probed {
 /// Asks the pinned tools (and Node, for the summary) for their versions, which costs a process each, so it waits
 /// until every task has hit; they are asked at the same time. Node asks before it starts the clock of the run, so the
 /// time this takes is not part of the run's duration. Then checks that asking changed nothing the hits depended on.
-fn probe_and_recheck(gates: &Gates, target: &str, projects: &[RunProject], hits: &[Hit]) -> Option<Probed> {
+fn probe_and_recheck(gates: &Gates, target: &str, projects: &[RunProject], hits: &[Finished]) -> Option<Probed> {
     let clock = Instant::now();
     let started = SystemTime::now();
     let pin_binaries = gates.pins.binaries()?;
@@ -303,7 +325,7 @@ fn attempt(args: &[String]) -> Option<Answer> {
     let ended = hits.iter().map(|hit| hit.ended).fold(probed.started, SystemTime::max);
     let answer = Answer {
         look: gates.look,
-        hits,
+        tasks: hits,
         target,
         started,
         ended,
@@ -465,7 +487,7 @@ mod tests {
         (root, cache, projects)
     }
 
-    fn look_up(root: &Path, cache: &Path, projects: &[RunProject]) -> Option<Vec<Hit>> {
+    fn look_up(root: &Path, cache: &Path, projects: &[RunProject]) -> Option<Vec<Finished>> {
         look_up_all(&TaskKeyer::new(root.to_str().expect("utf-8"), "build", projects).expect("keyer"), cache)
     }
 
@@ -562,7 +584,7 @@ mod tests {
         let now = SystemTime::now();
         let answer = Answer {
             look: Look { colour: false, unicode: true, grouping: render::Grouping::Separators },
-            hits,
+            tasks: hits,
             target: "build".to_owned(),
             started: now,
             ended: now,
@@ -584,5 +606,104 @@ mod tests {
         assert_eq!(value["tasks"].as_array().map(Vec::len), Some(3));
         assert_eq!(value["tasks"][0]["hashDetails"]["layout"], 2);
         assert_eq!(value["tasks"][0]["target"]["project"], "p0");
+    }
+
+    /// One task of `cached_workspace` that ran, with fixed times.
+    fn ran(name: &str, status: Status, code: i64, output: &str, self_modified: &[&str]) -> Answer {
+        let (root, cache, projects) = cached_workspace(name, 1);
+        let mut tasks = look_up(&root, &cache, &projects[..1]).expect("the task hits");
+        let now = SystemTime::now();
+
+        tasks[0].status = status;
+        tasks[0].code = code;
+        tasks[0].terminal_output = output.to_owned();
+        tasks[0].self_modified = self_modified.iter().map(|path| (*path).to_owned()).collect();
+        tasks[0].milliseconds = 22;
+
+        Answer {
+            look: Look { colour: false, unicode: true, grouping: render::Grouping::Separators },
+            tasks,
+            target: "build".to_owned(),
+            started: now,
+            ended: now,
+            milliseconds: 71,
+            arch: "arm64",
+            platform: "darwin",
+            node_version: "v22.0.0".to_owned(),
+        }
+    }
+
+    /// The lines Node printed for a task that ran (`echo hello && echo world`, and `exit 3`), its durations fixed.
+    #[test]
+    fn a_task_that_ran_prints_what_node_prints() {
+        let separator = "\u{2014}".repeat(80);
+        let success = ran("ran-ok", Status::Success, 0, "hello\nworld\n", &[]);
+
+        assert_eq!(
+            success.header(),
+            " VIS  \u{2022}  Running target build for project p0\n  With additional flags:\n    --visOptions={}\n\n"
+        );
+        assert_eq!(success.look.start_line("p0:build"), "> p0:build\n");
+        assert_eq!(
+            success.finished(&success.tasks[0]),
+            format!("\u{2713}  p0:build (22 ms)\n{separator}\n\u{2713} p0:build\nhello\nworld\n{separator}\n")
+        );
+        assert_eq!(
+            success.footer(),
+            "\n VIS  \u{2022}  Successfully ran target build for project p0\n\n   \u{2713}  1 tasks completed  \u{b7}  Took 71 ms\n\n  1 succeeded \u{b7} 0.1s\n"
+        );
+
+        let failure = ran("ran-fail", Status::Failure, 3, "", &[]);
+
+        assert_eq!(failure.finished(&failure.tasks[0]), "\u{2716}  p0:build (22 ms)\n");
+        assert_eq!(
+            failure.footer(),
+            "\n VIS  \u{2022}  Ran target build for project p0\n\n   1 task failed:\n      \u{2716}  p0:build\n       Took 71 ms\n\n  1 failed \u{b7} 0.1s\n"
+        );
+
+        let coloured = Answer { look: Look { colour: true, ..failure.look }, ..failure };
+
+        assert_eq!(
+            coloured.footer(),
+            "\n\u{1b}[1m\u{1b}[7m VIS \u{1b}[22m\u{1b}[27m \u{1b}[1m\u{1b}[31m\u{2022}\u{1b}[22m\u{1b}[39m  Ran target build for project p0\n\n   \u{1b}[31m1\u{1b}[39m task failed:\n      \u{1b}[31m\u{2716}\u{1b}[39m  p0:build\n   \u{1b}[2m    Took 71 ms\u{1b}[22m\n\n  1 failed \u{b7} 0.1s\n"
+        );
+
+        let changed = ran("ran-self", Status::Success, 0, "done\n", &["packages/p0/src/index.ts"]);
+
+        assert!(changed.finished(&changed.tasks[0]).starts_with(
+            "  \u{24d8} p0:build: caching skipped \u{2014} task modified its own input\n(packages/p0/src/index.ts)\n\u{2713}  p0:build (22 ms)\n"
+        ));
+    }
+
+    #[test]
+    fn the_summary_of_a_task_that_ran_is_a_miss() {
+        let summary = |answer: &Answer| -> serde_json::Value {
+            serde_json::from_str(&answer.summary().expect("a run id")).expect("JSON")
+        };
+        let success = summary(&ran("summary-ok", Status::Success, 0, "", &[]));
+
+        assert_eq!(
+            success["stats"],
+            serde_json::json!({ "cached": 0, "failed": 0, "skipped": 0, "succeeded": 1, "total": 1 })
+        );
+        assert_eq!(success["tasks"][0]["cacheStatus"], "MISS");
+        assert_eq!(success["tasks"][0]["exitCode"], 0);
+        assert!(success["tasks"][0].get("cacheSkipReason").is_none());
+
+        let failure = summary(&ran("summary-fail", Status::Failure, 3, "", &[]));
+
+        assert_eq!(
+            failure["stats"],
+            serde_json::json!({ "cached": 0, "failed": 1, "skipped": 0, "succeeded": 0, "total": 1 })
+        );
+        assert_eq!(failure["tasks"][0]["exitCode"], 3);
+
+        let changed = ran("summary-self", Status::Success, 0, "", &["packages/p0/src/index.ts"]);
+        let text = changed.summary().expect("a run id");
+
+        // The reason sits between `cacheable` and `cacheStatus`, where `generateRunSummary` puts it.
+        assert!(text.contains(
+            "\"cacheable\": true,\n      \"cacheSkipReason\": \"self-modified\",\n      \"cacheStatus\": \"MISS\","
+        ));
     }
 }
