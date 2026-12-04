@@ -166,6 +166,7 @@ The runtime block surfaces watch / signal subsystem state that silently breaks `
 | `watchman` | All        | Detects whether Facebook's `watchman` binary is on `PATH`. When present, [`vis run --watch`](./run#watch-mode) transparently uses the Watchman backend, which scales recursive watching far past `fs.watch` on large trees. Reports `skip` (with an install hint) when absent — the native watcher is still used.           |
 | `git-lfs`  | All        | Reads `.gitattributes` (relative to the workspace root, so it is found from subdirectories). Warns when LFS-tracked patterns exist but the `git lfs` binary is missing — checkouts would contain pointer files instead of real content. `ok` when LFS is configured and installed, `skip` when no LFS patterns are tracked. |
 | `orphans`  | All        | Looks for stray `vis run` / task-runner processes left over from prior crashes. Up to two are reported as informational; three or more become a warning with a `kill` snippet. Pass `--fix` to send SIGTERM (or `taskkill` on Windows) to the matched PIDs automatically.                                                   |
+| `launcher` | All        | Reports how this `vis` process was started, from `VIS_LAUNCHER`: `native` for the native executable at `bin/vis` (the fast path, `ok`), `node` for the Node launcher (`skip`, with a hint to allow install scripts so the native binary is linked; on Windows the launcher is always used and the message says so). `skip` as well when neither started the process (`dist/bin.js` run directly, a dev checkout). |
 
 When the inotify warning fires, the suggested fix is:
 
@@ -196,6 +197,8 @@ Upstream references for the tools these checks probe:
 [inotify (`man 7 inotify`)](https://man7.org/linux/man-pages/man7/inotify.7.html),
 [Watchman](https://facebook.github.io/watchman/), and
 [Git LFS](https://git-lfs.com/).
+
+`VIS_LAUNCHER` names the launcher of the `vis` process itself and is set by that process on start: `native` by the native binary, `node` by the Node launcher (also when the launcher hands a command to the binary). A tool that `vis` starts, such as a `vis exec` command or a `vis run` task, inherits the value of the process that started it. A `vis` found on `PATH` sets its own value again (a native binary that is not installed inside the `@visulima/vis` package keeps a value it inherits), and the native git-hook runner removes the variable from the commands it starts. Only the `launcher` check reads it (the result is cached per value, so one launcher never replays the other's result), and nothing else changes behaviour with it, so do not set it by hand.
 
 Runtime warnings flip the exit code to `1` only under `--strict`, since none of them indicate a security issue.
 

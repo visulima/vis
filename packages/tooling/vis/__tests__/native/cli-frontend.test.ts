@@ -73,6 +73,43 @@ describe.skipIf(!binary)("vis CLI front-end (native binary + launcher)", () => {
         expect(result.stdout).toContain(packageVersion);
     });
 
+    // `VIS_LAUNCHER` names what started the `vis` process, and a tool that process starts inherits it unchanged: `native`
+    // under the native binary, `node` under the Node launcher (which hands the binary the marker that keeps its `node`).
+    // The only reader is the launcher check of `vis doctor`; every `vis` on a `PATH` sets its own value on start.
+    describe("the launcher variable as a started tool sees it", () => {
+        const probe = (starter: "binary" | "launcher"): string | undefined => {
+            const project = join(temporaryDirectory, `launcher-${starter}`);
+
+            mkdirSync(join(project, "node_modules/.bin"), { recursive: true });
+            writeFileSync(join(project, "package.json"), "{}\n");
+            writeFileSync(join(project, "node_modules/.bin/probe"), `#!${process.execPath}\nprocess.stdout.write("launcher=" + (process.env.VIS_LAUNCHER ?? "<unset>") + "\\n");\n`, { mode: 0o755 });
+
+            const environment = launcherEnvironment({ CI: "1", PATH: "/usr/bin:/bin" });
+
+            // A parent that started vis through some launcher would leave its own value behind.
+            delete environment.VIS_LAUNCHER;
+
+            const result
+                = starter === "launcher"
+                    ? spawnSync(process.execPath, [launcher, "exec", "probe"], { cwd: project, encoding: "utf8", env: environment })
+                    : spawnSync(binary as string, ["exec", "probe"], { cwd: project, encoding: "utf8", env: { ...environment, VIS_NODE: process.execPath } });
+
+            return /^launcher=(.*)$/m.exec(result.stdout)?.[1];
+        };
+
+        it.skipIf(process.platform === "win32")("is `node` for a tool started through the Node launcher", () => {
+            expect.assertions(1);
+
+            expect(probe("launcher")).toBe("node");
+        });
+
+        it.skipIf(process.platform === "win32")("is `native` for a tool started by the native binary on its own", () => {
+            expect.assertions(1);
+
+            expect(probe("binary")).toBe("native");
+        });
+    });
+
     it("routes --version natively, printing the injected package version", () => {
         expect.assertions(2);
 

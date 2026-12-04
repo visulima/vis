@@ -26,6 +26,13 @@ struct Layout {
 
 /// Fill in `VIS_FALLBACK_ENTRY`, `VIS_VERSION` and `VIS_LAUNCHER` for this process
 /// (and the Node CLI it spawns).
+///
+/// `VIS_LAUNCHER` is `native` when this binary was started on its own and `node` when the
+/// Node launcher started it (`VIS_HANDOFF=launcher`), so it names what started *this*
+/// `vis` process; a tool the process starts inherits it unchanged, and a nested `vis`
+/// installed in the package (`bin/vis`, located below) sets its own on start. The only reader is the launcher check of `vis doctor` (and the
+/// key of its cache), which reports how the process was started, so a stable value for
+/// children would be wrong for it. Nothing else branches on it.
 pub fn init() {
     // The JS launcher sets `VIS_HANDOFF=launcher` when it starts this binary itself, so
     // the binary keeps the `node` launcher value it set. The marker is consumed here so
