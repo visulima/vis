@@ -32,7 +32,7 @@ Replace `<ref>` with a release tag or, to match [Keeping Pipelines Pinned](#keep
 | `registry-url`          | —        | npm registry to install from, for a private registry.                                                                                          |
 | `token`                 | —        | Auth token for `registry-url`, used by the action's install steps only.                                                                        |
 
-When the lockfile is pnpm, the action also runs `pnpm/action-setup`, which reads the version from the `packageManager` field in `package.json`. The outputs are `version` (what `vis --version` prints) and `node-version`.
+A chosen cache is saved when the job ends and expects the job to install dependencies (set `install-dependencies: true`, or install them yourself); use `package-manager-cache: none` for a job that installs nothing. When the lockfile is pnpm, the action also runs `pnpm/action-setup`, which reads the version from the `packageManager` field in `package.json`. The outputs are `version` (what `vis --version` prints) and `node-version`.
 
 ### Build and Test
 

@@ -39,7 +39,7 @@ inputs:
         required: false
         default: ""
     token:
-        description: "Auth token for `registry-url`. Used only by the install steps of this action and never printed."
+        description: "Auth token for `registry-url`. Set only in the environment of this action's install steps, not exported to the rest of the job. Without it, a `NODE_AUTH_TOKEN` the job already has is used."
         required: false
         default: ""
 
@@ -138,13 +138,13 @@ runs:
           if: "steps.detect.outputs.pnpm == 'true'"
           uses: "pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115" # v6.1.1
 
+        # The token is not passed here: the Node setup would export it to every later step of the job.
+        # It only writes the registry into .npmrc as a `${NODE_AUTH_TOKEN}` reference.
         # Automatic caching stays off unless a cache is chosen, so `package-manager-cache: none`
         # really means none.
         - name: "Set up Node.js"
           id: "node"
           uses: "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" # v7.1.0
-          env:
-              NODE_AUTH_TOKEN: "${{ inputs.token }}"
           with:
               node-version: "${{ steps.detect.outputs.node-version }}"
               node-version-file: "${{ steps.detect.outputs.node-version-file }}"
@@ -167,7 +167,7 @@ runs:
           shell: "bash"
           env:
               VIS_VERSION: "${{ inputs.version }}"
-              NODE_AUTH_TOKEN: "${{ inputs.token }}"
+              NODE_AUTH_TOKEN: "${{ inputs.token || env.NODE_AUTH_TOKEN }}"
           run: |
               set -euo pipefail
               npm install --global "@visulima/vis@${VIS_VERSION}"
@@ -190,7 +190,7 @@ runs:
           if: "inputs.install-dependencies == 'true'"
           shell: "bash"
           env:
-              NODE_AUTH_TOKEN: "${{ inputs.token }}"
+              NODE_AUTH_TOKEN: "${{ inputs.token || env.NODE_AUTH_TOKEN }}"
           run: |
               set -euo pipefail
               vis install --frozen-lockfile

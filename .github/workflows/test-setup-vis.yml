@@ -47,6 +47,10 @@ jobs:
             - name: "Set up vis"
               id: "vis"
               uses: "./.github/actions/setup-vis"
+              with:
+                  # No dependency install here, and the Node setup's cache save fails when there is
+                  # nothing to cache. The cache path is therefore not covered by this test.
+                  package-manager-cache: "none"
 
             - name: "Check vis and the outputs"
               shell: "bash"
