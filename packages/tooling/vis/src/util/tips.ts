@@ -216,6 +216,12 @@ const showTip = (context: TipContext): void => {
         return;
     }
 
+    // A tip is a hint for a person at a terminal, like the upgrade notice and the sponsor line: piped or
+    // redirected stderr gets none, so the output of a piped run is the same on every run.
+    if (!process.stderr.isTTY) {
+        return;
+    }
+
     const now = Date.now();
     const state = readState();
 
