@@ -823,6 +823,46 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
             });
         });
 
+        describe("pnpm's own release-age exclusions", () => {
+            const PNPM = 'packages:\n  - "packages/*"\nminimumReleaseAgeExclude:\n  - fresh\n';
+            const pnpm = (text: string): Files => {
+                return { "pnpm-workspace.yaml": text };
+            };
+
+            it("is Node's when the workspace lists them, and Node lets the exempt fresh version through", () => {
+                expect.hasAssertions();
+
+                const result = declined(lockOf([{ name: "fresh", version: "1.0.0" }], pnpm(PNPM)), ["--json"], { ages: true });
+
+                expect(result.status).toBe(0);
+                expect(JSON.parse(result.stdout)).toMatchObject({ decisions: [], status: "pass" });
+            });
+
+            it("is Node's with a cooldown written without an exclude list, which falls back to pnpm's", () => {
+                expect.hasAssertions();
+
+                const result = declined(lockOf([{ name: "fresh", version: "1.0.0" }], { ...config({ policies: { firstSeen: { minutes: 600 } } }), ...pnpm(PNPM) }), ["--json"], { ages: true });
+
+                expect(result.status).toBe(0);
+            });
+
+            it("answers natively when the config writes an exclude list, which replaces pnpm's", async () => {
+                expect.hasAssertions();
+
+                const { result } = await answered(lockOf([{ name: "fresh", version: "1.0.0" }], { ...config({ policies: { firstSeen: { exclude: ["other"], minutes: 600 } } }), ...pnpm(PNPM) }), ["--json"], { ages: true });
+
+                expect(result.status).toBe(1);
+            });
+
+            it("answers natively when pnpm-workspace.yaml has no exclusions", async () => {
+                expect.hasAssertions();
+
+                const { result } = await answered(lockOf([{ name: "fresh", version: "1.0.0" }], pnpm('packages:\n  - "packages/*"\nminimumReleaseAge: 60\n')), ["--json"], { ages: true });
+
+                expect(result.status).toBe(1);
+            });
+        });
+
         describe("a firstSeen policy", () => {
             const first = (minutes: number, exclude?: string[]): Files => config({ policies: { firstSeen: { minutes, ...(exclude === undefined ? {} : { exclude }) } } });
 

@@ -27,7 +27,7 @@ import type { PolicyDecision, PolicyInput } from "./index";
 const MS_PER_MINUTE = 60_000;
 
 export const evaluateFirstSeenPolicy = async (input: PolicyInput, config: VisConfig): Promise<PolicyDecision[]> => {
-    const { exclude, minutes, source } = resolveFirstSeen(config);
+    const { exclude, minutes, source } = resolveFirstSeen(config, { packageManager: input.packageManager, workspaceRoot: input.workspaceRoot });
 
     if (minutes <= 0) {
         return [];

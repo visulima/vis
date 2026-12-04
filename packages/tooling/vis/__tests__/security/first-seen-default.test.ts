@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { applyDefaults } from "../../src/config/config";
 import { DEFAULT_FIRST_SEEN_MINUTES, resolveFirstSeen } from "../../src/security/first-seen-default";
@@ -70,5 +74,59 @@ describe("how the defaults reach the loaded config", () => {
         expect.assertions(1);
 
         expect(resolveFirstSeen(applyDefaults({ security: { policies: { firstSeen: { minutes: 0 } } } })).minutes).toBe(0);
+    });
+});
+
+describe("the package manager's own release-age exclusions", () => {
+    let root: string;
+
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), "vis-firstseen-native-"));
+    });
+
+    afterEach(() => {
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    const resolve = (config: Parameters<typeof resolveFirstSeen>[0], packageManager: string) => resolveFirstSeen(config, { packageManager, workspaceRoot: root });
+
+    it("reads pnpm's minimumReleaseAgeExclude when firstSeen.exclude is unset", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "pnpm-workspace.yaml"), "minimumReleaseAge: 60\nminimumReleaseAgeExclude:\n  - '@myorg/*'\n  - left-pad@1.0.0\n");
+
+        expect(resolve({}, "pnpm").exclude).toStrictEqual(["@myorg/*", "left-pad@1.0.0"]);
+        // The cooldown itself is not borrowed: only the exclusions are.
+        expect(resolve({}, "pnpm")).toMatchObject({ minutes: 1440, source: "default" });
+    });
+
+    it("reads bun's minimumReleaseAgeExcludes and yarn's npmPreapprovedPackages", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "bunfig.toml"), '[install]\nminimumReleaseAgeExcludes = ["a"]\n');
+        writeFileSync(join(root, ".yarnrc.yml"), "npmMinimalAgeGate: 1440\nnpmPreapprovedPackages:\n  - b\n");
+
+        expect(resolve({}, "bun").exclude).toStrictEqual(["a"]);
+        expect(resolve({}, "yarn").exclude).toStrictEqual(["b"]);
+    });
+
+    it("lets an explicit firstSeen.exclude win, an empty one included", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "pnpm-workspace.yaml"), "minimumReleaseAgeExclude:\n  - native\n");
+
+        expect(resolve({ security: { policies: { firstSeen: { exclude: ["mine"] } } } }, "pnpm").exclude).toStrictEqual(["mine"]);
+        expect(resolve({ security: { policies: { firstSeen: { exclude: [] } } } }, "pnpm").exclude).toStrictEqual([]);
+    });
+
+    it("has no exclusions without the native file, for npm, or without a context", () => {
+        expect.assertions(3);
+
+        expect(resolve({}, "pnpm").exclude).toStrictEqual([]);
+
+        writeFileSync(join(root, "pnpm-workspace.yaml"), "minimumReleaseAgeExclude:\n  - native\n");
+
+        expect(resolve({}, "npm").exclude).toStrictEqual([]);
+        expect(resolveFirstSeen({}).exclude).toStrictEqual([]);
     });
 });

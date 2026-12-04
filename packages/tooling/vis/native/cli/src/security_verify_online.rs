@@ -48,12 +48,14 @@ pub(crate) struct FirstSeen {
     pub(crate) exclude: Vec<String>,
     /// The config sets no `minutes`, so `minutes` is [`DEFAULT_FIRST_SEEN_MINUTES`].
     pub(crate) is_default: bool,
+    /// The config writes an `exclude` (even an empty one): it replaces the package manager's own exclusion list.
+    pub(crate) exclude_written: bool,
 }
 
 impl FirstSeen {
     /// The policy of a config that does not set `security.policies.firstSeen.minutes` (`resolveFirstSeen`).
     pub(crate) fn standard() -> Self {
-        Self { minutes: DEFAULT_FIRST_SEEN_MINUTES, exclude: Vec::new(), is_default: true }
+        Self { minutes: DEFAULT_FIRST_SEEN_MINUTES, exclude: Vec::new(), is_default: true, exclude_written: false }
     }
 }
 
@@ -460,7 +462,7 @@ mod tests {
     }
 
     fn policy(minutes: u64, patterns: &[&str]) -> FirstSeen {
-        FirstSeen { minutes, exclude: exclude(patterns), is_default: false }
+        FirstSeen { minutes, exclude: exclude(patterns), is_default: false, exclude_written: true }
     }
 
     #[test]

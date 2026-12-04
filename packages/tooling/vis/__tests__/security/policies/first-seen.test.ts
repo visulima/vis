@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PolicyInput } from "../../../src/security/policies";
+import { evaluatePolicies } from "../../../src/security/policies";
 import { evaluateFirstSeenPolicy } from "../../../src/security/policies/first-seen";
 
 let homeOverride: string;
@@ -93,6 +94,62 @@ describe(evaluateFirstSeenPolicy, () => {
 
         await expect(evaluateFirstSeenPolicy(buildInput(workspaceRoot), { security: { policies: { firstSeen: { exclude: ["other"] } } } })).resolves.toHaveLength(1);
         await expect(evaluateFirstSeenPolicy(buildInput(workspaceRoot), { security: { policies: { firstSeen: { exclude: ["evil"] } } } })).resolves.toStrictEqual([]);
+    });
+
+    describe("with a pnpm exclusion list", () => {
+        const pnpmInput = (): PolicyInput => {
+            return { ...buildInput(workspaceRoot), packageManager: "pnpm" };
+        };
+        const freshEvil = (): void => {
+            stubFetch(packument("evil", { "1.0.0": new Date(Date.now() - 30 * 60_000).toISOString() }));
+        };
+
+        it("exempts a recently published locked version that pnpm's minimumReleaseAgeExclude names", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workspaceRoot, "pnpm-workspace.yaml"), "minimumReleaseAgeExclude:\n  - evil\n");
+            freshEvil();
+
+            await expect(evaluateFirstSeenPolicy(pnpmInput(), {})).resolves.toStrictEqual([]);
+        });
+
+        it("still blocks when firstSeen.exclude is set explicitly, even to an empty list", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workspaceRoot, "pnpm-workspace.yaml"), "minimumReleaseAgeExclude:\n  - evil\n");
+            freshEvil();
+
+            await expect(evaluateFirstSeenPolicy(pnpmInput(), { security: { policies: { firstSeen: { exclude: [] } } } })).resolves.toHaveLength(1);
+            await expect(evaluateFirstSeenPolicy(pnpmInput(), { security: { policies: { firstSeen: { exclude: ["other"] } } } })).resolves.toHaveLength(1);
+        });
+
+        it("lets `vis audit` pass a pnpm-exempt fresh locked version and fail the same version when pnpm exempts nothing", async () => {
+            expect.assertions(2);
+
+            freshEvil();
+
+            const audit = async () => {
+                const decisions = await evaluatePolicies(pnpmInput(), "audit", { visConfig: {} });
+
+                return decisions.filter((decision) => decision.policy === "firstSeen" && decision.severity === "block");
+            };
+
+            await expect(audit()).resolves.toHaveLength(1);
+
+            writeFileSync(join(workspaceRoot, "pnpm-workspace.yaml"), "minimumReleaseAgeExclude:\n  - evil\n");
+            clearPackumentCache();
+
+            await expect(audit()).resolves.toStrictEqual([]);
+        });
+
+        it("blocks when pnpm's list does not name the package", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workspaceRoot, "pnpm-workspace.yaml"), "minimumReleaseAgeExclude:\n  - other\n");
+            freshEvil();
+
+            await expect(evaluateFirstSeenPolicy(pnpmInput(), {})).resolves.toHaveLength(1);
+        });
     });
 
     it("does not call a cooldown the user wrote the default", async () => {

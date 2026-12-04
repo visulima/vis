@@ -110,6 +110,14 @@ fn inside_release_age(view: &View, version: &str, now_ms: f64) -> Result<bool, S
     Ok(now_ms - published < DEFAULT_FIRST_SEEN_MINUTES as f64 * 60_000.0)
 }
 
+/// The `minReleaseAge` marshall for a name typed with no spec (`vis add name`): Node checks the version the packument's
+/// `latest` tag names. A packument with no `latest` tag is `Err`: Node cannot name a version to check and warns.
+pub(crate) fn latest_inside_release_age(view: &View, now_ms: u64) -> Result<bool, String> {
+    let latest = view.tag("latest")?.ok_or("the packument has no `latest` tag")?;
+
+    inside_release_age(view, latest, now_ms as f64)
+}
+
 /// The first check that finds something for `name@version` in the packument, by its name (`None`: the registry does not
 /// know the package, which no check reports, or no check finds anything).
 pub(crate) fn first_finding(

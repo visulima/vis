@@ -453,18 +453,25 @@ export interface VisSecurityConfig {
          * hours). Set `minutes: 0` to turn it off. `vis security sync` mirrors
          * only a value you set into the package manager's config; the default
          * is never written there.
-         * @default 1440
          * @example { minutes: 1440, exclude: ["@myorg/*"] } // 24 hours
          * @example { minutes: 0 } // opt out
          */
         firstSeen?: {
             /**
              * Package names/patterns excluded from the firstSeen check.
-             * Equivalent to pnpm's `minimumReleaseAgeExclude`.
+             * Equivalent to pnpm's `minimumReleaseAgeExclude`. When unset, the
+             * package manager's own exclusion list (pnpm `minimumReleaseAgeExclude`,
+             * bun `minimumReleaseAgeExcludes`, yarn `npmPreapprovedPackages`) applies;
+             * an explicit list, even an empty one, replaces it. `name@version`
+             * entries exempt one version.
              * @example ["webpack", "react", "@myorg/*"]
              */
             exclude?: string[];
-            /** Minutes after publish before install is allowed. */
+
+            /**
+             * Minutes after publish before install is allowed. `0` turns the check off.
+             * @default 1440
+             */
             minutes?: number;
         };
 

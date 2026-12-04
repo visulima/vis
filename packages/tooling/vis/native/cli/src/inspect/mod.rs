@@ -52,7 +52,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(crate) use args::parse_package;
 use args::{Flags, Marshall};
-pub(crate) use clean::{entry_or_latest, first_finding, parse_time, Checks};
+pub(crate) use clean::{entry_or_latest, first_finding, latest_inside_release_age, parse_time, Checks};
 pub(crate) use marshalls::{has_provenance, prior_with_provenance};
 use marshalls::{Finding, Target};
 pub(crate) use packument::View;

@@ -21,11 +21,14 @@ export interface MaturityOptions {
     publishTimes?: Map<string, string>;
 }
 
-/** Returns true when a version is too new (published less than `minAgeMs` milliseconds ago). */
-const isTooNew = (version: string, publishTimes: Map<string, string> | undefined, minAgeMs: number): boolean => {
+/**
+ * Returns true when a version is too new (published less than `minAgeMs` milliseconds ago).
+ * A version the exclude list names as `name@version` is never too new.
+ */
+const isTooNew = (version: string, publishTimes: Map<string, string> | undefined, minAgeMs: number, isExempt?: (version: string) => boolean): boolean => {
     const publishDate = publishTimes?.get(version);
 
-    if (!publishDate) {
+    if (!publishDate || isExempt?.(version)) {
         return false;
     }
 
@@ -60,6 +63,7 @@ const filterCandidates = (
     publishTimes: Map<string, string> | undefined,
     constraint?: (parsed: ParsedVersion) => boolean,
     releaseChannel?: ReleaseChannel,
+    isExempt?: (version: string) => boolean,
 ): string | undefined => {
     const channel = resolveReleaseChannel(includePrerelease, releaseChannel);
 
@@ -80,7 +84,7 @@ const filterCandidates = (
                 return false;
             }
 
-            if (minAgeMs && isTooNew(v.raw, publishTimes, minAgeMs)) {
+            if (minAgeMs && isTooNew(v.raw, publishTimes, minAgeMs, isExempt)) {
                 return false;
             }
 
@@ -108,6 +112,8 @@ export const findTargetVersion = (
 
     const minAgeMs = resolveMinAgeMs(maturity);
     const channel = resolveReleaseChannel(includePrerelease, releaseChannel);
+    // `name@version` entries of the exclude list exempt that one version; plain names and globs are handled in `resolveMinAgeMs`.
+    const isExempt = (version: string): boolean => Boolean(maturity?.packageName && maturity.minimumReleaseAgeExclude?.includes(`${maturity.packageName}@${version}`));
 
     if (target === "latest") {
         const latestParsed = parseVersion(latest);
@@ -121,18 +127,18 @@ export const findTargetVersion = (
             // different channel — fall back to scanning the version list so
             // we don't miss a valid mature candidate just because npm pinned
             // `latest` at an off-channel release.
-            return filterCandidates(versions, current, includePrerelease, minAgeMs, maturity?.publishTimes, undefined, channel);
+            return filterCandidates(versions, current, includePrerelease, minAgeMs, maturity?.publishTimes, undefined, channel, isExempt);
         }
 
         if (!isNewer(current, latestParsed)) {
             return undefined;
         }
 
-        if (!minAgeMs || !isTooNew(latest, maturity?.publishTimes, minAgeMs)) {
+        if (!minAgeMs || !isTooNew(latest, maturity?.publishTimes, minAgeMs, isExempt)) {
             return latest;
         }
 
-        return filterCandidates(versions, current, includePrerelease, minAgeMs, maturity?.publishTimes, undefined, channel);
+        return filterCandidates(versions, current, includePrerelease, minAgeMs, maturity?.publishTimes, undefined, channel, isExempt);
     }
 
     const constraint
@@ -140,7 +146,7 @@ export const findTargetVersion = (
             ? (p: ParsedVersion): boolean => p.major === current.major && p.minor === current.minor
             : (p: ParsedVersion): boolean => p.major === current.major;
 
-    return filterCandidates(versions, current, includePrerelease, minAgeMs, maturity?.publishTimes, constraint, channel);
+    return filterCandidates(versions, current, includePrerelease, minAgeMs, maturity?.publishTimes, constraint, channel, isExempt);
 };
 
 const collectEntries = (
