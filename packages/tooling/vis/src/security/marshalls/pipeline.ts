@@ -122,9 +122,8 @@ const formatProvenanceFinding = (finding: ProvenanceFinding): MarshallFinding =>
 };
 
 const formatMinReleaseAgeFinding = (finding: MinReleaseAgeFinding, resolution: FirstSeenResolution): MarshallFinding => {
-    const setting = `security.policies.firstSeen.minutes = ${String(resolution.minutes)}`;
     const isDefault = resolution.source === "default";
-    const settingNote = `${setting}${isDefault ? `, ${FIRST_SEEN_DEFAULT_NOTE}` : ""}`;
+    const settingNote = `security.policies.firstSeen.minutes = ${String(resolution.minutes)}${isDefault ? `, ${FIRST_SEEN_DEFAULT_NOTE}` : ""}`;
     const optOut = `To change the window set security.policies.firstSeen.minutes${isDefault ? " (0 turns the check off)" : ""}; exempt one package with security.policies.firstSeen.exclude; skip it for one run with MARSHALL_DISABLE_MIN_RELEASE_AGE=1.`;
 
     if (finding.kind === "unverified") {
