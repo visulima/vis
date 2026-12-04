@@ -67,7 +67,7 @@ describe(addLazyHelp, () => {
         expect([...cli.getCommands().keys()].at(-1)).toBe("help");
     });
 
-    it.each([["help"], ["--help"], ["help", "check"], ["check", "--help"], ["help", "--group", "Workspace"], ["help", "cache"], ["cache", "list", "--help"]])(
+    it.each([["help"], ["--help"], ["help", "check"], ["check", "--help"], ["help", "--group", "Workspace"], ["help", "cache"], ["cache", "list", "--help"], ["release"]])(
         "should render `vis %s` byte for byte like the built-in help command",
         async (...argv) => {
             expect.assertions(3);
