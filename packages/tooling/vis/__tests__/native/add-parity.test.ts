@@ -310,6 +310,7 @@ const DELEGATED_CASES: DelegatedCase[] = [
         ["add", "react", FLAG, "--recursive"],
         ["add", "react", FLAG, "--to", "web"],
         ["add", "react", FLAG, "--auto-install-peers"],
+        ["add", "react", FLAG, "--save-types"],
         ["add", "react", FLAG, "--dev"],
         ["add", "react", FLAG, "--cwd", "."],
         ["add", "react", FLAG, "--config", "x.ts"],

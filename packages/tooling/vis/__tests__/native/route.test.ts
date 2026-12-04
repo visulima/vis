@@ -458,6 +458,7 @@ describe("launcher routing (bin/route.mjs)", () => {
             [["add", "react", flag, "-r"]],
             [["add", "react", flag, "--to", "web"]],
             [["add", "react", flag, "--auto-install-peers"]],
+            [["add", "react", flag, "--save-types"]],
             [["add", "react", flag, "--exact=true"]],
             [["add", "react", flag, "--"]],
             [["add", "./local", flag]],
