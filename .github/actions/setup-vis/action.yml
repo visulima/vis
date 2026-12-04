@@ -54,7 +54,6 @@ outputs:
 runs:
     using: "composite"
     steps:
-        # Decides every choice from the repository so the steps below stay declarative.
         - name: "Detect Node.js version and package manager"
           id: "detect"
           shell: "bash"
