@@ -1305,7 +1305,7 @@ describe("launcher routing (bin/route.mjs)", () => {
         });
     });
 
-    describe("`vis run <target>` (answered when every task hits, on Windows too)", () => {
+    describe("`vis run <target>` (answered when every task hits, on Windows too, and for one task that misses elsewhere)", () => {
         const ci = { CI: "1" };
         const root = String.raw`C:\work\app`;
         const holdsMarker = (directory: string) => directory === root;
@@ -1360,6 +1360,35 @@ describe("launcher routing (bin/route.mjs)", () => {
 
             expect(routesToNative(args, "win32", ci, root, true, holdsMarker, cache)).toBe(false);
             expect(routesToNative(args, "linux", { ...ci, cerebro_output_level: "1" }, "/work/app", false, (directory: string) => directory === "/work/app", cache)).toBe(true);
+        });
+
+        describe("off Windows, where a run of one task that misses is native too", () => {
+            const unixRoot = (directory: string) => directory === "/work/app";
+
+            it.each([[["run", "build"]], [["run", "build", "--no-cache"]], [["run", "build", "--parallel=2"]], [["run", "build", "--parallel=4", "--no-cache"]]])(
+                "routes `vis %j` without a task cache",
+                (shape: string[]) => {
+                    expect.assertions(1);
+
+                    expect(routesToNative(shape, "linux", ci, "/work/app", false, unixRoot, () => false)).toBe(true);
+                },
+            );
+
+            it.each([[["run", "build", "test"]], [["run", "build", "--parallel", "2"]], [["run", "build", "--cache"]], [["run", "--no-cache", "build"]], [["run", "build", "--no-cache", "--parallel=2", "-x"]]])(
+                "keeps `vis %j` in Node",
+                (shape: string[]) => {
+                    expect.assertions(1);
+
+                    expect(routesToNative(shape, "darwin", ci, "/work/app", false, unixRoot, cache)).toBe(false);
+                },
+            );
+
+            it("keeps the flags in Node on Windows", () => {
+                expect.assertions(2);
+
+                expect(routesToNative(["run", "build", "--no-cache"], "win32", ci, root, false, holdsMarker, cache)).toBe(false);
+                expect(routesToNative(["run", "build", "--parallel=2"], "win32", ci, root, false, holdsMarker, cache)).toBe(false);
+            });
         });
     });
 

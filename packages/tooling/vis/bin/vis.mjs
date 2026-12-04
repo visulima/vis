@@ -13,7 +13,7 @@
 // `route.mjs` and the binary grows to handle them; the binary itself delegates
 // anything it does not implement back to `dist/bin.js` via the VIS_* contract.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { constants } from "node:os";
 import { dirname, join } from "node:path";
@@ -40,13 +40,47 @@ const userArguments = process.argv.slice(2);
 // Same value as the one the binary reads from `VIS_HANDBACK_STATUS` (`leave_to_node` in `native/cli/src/run.rs`).
 const HANDBACK_STATUS = 75;
 
+// Starts the binary and waits for it. `vis run` may run a task in the binary, which stops it on SIGINT and SIGTERM as
+// the Node CLI does; a signal sent to this process alone (not to its process group) is passed on to the binary, so the
+// task stops instead of outliving this process. Every other command is waited for without a listener.
+const runBinary = (binary, options) => {
+    if (userArguments[0] !== "run") {
+        return spawnSync(binary, userArguments, options);
+    }
+
+    return new Promise((resolve) => {
+        const child = spawn(binary, userArguments, options);
+        const forward = (signal) => () => {
+            child.kill(signal);
+        };
+        const listeners = [
+            ["SIGINT", forward("SIGINT")],
+            ["SIGTERM", forward("SIGTERM")],
+        ];
+        const settle = (result) => {
+            for (const [signal, listener] of listeners) {
+                process.removeListener(signal, listener);
+            }
+
+            resolve(result);
+        };
+
+        for (const [signal, listener] of listeners) {
+            process.on(signal, listener);
+        }
+
+        child.on("error", (error) => settle({ error }));
+        child.on("close", (status, signal) => settle({ signal, status }));
+    });
+};
+
 if (routesToNative(userArguments)) {
     const binary = resolveNativeBinary(packageRoot);
 
     if (binary !== undefined) {
         const { version } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"));
 
-        const { error, signal, status } = spawnSync(binary, userArguments, {
+        const { error, signal, status } = await runBinary(binary, {
             env: {
                 ...process.env,
                 VIS_FALLBACK_ENTRY: fallbackEntry,

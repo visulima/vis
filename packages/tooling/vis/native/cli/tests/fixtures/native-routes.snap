@@ -2881,7 +2881,12 @@
 ["run","build"] => run
 ["run","build","--","--help"] => surface
 ["run","build","--","-h"] => surface
+["run","build","--cache"] => surface
 ["run","build","--no-cache"] => run
+["run","build","--no-cache","--no-cache"] => run
+["run","build","--no-cache","--parallel=4"] => run
+["run","build","--parallel","2"] => surface
+["run","build","--parallel=0"] => run
 ["run","build","--parallel=2"] => run
 ["run","build","test"] => surface
 ["run","list"] => run
