@@ -49,7 +49,7 @@ const commands = parseCommands(['"npm:build"', "npm run watch-*"], { additionalA
 
 ### `detectScriptShell()`
 
-Detect the npm `script-shell` configuration. Checks `npm_config_script_shell` env var first, then queries `npm config get script-shell` (cached). Returns `string | undefined`.
+Detect the npm `script-shell` configuration. Checks `npm_config_script_shell` env var first, then reads the setting from the config files npm reads, and only when that is not certain (or on Windows) queries `npm config get script-shell` (cached). Returns `string | undefined`.
 
 ### Flow Controllers
 

@@ -8,14 +8,68 @@ vi.mock(import("node:child_process"), async (importOriginal) => {
     return { ...actual, execFileSync: vi.fn<typeof actual.execFileSync>(actual.execFileSync) };
 });
 
+// The file reader answers on its own whenever it is sure. Mocked to "not sure" (undefined), so the
+// tests below that exercise the `npm config get` subprocess reach it on every machine.
+vi.mock(import("../../src/npm-script-shell"));
+
 const { execFileSync } = await import("node:child_process");
+const { readScriptShellFromNpmConfig } = await import("../../src/npm-script-shell");
 const execFileSyncMock = vi.mocked(execFileSync);
+const readerMock = vi.mocked(readScriptShellFromNpmConfig);
 
 describe(detectScriptShell, () => {
     afterEach(() => {
         resetShellCache();
         delete process.env["npm_config_script_shell"];
         execFileSyncMock.mockReset();
+        readerMock.mockReset();
+    });
+
+    it("should use the config files when the reader is sure, without starting npm", () => {
+        expect.assertions(3);
+
+        delete process.env["npm_config_script_shell"];
+        resetShellCache();
+        execFileSyncMock.mockClear();
+        readerMock.mockReturnValue("/opt/homebrew/bin/bash");
+
+        expect(detectScriptShell()).toBe("/opt/homebrew/bin/bash");
+        expect(detectScriptShell()).toBe("/opt/homebrew/bin/bash");
+        expect(execFileSyncMock).not.toHaveBeenCalled();
+    });
+
+    it.each([null, "", "null", "undefined"])("should treat the config-file answer %j as unset, without starting npm", (answer) => {
+        expect.assertions(2);
+
+        delete process.env["npm_config_script_shell"];
+        resetShellCache();
+        execFileSyncMock.mockClear();
+        readerMock.mockReturnValue(answer);
+
+        expect(detectScriptShell()).toBeUndefined();
+        expect(execFileSyncMock).not.toHaveBeenCalled();
+    });
+
+    it("should not read the config files when the env var is set", () => {
+        expect.assertions(1);
+
+        process.env["npm_config_script_shell"] = "/bin/zsh";
+        resetShellCache();
+        detectScriptShell();
+
+        expect(readerMock).not.toHaveBeenCalled();
+    });
+
+    it("should ask npm when the reader is not sure", () => {
+        expect.assertions(2);
+
+        delete process.env["npm_config_script_shell"];
+        resetShellCache();
+        readerMock.mockReturnValue(undefined);
+        execFileSyncMock.mockReturnValueOnce("/usr/bin/fish\n");
+
+        expect(detectScriptShell()).toBe("/usr/bin/fish");
+        expect(execFileSyncMock).toHaveBeenCalledTimes(1);
     });
 
     it("should return undefined when no script-shell is configured", () => {
