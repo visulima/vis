@@ -60,7 +60,7 @@ vis add [packages] [options]
 | `--exact` | `-E` | `boolean` |  | Save exact version |
 | `--filter` | `-F` | `string[]` |  | Filter by workspace package name |
 | `--global` | `-g` | `boolean` |  | Install globally (uses npm) |
-| `--no-marshall-check` |  | `boolean` |  | Skip the offline marshall pipeline (author, provenance, metadata, downloads, expired-domains, new-bin, signatures, archived-repo) |
+| `--no-marshall-check` |  | `boolean` |  | Skip the offline marshall pipeline (minimum release age, author, provenance, metadata, downloads, expired-domains, new-bin, signatures, archived-repo) |
 | `--no-socket-check` |  | `boolean` |  | Skip Socket.dev security check before adding |
 | `--no-typosquat-check` |  | `boolean` |  | Skip typosquat name check before adding |
 | `--run-scripts` |  | `boolean` |  | Run lifecycle scripts during add (opts out of vis's default block-by-default policy; allowlisted packages run via security.policies.installScripts.allow) |

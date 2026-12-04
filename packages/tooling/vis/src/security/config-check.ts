@@ -2,6 +2,7 @@ import isInCi from "is-in-ci";
 
 import type { VisConfig } from "../config/workspace";
 import { pail } from "../io/logger";
+import { resolveFirstSeen } from "./first-seen-default";
 
 interface SecurityCheckResult {
     errors: string[];
@@ -118,13 +119,14 @@ const printSecurityReport = (config: VisConfig, packageManager: string): void =>
 
     if (security) {
         const policies = security.policies ?? {};
-        const { firstSeen } = policies;
         const { publisherChange } = policies;
         const { installScripts } = policies;
         const { score } = policies;
 
         pail.info("Active security settings:");
-        pail.info(`  policies.firstSeen.minutes:           ${firstSeen?.minutes ?? "not set"} minutes`);
+        const cooldown = resolveFirstSeen(config);
+
+        pail.info(`  policies.firstSeen.minutes:           ${String(cooldown.minutes)} minutes${cooldown.source === "default" ? " (default)" : ""}`);
         pail.info(`  policies.publisherChange.mode:        ${publisherChange?.mode ?? "not set"}`);
         pail.info(`  policies.publisherChange.ignoreAfter: ${publisherChange?.ignoreAfter ?? "not set"} minutes`);
         pail.info(`  blockExoticSubdeps:                    ${security.blockExoticSubdeps ?? false}`);

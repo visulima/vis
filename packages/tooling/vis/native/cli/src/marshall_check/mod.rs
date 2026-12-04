@@ -6,8 +6,9 @@
 //! written once the run is sure to answer. A finding, and everything the checks do not read as Node does, is `Err`, and the
 //! run is Node's. It runs the marshalls of the pipeline for a project with no config (every one on but `signatures`, which is
 //! opt-in): `author`, `provenance`, `s1ngularity`, `newBin` and `metadata` (as `vis inspect` runs them), `deprecation` and
-//! `packageAge` over the packument, `downloads` over the npm stats API, `archivedRepo` over GitHub and `expiredDomains`
-//! over DNS. The services keep Node's disk caches (see [`services`]).
+//! `packageAge` over the packument, `minReleaseAge` (a version younger than the default cooldown: a project with a config,
+//! or `MARSHALL_DISABLE_MIN_RELEASE_AGE`, is Node's), `downloads` over the npm stats API, `archivedRepo` over GitHub and
+//! `expiredDomains` over DNS. The services keep Node's disk caches (see [`services`]).
 //!
 //! `MARSHALL_DISABLE_<NAME>` turns a marshall off in the environment, as in Node; `MARSHALL_DISABLE_ALL` and any other
 //! `MARSHALL_*` variable also switch off the typosquat scan and the security notice, which the caller leaves to Node.
@@ -28,7 +29,9 @@ use regex::bytes::Regex;
 use crate::cache::dirs::vis_cache_dir;
 use crate::http::node_fetch::fetch_config;
 use crate::http::{HttpClient, HttpConfig};
-use crate::inspect::{entry_or_latest, first_finding, CacheAction, Checks, Packuments, View};
+use crate::inspect::{
+    entry_or_latest, first_finding, latest_inside_release_age, CacheAction, Checks, Packuments, View,
+};
 use crate::keys_refresh::{Js, FETCH_TIMEOUT};
 use services::Services;
 
@@ -105,6 +108,9 @@ fn enabled(lookup: &dyn Fn(&str) -> Option<OsString>) -> Result<Enabled, String>
             metadata: on("metadata")?,
             deprecation: on("deprecation")?,
             package_age: on("packageAge")?,
+            // Always on: `MARSHALL_DISABLE_MIN_RELEASE_AGE` is not a variable this module reads, so a run with it set
+            // is Node's, and a project that sets the cooldown has a config, which is Node's too.
+            min_release_age: true,
         },
         downloads: on("downloads")?,
         archived_repo: on("archivedRepo")?,
@@ -232,12 +238,49 @@ fn needs_of(view: &View, version: &str, enabled: Enabled) -> Result<Needs, Strin
     Ok(needs)
 }
 
+/// Whether `spec` is an exact `major.minor.patch` that `semver.valid` reads as it is written: no range, no tag, no prerelease,
+/// no leading zero. Node checks the release age of an exact pin against that version, and of anything else against the
+/// version the manager picks from the packument (a range's highest stable match, a tag's target), which this binary does not
+/// reproduce.
+fn is_exact_version(spec: &str) -> bool {
+    static EXACT: OnceLock<Regex> = OnceLock::new();
+
+    EXACT
+        .get_or_init(|| {
+            Regex::new(r"(?-u)^(?:0|[1-9][0-9]{0,14})\.(?:0|[1-9][0-9]{0,14})\.(?:0|[1-9][0-9]{0,14})$")
+                .expect("the exact-version expression compiles")
+        })
+        .is_match(spec.as_bytes())
+}
+
+/// The names typed with no spec, whose release age Node reads from the `latest` tag of the packument. `Err` for an
+/// argument with a spec that is not an exact version, which Node resolves itself.
+fn bare_names(packages: &[String]) -> Result<Vec<String>, String> {
+    let mut bare = Vec::new();
+
+    for package in packages {
+        match crate::add::parse_package_argument(package) {
+            Some((name, None)) => bare.push(name.to_owned()),
+            Some((_, Some(spec))) if is_exact_version(spec) => {}
+            Some((name, Some(spec))) => {
+                return Err(format!(
+                    "{name}@{spec} is a range or tag: the release age is checked against the version the manager picks"
+                ));
+            }
+            None => return Err(format!("{package:?} is not a plain package")),
+        }
+    }
+
+    Ok(bare)
+}
+
 /// The checks over the resolved packages, with the services given: the cache changes of a run with no finding, or the
-/// reason it has one or cannot be told.
+/// reason it has one or cannot be told. `bare` holds the names typed with no spec.
 fn run_checks(
     packuments: &Packuments,
     services: &mut Services,
     resolved: &[(String, String)],
+    bare: &[String],
     enabled: Enabled,
     now_ms: u64,
 ) -> Result<Vec<CacheAction>, String> {
@@ -276,6 +319,14 @@ fn run_checks(
                 }
             }
 
+            if enabled.packument.min_release_age && bare.iter().any(|typed| typed == name) {
+                if let Some(view) = view {
+                    if latest_inside_release_age(view, now_ms)? {
+                        return Err(format!("{name}@latest has a finding of the minReleaseAge check"));
+                    }
+                }
+            }
+
             Ok(collected)
         })?;
 
@@ -308,7 +359,13 @@ pub(crate) fn check(packages: &[String], cwd: &Path, outside_root: bool) -> Resu
     }
 
     let enabled = enabled(&|name| env::var_os(name))?;
+    let bare = bare_names(packages)?;
     let resolved = resolve::resolve_explicit(packages, &|names| resolve::latest_versions(resolve::LATEST_BASE, names))?;
+
+    // A name that did not resolve is dropped for the marshalls, but Node still checks its release age from the packument.
+    if resolved.len() < packages.len() {
+        return Err("a package that did not resolve to a version".to_owned());
+    }
 
     // Node runs no pipeline for packages that resolve to none.
     if resolved.is_empty() {
@@ -347,7 +404,7 @@ pub(crate) fn check(packages: &[String], cwd: &Path, outside_root: bool) -> Resu
         servers,
     );
 
-    run_checks(&packuments, &mut services, &resolved, enabled, now_ms)
+    run_checks(&packuments, &mut services, &resolved, &bare, enabled, now_ms)
 }
 
 #[cfg(test)]
@@ -363,7 +420,7 @@ mod tests {
 
     use super::*;
     use crate::inspect::commit;
-    use crate::inspect::tests::{ok, packuments_for, Registry, NOW};
+    use crate::inspect::tests::{ago, entry, ok, packument, packuments_for, Registry, NOW};
 
     fn pair(name: &str, version: &str) -> (String, String) {
         (name.to_owned(), version.to_owned())
@@ -438,7 +495,7 @@ mod tests {
         }
 
         fn run(&self, enabled: Enabled, dns: SocketAddr) -> Result<Vec<CacheAction>, String> {
-            run_checks(&self.packuments, &mut self.services(None, dns), &[pair("pkg", "1.2.0")], enabled, NOW)
+            run_checks(&self.packuments, &mut self.services(None, dns), &[pair("pkg", "1.2.0")], &[], enabled, NOW)
         }
 
         fn requests(&self) -> usize {
@@ -500,6 +557,67 @@ mod tests {
 
         assert_eq!(world.run(all_on(), dns(3)).unwrap(), Vec::new());
         assert_eq!(world.requests(), asked);
+    }
+
+    #[test]
+    fn a_version_inside_the_default_release_age_is_node_s_and_the_marshalls_that_are_off_do_not_hide_it() {
+        // `pkg@1.2.0` was published an hour ago: nothing but the release-age check finds it, so it must be what hands the run over.
+        let fresh = packument(
+            &json!({ "1.0.0": entry("amy", &json!({})), "1.2.0": entry("amy", &json!({})) }),
+            &json!({ "1.0.0": ago(100.0), "1.2.0": ago(1.0 / 24.0) }),
+        );
+        let world = World::new(&[("/pkg", (200, fresh.to_string()))]);
+        let reason = world.run(all_on(), world.dns).unwrap_err();
+
+        assert!(reason.contains("pkg@1.2.0") && reason.contains("minReleaseAge"), "{reason}");
+
+        // Turning off `author` through the environment, which is how a fresh version reaches the others, does not let it through.
+        let mut off = all_on();
+
+        off.packument.author = false;
+
+        assert!(world.run(off, world.dns).unwrap_err().contains("minReleaseAge"));
+    }
+
+    #[test]
+    fn a_range_or_a_tag_is_node_s_and_an_exact_pin_or_a_bare_name_is_not() {
+        let typed = |words: &[&str]| bare_names(&words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>());
+
+        // Node checks the version the manager picks for these, which this binary does not work out.
+        for spec in ["^1", "~1.2", ">=1 <3", "1", "1.2", "next", "latest", "1.0.0-beta.1", "01.2.3", "v1.2.3", "*"] {
+            assert!(typed(&[&format!("pkg@{spec}")]).is_err(), "{spec}");
+        }
+
+        // An exact pin is its own version; a bare name is read from the `latest` tag, and a scoped one the same way.
+        assert_eq!(typed(&["pkg@1.2.3", "@s/pkg@0.0.1"]), Ok(Vec::new()));
+        assert_eq!(typed(&["pkg", "@s/pkg", "other@2.0.0"]), Ok(vec!["pkg".to_owned(), "@s/pkg".to_owned()]));
+    }
+
+    #[test]
+    fn a_bare_name_is_checked_against_the_latest_tag_of_the_packument() {
+        // `latest` is 1.2.0, published an hour ago; an older release is calm.
+        let fresh = packument(
+            &json!({ "1.0.0": entry("amy", &json!({})), "1.2.0": entry("amy", &json!({})) }),
+            &json!({ "1.0.0": ago(100.0), "1.2.0": ago(1.0 / 24.0) }),
+        );
+        let world = World::new(&[("/pkg", (200, fresh.to_string()))]);
+        let run = |resolved: &[(String, String)], bare: &[String]| {
+            run_checks(&world.packuments, &mut world.services(None, world.dns), resolved, bare, all_on(), NOW)
+        };
+        let bare = ["pkg".to_owned()];
+
+        // Resolved to the old 1.0.0 (a registry whose `/latest` answers another version) but `latest` is fresh: Node's.
+        assert!(run(&[pair("pkg", "1.0.0")], &bare).unwrap_err().contains("minReleaseAge"));
+        // Typed as a pin, 1.0.0 is that version: old, so the release age finds nothing.
+        assert!(!run(&[pair("pkg", "1.0.0")], &[]).is_err_and(|reason| reason.contains("minReleaseAge")));
+    }
+
+    #[test]
+    fn a_name_that_did_not_resolve_is_node_s() {
+        // The packages resolve through `registry.npmjs.org`, which a test cannot reach: a dropped name is the case here.
+        let dropped = resolve::resolve_explicit(&["ghost".to_owned()], &|_| Ok(HashMap::new())).unwrap();
+
+        assert!(dropped.is_empty());
     }
 
     #[test]
@@ -676,6 +794,7 @@ mod tests {
             &world.packuments,
             &mut world.services(None, world.dns),
             &[pair("ghost", "1.0.0")],
+            &[],
             all_on(),
             NOW,
         );

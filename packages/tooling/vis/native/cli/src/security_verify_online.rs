@@ -6,8 +6,8 @@
 //! then `publisherChange` over every package, each in lockfile order. This module does the same on the packument reader of
 //! [`crate::inspect`], one request per distinct name on eight threads, and keeps the decisions in Node's order.
 //!
-//! - `firstSeen` (only with a `minutes` setting): a version published less than `minutes` minutes ago, unless an `exclude`
-//!   pattern names it; the message holds the age, which reads the clock.
+//! - `firstSeen` (a config that sets no `minutes` gets [`DEFAULT_FIRST_SEEN_MINUTES`]): a version published less than
+//!   `minutes` minutes ago, unless an `exclude` pattern names it; the message holds the age, which reads the clock.
 //! - `publisherChange` (always, `no-downgrade` with `ignoreAfter` 43200 minutes): a version published within that window
 //!   whose packument entry lost the provenance attestation that an earlier stable release had.
 //!
@@ -33,11 +33,30 @@ const MS_PER_MINUTE: f64 = 60_000.0;
 /// `ignoreAfter` of the default `publisherChange` policy, in minutes.
 const IGNORE_AFTER_MINUTES: f64 = 43_200.0;
 
+/// `DEFAULT_FIRST_SEEN_MINUTES` of `src/security/first-seen-default.ts`: the cooldown, in minutes, of a config that sets
+/// no `security.policies.firstSeen.minutes`.
+pub(crate) const DEFAULT_FIRST_SEEN_MINUTES: u64 = 1440;
+
+/// `FIRST_SEEN_DEFAULT_NOTE` of `src/security/first-seen-default.ts`: the tail of a block reason when the cooldown is the
+/// default rather than a value the config wrote.
+const DEFAULT_NOTE: &str = "the default; set security.policies.firstSeen.minutes to change it, 0 turns it off";
+
 /// `security.policies.firstSeen` of a config: the cooldown and the patterns that are exempt from it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FirstSeen {
     pub(crate) minutes: u64,
     pub(crate) exclude: Vec<String>,
+    /// The config sets no `minutes`, so `minutes` is [`DEFAULT_FIRST_SEEN_MINUTES`].
+    pub(crate) is_default: bool,
+    /// The config writes an `exclude` (even an empty one): it replaces the package manager's own exclusion list.
+    pub(crate) exclude_written: bool,
+}
+
+impl FirstSeen {
+    /// The policy of a config that does not set `security.policies.firstSeen.minutes` (`resolveFirstSeen`).
+    pub(crate) fn standard() -> Self {
+        Self { minutes: DEFAULT_FIRST_SEEN_MINUTES, exclude: Vec::new(), is_default: true, exclude_written: false }
+    }
 }
 
 /// One block decision of a policy.
@@ -107,6 +126,16 @@ fn is_excluded(name: &str, version: &str, exclude: &[String]) -> bool {
             || *pattern == format!("{name}@{version}")
             || pattern.strip_suffix('*').is_some_and(|prefix| name.starts_with(prefix))
     })
+}
+
+/// The reason of a `firstSeen` block (`first-seen.ts`): the age, the cooldown, and for a default cooldown how to change it.
+fn first_seen_reason(name: &str, version: &str, age: u64, policy: &FirstSeen) -> String {
+    let note = if policy.is_default { format!(" ({DEFAULT_NOTE})") } else { String::new() };
+
+    format!(
+        "{name}@{version} was published {age} min ago \u{2014} below the {} min firstSeen cooldown{note}.",
+        policy.minutes
+    )
 }
 
 /// The `firstSeen` finding of one version: its age in minutes and its publish time.
@@ -326,10 +355,7 @@ pub(crate) fn verify(
                 policy: "firstSeen",
                 name: name.clone(),
                 version: version.clone(),
-                reason: format!(
-                    "{name}@{version} was published {age} min ago \u{2014} below the {} min firstSeen cooldown.",
-                    policy.minutes
-                ),
+                reason: first_seen_reason(name, version, *age, policy),
                 data: vec![
                     (
                         "ageMinutes".to_owned(),
@@ -436,7 +462,7 @@ mod tests {
     }
 
     fn policy(minutes: u64, patterns: &[&str]) -> FirstSeen {
-        FirstSeen { minutes, exclude: exclude(patterns) }
+        FirstSeen { minutes, exclude: exclude(patterns), is_default: false, exclude_written: true }
     }
 
     #[test]
@@ -455,6 +481,20 @@ mod tests {
         // An excluded version, a version with no time, and one the packument does not list.
         assert_eq!(found("2.0.0", &policy(60, &["p"])), None);
         assert_eq!(found("3.0.0", &policy(60, &[])), None);
+    }
+
+    #[test]
+    fn a_default_cooldown_says_so_in_its_reason_and_a_configured_one_does_not() {
+        assert_eq!(
+            first_seen_reason("p", "1.0.0", 30, &FirstSeen::standard()),
+            "p@1.0.0 was published 30 min ago \u{2014} below the 1440 min firstSeen cooldown (the default; set security.policies.firstSeen.minutes to change it, 0 turns it off)."
+        );
+        assert_eq!(
+            first_seen_reason("p", "1.0.0", 30, &policy(2880, &[])),
+            "p@1.0.0 was published 30 min ago \u{2014} below the 2880 min firstSeen cooldown."
+        );
+        assert_eq!(FirstSeen::standard().minutes, 1440);
+        assert!(FirstSeen::standard().exclude.is_empty());
     }
 
     #[test]
