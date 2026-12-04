@@ -82,9 +82,12 @@ const config = (security: unknown): Files => {
     return { "vis.config.ts": `export default { security: ${JSON.stringify(security)} };\n` };
 };
 
-/** An outcome with the elapsed time masked: `durationMs` of the JSON report and the `(N entries, 12ms)` of the headline. */
+/**
+ * An outcome with the elapsed time masked: `durationMs` of the JSON report and the `(N entries, 12ms)` of the headline,
+ * which a narrow terminal wraps between the comma and the time.
+ */
 const masked = (outcome: Outcome): Outcome => {
-    const timing = (text: string): string => text.replaceAll(/"durationMs": \d+/g, '"durationMs": <MS>').replaceAll(/(?<=entry|entries), (?:\d+ms|\d+\.\ds)\)/g, ", <TIME>)");
+    const timing = (text: string): string => text.replaceAll(/"durationMs": \d+/g, '"durationMs": <MS>').replaceAll(/(?<=entry|entries),\s+(?:\d+ms|\d+\.\ds)\)/g, ", <TIME>)");
 
     return { ...outcome, stderr: timing(outcome.stderr), stdout: timing(outcome.stdout) };
 };
