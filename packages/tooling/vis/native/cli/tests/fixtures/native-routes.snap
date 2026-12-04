@@ -1765,6 +1765,7 @@
 ["i","--format","json"] => i
 ["i","--help"] => surface
 ["i","--no-color","-h"] => surface
+["i","--offline"] => i
 ["i","--version"] => i
 ["i","--version","--help"] => surface
 ["i","-h"] => surface
@@ -1946,11 +1947,16 @@
 ["install","--force","--force"] => install
 ["install","--format","json"] => install
 ["install","--frozen-lockfile","-D","--silent"] => install
+["install","--frozen-lockfile","-D","--silent","--offline"] => install
 ["install","--help"] => surface
+["install","--lockfile-only"] => install
 ["install","--no-color"] => install
 ["install","--no-color","-h"] => surface
 ["install","--no-frozen-lockfile","--run-scripts"] => install
+["install","--no-frozen-lockfile","--run-scripts","--offline"] => install
 ["install","--no-typosquat-check"] => install
+["install","--offline"] => install
+["install","--offline","--frozen-lockfile"] => install
 ["install","--version"] => install
 ["install","--version","--help"] => surface
 ["install","-D","--prod"] => install

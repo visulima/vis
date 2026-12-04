@@ -356,6 +356,13 @@ export interface NativeRunTaskKeys {
     notReproducible?: string;
 }
 
+/**
+ * Writes the cache entry of a task without outputs to `cache_dir` as `Cache.put` would, and
+ * returns the failure message (`cache write failed: ...`), or `null` once it is written and
+ * the entry it replaced is removed.
+ */
+export declare function nativeRunWriteEntry(cacheDir: string, hash: string, code: number, terminalOutput: string): string | null;
+
 /** Represents a task graph for native graph operations. */
 export interface NativeTaskGraph {
     /** All task IDs in the graph. */

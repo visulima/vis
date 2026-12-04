@@ -1,12 +1,7 @@
-import { execFile } from "node:child_process";
-
 import type { Command } from "@visulima/cerebro";
 
-import { resolveCacheDirectory } from "../cache/cache-directory";
-import { startDashboardServer } from "../dashboard/server";
-import { pail } from "../io/logger";
-
 const openInBrowser = (url: string): void => {
+    const { execFile } = process.getBuiltinModule("node:child_process");
     const { platform } = process;
     const [binary, args]
         = platform === "darwin"
@@ -32,12 +27,16 @@ const dashboard: Command = {
     ],
     execute: async ({ options, process: proc, visConfig, workspaceRoot: wsRoot }) => {
         const workspaceRoot = wsRoot ?? proc.cwd;
+        // Behind a dynamic import: the helper pulls in the whole task runner.
+        const { resolveCacheDirectory } = await import("../cache/cache-directory");
 
         const cacheDirectory = resolveCacheDirectory(workspaceRoot, options.cacheDir as string | undefined, visConfig?.taskRunner?.cacheDirectory);
 
         const port = typeof options.port === "number" && Number.isFinite(options.port) ? options.port : 0;
         const host = typeof options.host === "string" && options.host.length > 0 ? options.host : "127.0.0.1";
 
+        // The HTTP server, the cache/security readers and the logger's terminal renderer are only needed by this command.
+        const [{ startDashboardServer }, { pail }] = await Promise.all([import("../dashboard/server"), import("../io/logger")]);
         const server = await startDashboardServer({
             cacheDirectory,
             host,

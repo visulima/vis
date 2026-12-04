@@ -68,12 +68,15 @@ const ANSWERS: Record<string, Answer> = {
     "/@scope%2fscoped": packument("@scope/scoped", { "1.0.0": entry("amy"), "1.1.0": entry("amy") }, { "1.0.0": ago(100.3), "1.1.0": ago(90.3) }),
     "/broken": { body: "broken", status: 500 },
     "/calm": packument("calm", { "1.0.0": entry("amy"), "1.1.0": entry("amy"), "1.2.0": entry("amy") }, { "1.0.0": ago(100.3), "1.1.0": ago(90.3), "1.2.0": ago(80.3) }),
+    "/dormant": packument("dormant", { "1.0.0": entry("amy"), "1.1.0": entry("amy") }, { "1.0.0": ago(250.3), "1.1.0": ago(100.3) }),
     "/dropped": packument("dropped", { "1.0.0": entry("amy", SIGNED), "1.1.0": entry("amy") }, { "1.0.0": ago(100.3), "1.1.0": ago(90.3) }),
+    "/fortyday": packument("fortyday", { "1.0.0": entry("amy"), "1.1.0": entry("amy") }, { "1.0.0": ago(100.3), "1.1.0": ago(40.3) }),
     "/hourly": packument("hourly", { "1.0.0": entry("amy"), "1.1.0": entry("amy") }, { "1.0.0": ago(100.3), "1.1.0": ago(5 / 24) }, { "dist-tags": { latest: "1.1.0", next: "1.1.0" } }),
     "/old": packument("old", { "1.0.0": entry("amy") }, { "1.0.0": ago(900.3) }),
     "/second": packument("second", { "2.0.0": entry("amy"), "2.1.0": entry("amy") }, { "2.0.0": ago(150.3), "2.1.0": ago(120.3) }),
     "/shiny": packument("shiny", { "1.0.0": entry("amy") }, { "1.0.0": ago(3.3) }),
     "/stale": packument("stale", { "1.0.0": entry("amy", { deprecated: "use calm" }) }, { "1.0.0": ago(100.3) }),
+    "/tenday": packument("tenday", { "1.0.0": entry("amy"), "1.1.0": entry("amy") }, { "1.0.0": ago(100.3), "1.1.0": ago(10.3) }),
     "/young": packument("young", { "1.0.0": entry("amy"), "1.1.0": entry("bob") }, { "1.0.0": ago(1000.3), "1.1.0": ago(2.3) }),
 };
 
@@ -140,7 +143,7 @@ const project = (side: "native" | "node", seed: boolean, files: Record<string, s
             writeFileSync(join(home, ".vis/cache", path), text);
         };
 
-        for (const name of ["calm", "dropped", "hourly", "old", "second", "shiny", "stale", "young", "%40scope%2Fscoped"]) {
+        for (const name of ["calm", "dormant", "dropped", "fortyday", "hourly", "old", "second", "shiny", "stale", "tenday", "young", "%40scope%2Fscoped"]) {
             cache(`downloads/${name}.json`, entryText({ downloads: 50_000, observedAt: new Date(T0).toISOString() }));
         }
 
@@ -281,6 +284,7 @@ describe.skipIf(!ready)("vis add marshall check: native vs Node", () => {
             { args: ["add", "calm@1.2.0", "calm@1.1.0"], label: "one name twice" },
             { args: ["add", "calm@1.2.0", "--no-marshall-check"], label: "the check turned off" },
             { args: ["add", "hourly@1.0.0"], label: "an old version of a package that published again five hours ago" },
+            { args: ["add", "fortyday@1.1.0"], label: "a version 40 days old, past the 30-day author warning" },
         ] satisfies Case[])("answers $label", (parity: Case) => {
             expect.hasAssertions();
 
@@ -322,7 +326,9 @@ describe.skipIf(!ready)("vis add marshall check: native vs Node", () => {
 
     describe("a run with a finding, or one this binary cannot tell", () => {
         it.each([
-            { args: ["add", "young@1.1.0"], label: "a version by a new publisher, two days old (author)" },
+            { args: ["add", "young@1.1.0"], label: "a version by a new publisher, two days old (author, recent-version and new-publisher)" },
+            { args: ["add", "tenday@1.1.0"], label: "a version ten days old, inside the 30-day author warning (author)" },
+            { args: ["add", "dormant@1.1.0"], label: "a maintainer whose other release is 250 days old (author, dormant-maintainer warning)" },
             { args: ["add", "shiny@1.0.0"], label: "a package three days old (packageAge)" },
             { args: ["add", "old@1.0.0"], label: "a package idle for 900 days (packageAge)" },
             { args: ["add", "stale@1.0.0"], label: "a deprecated version" },
@@ -335,7 +341,7 @@ describe.skipIf(!ready)("vis add marshall check: native vs Node", () => {
             { args: ["add", "hourly"], label: "a bare name whose latest was published five hours ago" },
             { args: ["add", "calm@^1.0.0"], label: "a range, whose version only the manager's resolution decides" },
             { args: ["add", "hourly@1.1.0"], env: { MARSHALL_DISABLE_AUTHOR: "1" }, label: "a version published five hours ago with the author marshall off" },
-            { args: ["add", "hourly@1.1.0"], env: { MARSHALL_DISABLE_MIN_RELEASE_AGE: "1" }, label: "MARSHALL_DISABLE_MIN_RELEASE_AGE, which only Node reads" },
+            { args: ["add", "hourly@1.1.0"], env: { MARSHALL_DISABLE_MIN_RELEASE_AGE: "1" }, label: "MARSHALL_DISABLE_MIN_RELEASE_AGE, which only Node reads (the author check still errors on a version five hours old)" },
             { args: ["add", "broken@1.0.0"], label: "a registry that fails" },
             { args: ["add", "calm@1.2.0"], env: { MARSHALL_DISABLE_ALL: "1" }, label: "MARSHALL_DISABLE_ALL" },
             { args: ["add", "calm@1.2.0"], env: { MARSHALL_DISABLE_TYPOSQUATS: "1" }, label: "MARSHALL_DISABLE_TYPOSQUATS" },
@@ -345,6 +351,21 @@ describe.skipIf(!ready)("vis add marshall check: native vs Node", () => {
             expect.hasAssertions();
 
             expectDelegation(delegated);
+        });
+
+        it.each([
+            { args: ["add", "hourly@1.1.0"], env: { MARSHALL_DISABLE_MIN_RELEASE_AGE: "1" }, expected: "error threshold: 7", stops: true },
+            { args: ["add", "tenday@1.1.0"], expected: "warn threshold: 30", stops: false },
+            { args: ["add", "dormant@1.1.0"], expected: "warn threshold: 183", stops: false },
+        ])("reports $expected in the run Node answers for $args", ({ args, env, expected, stops }: Case & { expected: string; stops: boolean }) => {
+            expect.hasAssertions();
+
+            const node = runNode(project("node", true), args, env);
+
+            expect(node.stdout + node.stderr).toContain(expected);
+            expect(node.stdout + node.stderr).toContain("MARSHALL_DISABLE_AUTHOR=1");
+            // Without a terminal an error stops the add before the manager runs; a warning does not.
+            expect(node.log !== "").toBe(!stops);
         });
 
         it("hands a download count below the threshold to Node", () => {

@@ -18,7 +18,22 @@ To bypass both at once, combine the flags: `vis install --no-frozen-lockfile --r
 
 ### Release age and trust policy
 
-The 24 hour minimum release age and the `no-downgrade` trust policy are on by default for `vis add`, `vis update` and `vis security verify-lockfile` (see [Release-age and trust defaults](../configuration.mdx#release-age-and-trust-defaults)). `vis install` itself hands the install to your package manager and does not evaluate them: it installs whatever the lockfile pins. To gate an install, run `vis security verify-lockfile` after it (or as a CI step before it), or set `minimumReleaseAge` in your package manager's own config with `vis security sync` so the package manager enforces it.
+`vis install` checks the lockfile against the 24 hour minimum release age (`security.policies.firstSeen`) and the `no-downgrade` trust policy (`security.policies.publisherChange`), both on by default (see [Release-age and trust defaults](../configuration.mdx#release-age-and-trust-defaults)). The check matters because the managers do not agree on what they verify: pnpm re-reads a locked version's publish date against its own cooldown, while npm, yarn, bun and aube install whatever an existing lockfile pins, and none of them blocks a provenance downgrade unless you configure it.
+
+- **Before the install**, when a lockfile exists (frozen or not). A rejected lockfile stops the run with exit code 1 before the package manager starts and before `--ci` removes `node_modules`.
+- **After the install**, when it created or changed the lockfile, so the versions the manager just resolved are checked too. This check cannot undo the install: the packages are already in `node_modules`, and with `--run-scripts` their scripts have run.
+
+Only entries that have not passed under the same settings are looked up in the registry, so a repeat run and a lockfile that gained a few entries are cheap (the record is `~/.vis/cache/lockfile-verified`, kept per workspace, `.npmrc` and policy settings). A registry failure prints a warning and skips the check instead of blocking. A package the registry does not know (a private or non-registry source) is not a finding, and a lockfile vis does not read is not checked: aube's own `aube-lock.yaml`, and bun's binary `bun.lockb` (vis warns; `bun install --save-text-lockfile` writes the readable `bun.lock`).
+
+Opt out, in the same way as for `vis add`:
+
+| Check                      | Turn it off                                                                                                                                       | For one run                          |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| Minimum release age        | `security.policies.firstSeen.minutes: 0`; exempt a package with `security.policies.firstSeen.exclude` (it also honours the manager's own list)    | `MARSHALL_DISABLE_MIN_RELEASE_AGE=1` |
+| Trust policy               | `security.policies.publisherChange.mode: "off"`; exempt a package with `security.policies.publisherChange.exclude`                                | `MARSHALL_DISABLE_PROVENANCE=1`      |
+| Both (nothing is looked up) | `vis install --offline`                                                                                                                           | `MARSHALL_DISABLE_ALL=1`             |
+
+The two checks are independent: `firstSeen.minutes: 0` leaves the trust policy on. Run the same check without installing with `vis security verify-lockfile`.
 
 ## Usage
 

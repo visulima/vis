@@ -216,6 +216,13 @@ const SHAPES: string[][] = [
     ["install", "--force", "--no-frozen-lockfile", "--offline"],
 ];
 
+/**
+ * `--offline` is what lets the native side answer: without it Node checks the lockfile against the release-age and trust
+ * policies around the manager, which asks the registry and may refuse the install, so the native side hands the run to
+ * Node (see "hands an install that checks the lockfile to Node" below). Every case that is about something else adds it.
+ */
+const offline = (args: string[]): string[] => (args.includes("--offline") ? args : [...args, "--offline"]);
+
 const DEFINE_CONFIG = 'import { defineConfig } from "@visulima/vis/config";\n\nexport default defineConfig({ update: { target: "minor" } });\n';
 
 /** An installed `@visulima/vis` that exports `./config`, as the package does. */
@@ -360,7 +367,7 @@ describe.skipIf(!ready)("vis install: native vs Node", () => {
     it.each(PARITY_CASES.map((parity) => [`${parity.fixture}: ${parity.label ?? `vis ${parity.args.join(" ")}`}`, parity] as const))("%s", (_label: string, parity: ParityCase) => {
         expect.assertions(3);
 
-        const { native, node } = both(project(parity.fixture, parity.files), parity.args, parity.env);
+        const { native, node } = both(project(parity.fixture, parity.files), offline(parity.args), parity.env);
 
         // The native side answered, with what Node prints, and the comparison is about a manager that ran.
         expect(native.stdout).not.toContain(marker);
@@ -378,33 +385,45 @@ describe.skipIf(!ready)("vis install: native vs Node", () => {
             chmodSync(join(setup.bindir, name), 0o755);
         }
 
-        const native = runNative(setup, delegated.args, delegated.env, delegated.ci ?? true);
+        const native = runNative(setup, offline(delegated.args), delegated.env, delegated.ci ?? true);
 
         expect(native.stdout).toContain(marker);
+        expect(native.stdout).not.toMatch(PACKAGE_MANAGER_LINE);
+    });
+
+    it.each(SHAPES.filter((args) => !args.includes("--offline")).map((args) => [`vis ${args.join(" ")}`, args] as const))("hands an install that checks the lockfile to Node: %s", (_label: string, args: string[]) => {
+        expect.assertions(3);
+
+        const setup = project("pnpm-root");
+        const native = runNative(setup, args);
+
+        // Before anything is printed or run: no manager line, no notice, only the stub Node's marker.
+        expect(native.stdout).toBe(`${marker}\n`);
+        expect(native.stderr).toBe("");
         expect(native.stdout).not.toMatch(PACKAGE_MANAGER_LINE);
     });
 
     it("prints the security line of each manager's enforcement in a monorepo root, and none outside one", () => {
         expect.assertions(6);
 
-        expect(runNative(project("pnpm-root"), ["install"]).stderr).toContain("security: pnpm blocks build scripts by default.");
-        expect(runNative(project("npm-root"), ["install"]).stderr).toContain("security: npm does not block lifecycle scripts.");
-        expect(runNative(project("yarn-root"), ["install"]).stderr).toContain("security: yarn classic does not support blocking lifecycle scripts.");
-        expect(runNative(project("yarn-berry-root"), ["install"]).stderr).toContain("security: yarn berry supports enableScripts.");
-        expect(runNative(project("pnpm-single"), ["install"]).stderr).toBe("");
-        expect(runNative(project("pnpm-root"), ["i"]).stderr).toBe("");
+        expect(runNative(project("pnpm-root"), offline(["install"])).stderr).toContain("security: pnpm blocks build scripts by default.");
+        expect(runNative(project("npm-root"), offline(["install"])).stderr).toContain("security: npm does not block lifecycle scripts.");
+        expect(runNative(project("yarn-root"), offline(["install"])).stderr).toContain("security: yarn classic does not support blocking lifecycle scripts.");
+        expect(runNative(project("yarn-berry-root"), offline(["install"])).stderr).toContain("security: yarn berry supports enableScripts.");
+        expect(runNative(project("pnpm-single"), offline(["install"])).stderr).toBe("");
+        expect(runNative(project("pnpm-root"), offline(["i"])).stderr).toBe("");
     });
 
     it("prints the peer-dependency hint after the package manager's own output, and not with --silent or a failure", () => {
         expect.assertions(4);
 
         const setup = project("pnpm-single");
-        const hint = runNative(setup, ["install"], { STUB_STDERR: PEER_WARNING });
+        const hint = runNative(setup, offline(["install"]), { STUB_STDERR: PEER_WARNING });
 
         expect(hint.stdout).toMatch(/^pnpm:install[^\n]*\n(\d\d:\d\d:\d\d|HH:MM:SS) INFO \.+\n\nPeer dependency issues detected\./);
-        expect(runNative(setup, ["install", "--silent"], { STUB_STDERR: PEER_WARNING }).stdout).not.toContain("Peer dependency");
-        expect(runNative(setup, ["install"], { STUB_EXIT: "3", STUB_STDERR: PEER_WARNING }).stdout).not.toContain("Peer dependency");
-        expect(runNative(setup, ["install"], { STUB_EXIT: "3" }).status).toBe(3);
+        expect(runNative(setup, offline(["install", "--silent"]), { STUB_STDERR: PEER_WARNING }).stdout).not.toContain("Peer dependency");
+        expect(runNative(setup, offline(["install"]), { STUB_EXIT: "3", STUB_STDERR: PEER_WARNING }).stdout).not.toContain("Peer dependency");
+        expect(runNative(setup, offline(["install"]), { STUB_EXIT: "3" }).status).toBe(3);
     });
 
     it.each(["npm-root", "pnpm-root", "pnpm-single"])("%s: leaves the same files behind as Node, in the project and in HOME", (fixture: string) => {
@@ -416,8 +435,8 @@ describe.skipIf(!ready)("vis install: native vs Node", () => {
         const nativeSide = project(fixture);
         const before = tree(nodeSide);
 
-        runNode(nodeSide, ["install"]);
-        runNative(nativeSide, ["install"]);
+        runNode(nodeSide, offline(["install"]));
+        runNative(nativeSide, offline(["install"]));
 
         expect(tree(nativeSide)).toStrictEqual(tree(nodeSide));
         expect(tree(nodeSide)).toStrictEqual(before);
@@ -430,6 +449,6 @@ describe.skipIf(!ready)("vis install: native vs Node", () => {
 
         rmSync(join(setup.bindir, "pnpm"));
 
-        expect(runNative(setup, ["install"]).stdout).toContain(marker);
+        expect(runNative(setup, offline(["install"])).stdout).toContain(marker);
     });
 });

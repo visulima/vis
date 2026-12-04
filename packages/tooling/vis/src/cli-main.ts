@@ -12,7 +12,6 @@ import { join } from "@visulima/path";
 import { groupListing } from "../bin/group-listing.mjs";
 import { runAndExit } from "./cli-run";
 import { isBareMigrateInvocation } from "./commands/migrate/detect-bare";
-import { runMigrateInteractive } from "./commands/migrate/interactive";
 import { isUserError } from "./errors/vis-user-error";
 import { setTerminalTitle } from "./io/terminal";
 import configLoaderPlugin from "./plugins/config-loader";
@@ -20,6 +19,7 @@ import postCommandPlugin from "./plugins/post-command";
 import securityEnforcementPlugin from "./plugins/security-enforcement";
 import registerCommands from "./register-commands";
 import { parseEarlyCaCert } from "./util/ca-cert";
+import addLazyHelp from "./util/lazy-help";
 import getPackageVersion from "./util/package-version";
 import { startUpgradeCheck } from "./util/upgrade-check";
 
@@ -125,6 +125,8 @@ export const runCli = async (): Promise<void> => {
     cli.addPlugin(securityEnforcementPlugin);
 
     registerCommands(cli);
+    // After every other command, where `Cli.run` would have appended the built-in one.
+    addLazyHelp(cli);
 
     // Post-command: upgrade notice + tips
     cli.addPlugin(postCommandPlugin(upgradeCheckCallback, effectiveArgs));
@@ -142,6 +144,9 @@ export const runCli = async (): Promise<void> => {
         }
 
         try {
+            // The interactive migration drags in every migrator and the TUI; only a bare `vis migrate` needs it.
+            const { runMigrateInteractive } = await import("./commands/migrate/interactive");
+
             await runMigrateInteractive({
                 logger: {
                     info: (message: string) => {

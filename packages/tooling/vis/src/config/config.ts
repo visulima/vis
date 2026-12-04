@@ -5,7 +5,6 @@ import { isAccessibleSync } from "@visulima/fs";
 import { dirname, isAbsolute, join } from "@visulima/path";
 
 import { VisConfigCycleError, VisConfigLoadError, VisConfigNotFoundError } from "../errors";
-import { importTs } from "../runtime/ts-loader";
 import { mergeTargetWithInherit } from "../task/target-merge";
 import { assertNoDeprecatedConfigKeys, assertNoDeprecatedTaskKeys } from "./deprecation";
 import { assertValidConfigShape } from "./shape";
@@ -212,6 +211,9 @@ const loadRawConfig = async (configPath: string, chain: ReadonlyArray<string>): 
     try {
         // `importTs` transpiles TS via vis-native (oxc) and cache-busts each call,
         // so a re-read always sees fresh module state (no stale config).
+        // The loader (and the native transpiler behind it) is only needed once a config file exists,
+        // so a run without one never loads it.
+        const { importTs } = await import("../runtime/ts-loader");
         const namespace = await importTs(configPath);
 
         loaded = namespace["default"] ?? {};
@@ -498,11 +500,6 @@ const defineTaskConfig = (config: VisTaskConfig): VisTaskConfig => config;
  */
 const defineConfig = (config: VisConfig): VisConfig => config;
 
-// Ship the OTel plugin from the `/config` subpath so users can
-// `import { otelPlugin } from "@visulima/vis/config"` — same module
-// they already import `defineConfig`/`definePlugin` from.
-export type { OtelPluginOptions } from "../plugins/otel";
-export { otelPlugin } from "../plugins/otel";
 export type { FingerprintContributor, VisHooks, VisPlugin } from "../util/hooks";
 export { definePlugin } from "./define-plugin";
 export type { VisConfig, VisTaskConfig } from "./types";

@@ -2,6 +2,8 @@
 // before ANY command, then lazy-loads the right code path. Lightweight commands
 // (notably `vis x`) take a lean fast-path and never import the full CLI module
 // graph (cerebro + 60 commands + plugins) — the dominant ~180ms of cold-start.
+import { getHeapStatistics } from "node:v8";
+
 import enableCompileCache from "@visulima/cerebro/compile-cache";
 import { applyHeapTuning } from "@visulima/cerebro/heap-tuning";
 
@@ -12,13 +14,14 @@ import { injectVersion } from "./io/terminal";
 // a full extra process boot). Skip it for commands that do no heavy in-process
 // work (version/help/completion, the pure dispatchers dlx/exec, and the lean
 // file runner x, and fmt, which resolves a config and hands the files to a child
-// oxfmt process, and the read-only `release` plan commands); heavy commands
-// (run, cache, audit, sbom, graph, …) keep the bump. Deny-list, so any
+// oxfmt process, the read-only `release` plan commands, and `run` when the default
+// heap limit is already 512 MiB or more); heavy commands
+// (cache, audit, sbom, graph, …) keep the bump. Deny-list, so any
 // unlisted/new command defaults to tuned — safe. The list lives in
 // `heap-tuning-skip.ts` so a test can reach it without running this entry.
 const firstArgument = process.argv[2] ?? "";
 
-if (!skipsHeapTuning(process.argv.slice(2))) {
+if (!skipsHeapTuning(process.argv.slice(2), getHeapStatistics().heap_size_limit)) {
     applyHeapTuning();
 }
 

@@ -552,7 +552,25 @@ export const importTs = async (absolutePath: string): Promise<Record<string, unk
     if (ensureRegisterHooks()) {
         const url = `${pathToFileURL(absolutePath).href}?v=${String(freshCounter)}`;
 
-        return (await import(url)) as Record<string, unknown>;
+        // Node warns (MODULE_TYPELESS_PACKAGE_JSON) when it has to parse a `.js` config in a package without a
+        // `type` to tell it is a module. Whether that warning reached stderr used to depend on whether the process
+        // went back to the event loop before exiting; it is dropped here so the output no longer depends on that.
+        // eslint-disable-next-line @typescript-eslint/unbound-method -- called with `process` as the receiver and restored below
+        const original = process.emitWarning;
+
+        process.emitWarning = (warning: string | Error, ...rest: unknown[]): void => {
+            const code = typeof rest[0] === "object" && rest[0] !== null ? (rest[0] as { code?: string }).code : rest[1];
+
+            if (code !== "MODULE_TYPELESS_PACKAGE_JSON") {
+                Reflect.apply(original, process, [warning, ...rest]);
+            }
+        };
+
+        try {
+            return (await import(url)) as Record<string, unknown>;
+        } finally {
+            process.emitWarning = original;
+        }
     }
 
     // Node 22.14 fallback: transpile the entry to a sibling temp file and import it.

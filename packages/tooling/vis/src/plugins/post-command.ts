@@ -12,7 +12,7 @@ import { showTip } from "../util/tips";
  * `effectiveArgs` are the arguments of the command that actually ran, when they differ from
  * `process.argv`: a command group runs as `vis help` plus the group, so it gets the `help` opt-outs.
  */
-const postCommandPlugin = (upgradeCheckCallback?: () => void, effectiveArgs?: string[]): Plugin => {
+const postCommandPlugin = (upgradeCheckCallback?: () => Promise<void> | void, effectiveArgs?: string[]): Plugin => {
     return {
         afterCommand: async (toolbox) => {
             const args = effectiveArgs ?? process.argv.slice(2);
@@ -20,7 +20,7 @@ const postCommandPlugin = (upgradeCheckCallback?: () => void, effectiveArgs?: st
             const success = process.exitCode === undefined || process.exitCode === 0;
 
             if (upgradeCheckCallback) {
-                upgradeCheckCallback();
+                await upgradeCheckCallback();
             }
 
             const root = (toolbox as { workspaceRoot?: string }).workspaceRoot ?? process.cwd();

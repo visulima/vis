@@ -16,6 +16,7 @@ import { runAndExit } from "./cli-run";
 import dlxCommand from "./commands/dlx";
 import execCommand from "./commands/exec";
 import { isUserError } from "./errors/vis-user-error";
+import addLazyHelp from "./util/lazy-help";
 import getPackageVersion from "./util/package-version";
 
 export const runExecCli = async (): Promise<void> => {
@@ -43,6 +44,7 @@ export const runExecCli = async (): Promise<void> => {
 
     cli.addCommand(execCommand);
     cli.addCommand(dlxCommand);
+    addLazyHelp(cli);
 
     await runAndExit(cli);
 };
