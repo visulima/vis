@@ -675,7 +675,7 @@ const execute = async ({ argument, logger, options, visConfig, workspaceRoot: ws
                 packages,
                 targetDirectory: options.workspaceRoot && wsRoot ? wsRoot : cwd,
                 window: await resolveReleaseAgeWindow(visConfig, wsRoot ?? cwd, pm.name),
-                workspaceRoot: wsRoot,
+                workspaceRoot: wsRoot ?? cwd,
             });
         } catch (error) {
             // The add already succeeded: a failed types step is a skip, never a failed run.

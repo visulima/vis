@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -109,6 +109,15 @@ describe(shipsTypes, () => {
         expect(shipsTypes({ exports: "./a.d.ts" }, none)).toBe(false);
     });
 
+    it("sees the index declaration of a main that names a directory", () => {
+        expect.assertions(4);
+
+        expect(shipsTypes({ main: "lib" }, (path) => path === "lib/index.d.ts")).toBe(true);
+        expect(shipsTypes({ main: "./lib/" }, (path) => path === "./lib/index.d.mts")).toBe(true);
+        expect(shipsTypes({ main: "lib" }, none)).toBe(false);
+        expect(shipsTypes({ main: "lib/main.js" }, (path) => path === "lib/main.js/index.d.ts")).toBe(false);
+    });
+
     it("finds no types in a plain JavaScript package", () => {
         expect.assertions(1);
 
@@ -124,19 +133,28 @@ describe(pickTypesVersion, () => {
 
         const packument = packumentOf({ "4.17.20": {}, "4.17.21": {}, "5.0.0": {}, "5.0.1-beta.1": {} });
 
-        expect(pickTypesVersion("@types/x", packument, 4)).toStrictEqual({ version: "4.17.21" });
+        expect(pickTypesVersion("@types/x", packument, { major: 4, minor: 0 })).toStrictEqual({ version: "4.17.21" });
+    });
+
+    it("keeps to the same minor on major 0, where every minor is a breaking line", () => {
+        expect.assertions(2);
+
+        const packument = packumentOf({ "0.3.1": {}, "0.3.7": {}, "0.9.0": {}, "1.0.0": {} });
+
+        expect(pickTypesVersion("@types/x", packument, { major: 0, minor: 3 })).toStrictEqual({ version: "0.3.7" });
+        expect(pickTypesVersion("@types/x", packument, { major: 0, minor: 5 })).toStrictEqual({ reason: "no stable release on 0.5" });
     });
 
     it("never picks a prerelease", () => {
         expect.assertions(1);
 
-        expect(pickTypesVersion("@types/x", packumentOf({ "4.0.0-beta.1": {} }), 4)).toStrictEqual({ reason: "no stable release on major 4" });
+        expect(pickTypesVersion("@types/x", packumentOf({ "4.0.0-beta.1": {} }), { major: 4, minor: 0 })).toStrictEqual({ reason: "no stable release on major 4" });
     });
 
     it("names the major when the package has none for it", () => {
         expect.assertions(1);
 
-        expect(pickTypesVersion("@types/x", packumentOf({ "3.0.0": {} }), 4)).toStrictEqual({ reason: "no stable release on major 4" });
+        expect(pickTypesVersion("@types/x", packumentOf({ "3.0.0": {} }), { major: 4, minor: 0 })).toStrictEqual({ reason: "no stable release on major 4" });
     });
 
     it("skips when the newest release on the major is a deprecated stub, even if an older one is not deprecated", () => {
@@ -144,7 +162,7 @@ describe(pickTypesVersion, () => {
 
         const packument = packumentOf({ "4.0.0": {}, "4.0.1": { deprecated: "This is a stub types definition.\n x provides its own types." } });
 
-        expect(pickTypesVersion("@types/x", packument, 4)).toStrictEqual({
+        expect(pickTypesVersion("@types/x", packument, { major: 4, minor: 0 })).toStrictEqual({
             reason: "@types/x@4.0.1 is deprecated (This is a stub types definition. x provides its own types.)",
         });
     });
@@ -157,8 +175,8 @@ describe(pickTypesVersion, () => {
             { "4.0.0": "2026-10-01T00:00:00Z", "4.0.1": "2026-11-30T12:00:00Z" },
         );
 
-        expect(pickTypesVersion("@types/x", packument, 4, { minutes: 2880 }, now)).toStrictEqual({ version: "4.0.0" });
-        expect(pickTypesVersion("@types/x", packument, 4, { minutes: 100_000 }, now)).toStrictEqual({
+        expect(pickTypesVersion("@types/x", packument, { major: 4, minor: 0 }, { minutes: 2880 }, now)).toStrictEqual({ version: "4.0.0" });
+        expect(pickTypesVersion("@types/x", packument, { major: 4, minor: 0 }, { minutes: 100_000 }, now)).toStrictEqual({
             reason: "every release on major 4 is younger than the 100000-minute release-age window",
         });
     });
@@ -166,8 +184,8 @@ describe(pickTypesVersion, () => {
     it("does not hold back a release whose publish time is missing or unreadable", () => {
         expect.assertions(2);
 
-        expect(pickTypesVersion("@types/x", packumentOf({ "4.0.1": {} }), 4, { minutes: 2880 }, now)).toStrictEqual({ version: "4.0.1" });
-        expect(pickTypesVersion("@types/x", packumentOf({ "4.0.1": {} }, { "4.0.1": "not a date" }), 4, { minutes: 2880 }, now)).toStrictEqual({ version: "4.0.1" });
+        expect(pickTypesVersion("@types/x", packumentOf({ "4.0.1": {} }), { major: 4, minor: 0 }, { minutes: 2880 }, now)).toStrictEqual({ version: "4.0.1" });
+        expect(pickTypesVersion("@types/x", packumentOf({ "4.0.1": {} }, { "4.0.1": "not a date" }), { major: 4, minor: 0 }, { minutes: 2880 }, now)).toStrictEqual({ version: "4.0.1" });
     });
 
     it("lets an excluded package ignore the release-age window", () => {
@@ -175,7 +193,7 @@ describe(pickTypesVersion, () => {
 
         const packument = packumentOf({ "4.0.1": {} }, { "4.0.1": "2026-11-30T12:00:00Z" });
 
-        expect(pickTypesVersion("@types/x", packument, 4, { excludes: ["@types/*"], minutes: 2880 }, now)).toStrictEqual({ version: "4.0.1" });
+        expect(pickTypesVersion("@types/x", packument, { major: 4, minor: 0 }, { excludes: ["@types/*"], minutes: 2880 }, now)).toStrictEqual({ version: "4.0.1" });
     });
 });
 
@@ -222,6 +240,39 @@ describe(saveTypes, () => {
         expect(mocks.getPackument).toHaveBeenCalledWith("@types/express", { workspaceRoot: directory });
         expect(checks).toHaveBeenCalledWith(["@types/express@4.17.21"]);
         expect(installer).toHaveBeenCalledWith(["@types/express@4.17.21"]);
+    });
+
+    it("does not let a manifest entry that leaves the package hide a missing declaration file", async () => {
+        expect.assertions(2);
+
+        // `node_modules/foo/../../escape.d.ts` is a file of the consuming project, not of the package.
+        writeFileSync(join(directory, "escape.d.ts"), "export {};");
+        install("foo", { main: "../../escape.js", version: "1.0.0" });
+        mocks.getPackument.mockResolvedValue(packumentOf({ "1.0.0": {} }));
+
+        const { installer } = await run(["foo"]);
+
+        expect(mocks.getPackument).toHaveBeenCalledWith("@types/foo", expect.anything());
+        expect(installer).toHaveBeenCalledWith(["@types/foo@1.0.0"]);
+    });
+
+    it("skips a package that is linked from outside node_modules, such as a workspace package", async () => {
+        expect.assertions(3);
+
+        const local = join(directory, "packages", "shared");
+        const linked = join(directory, "node_modules", "@acme", "shared");
+
+        mkdirSync(local, { recursive: true });
+        writeFileSync(join(local, "package.json"), JSON.stringify({ name: "@acme/shared", version: "1.0.0" }));
+        mkdirSync(join(directory, "node_modules", "@acme"), { recursive: true });
+        symlinkSync(local, linked, "dir");
+        mocks.findInstalledPackage.mockImplementation(() => { return { directory: linked, manifest: { version: "1.0.0" } }; });
+
+        const { installer } = await run(["@acme/shared"]);
+
+        expect(mocks.getPackument).not.toHaveBeenCalled();
+        expect(installer).not.toHaveBeenCalled();
+        expect(mocks.info).toHaveBeenCalledWith("skipped @types/acme__shared: @acme/shared is a local package, not a registry release");
     });
 
     it("maps a scoped package to its double-underscore types name", async () => {

@@ -6,9 +6,11 @@
  * package and the reason; nothing here may fail the add that already ran.
  */
 
+import { realpathSync } from "node:fs";
+
 import { isAccessibleSync, readJsonSync } from "@visulima/fs";
-import { join } from "@visulima/path";
-import { coerce, major, prerelease, rcompare, valid } from "semver";
+import { isAbsolute, join, relative, resolve } from "@visulima/path";
+import { coerce, major, minor, prerelease, rcompare, valid } from "semver";
 
 import { pail } from "../../io/logger";
 import { findInstalledPackage } from "../../pm/pm-runner";
@@ -98,9 +100,28 @@ const declarationCandidates = (file: string): string[] => {
         return [file];
     }
 
-    const base = file.replace(SCRIPT_EXTENSION, "");
+    // `main: "lib"` and `main: "./lib/"` name a directory, which TypeScript resolves to its `index.d.ts`.
+    const entry = file.replace(/\/+$/, "");
+    const base = entry.replace(SCRIPT_EXTENSION, "");
+    const candidates = [`${base}.d.ts`, `${base}.d.mts`, `${base}.d.cts`];
 
-    return [`${base}.d.ts`, `${base}.d.mts`, `${base}.d.cts`];
+    return SCRIPT_EXTENSION.test(entry) ? candidates : [...candidates, `${entry}/index.d.ts`, `${entry}/index.d.mts`, `${entry}/index.d.cts`];
+};
+
+/** The absolute path of `relativePath` inside `directory`, or `undefined` when it points outside the package. */
+const insidePackage = (directory: string, relativePath: string): string | undefined => {
+    const inside = relative(directory, resolve(directory, relativePath));
+
+    return inside === ".." || inside.startsWith("../") || isAbsolute(inside) ? undefined : join(directory, inside);
+};
+
+/** Whether the installed copy is linked from outside any `node_modules`: a workspace package or a `link:` source, which has no registry release. */
+const isLocalPackage = (directory: string): boolean => {
+    try {
+        return !realpathSync(directory).replaceAll("\\", "/").split("/").includes("node_modules");
+    } catch {
+        return false;
+    }
 };
 
 /**
@@ -118,32 +139,42 @@ export const shipsTypes = (manifest: InstalledTypesManifest, hasFile: (relativeP
     return entries.some((entry) => declarationCandidates(entry).some((candidate) => hasFile(candidate)));
 };
 
+/** The release line of an installed package that its typings follow. */
+export interface InstalledLine {
+    major: number;
+    minor: number;
+}
+
 /**
- * The release of `typesName` to save for an installed package on `installedMajor`: the newest stable
- * release on that major that has left the release-age window. When that release is deprecated (a stub
+ * The release of `typesName` to save for an installed package on `installed`: the newest stable
+ * release on its major that has left the release-age window. On major 0 every minor is a breaking
+ * line, so only releases of the same `0.minor` count. When that release is deprecated (a stub
  * published after the package began shipping its own types) nothing is saved, rather than falling back
  * to an older typings release that describes a different API.
  */
-export const pickTypesVersion = (typesName: string, packument: Packument, installedMajor: number, window: ReleaseAgeWindow = {}, now: number = Date.now()): TypesPick => {
-    const onMajor = Object.keys(packument.versions).filter((version) => valid(version) !== null && prerelease(version) === null && major(version) === installedMajor);
+export const pickTypesVersion = (typesName: string, packument: Packument, installed: InstalledLine, window: ReleaseAgeWindow = {}, now: number = Date.now()): TypesPick => {
+    const line = installed.major === 0 ? `0.${String(installed.minor)}` : `major ${String(installed.major)}`;
+    const onLine = Object.keys(packument.versions).filter(
+        (version) => valid(version) !== null && prerelease(version) === null && major(version) === installed.major && (installed.major !== 0 || minor(version) === installed.minor),
+    );
 
-    if (onMajor.length === 0) {
-        return { reason: `no stable release on major ${String(installedMajor)}` };
+    if (onLine.length === 0) {
+        return { reason: `no stable release on ${line}` };
     }
 
     const minutes = window.minutes ?? 0;
     const gated = minutes > 0 && !window.excludes?.some((pattern) => matchesPattern(typesName, pattern));
     // A version with no usable publish time passes, as it does in the `firstSeen` policy.
     const eligible = gated
-        ? onMajor.filter((version) => {
+        ? onLine.filter((version) => {
             const published = Date.parse(packument.time?.[version] ?? "");
 
             return Number.isNaN(published) || now - published >= minutes * MS_PER_MINUTE;
         })
-        : onMajor;
+        : onLine;
 
     if (eligible.length === 0) {
-        return { reason: `every release on major ${String(installedMajor)} is younger than the ${String(minutes)}-minute release-age window` };
+        return { reason: `every release on ${line} is younger than the ${String(minutes)}-minute release-age window` };
     }
 
     const [newest] = [...eligible].sort(rcompare) as [string];
@@ -227,13 +258,25 @@ export const saveTypes = async ({ checks, install, packages, targetDirectory, wi
                 continue;
             }
 
-            if (shipsTypes(installed.manifest, (relativePath) => isAccessibleSync(join(installed.directory, relativePath)))) {
+            if (isLocalPackage(installed.directory)) {
+                skip(typesName, `${name} is a local package, not a registry release`);
+
                 continue;
             }
 
-            const installedMajor = coerce(installed.manifest.version ?? "")?.major;
+            const shipped = shipsTypes(installed.manifest, (relativePath) => {
+                const path = insidePackage(installed.directory, relativePath);
 
-            if (installedMajor === undefined) {
+                return path !== undefined && isAccessibleSync(path);
+            });
+
+            if (shipped) {
+                continue;
+            }
+
+            const installedVersion = coerce(installed.manifest.version ?? "");
+
+            if (installedVersion === null) {
                 skip(typesName, `the installed version of ${name} is not readable`);
 
                 continue;
@@ -247,7 +290,7 @@ export const saveTypes = async ({ checks, install, packages, targetDirectory, wi
                 continue;
             }
 
-            const pick = pickTypesVersion(typesName, packument, installedMajor, window);
+            const pick = pickTypesVersion(typesName, packument, { major: installedVersion.major, minor: installedVersion.minor }, window);
 
             if ("reason" in pick) {
                 skip(typesName, pick.reason);

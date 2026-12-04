@@ -130,6 +130,14 @@ describe("vis add --save-types", () => {
         expect(process.exitCode).toBeUndefined();
     });
 
+    it("reads the registry configuration of a standalone project from the working directory", async () => {
+        expect.assertions(1);
+
+        await run(["express"]);
+
+        expect(mocks.getPackument).toHaveBeenCalledWith("@types/express", { workspaceRoot: directory });
+    });
+
     it("still saves the types to devDependencies when the package itself is added with --save-peer", async () => {
         expect.assertions(2);
 
