@@ -202,7 +202,14 @@ pub(crate) fn route(args: &[String]) -> Dispatch {
         "--version" | "-V" if !help => return Dispatch::Version,
         "complete" if args.get(1).map(String::as_str) == Some("--") => return Dispatch::Complete,
         "__pm-shim" => return Dispatch::PmShim,
-        "run" if args.len() == 2 && !help => return Dispatch::CachedRun,
+        // `run <target>`, and the flags a run of one task takes; the run module checks the rest.
+        "run"
+            if (2..=4).contains(&args.len())
+                && !help
+                && args[2..].iter().all(|flag| flag == "--no-cache" || flag.starts_with("--parallel=")) =>
+        {
+            return Dispatch::CachedRun;
+        }
         _ => {}
     }
 

@@ -7,7 +7,8 @@
 //! drawn on one line and followed by the empty line its measured height leaves. Each line is then dimmed, or has its
 //! trailing white space cut where nothing is coloured.
 //!
-//! Only text made of printable ASCII and those two symbols is taken.
+//! Only text made of printable ASCII and those two symbols is taken; the caller checks that before the task runs,
+//! with [`fits_one_column`].
 
 use crate::js::is_js_whitespace;
 
@@ -17,7 +18,13 @@ const WIDTH: usize = 80;
 /// The symbol the notice starts with, and the dash it holds: `getStringWidth` counts each as two columns.
 const SYMBOLS: [char; 2] = ['\u{24d8}', '\u{2014}'];
 
-/// `getStringWidth` of printable ASCII and the notice's symbols.
+/// Whether `text` is made of characters whose width this module knows: printable ASCII, and the notice's own symbols.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(super) fn fits_one_column(text: &str) -> bool {
+    text.chars().all(|c| (' '..='~').contains(&c) || SYMBOLS.contains(&c))
+}
+
+/// `getStringWidth` of text that [`fits_one_column`].
 fn width_of(text: &str) -> usize {
     text.chars().map(|c| if SYMBOLS.contains(&c) { 2 } else { 1 }).sum()
 }
@@ -127,8 +134,17 @@ mod tests {
         for case in cases {
             let message = case["message"].as_str().expect("message");
 
+            assert!(fits_one_column(message), "{message}");
             assert_eq!(notice(message, false), format!("{}\n", case["plain"].as_str().expect("plain")), "{message}");
             assert_eq!(notice(message, true), format!("{}\n", case["colour"].as_str().expect("colour")), "{message}");
         }
+    }
+
+    #[test]
+    fn only_characters_of_a_known_width_are_taken() {
+        assert!(fits_one_column("p1:build: caching skipped \u{2014} (a b.ts)"));
+        assert!(!fits_one_column("p\u{e9}.ts"));
+        assert!(!fits_one_column("tab\there"));
+        assert!(!fits_one_column("\u{4e2d}"));
     }
 }

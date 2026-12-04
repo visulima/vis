@@ -106,7 +106,7 @@ thread_local! {
 }
 
 /// Gives up on the native answer and remembers why, for [`declined_reason`].
-fn decline<T>(reason: &'static str) -> Option<T> {
+pub(super) fn decline<T>(reason: &'static str) -> Option<T> {
     DECLINED.set(Some(reason));
 
     None
@@ -228,8 +228,9 @@ pub(super) struct Gates {
 }
 
 /// The checks `vis run` makes before it reads the workspace: the environment, a root that is the working directory with
-/// no Deno file at or above it and a config that cannot change the run (or none, in CI), a fresh lockfile, no legacy
-/// task-runner directory or run history, and a cache directory that exists. `None` means "Node answers".
+/// no Deno file at or above it and a config that cannot change the run (or none, in CI), a fresh lockfile, and no
+/// legacy task-runner directory or run history. The cache directory need not exist: a run of one task that misses
+/// creates it, as Node does. `None` means "Node answers".
 pub(super) fn gates(args: &[String]) -> Option<Gates> {
     let look = environment_look(args)?;
     let (arch, platform) = node_environment()?;
@@ -270,11 +271,6 @@ pub(super) fn gates(args: &[String]) -> Option<Gates> {
     }
 
     let cache = default_task_cache_directory(&root)?;
-
-    // No cache directory means no hit; Node creates it.
-    if !cache.is_dir() {
-        return None;
-    }
 
     Some(Gates { look, arch, platform, launcher_version, root, pins, cache })
 }

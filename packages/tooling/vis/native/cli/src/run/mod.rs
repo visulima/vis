@@ -1,4 +1,5 @@
-//! Native `vis run <target>` for a run in which every task is a local cache hit.
+//! Native `vis run <target>` for a run in which every task is a local cache hit, and for a run of one task that
+//! misses (`miss.rs`).
 //!
 //! Everything else is Node's. The native attempt reads the workspace, then keys each task and looks its key up in
 //! the cache (the tasks side by side, a task's key reading only its own project's files and the global inputs) **before
@@ -9,7 +10,8 @@
 //!
 //! What the answer covers:
 //!
-//! * the invocation `run <target>` and nothing else: no flag, no further argument;
+//! * the invocation `run <target>`, and for a run of one task `--no-cache` and `--parallel=<n>` (a positive whole
+//!   number as Node prints it), each at most once after the target; no other flag or argument;
 //! * a CI context (`CI` set, stderr and stdout not terminals), with the colour codes and the log grouping
 //!   (GitHub Actions, GitLab CI, Buildkite, Azure Pipelines) the Node renderer prints for that environment;
 //!   the Node version the summary records is the launcher's `process.version` (`VIS_NODE_VERSION`) when it started
@@ -37,21 +39,31 @@ use std::time::{Duration, Instant, SystemTime};
 use rayon::prelude::*;
 use task_runner_core::{lookup_entry, CacheLookup, RunProject, TaskKey, TaskKeyer};
 
+use crate::process::reason;
+
 use crate::collation::{collate, root_collation};
 use crate::graph::{project_graph, GraphResult};
 use crate::targets::{script_targets_below, Targets};
 use crate::text::is_ascii_graphic;
 use crate::toolchain::{self, Versions};
 
+#[cfg(unix)]
+mod child_env;
 mod duration;
+#[cfg(unix)]
+mod miss;
+#[cfg(unix)]
+mod output;
 mod preflight;
 mod render;
+#[cfg(unix)]
+mod script_shell;
 mod summary_json;
 mod wrap;
 
 #[cfg(test)]
 use preflight::is_cerebro_variable;
-use preflight::{declined_reason, gates, lockfile_is_fresh, node_version_text, nothing_to_sweep, Gates};
+use preflight::{decline, declined_reason, gates, lockfile_is_fresh, node_version_text, nothing_to_sweep, Gates};
 use render::{layout_fits, Look};
 
 /// Threads the workspace read, the keys and the lookups share. They are made of small file system calls that stop
@@ -62,11 +74,57 @@ const MAX_THREADS: usize = 4;
 /// A run of this many tasks or more is Node's: the summary line and the counts change layout.
 const MAX_TASKS: usize = 1000;
 
-/// Whether the arguments are `run <target>` with a plain target.
-fn parse(args: &[String]) -> Option<&str> {
-    let [command, target] = args else { return None };
+/// The largest `--parallel` taken: a count Node prints as plain digits, far above any machine.
+const MAX_SLOTS: usize = 100_000;
 
-    (command == "run" && is_target_word(target)).then_some(target.as_str())
+/// What `vis run` was asked for.
+#[derive(Debug, PartialEq, Eq)]
+struct Invocation<'a> {
+    target: &'a str,
+    /// `--no-cache`: the lookup is skipped, the entry is still written.
+    no_cache: bool,
+    /// `--parallel=<n>`.
+    slots: Option<usize>,
+}
+
+impl Invocation<'_> {
+    fn has_flags(&self) -> bool {
+        self.no_cache || self.slots.is_some()
+    }
+}
+
+/// `<n>` of `--parallel=<n>` when it is a whole number from 1 to [`MAX_SLOTS`] written the way `String(n)` writes it
+/// (no sign, no leading zero, no exponent); Node takes any number there, and the others stay its.
+fn parse_slots(text: &str) -> Option<usize> {
+    if text.is_empty() || text.starts_with('0') || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+
+    text.parse().ok().filter(|slots| (1..=MAX_SLOTS).contains(slots))
+}
+
+/// Whether the arguments are `run <target>` with a plain target, followed by `--no-cache` and `--parallel=<n>`, each
+/// at most once, in any order.
+fn parse(args: &[String]) -> Option<Invocation<'_>> {
+    let [command, target, flags @ ..] = args else { return None };
+
+    if command != "run" || !is_target_word(target) {
+        return None;
+    }
+
+    let mut invocation = Invocation { target, no_cache: false, slots: None };
+
+    for flag in flags {
+        if flag == "--no-cache" && !invocation.no_cache {
+            invocation.no_cache = true;
+        } else {
+            let slots = flag.strip_prefix("--parallel=").filter(|_| invocation.slots.is_none())?;
+
+            invocation.slots = Some(parse_slots(slots)?);
+        }
+    }
+
+    Some(invocation)
 }
 
 /// A name that renders on one line and needs no escaping: printable ASCII, no space, not a flag.
@@ -74,8 +132,9 @@ fn is_target_word(text: &str) -> bool {
     !text.starts_with('-') && !text.is_empty() && is_ascii_graphic(text)
 }
 
-/// How a task of the run ended.
+/// How a task of the run ended. Only a run of hits is answered off unix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(unix), allow(dead_code))]
 enum Status {
     /// Its entry was in the cache.
     Hit,
@@ -244,7 +303,7 @@ struct Probed {
 }
 
 /// Asks the pinned tools (and Node, for the summary) for their versions, which costs a process each, so it waits
-/// until every task has hit; they are asked at the same time. Node asks before it starts the clock of the run, so the
+/// until every task has hit (or, for a task that misses, until just before it starts); they are asked at the same time. Node asks before it starts the clock of the run, so the
 /// time this takes is not part of the run's duration. Then checks that asking changed nothing the hits depended on.
 fn probe_and_recheck(gates: &Gates, target: &str, projects: &[RunProject], hits: &[Finished]) -> Option<Probed> {
     let clock = Instant::now();
@@ -285,11 +344,27 @@ fn probe_and_recheck(gates: &Gates, target: &str, projects: &[RunProject], hits:
     Some(Probed { node_version, started, took: clock.elapsed() })
 }
 
+/// What the native path does with the run.
+enum Decision {
+    /// Every task hit: the whole answer, printed and written at once.
+    Hit(Answer),
+    /// The one task misses: it runs.
+    #[cfg(unix)]
+    Miss(miss::Plan),
+}
+
 /// Reads the workspace, keys every task, and looks every key up. `None` means "Node answers".
-fn attempt(args: &[String]) -> Option<Answer> {
+fn attempt(args: &[String]) -> Option<Decision> {
     let started = SystemTime::now();
     let clock = Instant::now();
-    let target = parse(args)?.to_owned();
+    let invocation = parse(args)?;
+    let target = invocation.target.to_owned();
+
+    // A flag has not been compared with Node on Windows.
+    if cfg!(windows) && invocation.has_flags() {
+        return None;
+    }
+
     let gates = gates(args)?;
 
     size_thread_pool();
@@ -310,7 +385,24 @@ fn attempt(args: &[String]) -> Option<Answer> {
         return None;
     }
 
-    let mut hits = look_up_all(&keyer, &gates.cache)?;
+    let mut hits = if ids.len() > 1 {
+        if invocation.has_flags() {
+            return decline(reason::RUN_FLAGS_MANY_TASKS);
+        }
+
+        // Without a cache directory nothing hits, and a run of more than one task that misses is Node's: no file is
+        // read for it.
+        if !gates.cache.is_dir() {
+            return None;
+        }
+
+        look_up_all(&keyer, &gates.cache)?
+    } else {
+        match look_up_all(&keyer, &gates.cache).filter(|_| !invocation.no_cache) {
+            Some(hits) => hits,
+            None => return plan_miss(&gates, &invocation, &projects, &keyer, started, clock),
+        }
+    };
 
     sort_times(&mut hits);
 
@@ -335,7 +427,44 @@ fn attempt(args: &[String]) -> Option<Answer> {
         node_version: probed.node_version,
     };
 
-    answer.fits().then_some(answer)
+    answer.fits().then_some(Decision::Hit(answer))
+}
+
+/// The run of the one task of `keyer`, which misses the cache or skips it. An entry the lookup cannot read the way Node
+/// does (one with outputs, a traced one, one that is not text) is Node's, which would replace or replay it.
+#[cfg(unix)]
+fn plan_miss(
+    gates: &Gates,
+    invocation: &Invocation<'_>,
+    projects: &[RunProject],
+    keyer: &TaskKeyer,
+    started: SystemTime,
+    clock: Instant,
+) -> Option<Decision> {
+    let key = keyer.key(0).ok()?;
+
+    // A hit the lookup of hits did not take (a stored failure, which Node replays as a hit) is Node's, unless
+    // `--no-cache` skips the lookup.
+    if matches!(lookup_entry(&gates.cache, &key.hash).ok()?, CacheLookup::Hit(_)) && !invocation.no_cache {
+        return None;
+    }
+
+    let context =
+        miss::Context { gates, target: invocation.target, projects, key, slots: invocation.slots, started, clock };
+
+    miss::plan(context).map(Decision::Miss)
+}
+
+#[cfg(not(unix))]
+fn plan_miss(
+    _gates: &Gates,
+    _invocation: &Invocation<'_>,
+    _projects: &[RunProject],
+    _keyer: &TaskKeyer,
+    _started: SystemTime,
+    _clock: Instant,
+) -> Option<Decision> {
+    decline(reason::RUN_MISS_PLATFORM)
 }
 
 /// Writes `.vis/last-summary.json` exactly where and how a hit run does.
@@ -366,9 +495,15 @@ fn leave_to_node(raw_args: &[OsString]) -> ! {
     crate::process::delegate_because(reason, crate::process::Kind::of(reason), raw_args)
 }
 
-/// Answers `vis run <target>` natively when every task hits, or hands the whole invocation to Node.
+/// Answers `vis run <target>` natively when every task hits or its one task misses, or hands the whole invocation to
+/// Node.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
-    let Some(answer) = attempt(args) else { leave_to_node(raw_args) };
+    let answer = match attempt(args) {
+        None => leave_to_node(raw_args),
+        Some(Decision::Hit(answer)) => answer,
+        #[cfg(unix)]
+        Some(Decision::Miss(plan)) => miss::execute(plan, raw_args),
+    };
 
     // The summary comes first: if it cannot be written, Node reports that (on stderr) and this run
     // has printed nothing.
@@ -394,18 +529,45 @@ mod tests {
     }
 
     #[test]
-    fn only_run_with_a_plain_target_is_parsed() {
-        assert_eq!(parse(&argv(&["run", "build"])), Some("build"));
-        assert_eq!(parse(&argv(&["run", "build:ci"])), Some("build:ci"));
+    fn only_run_with_a_plain_target_and_the_two_flags_is_parsed() {
+        let plain = |target| Some(Invocation { target, no_cache: false, slots: None });
+
+        assert_eq!(parse(&argv(&["run", "build"])), plain("build"));
+        assert_eq!(parse(&argv(&["run", "build:ci"])), plain("build:ci"));
+        assert_eq!(
+            parse(&argv(&["run", "build", "--no-cache"])),
+            Some(Invocation { target: "build", no_cache: true, slots: None })
+        );
+        assert_eq!(
+            parse(&argv(&["run", "build", "--parallel=12", "--no-cache"])),
+            Some(Invocation { target: "build", no_cache: true, slots: Some(12) })
+        );
+        assert_eq!(
+            parse(&argv(&["run", "build", "--parallel=100000"])),
+            Some(Invocation { target: "build", no_cache: false, slots: Some(100_000) })
+        );
 
         for shape in [
             &["run"][..],
             &["run", "build", "extra"],
             &["run", "--parallel=2"],
+            &["run", "--no-cache", "build"],
             &["run", "-x"],
             &["run", ""],
             &["run", "a b"],
             &["run", "bu\u{e9}"],
+            &["run", "build", "--no-cache", "--no-cache"],
+            &["run", "build", "--parallel=2", "--parallel=3"],
+            &["run", "build", "--parallel", "2"],
+            &["run", "build", "--parallel="],
+            &["run", "build", "--parallel=0"],
+            &["run", "build", "--parallel=05"],
+            &["run", "build", "--parallel=-1"],
+            &["run", "build", "--parallel=+4"],
+            &["run", "build", "--parallel=1.5"],
+            &["run", "build", "--parallel=1e1"],
+            &["run", "build", "--parallel=100001"],
+            &["run", "build", "--cache"],
             &["list"],
         ] {
             assert_eq!(parse(&argv(shape)), None, "{shape:?}");

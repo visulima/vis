@@ -1,0 +1,492 @@
+//! Native `vis run <target>` for a run of one task that misses the cache (or skips it, `--no-cache`): the task runs
+//! through the same runner the Node CLI starts it with (`task_runner_core::ConcurrentRunner`), and the cache entry,
+//! `.vis/last-summary.json`, `.vis/last-failures/` and the output are what Node writes and prints.
+//!
+//! Starting the task is the point of no return: after that the run cannot go to Node, which would run it a second
+//! time. So [`plan`] settles everything first and names the reason for anything it cannot reproduce, and
+//! [`execute`] holds no hand-over once the header is printed. What it does after the task ends follows the Node run
+//! step by step:
+//!
+//! 1. the output, collected like `OutputRingBuffer` (`output.rs`), and the exit code of the runner's result, which is
+//!    `0` for a task stopped by SIGINT (a user interrupt is not a failure) and `128 + signal` for one a signal ended;
+//! 2. for a task that exited 0 and was not interrupted, the inputs it changed while it ran (each file of its key read
+//!    again, `#detectSelfModifiedInputs`), and when there are none, the cache entry (`write_entry`);
+//! 3. the line of the task and its output, then `.vis/last-failures/<id>.json` for a failure with output;
+//! 4. the footer, then `.vis/last-summary.json` unless a signal stopped the run, then the timing line;
+//! 5. for a failure, the error the Node CLI ends with on stderr (`Some tasks failed.`) and exit 1.
+//!
+//! SIGINT and SIGTERM are this process's own, as they are the Node run's: each stops the task (the core signals its
+//! process group) and keeps the entry and the summary from being written. SIGINT ends the run the way it ended for
+//! Node, with the success form and exit 0; SIGTERM with the failure form (`exit 143`) and exit 1.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::exit;
+use std::time::{Instant, SystemTime};
+
+use task_runner_core::concurrent::types::{
+    ConcurrentCommandConfig, ConcurrentRunnerOptions, ControlMessage, KillOthers, ProcessEvent, StdinMode,
+};
+use task_runner_core::{hash_file, write_entry, ConcurrentRunner, RunProject, TaskKey};
+use tokio::signal::unix::{signal, Signal, SignalKind};
+use tokio::sync::mpsc;
+
+use crate::process::reason;
+
+use super::child_env::child_environment;
+use super::output::{error_tail, json_string, lossy, OutputBuffer};
+use super::preflight::{decline, nothing_to_sweep, Gates};
+use super::summary_json::iso;
+use super::wrap::fits_one_column;
+use super::{probe_and_recheck, Answer, Finished, Status};
+
+/// Tasks in flight at once when `--parallel` is not given: the `VIS_TASK_SLOTS` a child sees.
+const DEFAULT_SLOTS: usize = 3;
+
+/// A run of one task that misses, settled before anything is printed or started.
+pub(super) struct Plan {
+    answer: Answer,
+    root: PathBuf,
+    cache: PathBuf,
+    script: String,
+    /// The project directory relative to the root, as the failure log names it.
+    project_root: String,
+    directory: PathBuf,
+    environment: std::collections::HashMap<String, String>,
+    clock: Instant,
+}
+
+/// What the attempt settled about the run before it decided the one task misses.
+pub(super) struct Context<'a> {
+    pub(super) gates: &'a Gates,
+    pub(super) target: &'a str,
+    pub(super) projects: &'a [RunProject],
+    pub(super) key: TaskKey,
+    pub(super) slots: Option<usize>,
+    pub(super) started: SystemTime,
+    pub(super) clock: Instant,
+}
+
+/// `access(path, W_OK)`: whether this process may create and replace entries in the directory `path`, or write the
+/// file `path`.
+fn is_writable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    let Ok(text) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+
+    // SAFETY: `text` is a NUL-terminated path that lives for the call.
+    unsafe { libc::access(text.as_ptr(), libc::W_OK) == 0 }
+}
+
+/// Whether `.vis/last-summary.json` under `root` can be written: `.vis` is a writable directory (or can be made in
+/// the root) and the file is absent or a writable file.
+fn summary_is_writable(root: &Path) -> bool {
+    let directory = root.join(".vis");
+
+    if !directory.exists() {
+        return is_writable(root);
+    }
+
+    let summary = directory.join("last-summary.json");
+
+    directory.is_dir() && is_writable(&directory) && (!summary.exists() || (summary.is_file() && is_writable(&summary)))
+}
+
+/// Settles a run of the one task of `context`, which misses the cache. `None` sends the run to Node, naming the
+/// reason where it is one of the shapes this path does not answer.
+pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
+    if !cfg!(unix) {
+        return decline(reason::RUN_MISS_PLATFORM);
+    }
+
+    let gates = context.gates;
+    let key = context.key;
+    let project = context.projects.iter().find(|project| key.id == format!("{}:{}", project.name, context.target))?;
+    let script = project.script.clone().filter(|script| !script.is_empty())?;
+
+    // The notice of a task that changes its own inputs names them, wrapped where the renderer wraps it.
+    if !fits_one_column(&key.id) || !key.details.nodes.iter().all(|node| fits_one_column(&node[0])) {
+        return decline(reason::RUN_MISS_INPUT_PATHS);
+    }
+
+    if !super::script_shell::is_certainly_unset(&gates.root) {
+        return decline(reason::RUN_MISS_SCRIPT_SHELL);
+    }
+
+    let directory = gates.root.join(&project.root);
+    let slots = context.slots.unwrap_or(DEFAULT_SLOTS);
+    let Some(environment) = child_environment(&gates.root, &directory, slots) else {
+        return decline(reason::RUN_MISS_ENVIRONMENT);
+    };
+
+    if !summary_is_writable(&gates.root) {
+        return decline(reason::RUN_MISS_NOT_WRITABLE);
+    }
+
+    let now = SystemTime::now();
+    let task = Finished {
+        key,
+        graph_index: 0,
+        status: Status::Success,
+        code: 0,
+        terminal_output: String::new(),
+        self_modified: Vec::new(),
+        started: now,
+        ended: now,
+        milliseconds: 0,
+    };
+
+    // The pinned tools, and Node's version for the summary; asking them can change the key, which is checked again.
+    let probed = probe_and_recheck(gates, context.target, context.projects, std::slice::from_ref(&task))?;
+
+    // Node makes the cache directory on every run; the entry is written into it after the task.
+    if fs::create_dir_all(&gates.cache).is_err() || !gates.cache.is_dir() || !is_writable(&gates.cache) {
+        return decline(reason::RUN_MISS_NOT_WRITABLE);
+    }
+
+    // Node's background sweep would remove an expired entry while the task runs; this path does not sweep.
+    if !nothing_to_sweep(&gates.cache) {
+        return None;
+    }
+
+    Some(Plan {
+        answer: Answer {
+            look: gates.look,
+            tasks: vec![task],
+            target: context.target.to_owned(),
+            started: context.started,
+            ended: now,
+            milliseconds: 0,
+            arch: gates.arch,
+            platform: gates.platform,
+            node_version: probed.node_version,
+        },
+        root: gates.root.clone(),
+        cache: gates.cache.clone(),
+        script,
+        project_root: project.root.clone(),
+        directory,
+        environment,
+        clock: context.clock,
+    })
+}
+
+/// What the task did.
+struct Ran {
+    /// The output as `OutputRingBuffer.toString()` holds it.
+    output: Vec<u16>,
+    /// The exit code of the runner's result: 1 when the command could not be started.
+    code: i32,
+    /// Whether SIGINT or SIGTERM stopped the run.
+    aborted: bool,
+}
+
+/// One event of the runner: each line of either stream goes into the buffer in the order it arrives.
+fn take(buffer: &mut OutputBuffer, event: ProcessEvent) {
+    match event {
+        ProcessEvent::Stdout { text, .. } | ProcessEvent::Stderr { text, .. } => buffer.push_line(&text),
+        ProcessEvent::Lines { text, .. } => text.split('\n').for_each(|line| buffer.push_line(line)),
+        // A command that cannot be started closes with exit code 1; its error message is not output.
+        ProcessEvent::Started { .. } | ProcessEvent::Close { .. } | ProcessEvent::Error { .. } => {}
+    }
+}
+
+/// Runs `config` to its end, turning SIGINT into an interrupt of the run and SIGTERM into its termination.
+async fn run_task(config: ConcurrentCommandConfig, mut interrupt: Signal, mut terminate: Signal) -> Ran {
+    // The options `runConcurrently` gets from the executor: stop the others on a failure; the rest is the default.
+    let runner = ConcurrentRunner::new(
+        vec![config],
+        &ConcurrentRunnerOptions { kill_others: vec![KillOthers::Failure], ..ConcurrentRunnerOptions::default() },
+    );
+    let (events, mut received) = mpsc::unbounded_channel();
+    let (control, control_received) = mpsc::unbounded_channel();
+    let mut buffer = OutputBuffer::default();
+    let mut aborted = false;
+    let run = runner.run(events, control_received);
+
+    tokio::pin!(run);
+
+    let result = loop {
+        tokio::select! {
+            result = &mut run => break result,
+            Some(event) = received.recv() => take(&mut buffer, event),
+            Some(()) = interrupt.recv() => {
+                aborted = true;
+                let _ = control.send(ControlMessage::Abort { graceful: true });
+            }
+            Some(()) = terminate.recv() => {
+                aborted = true;
+                let _ = control.send(ControlMessage::Abort { graceful: false });
+            }
+        }
+    };
+
+    // Every event is queued before the run returns.
+    while let Ok(event) = received.try_recv() {
+        take(&mut buffer, event);
+    }
+
+    Ran { output: buffer.finish(), code: result.close_events.first().map_or(1, |close| close.exit_code), aborted }
+}
+
+/// The inputs of `key` whose content changed since it was computed, by workspace-relative path in key order. A file
+/// that can no longer be read does not count, as in Node.
+fn changed_inputs(root: &Path, key: &TaskKey) -> Vec<String> {
+    key.details
+        .nodes
+        .iter()
+        .filter(|node| {
+            root.join(&node[0]).to_str().and_then(|path| hash_file(path).ok()).is_some_and(|hash| hash != node[1])
+        })
+        .map(|node| node[0].clone())
+        .collect()
+}
+
+/// `encodeURIComponent` of printable ASCII: everything but letters, digits and `-_.!~*'()` is escaped.
+fn encode_uri_component(text: &str) -> String {
+    text.bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+                (byte as char).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
+/// `.vis/last-failures/<id>.json` as `FailureLogLifeCycle` writes it (`JSON.stringify(entry, undefined, 2)` and a
+/// line break; `exitCode` and `runId` are undefined and left out). Best effort, like Node's.
+fn write_failure_log(plan: &Plan, task: &Finished, output: &[u16]) {
+    let directory = plan.root.join(".vis").join("last-failures");
+    let text = format!(
+        "{{\n  \"command\": {},\n  \"cwd\": {},\n  \"hash\": {},\n  \"status\": \"failure\",\n  \"taskId\": {},\n  \"terminalOutput\": {},\n  \"timestamp\": \"{}\"\n}}\n",
+        crate::js::json_string(&plan.script),
+        crate::js::json_string(&plan.project_root),
+        crate::js::json_string(&task.key.hash),
+        crate::js::json_string(&task.key.id),
+        json_string(output),
+        iso(SystemTime::now()),
+    );
+
+    if fs::create_dir_all(&directory).is_ok() {
+        let _ = fs::write(directory.join(format!("{}.json", encode_uri_component(&task.key.id))), text);
+    }
+}
+
+/// The error the Node CLI ends a failed run with (`reportRunOutcome`), as its error handler prints it.
+fn failure_error(task: &Finished, output: &[u16]) -> String {
+    let tail = lossy(&error_tail(output));
+    let lines: Vec<String> = tail.split('\n').map(|line| format!("    {line}")).collect();
+
+    format!("Some tasks failed.\n  {} (exit {}):\n{}\n", task.key.id, task.code, lines.join("\n"))
+}
+
+/// `logger.warn` of a cache write that failed, as pail prints it where the layout is known.
+fn write_warning(message: &str) -> String {
+    crate::pail::Layout::detect(&[])
+        .map_or_else(|| format!("{message}\n"), |layout| layout.block(crate::pail::Level::Warning, message))
+}
+
+/// Raises the soft limit of open files the way the Node runtime does at startup (`PlatformInit` in `src/node.cc`), so
+/// the task inherits the limit it would inherit from the Node CLI: the hard limit when there is one, else the highest
+/// value up to 2^20 the system takes, found by halving the range.
+fn raise_open_files_limit() {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+
+    // SAFETY: `limit` is a valid `rlimit` for the call to fill in.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) } != 0 || limit.rlim_cur == limit.rlim_max {
+        return;
+    }
+
+    let (mut low, mut high) = if limit.rlim_max == libc::RLIM_INFINITY {
+        (limit.rlim_cur, 1 << 20)
+    } else {
+        (limit.rlim_max, limit.rlim_max)
+    };
+
+    loop {
+        limit.rlim_cur = low + (high - low) / 2;
+
+        // SAFETY: `limit` is a valid `rlimit` for the call to read.
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) } == 0 {
+            low = limit.rlim_cur;
+        } else {
+            high = limit.rlim_cur;
+        }
+
+        if low + 1 >= high {
+            break;
+        }
+    }
+}
+
+fn print(stream: &mut impl Write, text: &str) {
+    let _ = stream.write_all(text.as_bytes()).and_then(|()| stream.flush());
+}
+
+/// Runs the task of `plan` and ends the process the way the Node run ends. Only the runtime and the signal handlers
+/// are set up before the header: a failure there still hands the run to Node, as nothing has been printed.
+pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+        super::leave_to_node(raw_args)
+    };
+    let Ok((interrupt, terminate)) = runtime.block_on(async {
+        Ok::<_, std::io::Error>((signal(SignalKind::interrupt())?, signal(SignalKind::terminate())?))
+    }) else {
+        super::leave_to_node(raw_args)
+    };
+
+    // The point of no return: from here on the run is this process's.
+    let mut stdout = std::io::stdout().lock();
+    let mut stderr = std::io::stderr().lock();
+    let id = plan.answer.tasks[0].key.id.clone();
+
+    print(&mut stdout, &format!("{}{}", plan.answer.header(), plan.answer.look.start_line(&id)));
+
+    let config = ConcurrentCommandConfig {
+        command: plan.script.clone(),
+        name: Some(id),
+        cwd: Some(plan.directory.to_string_lossy().into_owned()),
+        env: Some(std::mem::take(&mut plan.environment)),
+        shell: None,
+        stdin: StdinMode::Null,
+        inherit_env: Some(false),
+        pty_size: None,
+    };
+    raise_open_files_limit();
+
+    let task_started = SystemTime::now();
+    let task_clock = Instant::now();
+    let ran = runtime.block_on(run_task(config, interrupt, terminate));
+    let text = lossy(&ran.output);
+    let mut warnings = String::new();
+    let mut written = None;
+
+    {
+        let task = &mut plan.answer.tasks[0];
+
+        task.code = i64::from(ran.code);
+        task.status = if ran.code == 0 { Status::Success } else { Status::Failure };
+        task.terminal_output.clone_from(&text);
+        task.started = task_started;
+        task.ended = SystemTime::now();
+        task.milliseconds = task_clock.elapsed().as_millis() as u64;
+
+        if ran.code == 0 && !ran.aborted {
+            task.self_modified = changed_inputs(&plan.root, &task.key);
+
+            if task.self_modified.is_empty() {
+                match write_entry(&plan.cache, &task.key.hash, 0, &text) {
+                    Ok(entry) => written = Some(entry),
+                    Err(error) => warnings.push_str(&write_warning(&error.to_string())),
+                }
+            }
+        }
+    }
+
+    print(&mut stderr, &warnings);
+
+    let task = &plan.answer.tasks[0];
+    let mut out = plan.answer.finished(task);
+
+    if task.status == Status::Failure && !ran.output.is_empty() {
+        write_failure_log(&plan, task, &ran.output);
+    }
+
+    plan.answer.milliseconds = plan.clock.elapsed().as_millis() as u64;
+    plan.answer.ended = SystemTime::now();
+    out.push_str(&plan.answer.footer());
+
+    // `generateRunSummary` and `writeLastRunSummary`, skipped for a run a signal stopped.
+    if !ran.aborted {
+        let written_summary = plan.answer.summary().and_then(|summary| {
+            let directory = plan.root.join(".vis");
+
+            fs::create_dir_all(&directory).ok()?;
+            fs::write(directory.join("last-summary.json"), summary).ok()
+        });
+
+        if written_summary.is_none() {
+            print(&mut stderr, "[task-runner] Failed to persist run summary: the summary could not be written\n");
+        }
+    }
+
+    print(&mut stdout, &out);
+
+    if let Some(entry) = written {
+        entry.wait_for_cleanup();
+    }
+
+    if task.status == Status::Failure {
+        print(&mut stderr, &failure_error(task, &ran.output));
+
+        exit(1);
+    }
+
+    exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task_ids_are_encoded_like_encode_uri_component() {
+        assert_eq!(encode_uri_component("p1:build"), "p1%3Abuild");
+        assert_eq!(encode_uri_component("@acme/app:test"), "%40acme%2Fapp%3Atest");
+        assert_eq!(encode_uri_component("a-b_c.d!e~f*g'h(i)j"), "a-b_c.d!e~f*g'h(i)j");
+        assert_eq!(encode_uri_component("a b+c"), "a%20b%2Bc");
+    }
+
+    fn finished(id: &str, code: i64) -> Finished {
+        let now = SystemTime::now();
+
+        Finished {
+            key: TaskKey {
+                id: id.to_owned(),
+                hash: "0".repeat(32),
+                keyed: true,
+                details: task_runner_core::TaskHashDetails {
+                    command: String::new(),
+                    nodes: Vec::new(),
+                    implicit_deps: None,
+                    runtime: None,
+                },
+            },
+            graph_index: 0,
+            status: Status::Failure,
+            code,
+            terminal_output: String::new(),
+            self_modified: Vec::new(),
+            started: now,
+            ended: now,
+            milliseconds: 0,
+        }
+    }
+
+    /// What the Node CLI printed on stderr for `echo out-line && echo err-line >&2 && exit 3`, and for a task that a
+    /// signal ended with no output.
+    #[test]
+    fn the_failure_error_is_what_node_prints() {
+        let output: Vec<u16> = "out-line\nerr-line\n".encode_utf16().collect();
+
+        assert_eq!(
+            failure_error(&finished("p1:build", 3), &output),
+            "Some tasks failed.\n  p1:build (exit 3):\n    out-line\n    err-line\n    \n"
+        );
+        assert_eq!(
+            failure_error(&finished("p1:build", 143), &[]),
+            "Some tasks failed.\n  p1:build (exit 143):\n    \n"
+        );
+
+        let long: Vec<u16> = format!("{}\nend", "z".repeat(2100)).encode_utf16().collect();
+        let error = failure_error(&finished("p1:build", 1), &long);
+
+        assert!(error.starts_with(&format!(
+            "Some tasks failed.\n  p1:build (exit 1):\n    \u{2026}{}\n    end\n",
+            "z".repeat(1996)
+        )));
+    }
+}
