@@ -1,19 +1,41 @@
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { findPackageJsonSync } from "@visulima/package";
-
-import pkg from "../../package.json";
+import { version as buildTimeVersion } from "../../package.json";
 
 // The version literal inlined by the bundler. CI builds every package *before*
 // semantic-release bumps the manifests, so in a published tarball this value is
 // always one release behind (visulima/visulima#741) — it is only a last-resort
 // fallback for exotic layouts where the manifest can't be located at runtime.
-const BUILD_TIME_VERSION = pkg.version;
+const BUILD_TIME_VERSION = buildTimeVersion;
 
 const PACKAGE_NAME = "@visulima/vis";
 
 let cachedVersion: string | undefined;
+
+/**
+ * Read the nearest `package.json` at or above `start`. A plain upward walk over `node:fs`: this runs
+ * on every start, and `@visulima/package` (the usual finder) is a large module to load for a read
+ * this small.
+ */
+const readNearestManifest = (start: string): { name?: unknown; version?: unknown } => {
+    for (let directory = start; ; directory = dirname(directory)) {
+        let raw: string;
+
+        try {
+            raw = readFileSync(join(directory, "package.json"), "utf8");
+        } catch (error) {
+            if (dirname(directory) === directory) {
+                throw error;
+            }
+
+            continue;
+        }
+
+        return JSON.parse(raw) as { name?: unknown; version?: unknown };
+    }
+};
 
 /**
  * Resolve vis's own version from the `package.json` that actually shipped,
@@ -40,7 +62,7 @@ const getPackageVersion = (): string => {
         // Walk up from this module's location, not from `process.cwd()` — the
         // nearest manifest above `dist/**` is vis's own, at whatever depth the
         // bundler happened to place the chunk.
-        const { packageJson } = findPackageJsonSync(dirname(fileURLToPath(import.meta.url)), { json5: false, yaml: false });
+        const packageJson = readNearestManifest(dirname(fileURLToPath(import.meta.url)));
 
         if (packageJson.name === PACKAGE_NAME && typeof packageJson.version === "string") {
             cachedVersion = packageJson.version;
