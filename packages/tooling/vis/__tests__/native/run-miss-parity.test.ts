@@ -81,9 +81,12 @@ interface Start {
     openFiles?: number;
 }
 
+/** The helper script a case with a soft limit of open files starts the program through: the limit and the program are its arguments. */
+const OPEN_FILES_HELPER = 'ulimit -S -n "$1" && shift && exec "$@"\n';
+
 /** `command` and `args` as `spawnSync` takes them, under the soft limit of open files of `start`. */
-const launch = (command: string, args: string[], start: Start): [string, string[]] =>
-    (start.openFiles === undefined ? [command, args] : ["/bin/sh", ["-c", `ulimit -S -n ${String(start.openFiles)}; exec "$0" "$@"`, command, ...args]]);
+const launch = (helper: string, command: string, args: string[], start: Start): [string, string[]] =>
+    (start.openFiles === undefined ? [command, args] : ["/bin/sh", [helper, String(start.openFiles), command, ...args]]);
 
 /**
  * The environment the binary hands to the Node CLI when it starts on its own: the one it was started with, and what it
@@ -220,15 +223,17 @@ const readsNpmConfig = ((): boolean => {
 })();
 
 describe.skipIf(!runnable || !readsNpmConfig)("vis run, one task that misses: native vs Node", { timeout: 120_000 }, () => {
-    const paths = { declineLog: "", scratch: "", stub: "" };
+    const paths = { declineLog: "", openFilesHelper: "", scratch: "", stub: "" };
     let counter = 0;
 
     beforeAll(() => {
         paths.scratch = realpathSync(mkdtempSync(join(tmpdir(), "vis-run-miss-")));
         paths.stub = join(paths.scratch, "stub.mjs");
         paths.declineLog = join(paths.scratch, "declines.log");
+        paths.openFilesHelper = join(paths.scratch, "open-files.sh");
 
         writeFileSync(paths.stub, `console.log("${marker}");\nprocess.exit(99);\n`);
+        writeFileSync(paths.openFilesHelper, OPEN_FILES_HELPER);
     });
 
     afterAll(() => {
@@ -254,7 +259,7 @@ describe.skipIf(!runnable || !readsNpmConfig)("vis run, one task that misses: na
 
     /** The Node CLI; for a case that starts the binary on its own, with the environment the binary would hand it. */
     const runNode = (cwd: string, args: string[], env: Record<string, string> = baseEnvironment(), start: Start = {}): SpawnSyncReturns<string> => {
-        const [command, argv] = launch(process.execPath, [nodeEntry, ...args], start);
+        const [command, argv] = launch(paths.openFilesHelper, process.execPath, [nodeEntry, ...args], start);
 
         return spawnSync(command, argv, {
             cwd,
@@ -264,7 +269,7 @@ describe.skipIf(!runnable || !readsNpmConfig)("vis run, one task that misses: na
     };
 
     const runNative = (cwd: string, args: string[], env: Record<string, string> = baseEnvironment(), start: Start = {}): SpawnSyncReturns<string> => {
-        const [command, argv] = launch(binary as string, args, start);
+        const [command, argv] = launch(paths.openFilesHelper, binary as string, args, start);
 
         return spawnSync(command, argv, { cwd, encoding: "utf8", env: nativeEnvironment(paths.stub, paths.declineLog, env, start) });
     };
