@@ -4,7 +4,7 @@
  * that text between the two sides byte for byte, so the environment is as much part of the contract as the arguments.
  *
  * What the launcher and the shell add to a child is not part of what the run hands the package manager, so it is left out
- * of the dump: the variables the native launcher keeps for its own hand-over, the decline census's log (set on the binary's
+ * of the dump: the variables the native launcher keeps for its own hand-over, the decline census's log and debug switch (set on the binary's
  * side only), the log file a suite hands each side (a different path on each), what `sh` itself exports, and `__CF_USER_TEXT_ENCODING`, which macOS adds to the environment of any Node
  * process at start-up (a login shell has it already, so a real run hands it to both sides alike).
  */
@@ -15,6 +15,7 @@ const NOT_DUMPED = [
     "PWD",
     "SHLVL",
     "STUB_LOG",
+    "VIS_DEBUG_DECLINE",
     "VIS_DECLINE_LOG",
     "VIS_FALLBACK_ENTRY",
     "VIS_LAUNCHER",

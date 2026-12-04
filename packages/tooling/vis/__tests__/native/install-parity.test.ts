@@ -260,7 +260,7 @@ const INTEGRITY = {
 };
 
 /**
- * A `packageManager` pin that names the detected manager: Node starts the manager as `corepack &lt;manager> ...` where a
+ * A `packageManager` pin that names the detected manager: Node starts the manager through `corepack`, with the manager as its first argument, where a
  * `corepack` is on PATH, and the manager itself where none is. The stub `corepack` writes its arguments, working directory
  * and whole environment to stdout, so the comparison covers what the child is started with and not only what it prints.
  */
@@ -285,7 +285,11 @@ const COREPACK_CASES: ParityCase[] = [
     ),
     // Every flag shape the native side parses, with a pin.
     ...SHAPES.map((args): ParityCase => {
-        return { args, corepack: "used", files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: `pnpm@9.0.0: vis ${args.join(" ")}` };
+        return { args, corepack: "used", files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: `pnpm@9.0.0, shape: vis ${args.join(" ")}` };
+    }),
+    // A pin with `workspaces` and no lockfile makes the directory a root for npm and yarn too.
+    ...(["npm@10.9.0", "yarn@4.1.0"] as const).map((pin): ParityCase => {
+        return { args: ["install"], corepack: "used", files: { "package.json": JSON.stringify({ ...PACKAGE, packageManager: pin, workspaces: ["packages/*"] }) }, fixture: "pnpm-bare", label: `${pin} with workspaces and no lockfile` };
     }),
     // A pin and a workspace file without a lockfile makes the directory a root, and the security notice follows.
     { args: ["install"], corepack: "used", files: { ...withPin("pnpm-bare", "pnpm@9.0.0"), "pnpm-workspace.yaml": "packages: []\n" }, fixture: "pnpm-bare", label: "a pin and a workspace file without a lockfile" },

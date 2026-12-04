@@ -1,6 +1,7 @@
 //! What Node decides about the package manager before it looks at a lockfile: the installer chosen from the
 //! environment, a `packageManager` pin in an ancestor, and Corepack. The native commands leave the run to Node when
-//! any of these applies, because the manager they would pick from the lockfile could differ.
+//! any of these applies, because the manager they would pick from the lockfile could differ; `install` and `add`
+//! instead start the manager as Node does for a pin they reproduce ([`start_for`]).
 
 use std::env;
 use std::fs;

@@ -280,7 +280,7 @@ const INTEGRITY = {
 };
 
 /**
- * A `packageManager` pin that names the detected manager: Node starts the manager as `corepack &lt;manager> ...` where a
+ * A `packageManager` pin that names the detected manager: Node starts the manager through `corepack`, with the manager as its first argument, where a
  * `corepack` is on PATH, and the manager itself where none is. The stub `corepack` logs its arguments, working directory and
  * whole environment, so the comparison covers what the child is started with. A command the resolver gives another binary
  * (the global form of pnpm's `add` is npm's) is started as it is, which Node does too.
@@ -306,7 +306,11 @@ const COREPACK_CASES: ParityCase[] = [
     ),
     // Every flag shape the native side parses, with a pin.
     ...SHAPES.map((args): ParityCase => {
-        return { args, corepack: args.includes("-g") ? "idle" : "used", files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: `pnpm@9.0.0: vis ${args.join(" ")}` };
+        return { args, corepack: args.includes("-g") ? "idle" : "used", files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: `pnpm@9.0.0, shape: vis ${args.join(" ")}` };
+    }),
+    // A pin with `workspaces` and no lockfile makes the directory a root for npm and yarn too.
+    ...(["npm@10.9.0", "yarn@4.1.0"] as const).map((pin): ParityCase => {
+        return { args: ["add", "react", FLAG], corepack: "used", files: { "package.json": JSON.stringify({ ...PACKAGE, packageManager: pin, workspaces: ["packages/*"] }) }, fixture: "pnpm-bare", label: `${pin} with workspaces and no lockfile` };
     }),
     { args: ["add", "react", FLAG], corepack: "used", files: { ...withPin("pnpm-bare", "pnpm@9.0.0"), "pnpm-workspace.yaml": "packages: []\n" }, fixture: "pnpm-bare", label: "a pin and a workspace file without a lockfile" },
     { args: ["add", "react", FLAG], corepack: "used", files: withPin("pnpm-single", `pnpm@9.0.0+${INTEGRITY.sha512}`), fixture: "pnpm-single", label: "a pin with a sha512 integrity hash" },
