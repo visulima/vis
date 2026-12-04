@@ -1,7 +1,7 @@
-//! Inspection probes for the shared task-key code (`task-runner-core`'s `run_key`
-//! and `cache_entry`): the task keys and the cache lookup the native `vis run`
-//! computes, exposed so the TypeScript suite can assert they equal Node's.
-//! Nothing in the engine calls them.
+//! Inspection probes for the shared task-key and cache-entry code
+//! (`task-runner-core`'s `run_key`, `cache_entry` and `cache_write`): the task keys,
+//! the cache lookup and the cache write the native `vis run` performs, exposed so
+//! the TypeScript suite can assert they equal Node's. Nothing in the engine calls them.
 
 use napi_derive::napi;
 use task_runner_core as core;
@@ -97,6 +97,21 @@ pub fn native_run_task_keys(
         Err(reason) => {
             NativeRunTaskKeys { keys: Vec::new(), roots: Vec::new(), not_reproducible: Some(reason.to_string()) }
         }
+    }
+}
+
+/// Writes the cache entry of a task without outputs to `cache_dir` as `Cache.put` would, and
+/// returns the failure message (`cache write failed: ...`), or `null` once it is written and
+/// the entry it replaced is removed.
+#[napi(catch_unwind)]
+pub fn native_run_write_entry(cache_dir: String, hash: String, code: i64, terminal_output: String) -> Option<String> {
+    match core::write_entry(std::path::Path::new(&cache_dir), &hash, code, &terminal_output) {
+        Ok(written) => {
+            written.wait_for_cleanup();
+
+            None
+        }
+        Err(error) => Some(error.to_string()),
     }
 }
 
