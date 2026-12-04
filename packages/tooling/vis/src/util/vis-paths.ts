@@ -39,8 +39,6 @@
  * and that's the desired lifecycle.
  */
 
-import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir, platform } from "node:os";
 
@@ -57,7 +55,12 @@ export const getVisStateDir = (): string => join(getVisHomeDir(), "state");
  * the same repo (e.g. main and a `git worktree`) produce different hashes
  * because their absolute paths differ — that isolation is intentional.
  */
-export const hashWorkspace = (workspaceRoot: string): string => createHash("sha256").update(workspaceRoot).digest("hex").slice(0, 12);
+export const hashWorkspace = (workspaceRoot: string): string => {
+    // Resolved on first use: loading `node:crypto` costs a few milliseconds that most runs never need.
+    const { createHash } = process.getBuiltinModule("node:crypto");
+
+    return createHash("sha256").update(workspaceRoot).digest("hex").slice(0, 12);
+};
 
 export const getVisWorkspaceDir = (workspaceRoot: string): string => join(getVisHomeDir(), "workspaces", hashWorkspace(workspaceRoot));
 
@@ -108,6 +111,8 @@ export const cleanupLegacyTaskRunnerLayout = (workspaceRoot: string): void => {
         }
 
         try {
+            // Resolved only when a legacy layout exists: `node:child_process` pulls in the socket stack.
+            const { spawn } = process.getBuiltinModule("node:child_process");
             const child = isWindows
                 ? spawn("cmd.exe", ["/c", "rmdir", "/s", "/q", path], { detached: true, stdio: "ignore" })
                 : spawn("rm", ["-rf", path], { detached: true, stdio: "ignore" });

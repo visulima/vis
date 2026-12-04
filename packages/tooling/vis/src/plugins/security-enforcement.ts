@@ -2,12 +2,7 @@ import type { Plugin } from "@visulima/cerebro";
 import { isAccessibleSync, readJsonSync } from "@visulima/fs";
 import { join } from "@visulima/path";
 
-import { pail } from "../io/logger";
-import { detectPm } from "../pm/pm-runner";
-import { isMarshallDisabled } from "../security/marshalls/registry";
-import { buildEnabledProviders, fetchAllReports } from "../security/registry";
-import { checkPmNativeConfigDrift, emitSecurityWarnings, enforceScriptSecurity, formatDriftReport, runApprovedScripts } from "../security/security";
-import { formatSecurityOverview } from "../security/socket-security";
+import type { enforceScriptSecurity } from "../security/security";
 
 const INSTALL_COMMANDS = new Set(["add", "install", "update"]);
 const PM_COMMANDS = new Set(["add", "dedupe", "install", "remove", "update"]);
@@ -66,6 +61,21 @@ const resolveInstalledPackages = (workspaceRoot: string): { name: string; versio
     return packages;
 };
 
+// Only the package-manager verbs reach the security stack (pm-runner, providers, drift checks), so it is
+// imported on demand: every other command, `--version` and `--help` included, never loads it.
+const loadSecurity = async () => {
+    const [{ pail }, { detectPm }, { isMarshallDisabled }, { buildEnabledProviders, fetchAllReports }, security, { formatSecurityOverview }] = await Promise.all([
+        import("../io/logger"),
+        import("../pm/pm-runner"),
+        import("../security/marshalls/registry"),
+        import("../security/registry"),
+        import("../security/security"),
+        import("../security/socket-security"),
+    ]);
+
+    return { buildEnabledProviders, detectPm, fetchAllReports, formatSecurityOverview, isMarshallDisabled, pail, security };
+};
+
 const securityEnforcementPlugin: Plugin = {
     afterCommand: async (toolbox) => {
         if (process.exitCode && process.exitCode !== 0) {
@@ -75,12 +85,19 @@ const securityEnforcementPlugin: Plugin = {
         // `enforcement` only exists when beforeCommand's installScripts gate passed,
         // so an extra `isMarshallDisabled("installScripts")` check here would be redundant.
         const enforcement = (toolbox as unknown as Record<string, unknown>).scriptEnforcement as ReturnType<typeof enforceScriptSecurity> | undefined;
+        const command = process.argv[2] ?? "";
+
+        // Nothing below applies to a command that neither installs nor recorded an enforcement.
+        if (!enforcement && !INSTALL_COMMANDS.has(command)) {
+            return;
+        }
+
+        const { buildEnabledProviders, detectPm, fetchAllReports, formatSecurityOverview, isMarshallDisabled, pail, security } = await loadSecurity();
+        const { checkPmNativeConfigDrift, formatDriftReport, runApprovedScripts } = security;
 
         if (enforcement?.postInstallPackages.length && toolbox.workspaceRoot) {
             runApprovedScripts(toolbox.workspaceRoot, enforcement.postInstallPackages);
         }
-
-        const command = process.argv[2] ?? "";
 
         // Native-config drift check — runs after install/update/add to nudge
         // users when vis.config security settings have diverged from what
@@ -167,13 +184,14 @@ const securityEnforcementPlugin: Plugin = {
         const command = process.argv[2] ?? "";
 
         if (PM_COMMANDS.has(command) && toolbox.visConfig && toolbox.workspaceRoot) {
+            const { detectPm, isMarshallDisabled, security } = await loadSecurity();
             const pm = detectPm(toolbox.workspaceRoot);
             const willEnforce = INSTALL_COMMANDS.has(command);
 
-            emitSecurityWarnings(toolbox.visConfig, pm.name, willEnforce);
+            security.emitSecurityWarnings(toolbox.visConfig, pm.name, willEnforce);
 
             if (willEnforce && !isMarshallDisabled("installScripts")) {
-                const enforcement = enforceScriptSecurity(pm.name, toolbox.workspaceRoot, toolbox.visConfig);
+                const enforcement = security.enforceScriptSecurity(pm.name, toolbox.workspaceRoot, toolbox.visConfig);
 
                 for (const w of enforcement.warnings) {
                     toolbox.logger.warn(`security: ${w}`);

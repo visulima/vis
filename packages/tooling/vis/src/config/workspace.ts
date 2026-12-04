@@ -1546,7 +1546,7 @@ const loadVisTaskConfigsForWorkspace = async (workspaceRoot: string, config: Vis
     return result;
 };
 
-export { type StagedConfig } from "../staged";
+export type { StagedConfig } from "../staged";
 export {
     buildProjectGraph,
     collectTargetDefaults,

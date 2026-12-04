@@ -13,16 +13,28 @@ import type { CommandExecute, Toolbox } from "@visulima/cerebro";
 const execute = async (toolbox: Toolbox): Promise<void> => {
     const helpCommand = toolbox.runtime.getCommands().get("help");
 
-    if (typeof helpCommand?.execute !== "function") {
+    // `commandName: "help"` + the positional `["release"]` is exactly what
+    // `vis help release` produces, which resolves to this command and renders
+    // its Subcommands section.
+    const helpToolbox = { ...toolbox, argument: ["release"], commandName: "help" };
+
+    if (typeof helpCommand?.execute === "function") {
+        await helpCommand.execute(helpToolbox);
+
+        return;
+    }
+
+    // The CLI registers `help` with a loader (the renderer is imported on first use), so a command that
+    // carries only a loader is resolved here; the built-in class-based command has an `execute` method.
+    const lazyHelp = await helpCommand?.loader?.();
+
+    if (lazyHelp === undefined) {
         toolbox.logger.info("Run \"vis release <subcommand> --help\" — for example \"vis release status --help\".");
 
         return;
     }
 
-    // `commandName: "help"` + the positional `["release"]` is exactly what
-    // `vis help release` produces, which resolves to this command and renders
-    // its Subcommands section.
-    await helpCommand.execute({ ...toolbox, argument: ["release"], commandName: "help" });
+    await Promise.resolve(lazyHelp.default(helpToolbox));
 };
 
 export default execute as CommandExecute<Toolbox>;

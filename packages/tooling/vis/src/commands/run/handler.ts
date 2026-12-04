@@ -15,7 +15,6 @@ import { prepareRun } from "./prepare-run";
 import { createRunCleanup } from "./run-cleanup";
 import type { PlanWriter } from "./run-dry-run";
 import { guardStdoutForJson, printDryRunPlan, printEmptyDryRunPlan, resolveDryRunFormat, routeLogsToStderr } from "./run-dry-run";
-import { createInteractiveSession, runInteractiveRerun, waitForInteractiveAction } from "./run-interactive";
 import { runStartupPreflights } from "./run-preflight";
 import { createRunRuntime } from "./run-runtime";
 import { wireRunServices } from "./run-services";
@@ -229,6 +228,8 @@ const executeRun = async (
         await runtime.hooks.callHook("run:before", { tasks: initialTasks, workspaceRoot });
 
         if (runtime.isTTY) {
+            // The interactive renderer brings in the React/TUI stack, which a plain (CI, piped) run never uses.
+            const { createInteractiveSession, runInteractiveRerun, waitForInteractiveAction } = await import("./run-interactive");
             const { spawnContext } = runtime;
             const { dynamic, lifeCycle, stdinRegistry, store, taskExecutor } = createInteractiveSession({
                 injectedServiceIdSet,

@@ -5,6 +5,7 @@ import { errorHandlerPlugin } from "@visulima/cerebro/plugins/error-handler";
 import { runAndExit } from "./cli-run";
 import dlxCommand from "./commands/dlx";
 import { isUserError } from "./errors/vis-user-error";
+import addLazyHelp from "./util/lazy-help";
 import getPackageVersion from "./util/package-version";
 
 // `visx` / `vx` is the npx-style entry point for vis: `visx <pkg> [args]`
@@ -56,6 +57,7 @@ cli.addPlugin(
 );
 
 cli.addCommand(dlxCommand);
+addLazyHelp(cli);
 
 // eslint-disable-next-line no-void -- void marks the IIFE promise as intentionally discarded
 void runAndExit(cli);

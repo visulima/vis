@@ -1,5 +1,4 @@
 import { writeFileSync } from "node:fs";
-import { createInterface } from "node:readline";
 
 import type { Plugin } from "@visulima/cerebro";
 import { bold, cyan, red, yellow } from "@visulima/colorize";
@@ -7,7 +6,6 @@ import { isAccessibleSync } from "@visulima/fs";
 import { findMonorepoRootSync } from "@visulima/package";
 import { join, resolve } from "@visulima/path";
 import isInCi from "is-in-ci";
-import { satisfies, validRange } from "semver";
 
 import { groupListing } from "../../bin/group-listing.mjs";
 import { findVisConfigFile, loadVisConfig } from "../config/config";
@@ -71,25 +69,30 @@ const configLoaderPlugin: Plugin = {
 
                 const constraint = (toolbox.visConfig as VisConfig | undefined)?.versionConstraint;
 
-                if (constraint && !validRange(constraint)) {
-                    toolbox.logger.error("");
-                    toolbox.logger.error(red(bold("\u2716 Invalid versionConstraint")));
-                    toolbox.logger.error(`  vis.config.ts has versionConstraint ${bold(JSON.stringify(constraint))}, which is not a valid semver range.`);
-                    toolbox.logger.error("");
-                    process.exitCode = 1;
+                if (constraint) {
+                    // semver is only needed to check a configured constraint, so a run without one never loads it.
+                    const { satisfies, validRange } = await import("semver");
 
-                    return;
-                }
+                    if (!validRange(constraint)) {
+                        toolbox.logger.error("");
+                        toolbox.logger.error(red(bold("\u2716 Invalid versionConstraint")));
+                        toolbox.logger.error(`  vis.config.ts has versionConstraint ${bold(JSON.stringify(constraint))}, which is not a valid semver range.`);
+                        toolbox.logger.error("");
+                        process.exitCode = 1;
 
-                if (constraint && !satisfies(getPackageVersion(), constraint)) {
-                    toolbox.logger.error("");
-                    toolbox.logger.error(red(bold("\u2716 vis version too old")));
-                    toolbox.logger.error(`  vis.config.ts requires vis ${bold(constraint)}, but the current version is ${bold(getPackageVersion())}.`);
-                    toolbox.logger.error(`  ${yellow("\u2192")} Upgrade: ${cyan("pnpm add -D @visulima/vis@latest")}`);
-                    toolbox.logger.error("");
-                    process.exitCode = 1;
+                        return;
+                    }
 
-                    return;
+                    if (!satisfies(getPackageVersion(), constraint)) {
+                        toolbox.logger.error("");
+                        toolbox.logger.error(red(bold("\u2716 vis version too old")));
+                        toolbox.logger.error(`  vis.config.ts requires vis ${bold(constraint)}, but the current version is ${bold(getPackageVersion())}.`);
+                        toolbox.logger.error(`  ${yellow("\u2192")} Upgrade: ${cyan("pnpm add -D @visulima/vis@latest")}`);
+                        toolbox.logger.error("");
+                        process.exitCode = 1;
+
+                        return;
+                    }
                 }
             } catch (configError: unknown) {
                 const configFile = configFilePath;
@@ -145,6 +148,8 @@ const configLoaderPlugin: Plugin = {
 
             if (!skipHint.has(command) && !configFilePath && !isInCi) {
                 if (process.stdin.isTTY) {
+                    // The prompt is the only user of readline, so it is loaded here rather than at startup.
+                    const { createInterface } = await import("node:readline");
                     const rl = createInterface({ input: process.stdin, output: process.stderr });
                     const answer = await new Promise<string>((_resolve) => {
                         rl.question(

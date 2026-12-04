@@ -6,7 +6,7 @@ import type { VisPlugin } from "../util/hooks";
  * without needing a `satisfies` annotation.
  *
  * Lives in its own module so plugins can import it without going
- * through `config.ts`, which re-exports plugins like `otelPlugin` and
- * would otherwise form an import cycle.
+ * through `config.ts`, which loads the whole config pipeline and would
+ * otherwise form an import cycle.
  */
 export const definePlugin = (plugin: VisPlugin): VisPlugin => plugin;
