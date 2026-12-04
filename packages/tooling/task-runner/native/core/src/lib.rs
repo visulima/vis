@@ -4,6 +4,7 @@
 //! CLI can link them directly.
 
 mod cache_entry;
+mod cache_write;
 pub mod concurrent;
 mod error;
 mod file_hasher;
@@ -17,6 +18,7 @@ mod task_hasher;
 mod worktree;
 
 pub use cache_entry::{lookup_entry, CacheEntry, CacheLookup};
+pub use cache_write::{write_entry, CacheWriteError, WrittenEntry};
 pub use concurrent::runner::ConcurrentRunner;
 pub use error::Error;
 pub use file_hasher::{

@@ -1,6 +1,7 @@
 //! Read-only lookup of a local cache entry, answering what `Cache.get` answers in
 //! TypeScript: whether `<cache dir>/<hash>/` holds a complete entry, and the exit
-//! code and terminal output it stored. Nothing here writes, touches or deletes.
+//! code and terminal output it stored. Nothing here writes, touches or deletes;
+//! the writer is `cache_write.rs`.
 
 use std::path::Path;
 
@@ -24,7 +25,9 @@ pub enum CacheLookup {
     Miss,
 }
 
-fn is_hash(hash: &str) -> bool {
+/// What the task hasher produces: 32 lowercase hex characters (xxh3-128). The hash names the
+/// entry directory, so the reader and the writer accept nothing else.
+pub(crate) fn is_hash(hash: &str) -> bool {
     hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
