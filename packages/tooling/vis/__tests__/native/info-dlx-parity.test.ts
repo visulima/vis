@@ -46,7 +46,8 @@ const { version } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "
  * The variables the native side carries from the launcher into the manager's environment, and the one macOS adds
  * to a process that loads CoreFoundation (Node does, the Rust binary does not).
  */
-const LAUNCHER_VARIABLES = ["VIS_FALLBACK_ENTRY", "VIS_LAUNCHER", "VIS_NODE"];
+/** `VIS_DECLINE_LOG` is the decline census's: CI sets it, and `decline-log-setup.ts` adds it to the environment of the binary only. */
+const LAUNCHER_VARIABLES = ["VIS_DECLINE_LOG", "VIS_FALLBACK_ENTRY", "VIS_LAUNCHER", "VIS_NODE"];
 const PLATFORM_VARIABLES = ["__CF_USER_TEXT_ENCODING"];
 
 const addonLoads = (): boolean =>

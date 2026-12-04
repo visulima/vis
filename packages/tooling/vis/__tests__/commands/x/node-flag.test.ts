@@ -81,7 +81,7 @@ describe("runFile { node: true }", () => {
             script,
             [
                 "const fs = require('node:fs');",
-                "const visEnv = Object.keys(process.env).filter((k) => k.startsWith('VIS_'));",
+                "const visEnv = Object.keys(process.env).filter((k) => k.startsWith('VIS_') && k !== 'VIS_DECLINE_LOG');",
                 `fs.writeFileSync(${JSON.stringify(out)}, JSON.stringify({ args: process.argv.slice(2), visEnv }));`,
             ].join("\n"),
         );
