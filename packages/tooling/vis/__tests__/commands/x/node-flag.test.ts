@@ -81,7 +81,7 @@ describe("runFile { node: true }", () => {
             script,
             [
                 "const fs = require('node:fs');",
-                "const visEnv = Object.keys(process.env).filter((k) => k.startsWith('VIS_') && k !== 'VIS_DECLINE_LOG');",
+                "const visEnv = Object.keys(process.env).filter((k) => k.startsWith('VIS_')).sort();",
                 `fs.writeFileSync(${JSON.stringify(out)}, JSON.stringify({ args: process.argv.slice(2), visEnv }));`,
             ].join("\n"),
         );
@@ -93,7 +93,8 @@ describe("runFile { node: true }", () => {
         const { readFileSync } = await import("node:fs");
         const result = JSON.parse(readFileSync(out, "utf8")) as { args: string[]; visEnv: string[] };
 
-        expect(result).toStrictEqual({ args: ["alpha", "beta"], visEnv: [] });
+        // Only the VIS_* variables the test process already had (CI sets `VIS_DECLINE_LOG` for the whole job) may reach the child.
+        expect(result).toStrictEqual({ args: ["alpha", "beta"], visEnv: Object.keys(process.env).filter((key) => key.startsWith("VIS_")).sort() });
     });
 
     it("does NOT transpile a .ts file under --node (TS-only syntax is a runtime error)", async () => {
