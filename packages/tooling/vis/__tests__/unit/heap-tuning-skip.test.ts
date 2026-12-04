@@ -19,6 +19,31 @@ describe(skipsHeapTuning, () => {
         },
     );
 
+    describe("run, by the heap limit the process already has", () => {
+        const MIB = 1024 * 1024;
+
+        it.each([[["run", "build"]], [["run"]], [["run", "build", "--no-cache"]], [["run", "build", "-F", "./packages/*"]]])("skips the re-exec for %j with a 512 MiB limit", (args) => {
+            expect.assertions(2);
+            expect(skipsHeapTuning(args, 512 * MIB)).toBe(true);
+            expect(skipsHeapTuning(args, 4096 * MIB)).toBe(true);
+        });
+
+        it.each([[["run", "build"]], [["run"]]])("keeps the re-exec for %j under 512 MiB, and when the limit is not given", (args) => {
+            expect.assertions(3);
+            expect(skipsHeapTuning(args, 512 * MIB - 1)).toBe(false);
+            expect(skipsHeapTuning(args, 256 * MIB)).toBe(false);
+            expect(skipsHeapTuning(args)).toBe(false);
+        });
+
+        it.each([[["cache", "clean"]], [["audit"]], [["sbom"]], [["graph"]], [["release"]], [["release", "publish"]], [["--cwd", "x", "run", "build"]]])(
+            "keeps the re-exec for %j whatever the limit",
+            (args) => {
+                expect.assertions(1);
+                expect(skipsHeapTuning(args, 16_384 * MIB)).toBe(false);
+            },
+        );
+    });
+
     describe("read-only release commands", () => {
         it.each([
             [["release", "status"]],
