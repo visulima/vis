@@ -180,6 +180,11 @@ pub(crate) fn packuments_for(registry: &Registry) -> (Packuments, PathBuf) {
     (Packuments::at(context.root, home.clone(), context.cache_dir, NOW, client()), home)
 }
 
+/// The cache file of `name`'s packument from `registry`, under the home of `setup`.
+fn packument_file(setup: &Setup, name: &str, registry: &Registry) -> PathBuf {
+    packument::cache_file(&setup.context.cache_dir, name, &registry.url())
+}
+
 fn client() -> HttpClient {
     HttpClient::new(fetch_config(HttpConfig::default(), FETCH_TIMEOUT))
 }
@@ -277,8 +282,8 @@ fn a_calm_package_has_no_findings_and_is_cached_as_node_caches_it() {
         panic!("one cache write: {:?}", plan.cache)
     };
 
-    assert_eq!(file, &setup.home.join(".vis/cache/packuments/pkg.json"));
-    assert!(text.starts_with(&format!("{{\"cacheVersion\":3,\"createdAt\":{NOW},\"packument\":{{\"name\":\"pkg\",\"versions\":{{\"1.0.0\":{{\"version\":\"1.0.0\",\"_npmUser\":")));
+    assert_eq!(file, &packument_file(&setup, "pkg", &registry));
+    assert!(text.starts_with(&format!("{{\"cacheVersion\":4,\"createdAt\":{NOW},\"packument\":{{\"name\":\"pkg\",\"versions\":{{\"1.0.0\":{{\"version\":\"1.0.0\",\"_npmUser\":")));
     assert!(text.ends_with(",\"ttlMs\":1800000}"));
 
     commit(&plan.cache).unwrap();
@@ -292,13 +297,44 @@ fn a_calm_package_has_no_findings_and_is_cached_as_node_caches_it() {
 }
 
 #[test]
+fn a_packument_cached_for_one_registry_does_not_answer_another() {
+    let (first, second) = (Registry::start(answers(&calm())), Registry::start(answers(&calm())));
+    let setup_first = setup(Some(&first));
+    let setup_second = setup_with(&second, &setup_first);
+
+    // Both registries are asked for the same name and keep a file of their own.
+    let plan_first = plan(&flags(&["pkg", "--json"]), &all(), &setup_first.context, &client()).unwrap();
+
+    commit(&plan_first.cache).unwrap();
+
+    let plan_second = plan(&flags(&["pkg", "--json"]), &all(), &setup_second.context, &client()).unwrap();
+
+    assert_eq!((first.requests.load(Ordering::SeqCst), second.requests.load(Ordering::SeqCst)), (1, 1));
+
+    let [CacheAction::Write { file, .. }] = plan_second.cache.as_slice() else { panic!("one cache write") };
+
+    assert_eq!(file, &packument_file(&setup_second, "pkg", &second));
+    assert_ne!(file, &packument_file(&setup_first, "pkg", &first));
+
+    commit(&plan_second.cache).unwrap();
+
+    // Each registry now reads its own file and asks nobody.
+    assert!(super::plan(&flags(&["pkg", "--json"]), &all(), &setup_first.context, &client()).unwrap().cache.is_empty());
+    assert!(super::plan(&flags(&["pkg", "--json"]), &all(), &setup_second.context, &client())
+        .unwrap()
+        .cache
+        .is_empty());
+    assert_eq!((first.requests.load(Ordering::SeqCst), second.requests.load(Ordering::SeqCst)), (1, 1));
+}
+
+#[test]
 fn an_expired_cache_entry_is_fetched_again_and_replaced() {
     let registry = Registry::start(answers(&calm()));
     let setup = setup(Some(&registry));
-    let file = setup.home.join(".vis/cache/packuments/pkg.json");
+    let file = packument_file(&setup, "pkg", &registry);
 
     fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, format!("{{\"cacheVersion\":3,\"createdAt\":{},\"packument\":{{\"name\":\"old\",\"versions\":{{}}}},\"ttlMs\":1800000}}", NOW - 1_800_001)).unwrap();
+    fs::write(&file, format!("{{\"cacheVersion\":4,\"createdAt\":{},\"packument\":{{\"name\":\"old\",\"versions\":{{}}}},\"ttlMs\":1800000}}", NOW - 1_800_001)).unwrap();
 
     let plan = plan(&flags(&["pkg", "--json"]), &all(), &setup.context, &client()).unwrap();
 
@@ -318,7 +354,7 @@ fn a_missing_package_is_an_error_line_and_status_two() {
     assert!(plan.cache.is_empty());
 
     // A stale file Node would have deleted goes with it.
-    let file = setup.home.join(".vis/cache/packuments/pkg.json");
+    let file = packument_file(&setup, "pkg", &registry);
 
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "{\"cacheVersion\":1}").unwrap();

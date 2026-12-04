@@ -11,13 +11,15 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
+
 use super::js_value::into_ordered;
 use super::semver_js::Version;
 use crate::http::{HttpClient, HttpError};
 use crate::keys_refresh::Js;
 
 /// `PACKUMENT_CACHE_VERSION`.
-const CACHE_VERSION: f64 = 3.0;
+const CACHE_VERSION: u32 = 4;
 /// `DEFAULT_TTL_MS`: half an hour.
 const TTL_MS: u64 = 30 * 60 * 1000;
 
@@ -41,8 +43,19 @@ pub(super) fn encode(name: &str) -> String {
     name.replace('@', "%40").replace('/', "%2F")
 }
 
-pub(super) fn cache_file(cache_dir: &str, name: &str) -> PathBuf {
-    Path::new(cache_dir).join("packuments").join(format!("{}.json", encode(name)))
+/// `registryBase`: the registry URL without one trailing slash, as lookups and cache keys see it.
+pub(super) fn registry_base(registry: &str) -> &str {
+    registry.strip_suffix('/').unwrap_or(registry)
+}
+
+/// `registryKey`: the first 12 hex digits of the SHA-256 of the registry URL. Never the auth token.
+fn registry_key(registry: &str) -> String {
+    Sha256::digest(registry_base(registry).as_bytes()).iter().take(6).map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// `cacheFilePath`: `<cache>/packuments/<encodeURIComponent(name)>@<registry key>.json`.
+pub(super) fn cache_file(cache_dir: &str, name: &str, registry: &str) -> PathBuf {
+    Path::new(cache_dir).join("packuments").join(format!("{}@{}.json", encode(name), registry_key(registry)))
 }
 
 fn number_of(entry: &Js, key: &str) -> Option<f64> {
@@ -70,7 +83,7 @@ pub(super) fn read_cache(file: &Path, now_ms: f64) -> Result<Cached, String> {
         return Err("the packument cache is not an object".to_owned());
     }
 
-    if number_of(&entry, "cacheVersion") != Some(CACHE_VERSION) {
+    if number_of(&entry, "cacheVersion") != Some(f64::from(CACHE_VERSION)) {
         return Ok(Cached::Fetch { stale_file: true });
     }
 
@@ -94,7 +107,7 @@ pub(super) fn read_cache(file: &Path, now_ms: f64) -> Result<Cached, String> {
 
 /// `writeCached`: `JSON.stringify({cacheVersion, createdAt, packument, ttlMs})`.
 pub(super) fn cache_entry(packument: &Js, now_ms: u64) -> Option<String> {
-    let mut text = format!("{{\"cacheVersion\":3,\"createdAt\":{now_ms},\"packument\":");
+    let mut text = format!("{{\"cacheVersion\":{CACHE_VERSION},\"createdAt\":{now_ms},\"packument\":");
 
     packument.stringify(&mut text)?;
     text.push_str(&format!(",\"ttlMs\":{TTL_MS}}}"));
@@ -426,11 +439,26 @@ mod tests {
 
     #[test]
     fn the_cache_file_has_node_s_name_and_bytes() {
-        assert_eq!(cache_file("/c", "@scope/pkg"), Path::new("/c/packuments/%40scope%2Fpkg.json"));
-        assert_eq!(cache_file("/c", "pkg.js"), Path::new("/c/packuments/pkg.js.json"));
+        // The key is `sha256(registry without one trailing slash)[..12]`, the same Node computes.
+        assert_eq!(
+            cache_file("/c", "@scope/pkg", "https://registry.npmjs.org"),
+            Path::new("/c/packuments/%40scope%2Fpkg@036b43b16792.json")
+        );
+        assert_eq!(
+            cache_file("/c", "pkg.js", "https://registry.npmjs.org/"),
+            Path::new("/c/packuments/pkg.js@036b43b16792.json")
+        );
+        assert_eq!(
+            cache_file("/c", "pkg", "https://registry.example.test/npm"),
+            Path::new("/c/packuments/pkg@21254a82017c.json")
+        );
+        assert_ne!(
+            cache_file("/c", "pkg", "https://registry.example.test/npm"),
+            cache_file("/c", "pkg", "https://registry.example.test/other")
+        );
         assert_eq!(
             cache_entry(&parse(r#"{"name":"p","versions":{}}"#), 1234).unwrap(),
-            r#"{"cacheVersion":3,"createdAt":1234,"packument":{"name":"p","versions":{}},"ttlMs":1800000}"#
+            r#"{"cacheVersion":4,"createdAt":1234,"packument":{"name":"p","versions":{}},"ttlMs":1800000}"#
         );
     }
 
@@ -449,15 +477,15 @@ mod tests {
 
         assert!(matches!(read_cache(&directory.join("none.json"), 0.0), Ok(Cached::Fetch { stale_file: false })));
         assert!(matches!(
-            at(r#"{"cacheVersion":3,"createdAt":1000,"packument":{"name":"p"},"ttlMs":500}"#, 1500.0),
+            at(r#"{"cacheVersion":4,"createdAt":1000,"packument":{"name":"p"},"ttlMs":500}"#, 1500.0),
             Ok(Cached::Fresh(_))
         ));
         assert!(matches!(
-            at(r#"{"cacheVersion":3,"createdAt":1000,"packument":{"name":"p"},"ttlMs":500}"#, 1501.0),
+            at(r#"{"cacheVersion":4,"createdAt":1000,"packument":{"name":"p"},"ttlMs":500}"#, 1501.0),
             Ok(Cached::Fetch { stale_file: true })
         ));
         assert!(matches!(
-            at(r#"{"cacheVersion":2,"createdAt":1000,"packument":{},"ttlMs":500}"#, 1000.0),
+            at(r#"{"cacheVersion":3,"createdAt":1000,"packument":{},"ttlMs":500}"#, 1000.0),
             Ok(Cached::Fetch { stale_file: true })
         ));
         assert!(matches!(at("{}", 0.0), Ok(Cached::Fetch { stale_file: true })));
@@ -465,9 +493,9 @@ mod tests {
         for odd in [
             "not json",
             "[]",
-            r#"{"cacheVersion":3,"packument":{},"ttlMs":500}"#,
-            r#"{"cacheVersion":3,"createdAt":"1","packument":{},"ttlMs":5}"#,
-            r#"{"cacheVersion":3,"createdAt":1,"ttlMs":5}"#,
+            r#"{"cacheVersion":4,"packument":{},"ttlMs":500}"#,
+            r#"{"cacheVersion":4,"createdAt":"1","packument":{},"ttlMs":5}"#,
+            r#"{"cacheVersion":4,"createdAt":1,"ttlMs":5}"#,
         ] {
             assert!(at(odd, 0.0).is_err(), "{odd}");
         }

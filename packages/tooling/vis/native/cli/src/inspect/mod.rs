@@ -282,16 +282,17 @@ impl Packuments {
 
 /// What `getPackument` returns for the package: the cut-down document, and the cache change that goes with it.
 fn packument_of(name: &str, context: &Context, client: &HttpClient) -> Result<(Option<Js>, Vec<CacheAction>), String> {
-    let file = packument::cache_file(&context.cache_dir, name);
-    let stale_file = match packument::read_cache(&file, context.now_ms as f64)? {
-        Cached::Fresh(found) => return Ok((Some(found), Vec::new())),
-        Cached::Fetch { stale_file } => stale_file,
-    };
+    // The registry comes first: the cache file is named by it.
     let registry = match &context.registry {
         Some(registry) => registry.clone(),
         None => npmrc::registry_for(name, &context.home, &context.root)?,
     };
-    let base = registry.strip_suffix('/').unwrap_or(&registry);
+    let file = packument::cache_file(&context.cache_dir, name, &registry);
+    let stale_file = match packument::read_cache(&file, context.now_ms as f64)? {
+        Cached::Fresh(found) => return Ok((Some(found), Vec::new())),
+        Cached::Fetch { stale_file } => stale_file,
+    };
+    let base = packument::registry_base(&registry);
     let url = format!("{base}/{}", name.replacen('/', "%2f", 1));
 
     if !url_is_plain(&url) {

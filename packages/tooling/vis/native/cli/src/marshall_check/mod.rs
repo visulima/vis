@@ -412,7 +412,7 @@ mod tests {
     use std::collections::HashMap;
     use std::fs;
     use std::net::UdpSocket;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::Ordering;
 
     use serde_json::json;
@@ -512,12 +512,28 @@ mod tests {
         enabled(&nothing).unwrap()
     }
 
+    /// The file name of a cache change, without the registry key a packument file carries (`pkg@<12 hex>.json`): the
+    /// registry of these tests listens on a port of its own.
+    fn file_of(file: &Path) -> String {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let (stem, suffix) = name.split_at(name.len().saturating_sub(".json".len()));
+        let keyed = stem.len() > 13
+            && stem.as_bytes()[stem.len() - 13] == b'@'
+            && stem[stem.len() - 12..].bytes().all(|byte| byte.is_ascii_hexdigit());
+
+        if keyed {
+            format!("{}{suffix}", &stem[..stem.len() - 13])
+        } else {
+            name
+        }
+    }
+
     fn files_of(actions: &[CacheAction]) -> Vec<String> {
         actions
             .iter()
             .map(|action| match action {
-                CacheAction::Write { file, .. } => format!("write {}", file.file_name().unwrap().to_string_lossy()),
-                CacheAction::Remove(file) => format!("remove {}", file.file_name().unwrap().to_string_lossy()),
+                CacheAction::Write { file, .. } => format!("write {}", file_of(file)),
+                CacheAction::Remove(file) => format!("remove {}", file_of(file)),
             })
             .collect()
     }
@@ -544,7 +560,7 @@ mod tests {
             })
             .collect();
 
-        assert!(texts[0].starts_with("{\"cacheVersion\":3,\"createdAt\":1718452800000,\"packument\":"));
+        assert!(texts[0].starts_with("{\"cacheVersion\":4,\"createdAt\":1718452800000,\"packument\":"));
         assert!(texts[1].starts_with("{\"createdAt\":1718452800000,\"downloads\":50000,\"observedAt\":\""));
         assert!(texts[1].ends_with("\",\"ttlMs\":86400000}"));
         assert_eq!(texts[2], "{\"createdAt\":1718452800000,\"ttlMs\":86400000,\"archived\":false}");

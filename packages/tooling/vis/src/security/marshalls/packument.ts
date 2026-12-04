@@ -5,8 +5,11 @@
  * so the registry is hit at most once per `vis add` / `vis update` /
  * `vis inspect` invocation, regardless of how many marshalls run.
  *
- * Layout: `&lt;getVisCacheDir()>/packuments/&lt;encodeURIComponent(name)>.json`
- * containing `{ createdAt, ttlMs, packument }`. Default TTL is 30 minutes.
+ * Layout: `&lt;getVisCacheDir()>/packuments/&lt;encodeURIComponent(name)>@&lt;registry key>.json`
+ * containing `{ cacheVersion, createdAt, ttlMs, packument }`. Default TTL is 30 minutes.
+ * The registry key is the first 12 hex digits of the SHA-256 of the registry URL
+ * (one trailing `/` removed, no credential), so a packument fetched from one
+ * registry never answers a lookup that goes to another.
  *
  * Cached packuments are **stripped** to the fields marshalls consume —
  * `react`/`lodash` packuments can exceed 5 MB on disk, most of which is
@@ -23,6 +26,7 @@
 
 /* eslint-disable no-underscore-dangle -- `_npmUser` is the npm registry field name. */
 
+import { createHash } from "node:crypto";
 import { readdirSync, rmSync, writeFileSync } from "node:fs";
 
 import { ensureDirSync, isAccessibleSync, readJsonSync } from "@visulima/fs";
@@ -92,8 +96,9 @@ interface PackumentCacheEntry {
  * v2: added per-version `scripts` retention.
  * v3: added per-version `dist.unpackedSize` / `dist.fileCount` retention
  *     (dlx first-run install-footprint panel).
+ * v4: the file name carries the registry the packument came from.
  */
-const PACKUMENT_CACHE_VERSION = 3;
+const PACKUMENT_CACHE_VERSION = 4;
 
 export interface GetPackumentOptions {
     authToken?: string;
@@ -111,11 +116,18 @@ const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
 
 const getPackumentCacheDir = (): string => join(getVisCacheDir(), "packuments");
 
-const cacheFilePath = (name: string): string => join(getPackumentCacheDir(), `${encodeURIComponent(name)}.json`);
+/** The registry URL as lookups and cache keys see it: without one trailing slash. */
+const registryBase = (registryUrl: string): string => (registryUrl.endsWith("/") ? registryUrl.slice(0, -1) : registryUrl);
+
+/** The registry's part of a cache file name: the first 12 hex digits of the SHA-256 of its URL. Never the auth token. */
+const registryKey = (registryUrl: string): string => createHash("sha256").update(registryBase(registryUrl)).digest("hex").slice(0, 12);
+
+const cacheFilePath = (name: string, registryUrl: string): string =>
+    join(getPackumentCacheDir(), `${encodeURIComponent(name)}@${registryKey(registryUrl)}.json`);
 
 /** Read cached packument and validate TTL; returns undefined on miss/expired/corrupt. */
-const readCached = (name: string): Packument | undefined => {
-    const filePath = cacheFilePath(name);
+const readCached = (name: string, registryUrl: string): Packument | undefined => {
+    const filePath = cacheFilePath(name, registryUrl);
 
     if (!isAccessibleSync(filePath)) {
         return undefined;
@@ -145,7 +157,7 @@ const readCached = (name: string): Packument | undefined => {
     }
 };
 
-const writeCached = (name: string, packument: Packument, ttlMs: number): void => {
+const writeCached = (name: string, registryUrl: string, packument: Packument, ttlMs: number): void => {
     ensureDirSync(getPackumentCacheDir());
 
     const entry: PackumentCacheEntry = {
@@ -155,7 +167,7 @@ const writeCached = (name: string, packument: Packument, ttlMs: number): void =>
         ttlMs,
     };
 
-    writeFileSync(cacheFilePath(name), JSON.stringify(entry), "utf8");
+    writeFileSync(cacheFilePath(name, registryUrl), JSON.stringify(entry), "utf8");
 };
 
 /**
@@ -308,7 +320,9 @@ const resolveRegistry = async (name: string, options: GetPackumentOptions): Prom
  */
 export const getPackument = async (name: string, options: GetPackumentOptions = {}): Promise<Packument | undefined> => {
     const ttlMs = options.cacheTtlMs ?? DEFAULT_TTL_MS;
-    const cached = readCached(name);
+    // The registry comes first: the cache is keyed by it, so an entry fetched from one registry cannot answer a lookup for another.
+    const registry = await resolveRegistry(name, options);
+    const cached = readCached(name, registry.url);
 
     if (cached !== undefined) {
         return cached;
@@ -319,8 +333,7 @@ export const getPackument = async (name: string, options: GetPackumentOptions = 
         return undefined;
     }
 
-    const registry = await resolveRegistry(name, options);
-    const baseUrl = registry.url.endsWith("/") ? registry.url.slice(0, -1) : registry.url;
+    const baseUrl = registryBase(registry.url);
     const url = `${baseUrl}/${name.replace("/", "%2f")}`;
     const controller = new AbortController();
     const timeout = setTimeout(() => {
@@ -348,7 +361,7 @@ export const getPackument = async (name: string, options: GetPackumentOptions = 
         const raw = (await response.json()) as Record<string, unknown>;
         const stripped = stripPackument(raw);
 
-        writeCached(name, stripped, ttlMs);
+        writeCached(name, registry.url, stripped, ttlMs);
 
         return stripped;
     } finally {

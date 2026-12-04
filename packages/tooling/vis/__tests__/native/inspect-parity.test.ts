@@ -7,6 +7,7 @@ import { dirname, join, relative } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { PACKUMENT_CACHE_VERSION, packumentCacheFile } from "./packument-cache";
 import { binary, Harness, nodeEntry, workspaceFiles } from "./workspace-parity-harness";
 
 /**
@@ -145,6 +146,8 @@ const ANSWERS: Record<string, Answer> = {
     "/order": {
         body: `{"dist-tags":{"latest":"1.1.0"},"name":"order","time":{"1.0.0":"${ago(1000.3)}","1.1.0":"${ago(1000.3)}","2.0.0":"${ago(900.3)}","2.1.0":"${ago(30.3)}"},"versions":{"2.1.0":${JSON.stringify(version("bob"))},"1.1.0":${JSON.stringify(version("amy"))},"1.0.0":${JSON.stringify(version("amy"))},"2.0.0":${JSON.stringify(version("amy"))}}}`,
     },
+    // The same package name on a second registry, which is the stub under another path.
+    "/other/calm": json(packument("calm", { "2.0.0": version("bob") }, { "2.0.0": ago(80.3) })),
     "/pretty": { body: `${JSON.stringify(packument("pretty", { "1.0.0": version("amy", { readme: README }) }, { "1.0.0": ago(50.3) }), undefined, 4)}\n` },
     "/private": json(packument("private", { "1.0.0": { private: true } })),
     "/proto": { body: `{"name":"proto","versions":{"constructor":${JSON.stringify(version("amy"))},"1.0.0":${JSON.stringify(version("amy"))}}}` },
@@ -211,7 +214,7 @@ const makeHome = (cache?: { name: string; text: string }, files: Record<string, 
 
     if (cache !== undefined) {
         mkdirSync(join(directory, ".vis/cache/packuments"), { recursive: true });
-        writeFileSync(join(directory, ".vis/cache/packuments", `${encodeURIComponent(cache.name)}.json`), cache.text);
+        writeFileSync(join(directory, ".vis/cache/packuments", packumentCacheFile(cache.name, base)), cache.text);
     }
 
     for (const [name, text] of Object.entries(files)) {
@@ -500,7 +503,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
     });
 
     describe("the cache", () => {
-        const fresh = (name: string, packumentBody: unknown, createdAt = Date.now() - 60_000, cacheVersion = 3): { name: string; text: string } => {
+        const fresh = (name: string, packumentBody: unknown, createdAt = Date.now() - 60_000, cacheVersion = PACKUMENT_CACHE_VERSION): { name: string; text: string } => {
             return { name, text: JSON.stringify({ cacheVersion, createdAt, packument: packumentBody, ttlMs: 1_800_000 }) };
         };
 
@@ -522,7 +525,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("fetches again over an entry of another cache version and replaces it", () => {
             expect.hasAssertions();
 
-            run({ args: ["calm", "--json", "--only", NATIVE_FIVE], cache: fresh("calm", { name: "old", versions: {} }, Date.now(), 2), native: true });
+            run({ args: ["calm", "--json", "--only", NATIVE_FIVE], cache: fresh("calm", { name: "old", versions: {} }, Date.now(), PACKUMENT_CACHE_VERSION - 1), native: true });
         });
 
         it("drops a stale entry of a package the registry does not know", () => {
@@ -531,7 +534,65 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             run({ args: ["not-published", "--json", "--only", "author"], cache: fresh("not-published", {}, Date.now() - 1_900_000), native: true });
         });
 
-        it.each([["not json"], ["[]"], [JSON.stringify({ cacheVersion: 3, packument: { versions: {} }, ttlMs: 1 })], [JSON.stringify({ cacheVersion: 3, createdAt: Date.now(), ttlMs: 1_800_000 })]])("hands over a cache file of %j", (text) => {
+        // Node writes and the binary reads, and the reverse, for one package name on two registries.
+        describe.each([
+            ["Node", "native"],
+            ["native", "Node"],
+        ] as const)("written by %s and read by %s", (writer, reader) => {
+            const A = (): string => `${base}/`;
+            const B = (): string => `${base}/other/`;
+            const ARGS = ["calm", "--json", "--only", NATIVE_FIVE];
+
+            const runSide = (side: "Node" | "native", registry: string, home: string): { status: number | null; stderr: string; stdout: string } => {
+                const [nodeRoot, nativeRoot] = harness.pair(workspaceFiles({ ".npmrc": `registry=${registry}\n` }));
+                const environment = { HOME: home, ...OFF };
+
+                return side === "Node" ? harness.runNode(ARGS, nodeRoot, environment) : harness.runNative(ARGS, nativeRoot, { ...environment, VIS_DEBUG_DECLINE: "1" });
+            };
+            const cacheFiles = (home: string): string[] => readdirSync(join(home, ".vis/cache/packuments")).toSorted();
+
+            it("keeps one entry per registry and answers each lookup from its own", () => {
+                expect.hasAssertions();
+
+                const home = makeHome();
+                const written = { a: runSide(writer, A(), home), b: runSide(writer, B(), home) };
+
+                expect(written.a.status).toBe(0);
+                expect(written.b.status).toBe(0);
+                expect(cacheFiles(home)).toStrictEqual([packumentCacheFile("calm", A()), packumentCacheFile("calm", B())].toSorted());
+
+                // Spoil A's entry (a package with no version to resolve): only a lookup that reads it can tell.
+                const spoiled = join(home, ".vis/cache/packuments", packumentCacheFile("calm", A()));
+
+                writeFileSync(spoiled, JSON.stringify({ cacheVersion: PACKUMENT_CACHE_VERSION, createdAt: Date.now(), packument: { name: "calm", versions: {} }, ttlMs: 1_800_000 }));
+
+                const fromA = runSide(reader, A(), home);
+                const fromB = runSide(reader, B(), home);
+
+                expect(fromA.status, `${reader} stderr: ${fromA.stderr}`).toBe(2);
+                expect(fromA.stderr).toContain("Could not resolve calm@latest to a published version.");
+                expect(fromB.status, `${reader} stderr: ${fromB.stderr}`).toBe(0);
+                // What B's own entry says, which is what the writer printed for B.
+                expect(fromB.stdout).toBe(written.b.stdout);
+            });
+
+            it("does not answer a registry that cannot be reached with the entry of another", () => {
+                expect.hasAssertions();
+
+                const home = makeHome();
+
+                runSide(writer, A(), home);
+
+                // Nothing listens on port 1: a lookup that reads A's entry would succeed, one that asks B fails.
+                const lookup = runSide(reader, "http://127.0.0.1:1/", home);
+
+                expect(lookup.status).not.toBe(0);
+                expect(lookup.stdout).toBe("");
+                expect(cacheFiles(home)).toStrictEqual([packumentCacheFile("calm", A())]);
+            });
+        });
+
+        it.each([["not json"], ["[]"], [JSON.stringify({ cacheVersion: PACKUMENT_CACHE_VERSION, packument: { versions: {} }, ttlMs: 1 })], [JSON.stringify({ cacheVersion: PACKUMENT_CACHE_VERSION, createdAt: Date.now(), ttlMs: 1_800_000 })]])("hands over a cache file of %j", (text) => {
             expect.hasAssertions();
 
             run({ args: ["calm", "--json", "--only", "author"], cache: { name: "calm", text }, native: false });
