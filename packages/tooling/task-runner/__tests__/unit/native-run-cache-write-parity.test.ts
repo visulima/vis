@@ -94,7 +94,7 @@ describe("cache entry byte format, Rust writer and TypeScript reader", () => {
 
         expect(nativeRunWriteEntry(directory, HASH, code, output)).toBeNull();
 
-        const expectedOutput = output.replace("\uD800", "�");
+        const expectedOutput = output.toWellFormed();
 
         await expect(cacheOf(directory).get(HASH)).resolves.toStrictEqual({ code, fingerprint: undefined, hash: HASH, terminalOutput: expectedOutput });
         expect(nativeRunLookupEntry(directory, HASH)).toMatchObject({ code, status: "hit", terminalOutput: expectedOutput });
@@ -110,7 +110,7 @@ describe("cache entry byte format, TypeScript writer and Rust reader", () => {
 
         await cacheOf(directory).put(HASH, output, [], code);
 
-        expect(nativeRunLookupEntry(directory, HASH)).toMatchObject({ code, status: "hit", terminalOutput: output.replace("\uD800", "�") });
+        expect(nativeRunLookupEntry(directory, HASH)).toMatchObject({ code, status: "hit", terminalOutput: output.toWellFormed() });
         expect(readdirSync(join(directory, HASH)).toSorted()).toStrictEqual([".commit", "code", "terminalOutput"]);
     });
 });
