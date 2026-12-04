@@ -247,7 +247,9 @@ Values that reference other dependencies (e.g., `"$react"` in npm overrides) are
 
 The `update.minimumReleaseAge` setting (in minutes) filters out versions published too recently, so you don't adopt packages that might be yanked or found malicious shortly after publishing.
 
-This is separate from `security.policies.firstSeen.minutes` (which applies at install time). The update setting is **not enabled by default** — all published versions are eligible for updates unless you opt in.
+This gate belongs to catalog mode (pnpm or bun workspaces with catalogs). Without catalogs, or with `--no-catalog`, `vis update` hands the update to your package manager, which applies its own `minimumReleaseAge`.
+
+When `update.minimumReleaseAge` is unset, vis reads your package manager's own value, then falls back to `security.policies.firstSeen.minutes`, which is **1440 minutes (24 hours) by default**. So `vis update` holds back versions younger than a day unless you opt out. Set `update.minimumReleaseAge: 0` (or `security.policies.firstSeen.minutes: 0`) to hold nothing back, or pass `--ignore-release-age` for one run.
 
 ```typescript
 export default defineConfig({

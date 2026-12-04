@@ -2823,7 +2823,7 @@
           "type": "boolean"
         },
         {
-          "description": "Skip the offline marshall pipeline (author, provenance, metadata, downloads, expired-domains, new-bin, signatures, archived-repo)",
+          "description": "Skip the offline marshall pipeline (minimum release age, author, provenance, metadata, downloads, expired-domains, new-bin, signatures, archived-repo)",
           "name": "no-marshall-check",
           "type": "boolean"
         },

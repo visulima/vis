@@ -20,6 +20,7 @@ import type { PolicyName, VisConfig } from "../../config/types";
 import { POLICY_NAMES } from "../../config/types";
 import type { SecurityVulnerability } from "../../util/catalog";
 import type { InstalledPackage } from "../dependency-scan";
+import { resolveFirstSeen } from "../first-seen-default";
 import type { PackageManifest } from "../manifests";
 import type { AcceptedRisk, PackageReportData } from "../socket-security";
 import { evaluateFirstSeenPolicy } from "./first-seen";
@@ -169,11 +170,8 @@ const REGISTRY: PolicyModule[] = [
     },
     {
         evaluate: evaluateFirstSeenPolicy,
-        isConfigured: (config) => {
-            const minutes = config.security?.policies?.firstSeen?.minutes;
-
-            return typeof minutes === "number" && minutes > 0;
-        },
+        // On unless the project turns it off: an unset `minutes` resolves to the default cooldown.
+        isConfigured: (config) => resolveFirstSeen(config).minutes > 0,
         name: "firstSeen",
         offlineSupported: false,
         surfaces: ["audit", "doctor", "install"],

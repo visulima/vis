@@ -47,6 +47,8 @@ const { version } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "
  * to a process that loads CoreFoundation (Node does, the Rust binary does not).
  */
 const LAUNCHER_VARIABLES = ["VIS_FALLBACK_ENTRY", "VIS_LAUNCHER", "VIS_NODE"];
+/** The decline census's: CI sets it and `decline-log-setup.ts` adds it to the environment of the binary only, so only the native side may show it. */
+const CENSUS_VARIABLE = "VIS_DECLINE_LOG";
 const PLATFORM_VARIABLES = ["__CF_USER_TEXT_ENCODING"];
 
 const addonLoads = (): boolean =>
@@ -157,10 +159,10 @@ interface Run {
 }
 
 /** The manager's environment with the variables of the launcher contract named away, so the rest is compared as it is. */
-const withoutLauncherVariables = (log: string): string =>
+const withoutLauncherVariables = (log: string, extra: string[] = []): string =>
     log
         .split("\n")
-        .filter((line) => ![...LAUNCHER_VARIABLES, ...PLATFORM_VARIABLES].some((name) => line.startsWith(`env:${name}=`)))
+        .filter((line) => ![...LAUNCHER_VARIABLES, ...PLATFORM_VARIABLES, ...extra].some((name) => line.startsWith(`env:${name}=`)))
         .join("\n");
 
 const capture = (command: string, args: string[], cwd: string, env: Record<string, string>, input?: string): Run => {
@@ -174,7 +176,8 @@ const capture = (command: string, args: string[], cwd: string, env: Record<strin
     try {
         const { status } = spawnSync(command, args, { cwd, env: { ...env, STUB_LOG: log }, input, stdio: [input === undefined ? "ignore" : "pipe", outFd, errFd] });
 
-        return { log: existsSync(log) ? withoutLauncherVariables(readFileSync(log, "utf8")) : "", status, stderr: readFileSync(err, "utf8"), stdout: readFileSync(out, "utf8") };
+        // The census variable is named away for the binary only: a run through Node that shows it is a leak and must still differ.
+        return { log: existsSync(log) ? withoutLauncherVariables(readFileSync(log, "utf8"), command === nativeBinary ? [CENSUS_VARIABLE] : []) : "", status, stderr: readFileSync(err, "utf8"), stdout: readFileSync(out, "utf8") };
     } finally {
         closeSync(outFd);
         closeSync(errFd);

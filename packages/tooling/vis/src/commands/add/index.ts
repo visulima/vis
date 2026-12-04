@@ -28,7 +28,7 @@ const addOptionDefinitions = {
     },
     "no-marshall-check": {
         defaultValue: false,
-        description: "Skip the offline marshall pipeline (author, provenance, metadata, downloads, expired-domains, new-bin, signatures, archived-repo)",
+        description: "Skip the offline marshall pipeline (minimum release age, author, provenance, metadata, downloads, expired-domains, new-bin, signatures, archived-repo)",
         type: Boolean,
     },
     "no-socket-check": {

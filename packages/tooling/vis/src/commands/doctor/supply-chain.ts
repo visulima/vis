@@ -18,6 +18,7 @@
  */
 
 import type { VisConfig } from "../../config/workspace";
+import { resolveFirstSeen } from "../../security/first-seen-default";
 import { applyAubeParanoidOverrides, readAubeSecurityPosture } from "../../util/aube-config";
 import { findPatchIssues, readPatchedDependencies } from "../../util/patched-dependencies";
 import { scanMigrationLeftovers } from "../migrate/verify";
@@ -50,53 +51,48 @@ export interface SupplyChainContext {
 
 export const buildSupplyChainPosture = (config: VisConfig | undefined, context: SupplyChainContext = {}): SupplyChainPosture => {
     const findings: SupplyChainFinding[] = [];
-    const security = config?.security;
-
-    if (!security) {
-        findings.push({
-            detail: "Use defineConfig() from '@visulima/vis/config' to apply secure defaults.",
-            label: "No security config — running with the PM's native defaults",
-            severity: "warn",
-        });
-
-        return { findings, status: rollUpStatus(findings) };
-    }
-
-    const firstSeenMinutes = security.policies?.firstSeen?.minutes;
+    // `loadVisConfig` always merges the secure defaults, so `security` is only
+    // absent for a config that never went through it; the built-in defaults
+    // below still apply in that case.
+    const security = config?.security ?? {};
+    const firstSeen = resolveFirstSeen(config);
     const publisherChange = security.policies?.publisherChange;
     const installScripts = security.policies?.installScripts;
 
-    // firstSeen — block packages published in the last N minutes.
-    if (firstSeenMinutes === undefined) {
+    // firstSeen — block packages published in the last N minutes. Unset resolves to
+    // the 24 h default, which `vis add`, `vis update` and `vis security verify-lockfile` enforce.
+    if (firstSeen.minutes === 0) {
         findings.push({
-            detail: "Set security.policies.firstSeen.minutes to block packages published in the last N minutes (mitigates supply-chain attacks).",
-            label: "policies.firstSeen.minutes is not set",
+            detail: "New versions can be installed immediately after publishing. Remove the setting to restore the 24 h default, or set a non-zero cooldown.",
+            label: "policies.firstSeen.minutes is explicitly 0 (cooldown off)",
             severity: "warn",
         });
-    } else if (firstSeenMinutes === 0) {
+    } else if (firstSeen.source === "default") {
         findings.push({
-            detail: "New packages can be installed immediately after publishing. Consider setting a non-zero cooldown.",
-            label: "policies.firstSeen.minutes is explicitly 0",
-            severity: "warn",
+            detail: "Active by default. Opt out with security.policies.firstSeen.minutes: 0, or change the window by setting another number of minutes.",
+            label: `policies.firstSeen.minutes: ${String(firstSeen.minutes)} minutes (default)`,
+            severity: "ok",
         });
     } else {
         findings.push({
-            label: `policies.firstSeen.minutes: ${String(firstSeenMinutes)} minutes`,
+            label: `policies.firstSeen.minutes: ${String(firstSeen.minutes)} minutes`,
             severity: "ok",
         });
     }
 
     // publisherChange — block when a package's trust level decreases (e.g.
-    // OIDC-published → token-published).
-    if (publisherChange?.mode === undefined || publisherChange.mode === "off") {
+    // OIDC-published → token-published). `no-downgrade` is the built-in default,
+    // so an unset mode is on, not a warning.
+    if (publisherChange?.mode === "off") {
         findings.push({
-            detail: "Packages whose trust level has decreased will not be blocked. Consider 'no-downgrade'.",
-            label: `policies.publisherChange.mode: ${publisherChange?.mode ?? "not set"}`,
+            detail: "Packages whose trust level has decreased will not be blocked by `vis security verify-lockfile` or `vis audit`. Remove the setting (or set 'no-downgrade') to restore the default.",
+            label: "policies.publisherChange.mode: off",
             severity: "warn",
         });
     } else {
         findings.push({
-            label: `policies.publisherChange.mode: ${publisherChange.mode}`,
+            detail: "On unless set to 'off' (it is the built-in default). Opt out of the lockfile check with security.policies.publisherChange.mode: 'off'; `vis add` also runs the provenance check, which security.marshalls.provenance.enabled: false turns off.",
+            label: "policies.publisherChange.mode: no-downgrade",
             severity: "ok",
         });
     }

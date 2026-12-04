@@ -27,6 +27,9 @@ vi.mock(import("../../../src/pm/pm-runner"), async () => {
     const { readFileSync } = await import("node:fs");
 
     return {
+        detectPm: () => {
+            return { name: "pnpm", version: "10.0.0" };
+        },
         findInstalledPackage: (from: string, name: string) => {
             const directory = joinPath(from, "node_modules", name);
 
