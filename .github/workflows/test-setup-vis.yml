@@ -1,0 +1,81 @@
+# https://help.github.com/en/categories/automating-your-workflow-with-github-actions
+
+name: "Test setup-vis action"
+
+# Runs the composite action on each OS and checks that it leaves a working `vis`
+# on PATH and reports the installed version as an output. The npm registry
+# decides which `latest` is installed, so this checks the setup, not a version.
+
+on: # yamllint disable-line rule:truthy
+    workflow_dispatch: # yamllint disable-line rule:empty-values
+    pull_request:
+        types: ["opened", "synchronize", "reopened"]
+        paths:
+            - ".github/actions/setup-vis/**"
+            - ".github/workflows/test-setup-vis.yml"
+    push:
+        branches:
+            - "main"
+            - "next"
+        paths:
+            - ".github/actions/setup-vis/**"
+            - ".github/workflows/test-setup-vis.yml"
+
+concurrency:
+    group: "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+    cancel-in-progress: true
+
+permissions:
+    contents: "read" # to fetch code (actions/checkout)
+
+jobs:
+    setup-vis:
+        name: "setup-vis (${{ matrix.os }})"
+        if: "github.repository == 'visulima/vis'"
+        runs-on: "${{ matrix.os }}"
+        timeout-minutes: 15
+        strategy:
+            fail-fast: false
+            matrix:
+                os: ["ubuntu-latest", "macos-latest", "windows-latest"]
+        steps:
+            - name: "Git checkout"
+              uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: "Set up vis"
+              id: "vis"
+              uses: "./.github/actions/setup-vis"
+              with:
+                  # No dependency install here, and the Node setup's cache save fails when there is
+                  # nothing to cache. The cache path is therefore not covered by this test.
+                  package-manager-cache: "none"
+
+            - name: "Check vis and the outputs"
+              shell: "bash"
+              env:
+                  VIS_OUTPUT: "${{ steps.vis.outputs.version }}"
+                  NODE_OUTPUT: "${{ steps.vis.outputs.node-version }}"
+              run: |
+                  set -euo pipefail
+                  actual="$(vis --version | tr -d '\r')"
+                  echo "vis --version: ${actual}"
+                  echo "version output: ${VIS_OUTPUT}"
+                  echo "node-version output: ${NODE_OUTPUT}"
+                  if ! printf '%s\n' "$actual" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+                      echo "::error::vis --version did not print a semver: ${actual}"
+                      exit 1
+                  fi
+                  if [ "$actual" != "$VIS_OUTPUT" ]; then
+                      echo "::error::the version output (${VIS_OUTPUT}) differs from vis --version (${actual})"
+                      exit 1
+                  fi
+                  if [ -z "$NODE_OUTPUT" ]; then
+                      echo "::error::the node-version output is empty"
+                      exit 1
+                  fi
+                  if [ "$(node --version | tr -d '\r')" != "v${NODE_OUTPUT#v}" ]; then
+                      echo "::error::the node-version output does not match node --version"
+                      exit 1
+                  fi
