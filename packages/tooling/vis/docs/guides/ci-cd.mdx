@@ -9,6 +9,31 @@ Integrate vis into your continuous integration and deployment pipelines.
 
 ## GitHub Actions
 
+### Set up vis in one step
+
+The `setup-vis` action sets up Node.js with a package-manager cache and installs vis, so a workflow needs no hand-written steps for them. Run it after checkout; it reads the Node version and the cache from the repository.
+
+```yaml
+- uses: actions/checkout@v4
+- uses: visulima/vis/.github/actions/setup-vis@<ref>
+  with:
+      install-dependencies: true
+```
+
+Replace `<ref>` with a release tag or, to match [Keeping Pipelines Pinned](#keeping-pipelines-pinned), a full commit SHA with the version in a trailing comment. A branch name works but moves under you.
+
+| Input                   | Default  | Purpose                                                                                                                                        |
+| :---------------------- | :------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`               | `latest` | vis version or npm dist-tag to install.                                                                                                        |
+| `node-version`          | —        | Node.js version spec. Without this and `node-version-file`, the action uses `.nvmrc`, `.node-version`, `engines.node` in that order, else LTS. |
+| `node-version-file`     | —        | File that holds the Node.js version spec.                                                                                                      |
+| `package-manager-cache` | detected | `pnpm`, `npm`, `yarn` or `bun`; empty detects it from the lockfile, `none` turns the cache off.                                                |
+| `install-dependencies`  | `false`  | Run `vis install --frozen-lockfile` after the setup.                                                                                           |
+| `registry-url`          | —        | npm registry to install from, for a private registry.                                                                                          |
+| `token`                 | —        | Auth token for `registry-url`, used by the action's install steps only.                                                                        |
+
+When the lockfile is pnpm, the action also runs `pnpm/action-setup`, which reads the version from the `packageManager` field in `package.json`. The outputs are `version` (what `vis --version` prints) and `node-version`.
+
 ### Build and Test
 
 Only build and test affected projects in pull requests:
@@ -25,13 +50,9 @@ jobs:
               with:
                   fetch-depth: 0 # Full history for affected detection
 
-            - uses: pnpm/action-setup@v4
-            - uses: actions/setup-node@v4
+            - uses: visulima/vis/.github/actions/setup-vis@<ref>
               with:
-                  node-version: 20
-                  cache: pnpm
-
-            - run: pnpm install --frozen-lockfile
+                  install-dependencies: true
 
             - name: Build affected projects
               run: vis affected build --base=origin/main
