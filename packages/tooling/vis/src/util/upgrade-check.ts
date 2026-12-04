@@ -13,7 +13,6 @@ import { bold, cyan, dim, green, yellow } from "@visulima/colorize";
 import { ensureDirSync, isAccessibleSync, readJsonSync, writeFileSync } from "@visulima/fs";
 import { join } from "@visulima/path";
 import isInCi from "is-in-ci";
-import { gt } from "semver";
 
 import { SYMBOLS } from "../io/symbols";
 import { getVisStateDir } from "./vis-paths";
@@ -97,10 +96,17 @@ const fetchLatestVersion = async (packageName: string): Promise<string | undefin
  * swallow the error and skip the notice rather than crashing the CLI on
  * a malformed registry response.
  */
-const showUpgradeNotice = (currentVersion: string, cache: UpgradeCheckCache): void => {
+const showUpgradeNotice = async (currentVersion: string, cache: UpgradeCheckCache): Promise<void> => {
+    // Equal strings are never newer; this skips loading semver on the common "up to date" run.
+    if (cache.latestVersion === currentVersion) {
+        return;
+    }
+
     let isNewer: boolean;
 
     try {
+        const { gt } = await import("semver");
+
         isNewer = gt(cache.latestVersion, currentVersion, { loose: true });
     } catch {
         return;
@@ -173,7 +179,7 @@ const shouldCheck = (command: string): boolean => {
  * 2. If yes, fetch latest version asynchronously.
  * 3. Return a promise that resolves with the check function to call after command.
  */
-const startUpgradeCheck = (currentVersion: string, command: string): (() => void) | undefined => {
+const startUpgradeCheck = (currentVersion: string, command: string): (() => Promise<void>) | undefined => {
     if (!shouldCheck(command)) {
         return undefined;
     }
@@ -183,8 +189,8 @@ const startUpgradeCheck = (currentVersion: string, command: string): (() => void
 
     // If cache is fresh, just return the notice callback
     if (cache && now - cache.lastQueryAt < CHECK_INTERVAL_MS) {
-        return () => {
-            showUpgradeNotice(currentVersion, cache);
+        return async () => {
+            await showUpgradeNotice(currentVersion, cache);
         };
     }
 
@@ -212,9 +218,9 @@ const startUpgradeCheck = (currentVersion: string, command: string): (() => void
         });
 
     // Return callback that shows notice with whatever data we have
-    return () => {
+    return async () => {
         if (pendingCache) {
-            showUpgradeNotice(currentVersion, pendingCache);
+            await showUpgradeNotice(currentVersion, pendingCache);
         }
     };
 };
