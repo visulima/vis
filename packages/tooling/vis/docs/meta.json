@@ -6,10 +6,12 @@
         {
             "title": "Commands",
             "pages": [
+                "commands/reference",
                 "commands/create",
                 "commands/init",
                 "commands/run",
                 "commands/exec",
+                "commands/x",
                 "commands/staged",
                 "commands/affected",
                 "commands/ci",
@@ -19,6 +21,9 @@
                 "commands/status",
                 "commands/task-why",
                 "commands/replay",
+                "commands/dashboard",
+                "commands/import",
+                "commands/split",
                 "commands/action-graph",
                 "commands/graph",
                 "commands/sync",

@@ -1,0 +1,45 @@
+---
+title: "vis dashboard"
+description: "Start a local web dashboard with cache contents, run history and cache-miss diffs"
+---
+
+# vis dashboard
+
+Starts a local HTTP server that shows the workspace's task cache, the history of recent runs and, for a cache miss, which inputs changed compared with an earlier run. It runs until you stop it with `Ctrl+C`.
+
+By default the server binds to `127.0.0.1` on a free port and prints its URL; it does not open a browser unless you pass `--open`.
+
+## Usage
+
+```bash
+vis dashboard [options]
+```
+
+## Examples
+
+```bash
+vis dashboard                                # start on a free port, print the URL
+vis dashboard --open                         # also open it in the default browser
+vis dashboard --port=7788                    # use a fixed port
+vis dashboard --host=0.0.0.0 --port=7788     # listen on all interfaces
+vis dashboard --cache-dir .cache/vis         # inspect a different cache directory
+```
+
+## Options
+
+| Option        | Default     | Description                                                                                                                         |
+| ------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `--port`      | `0`         | Port to bind to. `0` picks a free port.                                                                                             |
+| `--host`      | `127.0.0.1` | Interface to bind to. The default is reachable from this machine only.                                                              |
+| `--open`      | `false`     | Open the dashboard in the default browser after starting.                                                                           |
+| `--cache-dir` | from config | Cache directory to inspect. Overrides `taskRunner.cacheDirectory` in the config; relative paths resolve against the workspace root. |
+
+## Security
+
+The dashboard has no login or token. It answers only requests whose `Host` header is a loopback name, an IP address or the configured `--host`, which blocks DNS-rebinding from a web page. Binding to anything other than the default `127.0.0.1` (for example `--host=0.0.0.0`) still makes the cache contents and run history readable by everyone who can reach that port; do that only on a network you trust.
+
+## See also
+
+- [`vis cache`](./cache): list, verify and prune cache entries from the command line
+- [`vis status`](./status): one-screen workspace summary
+- [`vis replay`](./replay): show the results of a previous run without re-executing it
