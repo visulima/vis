@@ -32,7 +32,7 @@ export const PAGE_FOR_COMMAND: Record<string, string> = { "self-update": "upgrad
 /** The `docs/commands/<page>.mdx` file stem for a command's first word. */
 export const pageFor = (word: string): string => PAGE_FOR_COMMAND[word] ?? word;
 
-export interface ManifestOption {
+interface ManifestOption {
     alias?: string;
     defaultValue?: unknown;
     description: string;
@@ -43,7 +43,7 @@ export interface ManifestOption {
     type?: string;
 }
 
-export interface ManifestArgument {
+interface ManifestArgument {
     choices?: string[];
     description: string;
     hidden?: boolean;
@@ -52,7 +52,7 @@ export interface ManifestArgument {
     required?: boolean;
 }
 
-export interface ManifestCommand {
+interface ManifestCommand {
     alias?: string[];
     argument?: ManifestArgument;
     arguments?: ManifestArgument[];
@@ -173,7 +173,7 @@ const commandSection = (command: ManifestCommand, detailPage: (word: string) => 
 };
 
 /** Render the reference page from a parsed manifest. `detailPage` says whether `docs/commands/<word>.mdx` exists. */
-export const renderReference = (manifest: Manifest, detailPage: (word: string) => boolean): string => {
+const renderReference = (manifest: Manifest, detailPage: (word: string) => boolean): string => {
     const commands = manifest.commands.filter((command) => command.hidden !== true);
     const groups = new Map<string, ManifestCommand[]>();
 
