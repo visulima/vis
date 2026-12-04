@@ -229,7 +229,8 @@ describe(readScriptShellFromNpmConfig, () => {
         });
     });
 
-    describe("without npm", () => {
+    // The reader hands every Windows lookup to npm, so only the Windows case itself applies there.
+    describe.skipIf(process.platform === "win32")("without npm", () => {
         it.each(certain)("should be sure of: $name", (scenario) => {
             expect.assertions(1);
 
@@ -264,7 +265,9 @@ describe(readScriptShellFromNpmConfig, () => {
 
             expect(readScriptShellFromNpmConfig({ ...withFakeNpm(built), execPath: join(built.root, "prefix", "bin", "node") })).toBe("/bin/zsh");
         });
+    });
 
+    describe("on any platform", () => {
         it("should return undefined on Windows", () => {
             expect.assertions(1);
 

@@ -35,7 +35,7 @@ export interface NpmConfigResolution {
 }
 
 /** npm majors whose config loader this reader mirrors. A newer major asks npm itself. */
-const SUPPORTED_NPM_MAJORS = new Set([9, 10, 11]);
+const SUPPORTED_NPM_MAJORS = new Set([10, 11]);
 
 /** Keys that decide which files are read, plus the one this reader is after. */
 const SCRIPT_SHELL = "script-shell";
