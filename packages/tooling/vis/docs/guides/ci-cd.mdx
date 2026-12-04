@@ -28,6 +28,7 @@ Replace `<ref>` with a release tag or, to match [Keeping Pipelines Pinned](#keep
 | `node-version`          | —        | Node.js version spec. Without this and `node-version-file`, the action uses `.nvmrc`, `.node-version`, `engines.node` in that order, else LTS. |
 | `node-version-file`     | —        | File that holds the Node.js version spec.                                                                                                      |
 | `package-manager-cache` | detected | `pnpm`, `npm`, `yarn` or `bun`; empty detects it from the lockfile, `none` turns the cache off.                                                |
+| `pnpm-version`          | —        | pnpm version, only for a pnpm project whose `package.json` does not pin it (`packageManager` or `devEngines.packageManager`).                  |
 | `install-dependencies`  | `false`  | Run `vis install --frozen-lockfile` after the setup.                                                                                           |
 | `registry-url`          | —        | npm registry to install from, for a private registry.                                                                                          |
 | `token`                 | —        | Auth token for `registry-url`, used by the action's install steps only.                                                                        |

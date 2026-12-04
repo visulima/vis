@@ -30,6 +30,12 @@ inputs:
             repository root; `none` turns the cache off.
         required: false
         default: ""
+    pnpm-version:
+        description: >-
+            pnpm version to install when the project uses pnpm but `package.json` does not
+            pin it (`packageManager` or `devEngines.packageManager`). Not needed when it does.
+        required: false
+        default: ""
     install-dependencies:
         description: "Run `vis install --frozen-lockfile` after the setup."
         required: false
@@ -61,8 +67,36 @@ runs:
               NODE_VERSION: "${{ inputs.node-version }}"
               NODE_VERSION_FILE: "${{ inputs.node-version-file }}"
               CACHE_INPUT: "${{ inputs.package-manager-cache }}"
+              PNPM_VERSION: "${{ inputs.pnpm-version }}"
           run: |
               set -euo pipefail
+
+              # What package.json says, read as JSON with the Node already on the runner: whether
+              # `engines.node` is a version spec, and whether it pins pnpm. Without a Node or a
+              # readable manifest both are false, so the Node fallback below is the LTS release.
+              engines_node="false"
+              declares_pnpm="false"
+              node_available="false"
+              if command -v node >/dev/null 2>&1; then
+                  node_available="true"
+              fi
+              if [ "$node_available" = "true" ] && [ -f package.json ]; then
+                  manifest="$(node -e '
+                      const manifest = JSON.parse(require("fs").readFileSync("package.json", "utf8"));
+                      const devEngines = (manifest.devEngines && manifest.devEngines.packageManager) || [];
+                      const managers = Array.isArray(devEngines) ? devEngines : [devEngines];
+                      const engines = Boolean(manifest.engines && typeof manifest.engines.node === "string" && manifest.engines.node.trim() !== "");
+                      const pnpm =
+                          (typeof manifest.packageManager === "string" && manifest.packageManager.startsWith("pnpm@")) ||
+                          managers.some((manager) => manager && manager.name === "pnpm");
+                      console.log(`${engines} ${pnpm}`);
+                  ' 2>/dev/null | tr -d '\r' || true)"
+                  case "$manifest" in
+                      "true true") engines_node="true"; declares_pnpm="true" ;;
+                      "true false") engines_node="true" ;;
+                      "false true") declares_pnpm="true" ;;
+                  esac
+              fi
 
               node_version="$NODE_VERSION"
               node_file="$NODE_VERSION_FILE"
@@ -71,7 +105,7 @@ runs:
                       node_file=".nvmrc"
                   elif [ -f .node-version ]; then
                       node_file=".node-version"
-                  elif [ -f package.json ] && grep -Eq '"engines"[[:space:]]*:' package.json && grep -Eq '"node"[[:space:]]*:' package.json; then
+                  elif [ "$engines_node" = "true" ]; then
                       node_file="package.json"
                   else
                       node_version="lts/*"
@@ -103,8 +137,15 @@ runs:
               # The package manager is set up when the project is on pnpm, even with the cache off,
               # so `install-dependencies` and the user's own steps find it.
               pnpm="false"
-              if [ "$cache" = "pnpm" ] || [ -f pnpm-lock.yaml ]; then
+              if [ "$cache" = "pnpm" ] || [ -f pnpm-lock.yaml ] || [ "$declares_pnpm" = "true" ]; then
                   pnpm="true"
+              fi
+
+              # The pnpm setup needs a version from somewhere. Fail here with the fix rather than
+              # inside it. With no Node to read package.json, leave the decision to the setup step.
+              if [ "$pnpm" = "true" ] && [ "$declares_pnpm" = "false" ] && [ -z "$PNPM_VERSION" ] && [ "$node_available" = "true" ]; then
+                  echo "::error::This project uses pnpm but package.json does not pin it (packageManager or devEngines.packageManager). Set the pnpm-version input."
+                  exit 1
               fi
 
               # Reject control characters so a value cannot add outputs of its own.
@@ -136,6 +177,8 @@ runs:
         - name: "Set up pnpm"
           if: "steps.detect.outputs.pnpm == 'true'"
           uses: "pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115" # v6.1.1
+          with:
+              version: "${{ inputs.pnpm-version }}"
 
         # The token is not passed here: the Node setup would export it to every later step of the job.
         # It only writes the registry into .npmrc as a `${NODE_AUTH_TOKEN}` reference.
