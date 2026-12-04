@@ -76,6 +76,11 @@ pub(crate) mod reason {
     /// A local `.bin` file that cannot be started (no execute bit, a directory, a missing interpreter) or that has
     /// no interpreter line: Node prints its own error, a parity gap.
     pub(crate) const EXEC_LOCAL_BIN_START: &str = "a local `.bin` file that cannot be started";
+    /// `install` without `--offline`: Node checks the lockfile against the release-age and trust policies around the
+    /// package manager, which asks the registry and may refuse the install, and a hand-over after the manager started
+    /// would install twice. A parity gap: the check is not ported.
+    pub(crate) const INSTALL_LOCKFILE_CHECK: &str =
+        "`install` checks the lockfile against the release-age and trust policies";
     /// `add --save-types`, which reads the installed packages and asks the registry after the manager ran: Node's for good.
     pub(crate) const ADD_SAVE_TYPES: &str = "`add --save-types` reads the installed packages after the manager ran";
 }
@@ -289,6 +294,7 @@ mod kind_tests {
             EXEC_LOCAL_BIN_OPTION => Kind::Parity,
             EXEC_LOCAL_BIN_START => Kind::Parity,
             ADD_SAVE_TYPES => Kind::Ruled,
+            INSTALL_LOCKFILE_CHECK => Kind::Parity,
         };
 
         for (name, text, kind) in table {

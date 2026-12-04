@@ -60,7 +60,7 @@ export const buildSupplyChainPosture = (config: VisConfig | undefined, context: 
     const installScripts = security.policies?.installScripts;
 
     // firstSeen — block packages published in the last N minutes. Unset resolves to
-    // the 24 h default, which `vis add`, `vis update` and `vis security verify-lockfile` enforce.
+    // the 24 h default, which `vis add`, `vis update`, `vis install` and `vis security verify-lockfile` enforce.
     if (firstSeen.minutes === 0) {
         findings.push({
             detail: "New versions can be installed immediately after publishing. Remove the setting to restore the 24 h default, or set a non-zero cooldown.",

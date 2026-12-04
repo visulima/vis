@@ -6,6 +6,8 @@ import { pail } from "../../io/logger";
 import type { InstallBackend } from "../../pm/pm-runner";
 import { detectLockfileDrift, detectPm, resolveInstaller, runInstallCaptured } from "../../pm/pm-runner";
 import { resolveCommandRuntime, runtimeInstallerBackend } from "../../runtime/command-runtime";
+import type { InstallVerificationOptions } from "../../security/install-verification";
+import { formatInstallVerificationFailure, lockfileFingerprint, verifyInstallLockfile } from "../../security/install-verification";
 import { scanDepsForTyposquats } from "../../security/typosquats";
 import { hasPeerDependencyWarnings, PEER_HINT } from "../../util/peer-warnings";
 import { toStringArray } from "../../util/utils";
@@ -36,6 +38,33 @@ const hasLockfile = (start: string): boolean => {
 
         dir = parent;
     }
+};
+
+/**
+ * Check the lockfile against the `firstSeen` and `publisherChange` policies and
+ * report. `false` means it was rejected (the exit code is set), so the caller
+ * stops before the install, or before anything that follows it.
+ */
+const verifyLockfileForInstall = async (input: InstallVerificationOptions, when: "after" | "before", silent: boolean): Promise<boolean> => {
+    const result = await verifyInstallLockfile(input);
+
+    for (const { policy, reason } of result.failed) {
+        pail.warn(`Could not check the lockfile against ${policy}: ${reason.replace(/^policy\.\w+ failed: /, "")} The check was skipped; run \`vis security verify-lockfile\` to retry.`);
+    }
+
+    if (result.blocked.length > 0) {
+        pail.error(formatInstallVerificationFailure(result, when).join("\n"));
+
+        process.exitCode = 1;
+
+        return false;
+    }
+
+    if (result.checked > 0 && result.failed.length === 0 && !silent) {
+        pail.success(`Lockfile passes supply-chain policies (${String(result.checked)} new ${result.checked === 1 ? "entry" : "entries"} checked).`);
+    }
+
+    return true;
 };
 
 const ALLOWED_BACKENDS: ReadonlySet<InstallBackend> = new Set<InstallBackend>(["aube", "auto", "bun", "npm", "pnpm", "yarn"]);
@@ -165,6 +194,25 @@ const execute = async (toolbox: Toolbox<Console, InstallOptions>): Promise<void>
         pail.info("Defaulting to frozen lockfile (pass --no-frozen-lockfile to allow lockfile updates).");
     }
 
+    // The manager installs whatever an existing lockfile names, and only pnpm
+    // re-checks a locked version's age. Check the lockfile first, so a version
+    // published minutes ago, or one that lost its provenance, is refused before
+    // `node_modules` (or the `--ci` wipe below) is touched.
+    // The installer decides which lockfile is written; aube reads whichever lockfile the project already has.
+    const lockfileOwner = pm.name === "aube" ? detectPm(cwd).name : pm.name;
+    const lockfileBefore = lockfileFingerprint(cwd, lockfileOwner);
+    const offline = options.offline || false;
+    const verificationInput = { offline, packageManager: lockfileOwner, visConfig: visConfig ?? {}, workspaceRoot: cwd };
+
+    // bun's binary lockfile is not one vis reads, so its entries cannot be checked: say so instead of passing silently.
+    if (lockfileOwner === "bun" && lockfileBefore === undefined && isAccessibleSync(join(cwd, "bun.lockb")) && !offline && !options.silent) {
+        pail.warn("The lockfile is bun.lockb, a binary format vis cannot read, so its entries were not checked against the release-age and trust policies. Regenerate it as text with `bun install --save-text-lockfile`.");
+    }
+
+    if (lockfileBefore !== undefined && !(await verifyLockfileForInstall(verificationInput, "before", options.silent || false))) {
+        return;
+    }
+
     // --ci mirrors `npm ci` / `pnpm ci` / `yarn install --immutable`:
     // wipe node_modules so the install fully reproduces the lockfile.
     // Works for every PM (including pnpm v10) because we do the wipe ourselves
@@ -210,6 +258,11 @@ const execute = async (toolbox: Toolbox<Console, InstallOptions>): Promise<void>
 
     if (code !== 0) {
         process.exitCode = code;
+    }
+
+    // A lockfile the install created or changed holds entries nothing has checked yet.
+    if (code === 0 && lockfileFingerprint(cwd, lockfileOwner) !== lockfileBefore && !(await verifyLockfileForInstall(verificationInput, "after", options.silent || false))) {
+        return;
     }
 
     // Surfaced after the PM finishes streaming its own report so the hint
