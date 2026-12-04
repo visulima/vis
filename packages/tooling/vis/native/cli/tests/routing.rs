@@ -70,11 +70,19 @@ const PROJECT: [(&str, &str); 4] = [
     ("packages/a/package.json", "{\"name\":\"a\",\"version\":\"1.0.0\",\"scripts\":{\"build\":\"x\"}}"),
 ];
 
+/// Writes a project file. One that starts with `#!` is a script and is made executable, so a case can put a
+/// command in `node_modules/.bin` that actually starts.
 fn write_file(directory: &Path, name: &str, content: &str) {
+    use std::os::unix::fs::PermissionsExt;
+
     let path = directory.join(name);
 
     fs::create_dir_all(path.parent().expect("file has a parent")).expect("create project directory");
-    fs::write(path, content).expect("write project file");
+    fs::write(&path, content).expect("write project file");
+
+    if content.starts_with("#!") {
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("make script executable");
+    }
 }
 
 /// A directory holding a `pnpm`, `npm`, `yarn` and `bun` that do nothing and succeed.

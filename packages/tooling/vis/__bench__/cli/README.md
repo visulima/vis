@@ -162,7 +162,7 @@ Each variant is checked first, in the same environment it will be timed in, and 
 - **Really native:** the native variants run with `VIS_FALLBACK_ENTRY_OVERRIDE` pointing at a stub entry that prints a marker. The binary delegates to that entry when it cannot answer, so a run that handed itself to Node is seen as a delegation and is not timed as a native number. A launcher run that ends in Node (the routing table says so, or the binary delegated) is still timed, because that is what the user pays, but it is marked `(Node)` in the table.
 - **Routed:** a scenario the routing table sends to Node on this base (`sbom`, today) is reported and not run.
 - **Still the same after timing:** the binary is run again after the timing, and a changed answer is a note. A base-family fixture that changed on disk is a note too.
-- `exec` and `outdated` are the exception: their printed output differs from Node's (the cause is not isolated), so they are timed on the exit code only, the table says so in the command cell, and the difference is listed in the notes.
+- `exec` (a command that is not in `node_modules/.bin`, so the package manager runs it) and `outdated` are the exception: their printed output differs from Node's (the cause is not isolated), so they are timed on the exit code only, the table says so in the command cell, and the difference is listed in the notes. `exec-local-bin` starts the bin directly and its output is compared like any other scenario.
 - **A real answer:** each scenario names a string the Node answer must contain (`expect` in `commands.cases.json`: a hash, a diff, listed runs, `Would remove`, ...). A fixture that makes the command print an error instead is reported as invalid, not timed.
 
 ### Why the fixture is built the way it is

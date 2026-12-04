@@ -1434,6 +1434,7 @@
 ["exec"] => exec
 ["exec","--"] => exec
 ["exec","--","--help"] => exec
+["exec","--","tool","--fix"] => exec
 ["exec","--format","json"] => exec
 ["exec","--help"] => surface
 ["exec","--no-color","-h"] => surface
@@ -1441,7 +1442,9 @@
 ["exec","--version"] => exec
 ["exec","--version","--help"] => surface
 ["exec","-h"] => surface
+["exec","-r","tool"] => exec
 ["exec","-r","tsc"] => exec
+["exec","./node_modules/.bin/tool"] => exec
 ["exec","bloom","status"] => exec
 ["exec","bloom","status","--help"] => surface
 ["exec","list"] => exec
@@ -1449,6 +1452,14 @@
 ["exec","target"] => exec
 ["exec","target","--help"] => surface
 ["exec","target","other"] => exec
+["exec","tool"] => exec
+["exec","tool","--","x"] => exec
+["exec","tool","--fix","src"] => exec
+["exec","tool","--no-color"] => exec
+["exec","tool","--runtime=bun"] => exec
+["exec","tool","-rc"] => exec
+["exec","tool","-v"] => exec
+["exec","tool","a & b","$HOME","*"] => exec
 ["exec","tsc"] => exec
 ["exec","tsc","--help"] => surface
 ["explain"] => surface
