@@ -129,7 +129,7 @@ const SHORT_OPTIONS_NODE_READS: [char; 8] = ['v', 'q', 'h', 'V', 'c', 'r', 'w', 
 
 /// Whether Node's option parser reads `word`, or changes how it reaches the command: it takes the `--` that
 /// follows the command, any of [`OPTIONS_NODE_READS`] (with or without `=value`), a cluster of short options, and
-/// `--env-file`, which the Node runtime itself reads from the command line. Over-inclusive on purpose: a word that
+/// `--env-file`, which the Node runtime itself reads from the command line, and the `--no-` form of each name. Over-inclusive on purpose: a word that
 /// is handed over only costs the fast path, one that is run wrongly costs a wrong answer.
 fn node_reads_option(word: &str) -> bool {
     if word == "--" {
@@ -138,8 +138,12 @@ fn node_reads_option(word: &str) -> bool {
 
     if let Some(long) = word.strip_prefix("--") {
         let name = long.split('=').next().unwrap_or(long);
+        // Cerebro folds `--no-<name>` into every boolean option, so a negated word is read the same way.
+        let bare = name.strip_prefix("no-").unwrap_or(name);
 
-        return OPTIONS_NODE_READS.contains(&name) || name.starts_with("env-file");
+        return OPTIONS_NODE_READS.contains(&name)
+            || OPTIONS_NODE_READS.contains(&bare)
+            || name.starts_with("env-file");
     }
 
     word.strip_prefix('-').is_some_and(|short| short.chars().any(|letter| SHORT_OPTIONS_NODE_READS.contains(&letter)))
@@ -182,6 +186,11 @@ const NATIVE_EXECUTABLE_HEADERS: [[u8; 4]; 7] = [
 /// file with neither (a script without an interpreter line) is started by Node with an error and by this
 /// process's spawn through `sh` on some platforms, so it is not run here.
 fn starts_as_program(file: &Path) -> bool {
+    // Opening a FIFO (or a link to one) for reading waits for a writer, so only a regular file is ever opened.
+    if !std::fs::metadata(file).is_ok_and(|metadata| metadata.is_file()) {
+        return false;
+    }
+
     let mut head = [0_u8; 4];
     let Ok(length) = File::open(file).and_then(|mut opened| opened.read(&mut head)) else {
         return false;
@@ -205,6 +214,7 @@ fn run_local(binary: &Path, parsed: &Parsed, directory: &Path, raw_args: &[OsStr
         || directory.to_str().is_none()
         || existing.as_deref().is_some_and(|path| path.to_str().is_none())
         || env::var_os("Path").is_some()
+        || env::vars_os().any(|(name, value)| name.to_str().is_none() || value.to_str().is_none())
     {
         delegate_because(reason::EXEC_LOCAL_BIN_TEXT, Kind::of(reason::EXEC_LOCAL_BIN_TEXT), raw_args);
     }
@@ -535,6 +545,10 @@ mod tests {
             "--parallel",
             "--reverse",
             "--workspace-root",
+            "--no-verbose",
+            "--no-quiet",
+            "--no-recursive",
+            "--no-workspace-root=x",
             "--env-file=x",
             "--env-file-if-exists=x",
         ] {
@@ -553,7 +567,6 @@ mod tests {
             "-1",
             "--fix",
             "--no-cache",
-            "--no-verbose",
             "--Verbose",
             "--camelCase",
             "--shellMode",
@@ -564,5 +577,19 @@ mod tests {
         ] {
             assert!(!node_reads_option(word), "{word}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_in_bin_is_not_opened() {
+        let path = std::env::temp_dir().join(format!("vis-exec-fifo-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+
+        assert!(std::process::Command::new("mkfifo").arg(&path).status().is_ok_and(|status| status.success()));
+        // Opening it for reading would wait for a writer forever.
+        assert!(!starts_as_program(&path));
+        assert!(!starts_as_program(Path::new("/definitely/not/a/file")));
+
+        std::fs::remove_file(&path).unwrap();
     }
 }

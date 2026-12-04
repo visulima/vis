@@ -367,14 +367,15 @@ describe.skipIf(!ready)("vis exec <local bin>: native vs Node", () => {
         expect(native.status).toBe(node.status);
     });
 
-    it("every option of the exec command is one the native path hands to Node when it follows a local command", () => {
+    it("every option of the exec command, and its negated form, is one the native path hands to Node when it follows a local command", () => {
         expect.assertions(1);
 
         const names = Object.keys((execCommand as unknown as { options: Record<string, unknown> }).options);
         const handedToNode = names.filter((name) => {
             const setup = project();
 
-            return runNative(setup, ["exec", "probe", `--${name}`]).status === 70;
+            // Cerebro folds `--no-<name>` into every boolean option, so the negated word is read as well.
+            return ["", "no-"].every((prefix) => runNative(setup, ["exec", "probe", `--${prefix}${name}`]).status === 70);
         });
 
         // A new option must be added to `OPTIONS_NODE_READS` in `native/cli/src/exec.rs`.
