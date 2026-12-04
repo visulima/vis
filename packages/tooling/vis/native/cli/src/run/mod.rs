@@ -15,7 +15,8 @@
 //!   the Node version the summary records is the launcher's `process.version` (`VIS_NODE_VERSION`) when it started
 //!   the binary, and otherwise the answer of `node --version` from the Node the run would be handed to;
 //! * fewer than 1000 project directories and fewer than 1000 tasks (a bigger one is Node's before its files are read);
-//! * a pnpm workspace of script-only JS projects (`targets::script_targets`), no `vis.config`, no
+//! * a pnpm workspace of script-only JS projects (`targets::script_targets`), no `vis.config` or a literal one in the
+//!   root that sets only keys that cannot change such a run (`vis_config::INERT_RUN_KEYS`; not on Windows), no
 //!   `dependsOn`, default inputs, no outputs, no `cache: false`;
 //! * a workspace whose startup preflights print nothing: no toolchain pin, or one that every pinned tool meets
 //!   (`toolchain.rs`), a lockfile that is fresh against `node_modules`, no legacy task-runner directory, no run
@@ -48,7 +49,7 @@ mod summary_json;
 
 #[cfg(test)]
 use preflight::is_cerebro_variable;
-use preflight::{gates, lockfile_is_fresh, node_version_text, nothing_to_sweep, Gates};
+use preflight::{declined_reason, gates, lockfile_is_fresh, node_version_text, nothing_to_sweep, Gates};
 use render::{layout_fits, Look};
 
 /// Threads the workspace read, the keys and the lookups share. They are made of small file system calls that stop
@@ -337,11 +338,10 @@ fn leave_to_node(raw_args: &[OsString]) -> ! {
         exit(HANDBACK_STATUS);
     }
 
-    crate::process::delegate_because(
-        "a `run` the binary cannot answer from the cache",
-        crate::process::Kind::Parity,
-        raw_args,
-    )
+    // The gates name the reason when it is one worth telling apart (a config); any other is a miss or a shape.
+    let reason = declined_reason().unwrap_or("a `run` the binary cannot answer from the cache");
+
+    crate::process::delegate_because(reason, crate::process::Kind::of(reason), raw_args)
 }
 
 /// Answers `vis run <target>` natively when every task hits, or hands the whole invocation to Node.

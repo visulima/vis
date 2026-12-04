@@ -212,13 +212,9 @@ pub(crate) fn native_context() -> bool {
         return false;
     };
 
-    let env_root = env::var_os("VIS_MONOREPO_ROOT");
-
     // Node fails here when its search finds no root ("Could not determine workspace root"), so the
     // root must resolve to the working directory, not merely hold a marker.
-    native_root_is_cwd(&cwd, env_root.as_deref())
-        && monorepo_root(&cwd).as_deref() == Some(cwd.as_path())
-        && quiet_context(&cwd, &cwd)
+    cwd_is_pnpm_root(&cwd) && quiet_context(&cwd, &cwd)
 }
 
 /// Whether Node would print nothing to stderr for a command run from `cwd` under the workspace
@@ -231,11 +227,22 @@ pub(crate) fn quiet_context(cwd: &Path, root: &Path) -> bool {
 /// [`quiet_context`] without the config check: CI, a non-terminal stderr, no runtime warning about the colour
 /// variables, and no Deno file at or above `cwd` or `root`. A command that reads the config itself asks this one.
 pub(crate) fn quiet_environment(cwd: &Path, root: &Path) -> bool {
-    if !in_ci() || io::stderr().is_terminal() || crate::term::node_warns_about_colour() {
+    in_ci() && quiet_streams_and_files(cwd, root)
+}
+
+/// [`quiet_environment`] without the CI requirement: a non-terminal stderr, no runtime warning about the colour variables,
+/// and no Deno file at or above `cwd` or `root`. The `run` answer asks this one, and the CI question itself.
+pub(crate) fn quiet_streams_and_files(cwd: &Path, root: &Path) -> bool {
+    if io::stderr().is_terminal() || crate::term::node_warns_about_colour() {
         return false;
     }
 
     [cwd, root].iter().all(|directory| !any_ancestor_has(directory, &DENO_FILES))
+}
+
+/// Whether the working directory is the root of a pnpm workspace as Node's search finds it (see [`native_context`]).
+pub(crate) fn cwd_is_pnpm_root(cwd: &Path) -> bool {
+    native_root_is_cwd(cwd, env::var_os("VIS_MONOREPO_ROOT").as_deref()) && monorepo_root(cwd).as_deref() == Some(cwd)
 }
 
 /// [`portable_context_decline`] for a command that reads a `vis.config` of the workspace root itself: a unix CI run off

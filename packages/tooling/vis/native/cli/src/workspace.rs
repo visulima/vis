@@ -88,11 +88,12 @@ fn membership(found: Option<Vec<(String, PackageJson)>>) -> Membership {
     })
 }
 
-/// Like [`project_directories`], but a workspace with `limit` directories or more (the patterns' matches, before
+/// Like [`project_directories_vetted`], but a workspace with `limit` directories or more (the patterns' matches, before
 /// the `.gitignore` and the manifest checks) is Node's, and none of its manifests is read: a caller that could not
-/// answer such a workspace anyway does not pay for reading it.
+/// answer such a workspace anyway does not pay for reading it. The caller has settled the `vis.config.*` of the root and
+/// above it (`vis_config::read_for_cached_run`).
 pub fn project_directories_below(root: &Path, limit: usize) -> Membership {
-    membership(resolve(root, false, Some(limit), &[]))
+    membership(resolve(root, true, Some(limit), &[]))
 }
 
 /// Like [`project_directories`], but a `vis.config.*` at the root does not delegate. The caller

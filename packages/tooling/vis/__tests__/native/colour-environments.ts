@@ -65,6 +65,100 @@ export const COLOUR_ENVIRONMENTS: Record<string, string>[] = [
     { CLICOLOR_FORCE: "1" },
 ];
 
+/** The environments of a CI runner and its neighbours: the grouping compares exactly, the colour is presence based. */
+export const GROUPING_ENVIRONMENTS: Record<string, string>[] = [
+    { GITHUB_ACTIONS: "true" },
+    { GITHUB_ACTIONS: "1" },
+    { GITHUB_ACTIONS: "false" },
+    { GITHUB_ACTIONS: "TRUE" },
+    { GITHUB_WORKFLOW: "ci" },
+    { GITLAB_CI: "true" },
+    { GITLAB_CI: "1" },
+    { BUILDKITE: "true" },
+    { BUILDKITE: "1" },
+    { TF_BUILD: "True" },
+    { AGENT_NAME: "agent", TF_BUILD: "True" },
+    { TF_BUILD: "true" },
+    { TF_BUILD: "TRUE" },
+    { TF_BUILD: "yes" },
+    { AGENT_NAME: "agent", FORCE_COLOR: "0", TF_BUILD: "True" },
+    { GITHUB_ACTIONS: "true", GITLAB_CI: "true" },
+    { BUILDKITE: "true", GITLAB_CI: "true" },
+    { BUILDKITE: "true", TF_BUILD: "True" },
+    { GITHUB_ACTIONS: "true", GITLAB_CI: "true", TF_BUILD: "True" },
+    { GITHUB_ACTIONS: "true", TERM: "xterm-256color" },
+    { FORCE_COLOR: "1", GITLAB_CI: "true" },
+    { FORCE_COLOR: "0", GITLAB_CI: "true" },
+    { FORCE_COLOR: "", GITLAB_CI: "true" },
+    { FORCE_COLOR: "abc", GITHUB_ACTIONS: "true" },
+    { GITLAB_CI: "true", NO_COLOR: "1" },
+    { GITLAB_CI: "true", TERM: "dumb" },
+    { BUILDKITE: "true", TERM: "xterm-mono" },
+    { TRAVIS: "true" },
+    { DRONE: "true" },
+    { GITEA_ACTIONS: "true" },
+    { CI_NAME: "codeship" },
+    { CI_NAME: "other" },
+    { TERM: "xterm-mono" },
+    // The Linux console draws no `✓` and no `—`: Node falls back to `√` and `-`.
+    { TERM: "linux" },
+    { FORCE_COLOR: "1", TERM: "linux" },
+    { GITHUB_ACTIONS: "true", TERM: "linux" },
+    { GITLAB_CI: "true", TERM: "linux" },
+    { BUILDKITE: "true", TERM: "linux" },
+    { TERM: "linux", TF_BUILD: "True" },
+    { FORCE_COLOR: "" },
+    { FORCE_COLOR: "abc" },
+    // What a real runner sets besides the provider's marker.
+    {
+        ACTIONS_CACHE_URL: "http://127.0.0.1:1/",
+        ACTIONS_ID_TOKEN_REQUEST_URL: "http://127.0.0.1:1/",
+        ACTIONS_RUNTIME_TOKEN: "token",
+        GITHUB_ACTIONS: "true",
+        GITHUB_REF: "refs/heads/main",
+        GITHUB_REPOSITORY: "owner/repo",
+        GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567",
+        GITHUB_TOKEN: "token",
+        GITHUB_WORKFLOW: "ci",
+        RUNNER_OS: "Linux",
+    },
+    {
+        CI_COMMIT_SHA: "0123456789abcdef0123456789abcdef01234567",
+        CI_JOB_TOKEN: "token",
+        CI_PIPELINE_SOURCE: "push",
+        CI_PROJECT_PATH: "owner/repo",
+        GITLAB_CI: "true",
+    },
+    { BUILDKITE: "true", BUILDKITE_BUILD_ID: "1", BUILDKITE_COMMIT: "0123456789abcdef0123456789abcdef01234567" },
+    { AGENT_NAME: "agent", BUILD_SOURCEVERSION: "0123456789abcdef", SYSTEM_TEAMPROJECT: "p", TF_BUILD: "True" },
+];
+
+/**
+ * The environments of a developer's shell, outside a CI runner: terminal programs, IDE terminals and the multiplexers.
+ * pail's detection reads them only where `CI` is unset, so the cases outside CI run them.
+ */
+export const DEVELOPER_ENVIRONMENTS: Record<string, string>[] = [
+    { TERM_PROGRAM: "Apple_Terminal" },
+    { TERM_PROGRAM: "iTerm.app" },
+    { TERM_PROGRAM: "iTerm.app", TERM_PROGRAM_VERSION: "3.4.1" },
+    { TERM_PROGRAM: "iTerm.app", TERM_PROGRAM_VERSION: "2.9.1" },
+    { TERM: "xterm-256color", TERM_PROGRAM: "vscode" },
+    { COLORTERM: "truecolor", TERM_PROGRAM: "WezTerm" },
+    { TERMINAL_EMULATOR: "JetBrains-JediTerm" },
+    { TEAMCITY_VERSION: "2024.1.0" },
+    { TEAMCITY_VERSION: "9.1.0" },
+    { TEAMCITY_VERSION: "9.0.5" },
+    { TEAMCITY_VERSION: "8.0.0" },
+    { TERM: "xterm-kitty" },
+    { TERM: "xterm-ghostty" },
+    { TERM: "wezterm" },
+    { TERM: "screen-256color" },
+    { TERM: "tmux" },
+    { TERM: "vt100" },
+    { COLORTERM: "yes" },
+    { COLORTERM: "truecolor", TERM: "xterm-256color" },
+];
+
 /** A subset for the slow suites (the secrets scan, the workflow generator): one of each kind. */
 export const SHORT_COLOUR_ENVIRONMENTS: Record<string, string>[] = [
     { GITHUB_ACTIONS: "true" },

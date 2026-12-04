@@ -2,6 +2,7 @@
 //! directory, the lockfile and the pins, and (after every task has hit) whether Node's background sweep would
 //! delete anything. Each check that cannot be decided sends the run to Node.
 
+use std::cell::Cell;
 use std::env;
 use std::fs;
 use std::io::IsTerminal;
@@ -10,9 +11,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::cache::dirs::default_task_cache_directory;
 use crate::cache::entries::{is_sweep_candidate, DEFAULT_MAX_CACHE_AGE};
-use crate::node_context::{in_ci, native_context};
+use crate::node_context::{cwd_is_pnpm_root, in_ci, quiet_streams_and_files};
+use crate::process::reason;
 use crate::term;
 use crate::toolchain::Pins;
+use crate::vis_config::{read_for_cached_run, RunConfig};
 
 use super::render::{Grouping, Look};
 
@@ -95,6 +98,23 @@ fn environment_look(args: &[String]) -> Option<Look> {
     let colour = term::piped_stdout_colour_level(args)? > 0;
 
     Some(Look { colour, unicode: crate::term::unicode_symbols(), grouping: Grouping::detect() })
+}
+
+thread_local! {
+    /// The reason the attempt gave up for, when it knows one worth naming: the hand-over to Node names it.
+    static DECLINED: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+/// Gives up on the native answer and remembers why, for [`declined_reason`].
+fn decline<T>(reason: &'static str) -> Option<T> {
+    DECLINED.set(Some(reason));
+
+    None
+}
+
+/// The reason [`gates`] gave up for, when it named one.
+pub(super) fn declined_reason() -> Option<&'static str> {
+    DECLINED.get()
 }
 
 /// `process.arch` and `process.platform` as Node names them; anything else is Node's.
@@ -207,9 +227,9 @@ pub(super) struct Gates {
     pub(super) cache: PathBuf,
 }
 
-/// The checks `vis run` makes before it reads the workspace: the environment, a root with no config and no Deno file
-/// at or above it, a fresh lockfile, no legacy task-runner directory or run history, and a cache directory that
-/// exists. `None` means "Node answers".
+/// The checks `vis run` makes before it reads the workspace: the environment, a root that is the working directory with
+/// no Deno file at or above it and a config that cannot change the run (or none, in CI), a fresh lockfile, no legacy
+/// task-runner directory or run history, and a cache directory that exists. `None` means "Node answers".
 pub(super) fn gates(args: &[String]) -> Option<Gates> {
     let look = environment_look(args)?;
     let (arch, platform) = node_environment()?;
@@ -218,12 +238,19 @@ pub(super) fn gates(args: &[String]) -> Option<Gates> {
         None => None,
     };
 
-    // The root is the working directory, with no config and no Deno file at or above it, in a CI context.
-    if !native_context() {
+    // The root is the working directory, with no Deno file at or above it.
+    let root = env::current_dir().ok()?;
+
+    if !cwd_is_pnpm_root(&root) || !quiet_streams_and_files(&root, &root) {
         return None;
     }
 
-    let root = env::current_dir().ok()?;
+    // Windows is answered only without a config: what a config adds has not been compared with Node's there.
+    match read_for_cached_run(&root) {
+        RunConfig::Declined(reason) => return decline(reason),
+        RunConfig::Inert if cfg!(windows) => return decline(reason::RUN_CONFIG_NOT_INERT),
+        RunConfig::Absent | RunConfig::Inert => {}
+    }
 
     if [".task-runner", ".task-runner-cache", ".vis/runs"].iter().any(|name| exists(&root.join(name)))
         || !lockfile_is_fresh(&root)
