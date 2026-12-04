@@ -11,6 +11,7 @@ import { VisUserError } from "../../errors/vis-user-error";
 import { pail } from "../../io/logger";
 import { resolveInstaller, runAdd, runInstall } from "../../pm/pm-runner";
 import { resolveCommandRuntime, runtimeInstallerBackend } from "../../runtime/command-runtime";
+import { resolveFirstSeen } from "../../security/first-seen-default";
 import { presentMarshallFindings } from "../../security/marshalls/decision-prompt";
 import { runMarshallPipeline } from "../../security/marshalls/pipeline";
 import { isMarshallDisabled } from "../../security/marshalls/registry";
@@ -481,6 +482,7 @@ const execute = async ({ argument, logger, options, visConfig, workspaceRoot: ws
         if (resolved.length > 0) {
             const findings = await runMarshallPipeline(resolved, {
                 config: visConfig?.security?.marshalls,
+                minReleaseAge: resolveFirstSeen(visConfig),
                 workspaceRoot: wsRoot,
             });
             const proceed = await presentMarshallFindings(findings);

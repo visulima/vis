@@ -1771,16 +1771,19 @@
                                 }
                             },
                             "additionalProperties": false,
-                            "description": "Minimum number of minutes that must pass after a version is published before vis will allow installation. Migrated from the legacy `security.minimumReleaseAge` field. Equivalent to pnpm's `minimumReleaseAge`.",
+                            "description": "Minimum number of minutes that must pass after a version is published before vis will install it: `vis add` refuses a younger version, `vis update` holds it back, and `vis security verify-lockfile` / `vis audit` flag a locked one. Migrated from the legacy `security.minimumReleaseAge` field. Equivalent to pnpm's `minimumReleaseAge`.\n\nOn by default: when `minutes` is not set the cooldown is 1440 (24 hours). Set `minutes: 0` to turn it off. `vis security sync` mirrors only a value you set into the package manager's config; the default is never written there.",
                             "examples": [
                                 {
                                     "minutes": 1440,
                                     "exclude": [
                                         "@myorg/*"
                                     ]
+                                },
+                                {
+                                    "minutes": 0
                                 }
                             ],
-                            "default": 0
+                            "default": 1440
                         },
                         "installScripts": {
                             "type": "object",
@@ -1871,7 +1874,8 @@
                                         "no-downgrade",
                                         "off"
                                     ],
-                                    "description": "- `\"off\"`           — no trust checking (default).\n- `\"no-downgrade\"`  — block when a package's trust level   has decreased compared to previous releases (e.g., was   published by trusted publisher, now only has provenance)."
+                                    "description": "- `\"off\"`           — no trust checking in the lockfile policy.\n- `\"no-downgrade\"`  — block when a package's trust level   has decreased compared to previous releases (e.g., was   published by trusted publisher, now only has provenance).   This is the default. `vis add` additionally runs the   `marshalls.provenance` check, which `mode: \"off\"` does not   change; turn that off with `marshalls.provenance.enabled: false`.",
+                                    "default": "no-downgrade"
                                 }
                             },
                             "additionalProperties": false,
@@ -1979,7 +1983,7 @@
                         }
                     },
                     "additionalProperties": false,
-                    "description": "Supply-chain policy gates. Each sub-block enables one policy and configures its behavior. When a sub-block is omitted the policy is inactive. `acceptedRisks` (above) silences specific packages without disabling a policy globally.\n\nThe 8 policies are inspired by Socket.dev's classification:\n- `malware`            — Socket-flagged malicious packages\n- `firstSeen`         — packages published less than N minutes ago\n- `unexpectedDeps`    — packages outside an allow-list / baseline\n- `publisherChange`   — maintainer set changed between installs\n- `installScripts`    — preinstall/install/postinstall scripts\n- `score`              — Socket overall score below threshold\n- `vulnerability`      — OSV vulnerability findings\n- `license`            — SPDX allow / deny lists"
+                    "description": "Supply-chain policy gates. Each sub-block enables one policy and configures its behavior. When a sub-block is omitted the policy is inactive, except `firstSeen` (24 hour cooldown) and `publisherChange` (`no-downgrade`), which are on by default. `acceptedRisks` (above) silences specific packages without disabling a policy globally.\n\nThe 8 policies are inspired by Socket.dev's classification:\n- `malware`            — Socket-flagged malicious packages\n- `firstSeen`         — packages published less than N minutes ago\n- `unexpectedDeps`    — packages outside an allow-list / baseline\n- `publisherChange`   — maintainer set changed between installs\n- `installScripts`    — preinstall/install/postinstall scripts\n- `score`              — Socket overall score below threshold\n- `vulnerability`      — OSV vulnerability findings\n- `license`            — SPDX allow / deny lists"
                 },
                 "primaryProvider": {
                     "type": "string",
@@ -2225,7 +2229,7 @@
                 },
                 "dryRun": {
                     "type": "boolean",
-                    "description": "Dry-run mode: compute hashes and check cache but don't execute tasks. Useful for debugging cache hits/misses.",
+                    "description": "Dry-run mode: compute hashes and check the local cache but don't execute tasks. Nothing is written: no cache directory, cache eviction, remote lookup, hasher snapshot or run summary. Each result carries  {@link  TaskResult.dryRunCache } . Useful for debugging cache hits/misses.",
                     "default": false
                 },
                 "env": {
@@ -3874,9 +3878,10 @@
                 },
                 "minimumReleaseAge": {
                     "type": "number",
-                    "description": "Minimum number of minutes since a version was published before vis will consider it for updates. This mirrors pnpm's `minimumReleaseAge` — a single setting that applies to both install and update.\n\nNot set by default. If your package manager config (`pnpm-workspace.yaml`) has `minimumReleaseAge`, vis will read it from there as a fallback.",
+                    "description": "Minimum number of minutes since a version was published before vis will consider it for updates. This mirrors pnpm's `minimumReleaseAge` — a single setting that applies to both install and update.\n\nWhen unset, vis reads `minimumReleaseAge` from your package manager config (`pnpm-workspace.yaml`), then falls back to `security.policies.firstSeen.minutes`, which is 1440 (24 hours) by default. Set this to `0` to hold nothing back during `vis update`.",
                     "examples": [
-                        1440
+                        1440,
+                        0
                     ]
                 },
                 "minimumReleaseAgeExclude": {

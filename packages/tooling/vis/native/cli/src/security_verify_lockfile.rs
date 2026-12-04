@@ -132,20 +132,21 @@ fn first_seen(value: &Value) -> Option<FirstSeen> {
         Some(_) => return None,
     };
 
-    Some(FirstSeen { minutes, exclude })
+    Some(FirstSeen { minutes, exclude, is_default: false })
 }
 
 /// The policy configuration Node merges for this directory, or the reason it is not one this module reproduces:
 /// `blockExoticSubdeps` on with no allow list, `publisherChange` in its `no-downgrade` mode, and the `firstSeen` it
-/// returns (`None` for no cooldown). A config is read as data; one with a `security` key must not name the settings that
+/// returns: the one the config writes, or [`FirstSeen::standard`] when it sets none (`resolveFirstSeen`; a config that
+/// turns the cooldown off with `minutes: 0` is not plain, so it is Node's). A config is read as data; one with a `security` key must not name the settings that
 /// decide which checks run or which findings gate. A `firstSeen` is only read for a run that asks the registry: with
 /// `--offline` it would add a skipped row of its own.
-fn config_policy(cwd: &Path, offline: bool) -> Result<Option<FirstSeen>, String> {
+fn config_policy(cwd: &Path, offline: bool) -> Result<FirstSeen, String> {
     let state = vis_config::read(cwd);
 
     let ConfigState::Static(root) = &state else {
         return if matches!(state, ConfigState::Absent) {
-            Ok(None)
+            Ok(FirstSeen::standard())
         } else {
             Err(crate::process::reason::CONFIG_NEEDS_NODE.to_owned())
         };
@@ -167,7 +168,7 @@ fn config_policy(cwd: &Path, offline: bool) -> Result<Option<FirstSeen>, String>
     }
 
     let Some(security) = root.get("security") else {
-        return Ok(None);
+        return Ok(FirstSeen::standard());
     };
     let security = security.as_object().ok_or("`security` is not an object")?;
 
@@ -180,11 +181,11 @@ fn config_policy(cwd: &Path, offline: bool) -> Result<Option<FirstSeen>, String>
     }
 
     match security.get("policies") {
-        None | Some(Value::Null) => Ok(None),
+        None | Some(Value::Null) => Ok(FirstSeen::standard()),
         Some(Value::Object(policies)) if !policies.contains_key("publisherChange") => match policies.get("firstSeen") {
-            None => Ok(None),
+            None => Ok(FirstSeen::standard()),
             Some(_) if offline => Err("the config sets a firstSeen policy".to_owned()),
-            Some(value) => first_seen(value).map(Some).ok_or_else(|| "the firstSeen policy is not plain".to_owned()),
+            Some(value) => first_seen(value).ok_or_else(|| "the firstSeen policy is not plain".to_owned()),
         },
         Some(_) => Err("the config sets a publisherChange policy".to_owned()),
     }
@@ -351,7 +352,7 @@ fn answer(args: &[String]) -> Result<Answer, String> {
     let verdict = if flags.offline {
         Verdict { decisions: Vec::new(), cache: Vec::new() }
     } else {
-        security_verify_online::verify(&cwd, &locked, policy.as_ref())?
+        security_verify_online::verify(&cwd, &locked, Some(&policy))?
     };
     let milliseconds = start.elapsed().as_millis();
     let failed = !verdict.decisions.is_empty();
@@ -430,6 +431,56 @@ mod tests {
     }
 
     #[test]
+    fn a_config_that_sets_no_cooldown_gets_the_default_one_and_a_written_one_wins() {
+        let policy_of = |name: &str, config: Option<&str>, offline: bool| {
+            let dir = env::temp_dir().join(format!("vis-verify-lockfile-default-{}-{name}", std::process::id()));
+
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+
+            if let Some(config) = config {
+                fs::write(dir.join("vis.config.ts"), config).unwrap();
+            }
+
+            let outcome = config_policy(&dir, offline);
+            let _ = fs::remove_dir_all(&dir);
+
+            outcome
+        };
+
+        // No config, no `security`, no `policies`, and `policies` without a `firstSeen`: the 24 h default.
+        for (name, config) in [
+            ("absent", None),
+            ("no-security", Some("export default {};\n")),
+            ("no-policies", Some("export default { security: { policies: null } };\n")),
+            (
+                "other-policy",
+                Some("export default { security: { policies: { installScripts: { strict: true } } } };\n"),
+            ),
+        ] {
+            assert_eq!(policy_of(name, config, false), Ok(FirstSeen::standard()), "{name}");
+        }
+
+        // A written cooldown is taken as written, with no default note.
+        let written = policy_of(
+            "written",
+            Some("export default { security: { policies: { firstSeen: { minutes: 2880, exclude: ['x'] } } } };\n"),
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(written, FirstSeen { minutes: 2880, exclude: vec!["x".to_owned()], is_default: false });
+
+        // Turning the cooldown off, or a shape that is not plain, is Node's to read.
+        for (name, config) in [
+            ("off", "export default { security: { policies: { firstSeen: { minutes: 0 } } } };\n"),
+            ("exclude-only", "export default { security: { policies: { firstSeen: { exclude: ['x'] } } } };\n"),
+        ] {
+            assert!(policy_of(name, Some(config), false).is_err(), "{name}");
+        }
+    }
+
+    #[test]
     fn every_other_shape_is_node_s() {
         for shape in [
             &["security", "verify-lockfile", "--offline", "--offline"][..],
@@ -449,10 +500,14 @@ mod tests {
     fn a_first_seen_policy_is_read_only_in_its_plain_shape() {
         let read = |text: &str| first_seen(&serde_json::from_str(text).unwrap());
 
-        assert_eq!(read(r#"{"minutes":60}"#), Some(FirstSeen { minutes: 60, exclude: Vec::new() }));
+        assert_eq!(read(r#"{"minutes":60}"#), Some(FirstSeen { minutes: 60, exclude: Vec::new(), is_default: false }));
         assert_eq!(
             read(r#"{"minutes":2880,"exclude":["@scope/*","left-pad@1.0.0"]}"#),
-            Some(FirstSeen { minutes: 2880, exclude: vec!["@scope/*".to_owned(), "left-pad@1.0.0".to_owned()] })
+            Some(FirstSeen {
+                minutes: 2880,
+                exclude: vec!["@scope/*".to_owned(), "left-pad@1.0.0".to_owned()],
+                is_default: false
+            })
         );
 
         for other in [

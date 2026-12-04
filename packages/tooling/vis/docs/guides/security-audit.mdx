@@ -156,7 +156,9 @@ Acknowledged risks are excluded from the gate unless `--show-accepted` is set.
 Beyond vulnerability findings, `vis audit` runs a configurable supply-chain
 policy engine inspired by [Socket.dev](https://socket.dev). Each policy maps
 to a `security.policies.<name>` field in `vis.config.ts`; leaving a field
-unset disables the policy entirely.
+unset disables the policy, except `firstSeen` (24 hour cooldown) and
+`publisherChange` (`no-downgrade`), which are on by default. See
+[Upgrading: release-age and trust defaults](#upgrading-release-age-and-trust-defaults).
 
 This release ships four offline-clean policies:
 
@@ -179,12 +181,12 @@ they're surfaced via the existing Socket-direct integration.
 
 ### CLI surface
 
-| Flag                | Behaviour                                                                                   |
-| ------------------- | ------------------------------------------------------------------------------------------- |
-| `--policies <list>` | Narrow this run to a subset of policies. Comma list. Accepts camelCase or snake_case names. |
-| `--policies all`    | Force every known policy regardless of config.                                              |
-| `--policies none`   | Skip the engine entirely.                                                                   |
-| _no flag_           | Evaluate every policy that has a configured `security.policies.<name>` entry.               |
+| Flag                | Behaviour                                                                                                                                      |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--policies <list>` | Narrow this run to a subset of policies. Comma list. Accepts camelCase or snake_case names.                                                    |
+| `--policies all`    | Force every known policy regardless of config.                                                                                                 |
+| `--policies none`   | Skip the engine entirely.                                                                                                                      |
+| _no flag_           | Evaluate every policy that has a configured `security.policies.<name>` entry, plus `firstSeen` and `publisherChange`, which are on by default. |
 
 ### Accepted risks per policy
 
@@ -284,6 +286,23 @@ Each provider writes a JSON-on-disk cache under `~/.vis/cache/`:
 - `deps-dev/` — deps.dev version + project + advisory entries (default TTL: 24h for project data, 7d for version and advisory data — those are immutable once published)
 
 Clear with `vis cache clean --type=socket` or `vis cache clean --type=deps-dev`. `vis cache clean` (no flag) clears every store.
+
+## Upgrading: release-age and trust defaults
+
+Two install-time checks are now **on when your config does not mention them**:
+
+- **Minimum release age**: a version published less than 24 hours ago (`security.policies.firstSeen.minutes`, default `1440`) is refused by `vis add`, held back by `vis update` in catalog mode, and flagged by `vis security verify-lockfile` and `vis audit`.
+- **Trust policy**: a version whose provenance was dropped (`security.policies.publisherChange.mode`, default `no-downgrade`) is refused by `vis add` and flagged by `verify-lockfile` and `audit`. The lockfile policy already behaved this way; the change is that [`vis doctor`](../commands/doctor.mdx) no longer reports it as unset.
+
+**Who is affected.** Anyone who adds, updates or audits a package within a day of its release (a fix you need today, a dependency bot that bumps on publish), and CI jobs that install very fresh packages. Projects that already set `security.policies.firstSeen.minutes`, or `publisherChange.mode`, keep exactly what they wrote, including `0` and `"off"`. `vis security sync` still writes only values you set, so your `pnpm-workspace.yaml`, `.npmrc`, `.yarnrc.yml` and `bunfig.toml` are not changed. `vis install` does not evaluate either check (it installs what the lockfile pins), and `vis update` without catalogs leaves the check to your package manager; run `vis security verify-lockfile` to gate it.
+
+**Opt out in one line:**
+
+```ts
+export default defineConfig({ security: { policies: { firstSeen: { minutes: 0 }, publisherChange: { mode: "off" } } } });
+```
+
+For a single run, set `MARSHALL_DISABLE_MIN_RELEASE_AGE=1`; for one package, add it to `security.policies.firstSeen.exclude`. A blocked version's message names the setting, its value, and whether it is the default.
 
 ## Reference
 

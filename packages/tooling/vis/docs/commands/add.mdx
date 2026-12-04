@@ -5,7 +5,7 @@ description: "Add packages with typosquat detection and security scanning"
 
 # vis add
 
-Add packages using the detected package manager. Before installing, vis runs a **typosquat check** against a curated blocklist of known malicious package names, an offline **marshall pipeline** (author, provenance, s1ngularity, metadata, downloads, expired-domains, new-bin, archived-repo), and an optional **supply-chain security scan** (Socket.dev and/or Google's deps.dev — whichever providers you've enabled).
+Add packages using the detected package manager. Before installing, vis runs a **typosquat check** against a curated blocklist of known malicious package names, an offline **marshall pipeline** (minimum release age, author, provenance, s1ngularity, metadata, downloads, expired-domains, new-bin, archived-repo), and an optional **supply-chain security scan** (Socket.dev and/or Google's deps.dev — whichever providers you've enabled).
 
 ## Secure-by-default behavior
 
@@ -15,6 +15,15 @@ Add packages using the detected package manager. Before installing, vis runs a *
 - you pass `--run-scripts` to opt out for one run.
 
 This pairs with the typosquat and supply-chain checks: even if a malicious package slips past the name and score checks, its install hooks won't execute.
+
+### Release-age and trust checks
+
+Two more checks run on every `vis add` unless your config opts out:
+
+- **Minimum release age.** A version published less than `security.policies.firstSeen.minutes` ago is refused. When that setting is unset the window is `1440` minutes (24 hours). `vis add pkg` resolves the `latest` tag and refuses it if it is too new; it does not pick an older version for you, so pin one (`vis add pkg@1.2.3`) or wait. The message names the setting, its value and that it is the default. Opt out with `security.policies.firstSeen.minutes: 0` (persistent), `security.policies.firstSeen.exclude: ["pkg"]` (one package) or `MARSHALL_DISABLE_MIN_RELEASE_AGE=1` (one run).
+- **Provenance downgrade.** A version that lost the provenance attestation an earlier release carried is refused. This is the `no-downgrade` trust policy, on by default. Opt out with `security.marshalls.provenance.enabled: false`, `security.marshalls.provenance.allowlist: ["pkg"]` or `MARSHALL_DISABLE_PROVENANCE=1`.
+
+Both are errors, so without a terminal (CI) the add stops; with a terminal vis asks before going on.
 
 ## Usage
 
@@ -40,22 +49,22 @@ vis add lodash --no-marshall-check     # Skip the offline marshall pipeline
 
 ## Options
 
-| Option                 | Alias | Default | Description                                                                                                                                                                                                                          |
-| ---------------------- | ----- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--save-dev`           | `-D`  | `false` | Add as dev dependency                                                                                                                                                                                                                |
-| `--exact`              | `-E`  | `false` | Save exact version                                                                                                                                                                                                                   |
-| `--save-peer`          | `-P`  | `false` | Add as peer dependency                                                                                                                                                                                                               |
-| `--save-optional`      | `-O`  | `false` | Add as optional dependency                                                                                                                                                                                                           |
-| `--global`             | `-g`  | `false` | Install globally (uses npm)                                                                                                                                                                                                          |
-| `--workspace-root`     | `-w`  | `false` | Add to workspace root                                                                                                                                                                                                                |
-| `--workspace`          |       | `false` | Use workspace protocol (pnpm)                                                                                                                                                                                                        |
-| `--filter`             | `-F`  |         | Filter by workspace package name                                                                                                                                                                                                     |
-| `--to`                 |       |         | Target a single workspace package and auto-conform the version to existing catalogs / sibling deps (syncpack#285)                                                                                                                    |
-| `--auto-install-peers` |       | `false` | After adding, recursively install non-optional peer dependencies that aren't already in the workspace (matches nypm's `installPeerDependencies`)                                                                                     |
-| `--run-scripts`        |       | `false` | One-off opt-out: run lifecycle scripts for all packages in this install, overriding the block-by-default policy. The persistent allowlist at `security.policies.installScripts.allow` is the recommended approach for repeated runs. |
-| `--no-typosquat-check` |       | `false` | Skip typosquat name check before adding                                                                                                                                                                                              |
-| `--no-marshall-check`  |       | `false` | Skip the offline marshall pipeline (author, provenance, s1ngularity, metadata, downloads, expired-domains, new-bin, archived-repo). Signatures are opt-in via config and are not run here even when the marshall check is enabled.   |
-| `--no-socket-check`    |       | `false` | Skip the enabled supply-chain provider scan (Socket.dev / deps.dev) before adding. Flag name kept for back-compat.                                                                                                                   |
+| Option                 | Alias | Default | Description                                                                                                                                                                                                                                             |
+| ---------------------- | ----- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--save-dev`           | `-D`  | `false` | Add as dev dependency                                                                                                                                                                                                                                   |
+| `--exact`              | `-E`  | `false` | Save exact version                                                                                                                                                                                                                                      |
+| `--save-peer`          | `-P`  | `false` | Add as peer dependency                                                                                                                                                                                                                                  |
+| `--save-optional`      | `-O`  | `false` | Add as optional dependency                                                                                                                                                                                                                              |
+| `--global`             | `-g`  | `false` | Install globally (uses npm)                                                                                                                                                                                                                             |
+| `--workspace-root`     | `-w`  | `false` | Add to workspace root                                                                                                                                                                                                                                   |
+| `--workspace`          |       | `false` | Use workspace protocol (pnpm)                                                                                                                                                                                                                           |
+| `--filter`             | `-F`  |         | Filter by workspace package name                                                                                                                                                                                                                        |
+| `--to`                 |       |         | Target a single workspace package and auto-conform the version to existing catalogs / sibling deps (syncpack#285)                                                                                                                                       |
+| `--auto-install-peers` |       | `false` | After adding, recursively install non-optional peer dependencies that aren't already in the workspace (matches nypm's `installPeerDependencies`)                                                                                                        |
+| `--run-scripts`        |       | `false` | One-off opt-out: run lifecycle scripts for all packages in this install, overriding the block-by-default policy. The persistent allowlist at `security.policies.installScripts.allow` is the recommended approach for repeated runs.                    |
+| `--no-typosquat-check` |       | `false` | Skip typosquat name check before adding                                                                                                                                                                                                                 |
+| `--no-marshall-check`  |       | `false` | Skip the offline marshall pipeline (minimum release age, author, provenance, s1ngularity, metadata, downloads, expired-domains, new-bin, archived-repo). Signatures are opt-in via config and are not run here even when the marshall check is enabled. |
+| `--no-socket-check`    |       | `false` | Skip the enabled supply-chain provider scan (Socket.dev / deps.dev) before adding. Flag name kept for back-compat.                                                                                                                                      |
 
 ## How It Works
 

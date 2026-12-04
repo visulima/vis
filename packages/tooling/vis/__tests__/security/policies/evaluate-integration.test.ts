@@ -120,7 +120,8 @@ describe(evaluatePolicies, () => {
         const findings = new Map<string, SecurityVulnerability[]>([
             [advisoryKey("lodash", "4.17.20"), [{ cvssScore: undefined, fixedVersions: [], id: "CVE-2020-8203", severity: "HIGH" as const, summary: "x" }]],
         ]);
-        const config: VisConfig = { security: { policies: { vulnerability: { failOn: "high" } } } };
+        // The default firstSeen cooldown would add its own offline-skip row; it is turned off here to isolate the vulnerability row.
+        const config: VisConfig = { security: { policies: { firstSeen: { minutes: 0 }, vulnerability: { failOn: "high" } } } };
 
         const decisions = await evaluatePolicies(
             {
@@ -162,6 +163,23 @@ describe(evaluatePolicies, () => {
         expect(byPolicy.firstSeen?.reason).toContain("requires network (--offline)");
         expect(byPolicy.publisherChange?.severity).toBe("info");
         expect(byPolicy.publisherChange?.reason).toContain("requires network (--offline)");
+    });
+
+    it("runs the firstSeen policy by default and not when its cooldown is 0", async () => {
+        expect.assertions(2);
+
+        const run = async (config: VisConfig): Promise<string[]> => {
+            const decisions = await evaluatePolicies(
+                { offline: true, packageManager: "npm", packages: [{ isDev: false, name: "evil", version: "1.0.0" }], workspaceRoot },
+                "install",
+                { visConfig: config },
+            );
+
+            return decisions.map((d) => d.policy);
+        };
+
+        await expect(run({})).resolves.toContain("firstSeen");
+        await expect(run({ security: { policies: { firstSeen: { minutes: 0 } } } })).resolves.not.toContain("firstSeen");
     });
 
     it("contains the module exception inside an info decision instead of throwing", async () => {

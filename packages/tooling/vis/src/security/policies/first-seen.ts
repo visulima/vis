@@ -1,6 +1,7 @@
 /**
  * `firstSeen` policy — blocks any locked package whose resolved version
- * was published less than `security.policies.firstSeen.minutes` ago.
+ * was published less than `security.policies.firstSeen.minutes` ago
+ * (24 hours when the setting is unset; `0` turns the policy off).
  *
  * This is the lockfile-side counterpart to pnpm's `minimumReleaseAge`.
  * `min-release-age.ts` only *writes* the cooldown into the PM-native
@@ -17,6 +18,7 @@
  */
 
 import type { VisConfig } from "../../config/types";
+import { FIRST_SEEN_DEFAULT_NOTE, isExcluded, resolveFirstSeen } from "../first-seen-default";
 import { DEFAULT_MARSHALL_CONCURRENCY, mapWithConcurrency } from "../marshalls/concurrency";
 import { getPackument } from "../marshalls/packument";
 import { findAcceptedRisk } from "../socket-security";
@@ -24,35 +26,14 @@ import type { PolicyDecision, PolicyInput } from "./index";
 
 const MS_PER_MINUTE = 60_000;
 
-/**
- * Matches a package against a firstSeen exclude pattern. Supports an
- * exact `name`, an exact `name@version`, and a trailing `*` glob on the
- * name (`@scope/*`, `eslint-*`) — same grammar the other policy modules
- * and `findAcceptedRisk` use so config is consistent across policies.
- */
-const isExcluded = (name: string, version: string, exclude: string[]): boolean => {
-    for (const pattern of exclude) {
-        if (pattern === name || pattern === `${name}@${version}`) {
-            return true;
-        }
-
-        if (pattern.endsWith("*") && name.startsWith(pattern.slice(0, -1))) {
-            return true;
-        }
-    }
-
-    return false;
-};
-
 export const evaluateFirstSeenPolicy = async (input: PolicyInput, config: VisConfig): Promise<PolicyDecision[]> => {
-    const firstSeen = config.security?.policies?.firstSeen;
+    const { exclude, minutes, source } = resolveFirstSeen(config);
 
-    if (firstSeen?.minutes === undefined || firstSeen.minutes <= 0) {
+    if (minutes <= 0) {
         return [];
     }
 
-    const { minutes } = firstSeen;
-    const exclude = firstSeen.exclude ?? [];
+    const defaultNote = source === "default" ? ` (${FIRST_SEEN_DEFAULT_NOTE})` : "";
     const acceptedRisks = config.security?.acceptedRisks;
     const thresholdMs = minutes * MS_PER_MINUTE;
     const now = Date.now();
@@ -97,7 +78,7 @@ export const evaluateFirstSeenPolicy = async (input: PolicyInput, config: VisCon
             },
             packageName: pkg.name,
             policy: "firstSeen",
-            reason: `${pkg.name}@${pkg.version} was published ${String(ageMinutes)} min ago — below the ${String(minutes)} min firstSeen cooldown.`,
+            reason: `${pkg.name}@${pkg.version} was published ${String(ageMinutes)} min ago — below the ${String(minutes)} min firstSeen cooldown${defaultNote}.`,
             severity: "block",
             version: pkg.version,
         };

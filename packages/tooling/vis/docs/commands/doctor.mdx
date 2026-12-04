@@ -91,16 +91,16 @@ The dashboard is grouped into four diagnostic sections plus two static blocks, *
 
 A static snapshot of the workspace's hardening posture, derived from `security.*` in `vis.config.ts`. The block lists each knob and flags the unset / permissive ones so you discover them before you need them.
 
-| Setting                                 | What it does                                                                                       | Severity when unset / permissive                                                 |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `minimumReleaseAge`                     | Block packages published in the last N minutes (mitigates same-day supply-chain compromises).      | `warn` when unset or `0`.                                                        |
-| `trustPolicy`                           | Block when a package's trust level decreases (e.g. OIDC-published → token-published).              | `warn` when unset or `off`. `no-downgrade` is the recommended hardened value.    |
-| `blockExoticSubdeps`                    | Disallow git/tarball URLs in transitive deps.                                                      | `warn` when unset or `false`.                                                    |
-| `allowBuilds`                           | Explicit allowlist of packages permitted to run lifecycle scripts (vis blocks scripts by default). | `warn` when empty — the block-by-default still applies, but nothing runs at all. |
-| `strictDepBuilds` + empty `allowBuilds` | Active misconfiguration: every package with a build script will be blocked.                        | `error` — run `vis approve-builds` to populate the allowlist.                    |
-| `patchedDependencies`                   | Validate every entry in your PM-native patch map points at a real `.patch` file on disk.           | `error` when a referenced file is missing — the next install will fail.          |
+| Setting                                 | What it does                                                                                       | Severity when unset / permissive                                                                  |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `minimumReleaseAge`                     | Block packages published in the last N minutes (mitigates same-day supply-chain compromises).      | `ok` with `(default)` when unset: the 24 hour default is active. `warn` only for an explicit `0`. |
+| `trustPolicy`                           | Block when a package's trust level decreases (e.g. OIDC-published → token-published).              | `ok` when unset or `no-downgrade`: it is on by default. `warn` only for an explicit `off`.        |
+| `blockExoticSubdeps`                    | Disallow git/tarball URLs in transitive deps.                                                      | `warn` when unset or `false`.                                                                     |
+| `allowBuilds`                           | Explicit allowlist of packages permitted to run lifecycle scripts (vis blocks scripts by default). | `warn` when empty — the block-by-default still applies, but nothing runs at all.                  |
+| `strictDepBuilds` + empty `allowBuilds` | Active misconfiguration: every package with a build script will be blocked.                        | `error` — run `vis approve-builds` to populate the allowlist.                                     |
+| `patchedDependencies`                   | Validate every entry in your PM-native patch map points at a real `.patch` file on disk.           | `error` when a referenced file is missing — the next install will fail.                           |
 
-A doctor run with no `security` block at all surfaces a single warning pointing at `defineConfig()` from `@visulima/vis/config`.
+Both rows are on without any configuration. When nothing sets them, doctor says so and shows the opt-out (`security.policies.firstSeen.minutes: 0`, `security.policies.publisherChange.mode: "off"`). A doctor run with no `security` block reports the same defaults rather than a warning.
 
 `patchedDependencies` is read from `pnpm-workspace.yaml` (pnpm) or `package.json` (bun); npm and yarn use different formats and are skipped silently. The check resolves each entry's path relative to the workspace root and only reports problems — when every patch file resolves, the section adds a single `ok` finding with the entry count.
 
@@ -233,11 +233,15 @@ When the running Node.js or package manager does not satisfy a `devEngines` entr
     "supplyChain": {
         "status": "warn",
         "findings": [
-            { "label": "minimumReleaseAge: 1440 minutes", "severity": "ok" },
             {
-                "label": "trustPolicy: not set",
-                "severity": "warn",
-                "detail": "Packages whose trust level has decreased will not be blocked. Consider 'no-downgrade'."
+                "label": "policies.firstSeen.minutes: 1440 minutes (default)",
+                "severity": "ok",
+                "detail": "Active by default. Opt out with security.policies.firstSeen.minutes: 0, or change the window by setting another number of minutes."
+            },
+            {
+                "label": "policies.publisherChange.mode: no-downgrade",
+                "severity": "ok",
+                "detail": "On unless set to 'off' (it is the built-in default). Opt out of the lockfile check with security.policies.publisherChange.mode: 'off'; `vis add` also runs the provenance check, which security.marshalls.provenance.enabled: false turns off."
             },
             { "label": "blockExoticSubdeps: true", "severity": "ok" },
             { "label": "allowBuilds: 3 entries", "severity": "ok" }

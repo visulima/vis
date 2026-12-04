@@ -29,6 +29,62 @@ describe(buildSupplyChainPosture, () => {
         cleanupTemporaryDirectory(workspaceRoot);
     });
 
+    describe("release-age and trust defaults", () => {
+        const find = (config: VisConfig | undefined, text: string) => buildSupplyChainPosture(config).findings.find((finding) => finding.label.includes(text));
+
+        it("reports the 24 h cooldown as active by default, with the opt-out, instead of warning that nothing is set", () => {
+            expect.assertions(4);
+
+            const finding = find({ security: {} }, "policies.firstSeen.minutes");
+
+            expect(finding?.label).toBe("policies.firstSeen.minutes: 1440 minutes (default)");
+            expect(finding?.severity).toBe("ok");
+            expect(finding?.detail).toContain("Active by default");
+            expect(finding?.detail).toContain("security.policies.firstSeen.minutes: 0");
+        });
+
+        it("reports the trust policy as on when nothing sets it, and how to opt out", () => {
+            expect.assertions(4);
+
+            const finding = find({ security: {} }, "policies.publisherChange.mode");
+
+            expect(finding?.label).toBe("policies.publisherChange.mode: no-downgrade");
+            expect(finding?.severity).toBe("ok");
+            expect(finding?.detail).toContain("security.policies.publisherChange.mode: 'off'");
+            expect(finding?.detail).toContain("security.marshalls.provenance.enabled: false");
+        });
+
+        it("does the same for a config that has no security block at all", () => {
+            expect.assertions(3);
+
+            const result = buildSupplyChainPosture(undefined);
+
+            expect(result.findings.some((finding) => finding.label.startsWith("No security config"))).toBe(false);
+            expect(find(undefined, "policies.firstSeen.minutes")?.severity).toBe("ok");
+            expect(find(undefined, "policies.publisherChange.mode")?.severity).toBe("ok");
+        });
+
+        it("still warns on an explicit opt-out", () => {
+            expect.assertions(4);
+
+            const config: VisConfig = { security: { policies: { firstSeen: { minutes: 0 }, publisherChange: { mode: "off" } } } };
+
+            expect(find(config, "policies.firstSeen.minutes")?.severity).toBe("warn");
+            expect(find(config, "policies.firstSeen.minutes")?.label).toContain("explicitly 0");
+            expect(find(config, "policies.publisherChange.mode")?.severity).toBe("warn");
+            expect(find(config, "policies.publisherChange.mode")?.label).toBe("policies.publisherChange.mode: off");
+        });
+
+        it("shows a written cooldown without calling it the default", () => {
+            expect.assertions(2);
+
+            const finding = find({ security: { policies: { firstSeen: { minutes: 2880 } } } }, "policies.firstSeen.minutes");
+
+            expect(finding?.label).toBe("policies.firstSeen.minutes: 2880 minutes");
+            expect(finding?.severity).toBe("ok");
+        });
+    });
+
     it("emits an error finding when a referenced patch file is missing", () => {
         expect.assertions(3);
 

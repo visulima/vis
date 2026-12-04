@@ -404,6 +404,13 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         const MINUTE = 60_000;
         const T0 = Date.now();
         const ago = (minutes: number): string => new Date(T0 - minutes * MINUTE).toISOString();
+
+        /**
+         * The default `firstSeen` cooldown is 24 h (1440 min), so a fixture that must stay clear of it while still being recent to the
+         * `publisherChange` window (30 days) is published this much earlier. `fresh` and `future` stay inside the cooldown on purpose.
+         */
+        const PAST_COOLDOWN = 1500;
+        const settled = (minutes: number): string => ago(minutes + PAST_COOLDOWN);
         const PROVENANCE = { attestations: { provenance: { predicateType: "https://slsa.dev/provenance/v1" } } };
         const CACHE = ".vis/cache/packuments";
 
@@ -435,36 +442,36 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             return { body: JSON.stringify(value) };
         };
 
-        const SIGNED_THEN_DROPPED = { "1.0.0": { provenance: true }, "2.0.0": { time: ago(120) } };
+        const SIGNED_THEN_DROPPED = { "1.0.0": { provenance: true }, "2.0.0": { time: settled(120) } };
         const MANY = Array.from({ length: 40 }, (_, index) => `many-${String(index).padStart(2, "0")}`);
         const BULK = Array.from({ length: 300 }, (_, index) => `bulk-${String(index).padStart(3, "0")}`);
 
         /** Every package the cases use, by registry path (a scoped name has its slash as `%2f`). A package that is not here is a 404. */
         const ANSWERS: Record<string, Answer> = {
-            "/@scope%2fclean": answer(packument("@scope/clean", { "1.0.0": { provenance: true, time: ago(5) } })),
+            "/@scope%2fclean": answer(packument("@scope/clean", { "1.0.0": { provenance: true, time: settled(5) } })),
             "/@scope%2fdowngraded": answer(packument("@scope/downgraded", SIGNED_THEN_DROPPED)),
             "/array": { body: "[]" },
             "/bom": { body: `\uFEFF${JSON.stringify(packument("bom", { "1.0.0": {} }))}` },
-            "/clean": answer(packument("clean", { "1.0.0": { provenance: true }, "1.1.0": { provenance: true, time: ago(90) } })),
+            "/clean": answer(packument("clean", { "1.0.0": { provenance: true }, "1.1.0": { provenance: true, time: settled(90) } })),
             "/downgraded": answer(packument("downgraded", SIGNED_THEN_DROPPED)),
             "/forbidden": { body: "{}", status: 403 },
             "/fresh": answer(packument("fresh", { "1.0.0": { time: ago(5) } })),
             "/future": answer(packument("future", { "1.0.0": { time: "2099-01-01T00:00:00.000Z" } })),
             "/gzipped": { body: JSON.stringify(packument("gzipped", { "1.0.0": { provenance: true } })), gzip: true },
-            "/loose-version": answer(packument("loose-version", { "1.0": { provenance: true }, "1.0.0": { time: ago(10) } })),
-            "/never-signed": answer(packument("never-signed", { "1.0.0": {}, "2.0.0": { time: ago(10) } })),
+            "/loose-version": answer(packument("loose-version", { "1.0": { provenance: true }, "1.0.0": { time: settled(10) } })),
+            "/never-signed": answer(packument("never-signed", { "1.0.0": {}, "2.0.0": { time: settled(10) } })),
             "/no-versions": answer({ name: "no-versions" }),
             "/not-json": { body: "<html></html>" },
             "/null-entry": { body: '{"name":"null-entry","versions":{"1.0.0":null}}' },
             "/odd-time": answer(packument("odd-time", { "1.0.0": { time: "yesterday" } })),
             "/old-unsigned": answer(packument("old-unsigned", { "1.0.0": { provenance: true }, "2.0.0": { time: ago(40 * 1440) } })),
-            "/older-fresh": answer(packument("older-fresh", { "1.0.0": { provenance: true }, "1.5.0": { time: ago(100) }, "2.0.0": { time: ago(30) } })),
-            "/prerelease-prior": answer(packument("prerelease-prior", { "1.0.0": {}, "1.1.0-rc.1": { provenance: true }, "2.0.0": { time: ago(10) } })),
-            "/react-dom": answer(packument("react-dom", { "18.0.0": { provenance: true }, "18.2.0": { time: ago(30) } })),
+            "/older-fresh": answer(packument("older-fresh", { "1.0.0": { provenance: true }, "1.5.0": { time: settled(100) }, "2.0.0": { time: settled(30) } })),
+            "/prerelease-prior": answer(packument("prerelease-prior", { "1.0.0": {}, "1.1.0-rc.1": { provenance: true }, "2.0.0": { time: settled(10) } })),
+            "/react-dom": answer(packument("react-dom", { "18.0.0": { provenance: true }, "18.2.0": { time: settled(30) } })),
             "/redirect": { body: "", headers: { location: "/clean" }, status: 302 },
             "/server-error": { body: "broken", status: 500 },
             "/timeless": answer(packument("timeless", { "1.0.0": { provenance: true }, "2.0.0": {} })),
-            "/two-priors": answer(packument("two-priors", { "1.0.0": { provenance: true }, "1.1.0": { provenance: true }, "1.2.0": { time: ago(300) }, "2.0.0": { time: ago(10) } })),
+            "/two-priors": answer(packument("two-priors", { "1.0.0": { provenance: true }, "1.1.0": { provenance: true }, "1.2.0": { time: settled(300) }, "2.0.0": { time: settled(10) } })),
             ...Object.fromEntries(MANY.map((name) => [`/${name}`, answer(packument(name, { "1.0.0": { provenance: true } }))])),
             ...Object.fromEntries(BULK.map((name) => [`/${name}`, answer(packument(name, SIGNED_THEN_DROPPED))])),
         };
@@ -707,7 +714,7 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
                 expect(result.status).toBe(0);
             });
 
-            it("accepts a version with provenance however recently it was published", async () => {
+            it("accepts a version with provenance whatever its age inside the publisherChange window", async () => {
                 expect.hasAssertions();
 
                 await answered(lockOf([{ name: "@scope/clean", version: "1.0.0" }, { name: "older-fresh", version: "1.0.0" }]));
@@ -773,6 +780,49 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
             });
         });
 
+        describe("the default firstSeen cooldown", () => {
+            interface Found {
+                decisions: { data: Record<string, unknown>; packageName: string; policy: string; reason: string }[];
+            }
+
+            it("blocks a version younger than 24 h when the config sets no cooldown, and says it is the default", async () => {
+                expect.hasAssertions();
+
+                const { result } = await answered(lockOf([{ name: "fresh", version: "1.0.0" }, ...CLEAN]), ["--json"], { ages: true });
+                const [first] = (JSON.parse(result.stdout) as Found).decisions;
+
+                expect(result.status).toBe(1);
+                expect(first).toMatchObject({ data: { minimumMinutes: 1440 }, packageName: "fresh", policy: "firstSeen" });
+                expect(first?.reason).toContain("below the 1440 min firstSeen cooldown (the default; set security.policies.firstSeen.minutes to change it, 0 turns it off).");
+            });
+
+            it("answers the same for a config that has a security block but no cooldown", async () => {
+                expect.hasAssertions();
+
+                const { result } = await answered(lockOf([{ name: "fresh", version: "1.0.0" }], config({ policies: { installScripts: { allow: { esbuild: true } } } })), [], { ages: true });
+
+                expect(result.status).toBe(1);
+                expect(result.stderr).toContain("firstSeen cooldown (the default;");
+            });
+
+            it("lets a version through that is older than 24 h", async () => {
+                expect.hasAssertions();
+
+                const { result } = await answered(lockOf(CLEAN), ["--json"]);
+
+                expect(result.status).toBe(0);
+            });
+
+            it("is Node's when the config turns the cooldown off, and Node lets the fresh version through", () => {
+                expect.hasAssertions();
+
+                const result = declined(lockOf([{ name: "fresh", version: "1.0.0" }], config({ policies: { firstSeen: { minutes: 0 } } })), ["--json"], { ages: true });
+
+                expect(result.status).toBe(0);
+                expect(JSON.parse(result.stdout)).toMatchObject({ decisions: [], status: "pass" });
+            });
+        });
+
         describe("a firstSeen policy", () => {
             const first = (minutes: number, exclude?: string[]): Files => config({ policies: { firstSeen: { minutes, ...(exclude === undefined ? {} : { exclude }) } } });
 
@@ -823,7 +873,7 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
             it("lists the firstSeen decisions before the publisherChange ones", async () => {
                 expect.hasAssertions();
 
-                const { result } = await answered(lockOf([{ name: "clean", version: "1.1.0" }, DOWNGRADED, { name: "fresh", version: "1.0.0" }, { name: "future", version: "1.0.0" }], first(600)), ["--json"], { ages: true });
+                const { result } = await answered(lockOf([{ name: "clean", version: "1.1.0" }, DOWNGRADED, { name: "fresh", version: "1.0.0" }, { name: "future", version: "1.0.0" }], first(3000)), ["--json"], { ages: true });
                 const found = JSON.parse(result.stdout) as { decisions: { packageName: string; policy: string }[] };
 
                 expect(found.decisions.map((entry) => [entry.policy, entry.packageName])).toStrictEqual([["firstSeen", "clean"], ["firstSeen", "downgraded"], ["firstSeen", "fresh"], ["firstSeen", "future"], ["publisherChange", "downgraded"]]);
@@ -837,7 +887,7 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
                 expect.hasAssertions();
 
                 // The stub's `clean` is clean; the cached one lost its provenance, so only the cache can make this fail.
-                const { requests, result } = await answered(lockOf([{ name: "clean", version: "2.0.0" }, { name: "never-signed", version: "1.0.0" }]), ["--json"], { home: { [`${CACHE}/clean.json`]: entry("clean", { "1.0.0": { provenance: true }, "2.0.0": { time: ago(10) } }) } });
+                const { requests, result } = await answered(lockOf([{ name: "clean", version: "2.0.0" }, { name: "never-signed", version: "1.0.0" }]), ["--json"], { home: { [`${CACHE}/clean.json`]: entry("clean", { "1.0.0": { provenance: true }, "2.0.0": { time: settled(10) } }) } });
 
                 expect(result.status).toBe(1);
                 expect(paths(requests)).toStrictEqual(["/never-signed"]);
@@ -918,6 +968,7 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
                 ["blockExoticSubdeps off", config({ blockExoticSubdeps: false })],
                 ["an allow list for exotic subdependencies", config({ exoticSubdepsAllow: ["foo"] })],
                 ["a firstSeen policy with no minutes", config({ policies: { firstSeen: {} } })],
+                ["a firstSeen cooldown of 0, the opt-out", config({ policies: { firstSeen: { minutes: 0 } } })],
                 ["a firstSeen policy with a fractional cooldown", config({ policies: { firstSeen: { minutes: 1.5 } } })],
                 ["a firstSeen policy with another key", config({ policies: { firstSeen: { minutes: 60, mode: "strict" } } })],
                 ["a firstSeen exclude that is not a list of text", config({ policies: { firstSeen: { exclude: [1], minutes: 60 } } })],

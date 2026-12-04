@@ -6,8 +6,9 @@
 //! written once the run is sure to answer. A finding, and everything the checks do not read as Node does, is `Err`, and the
 //! run is Node's. It runs the marshalls of the pipeline for a project with no config (every one on but `signatures`, which is
 //! opt-in): `author`, `provenance`, `s1ngularity`, `newBin` and `metadata` (as `vis inspect` runs them), `deprecation` and
-//! `packageAge` over the packument, `downloads` over the npm stats API, `archivedRepo` over GitHub and `expiredDomains`
-//! over DNS. The services keep Node's disk caches (see [`services`]).
+//! `packageAge` over the packument, `minReleaseAge` (a version younger than the default cooldown: a project with a config,
+//! or `MARSHALL_DISABLE_MIN_RELEASE_AGE`, is Node's), `downloads` over the npm stats API, `archivedRepo` over GitHub and
+//! `expiredDomains` over DNS. The services keep Node's disk caches (see [`services`]).
 //!
 //! `MARSHALL_DISABLE_<NAME>` turns a marshall off in the environment, as in Node; `MARSHALL_DISABLE_ALL` and any other
 //! `MARSHALL_*` variable also switch off the typosquat scan and the security notice, which the caller leaves to Node.
@@ -105,6 +106,9 @@ fn enabled(lookup: &dyn Fn(&str) -> Option<OsString>) -> Result<Enabled, String>
             metadata: on("metadata")?,
             deprecation: on("deprecation")?,
             package_age: on("packageAge")?,
+            // Always on: `MARSHALL_DISABLE_MIN_RELEASE_AGE` is not a variable this module reads, so a run with it set
+            // is Node's, and a project that sets the cooldown has a config, which is Node's too.
+            min_release_age: true,
         },
         downloads: on("downloads")?,
         archived_repo: on("archivedRepo")?,
@@ -363,7 +367,7 @@ mod tests {
 
     use super::*;
     use crate::inspect::commit;
-    use crate::inspect::tests::{ok, packuments_for, Registry, NOW};
+    use crate::inspect::tests::{ago, entry, ok, packument, packuments_for, Registry, NOW};
 
     fn pair(name: &str, version: &str) -> (String, String) {
         (name.to_owned(), version.to_owned())
@@ -500,6 +504,26 @@ mod tests {
 
         assert_eq!(world.run(all_on(), dns(3)).unwrap(), Vec::new());
         assert_eq!(world.requests(), asked);
+    }
+
+    #[test]
+    fn a_version_inside_the_default_release_age_is_node_s_and_the_marshalls_that_are_off_do_not_hide_it() {
+        // `pkg@1.2.0` was published an hour ago: nothing but the release-age check finds it, so it must be what hands the run over.
+        let fresh = packument(
+            &json!({ "1.0.0": entry("amy", &json!({})), "1.2.0": entry("amy", &json!({})) }),
+            &json!({ "1.0.0": ago(100.0), "1.2.0": ago(1.0 / 24.0) }),
+        );
+        let world = World::new(&[("/pkg", (200, fresh.to_string()))]);
+        let reason = world.run(all_on(), world.dns).unwrap_err();
+
+        assert!(reason.contains("pkg@1.2.0") && reason.contains("minReleaseAge"), "{reason}");
+
+        // Turning off `author` through the environment, which is how a fresh version reaches the others, does not let it through.
+        let mut off = all_on();
+
+        off.packument.author = false;
+
+        assert!(world.run(off, world.dns).unwrap_err().contains("minReleaseAge"));
     }
 
     #[test]

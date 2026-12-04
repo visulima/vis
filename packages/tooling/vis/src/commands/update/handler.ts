@@ -19,6 +19,8 @@ import type { UpdateCommandOptions } from "../../pm/package-manager";
 import { resolveUpdateCommand } from "../../pm/package-manager";
 import { resolveInstaller } from "../../pm/pm-runner";
 import { resolveCommandRuntime, runtimeInstallerBackend } from "../../runtime/command-runtime";
+import type { FirstSeenResolution } from "../../security/first-seen-default";
+import { resolveFirstSeen } from "../../security/first-seen-default";
 import { presentMarshallFindings } from "../../security/marshalls/decision-prompt";
 import { runMarshallPipeline } from "../../security/marshalls/pipeline";
 import { isMarshallDisabled } from "../../security/marshalls/registry";
@@ -153,6 +155,36 @@ export const formatMinutesAsTimeString = (minutes: number): string => {
     }
 
     return `${String(minutes)}m`;
+};
+
+export interface ReleaseAgeInputs {
+    configuredAge: number | undefined;
+    configuredExcludes: string[] | undefined;
+    /** `MARSHALL_DISABLE_MIN_RELEASE_AGE` or `--ignore-release-age`. */
+    disabled: boolean;
+    firstSeen: FirstSeenResolution;
+    pmNativeAge: number | undefined;
+    pmNativeExcludes: string[] | undefined;
+}
+
+/**
+ * The release-age window `vis update` applies, first match wins: `update.minimumReleaseAge`
+ * (an explicit `0` included), the package manager's own value, then `security.policies.firstSeen`
+ * — its configured value, or the 24 h default when nothing is set anywhere.
+ */
+export const resolveEffectiveReleaseAge = (input: ReleaseAgeInputs): { age: number | undefined; excludes: string[] | undefined; fromDefault: boolean } => {
+    if (input.disabled) {
+        return { age: undefined, excludes: undefined, fromDefault: false };
+    }
+
+    const explicitAge = input.configuredAge ?? input.pmNativeAge;
+    const { exclude, minutes, source } = input.firstSeen;
+
+    return {
+        age: explicitAge ?? (minutes > 0 ? minutes : undefined),
+        excludes: input.configuredExcludes ?? input.pmNativeExcludes ?? (exclude.length > 0 ? exclude : undefined),
+        fromDefault: explicitAge === undefined && source === "default" && minutes > 0,
+    };
 };
 
 /**
@@ -597,7 +629,7 @@ const executeCatalogUpdate = async (
         }
     }
 
-    // Resolve minimumReleaseAge: vis config → PM-native config → undefined (disabled).
+    // Resolve minimumReleaseAge: vis config → PM-native config → security.policies.firstSeen (24 h by default).
     // MARSHALL_DISABLE_MIN_RELEASE_AGE=1 (or MARSHALL_DISABLE_ALL=1) skips the gate
     // entirely — useful for emergency upgrades where the release-age window
     // would otherwise block a fix. `--ignore-release-age` is the CLI surface for
@@ -609,8 +641,14 @@ const executeCatalogUpdate = async (
     const { excludes: pmNativeExcludes, minutes: pmNativeAge } = minReleaseAgeDisabled
         ? { excludes: undefined, minutes: undefined }
         : readPmNativeMinimumReleaseAge(workspaceRoot, packageManager);
-    const effectiveAge = minReleaseAgeDisabled ? undefined : (configDefaults.minimumReleaseAge ?? pmNativeAge);
-    const effectiveExcludes = minReleaseAgeDisabled ? undefined : (configDefaults.minimumReleaseAgeExclude ?? pmNativeExcludes);
+    const { age: effectiveAge, excludes: effectiveExcludes, fromDefault } = resolveEffectiveReleaseAge({
+        configuredAge: configDefaults.minimumReleaseAge,
+        configuredExcludes: configDefaults.minimumReleaseAgeExclude,
+        disabled: minReleaseAgeDisabled,
+        firstSeen: resolveFirstSeen(visConfig),
+        pmNativeAge,
+        pmNativeExcludes,
+    });
 
     if (ignoreReleaseAge) {
         logger.info(`${yellow("⚠")} --ignore-release-age: selecting the latest versions regardless of minimumReleaseAge.`);
@@ -618,6 +656,14 @@ const executeCatalogUpdate = async (
         // Info-level: the env var is the user's explicit opt-out, so a warning on
         // every run would just be noise. A subtle reminder is enough.
         logger.info(`minimumReleaseAge gate disabled via MARSHALL_DISABLE_MIN_RELEASE_AGE.`);
+    }
+
+    // Stays off stdout when the run emits a JSON document.
+    if (fromDefault && ((options.format as string | undefined) ?? configDefaults.format) !== "json") {
+        logger.info(
+            `Holding back versions published less than ${String(effectiveAge)} minutes ago (the default minimumReleaseAge). `
+            + "Set update.minimumReleaseAge or security.policies.firstSeen.minutes to 0 to turn this off.",
+        );
     }
 
     // Warn if both are set but differ

@@ -69,6 +69,7 @@ const ANSWERS: Record<string, Answer> = {
     "/broken": { body: "broken", status: 500 },
     "/calm": packument("calm", { "1.0.0": entry("amy"), "1.1.0": entry("amy"), "1.2.0": entry("amy") }, { "1.0.0": ago(100.3), "1.1.0": ago(90.3), "1.2.0": ago(80.3) }),
     "/dropped": packument("dropped", { "1.0.0": entry("amy", SIGNED), "1.1.0": entry("amy") }, { "1.0.0": ago(100.3), "1.1.0": ago(90.3) }),
+    "/hourly": packument("hourly", { "1.0.0": entry("amy"), "1.1.0": entry("amy") }, { "1.0.0": ago(100.3), "1.1.0": ago(5 / 24) }),
     "/old": packument("old", { "1.0.0": entry("amy") }, { "1.0.0": ago(900.3) }),
     "/second": packument("second", { "2.0.0": entry("amy"), "2.1.0": entry("amy") }, { "2.0.0": ago(150.3), "2.1.0": ago(120.3) }),
     "/shiny": packument("shiny", { "1.0.0": entry("amy") }, { "1.0.0": ago(3.3) }),
@@ -139,7 +140,7 @@ const project = (side: "native" | "node", seed: boolean, files: Record<string, s
             writeFileSync(join(home, ".vis/cache", path), text);
         };
 
-        for (const name of ["calm", "dropped", "old", "second", "shiny", "stale", "young", "%40scope%2Fscoped"]) {
+        for (const name of ["calm", "dropped", "hourly", "old", "second", "shiny", "stale", "young", "%40scope%2Fscoped"]) {
             cache(`downloads/${name}.json`, entryText({ downloads: 50_000, observedAt: new Date(T0).toISOString() }));
         }
 
@@ -279,6 +280,7 @@ describe.skipIf(!ready)("vis add marshall check: native vs Node", () => {
             { args: ["add", "@scope/scoped@1.1.0"], label: "a scoped package" },
             { args: ["add", "calm@1.2.0", "calm@1.1.0"], label: "one name twice" },
             { args: ["add", "calm@1.2.0", "--no-marshall-check"], label: "the check turned off" },
+            { args: ["add", "hourly@1.0.0"], label: "an old version of a package that published again five hours ago" },
         ] satisfies Case[])("answers $label", (parity: Case) => {
             expect.hasAssertions();
 
@@ -325,6 +327,9 @@ describe.skipIf(!ready)("vis add marshall check: native vs Node", () => {
             { args: ["add", "old@1.0.0"], label: "a package idle for 900 days (packageAge)" },
             { args: ["add", "stale@1.0.0"], label: "a deprecated version" },
             { args: ["add", "dropped@1.1.0"], label: "a version that dropped its provenance" },
+            { args: ["add", "hourly@1.1.0"], label: "a version published five hours ago (minReleaseAge, on by default)" },
+            { args: ["add", "hourly@1.1.0"], env: { MARSHALL_DISABLE_AUTHOR: "1" }, label: "a version published five hours ago with the author marshall off" },
+            { args: ["add", "hourly@1.1.0"], env: { MARSHALL_DISABLE_MIN_RELEASE_AGE: "1" }, label: "MARSHALL_DISABLE_MIN_RELEASE_AGE, which only Node reads" },
             { args: ["add", "broken@1.0.0"], label: "a registry that fails" },
             { args: ["add", "calm@1.2.0"], env: { MARSHALL_DISABLE_ALL: "1" }, label: "MARSHALL_DISABLE_ALL" },
             { args: ["add", "calm@1.2.0"], env: { MARSHALL_DISABLE_TYPOSQUATS: "1" }, label: "MARSHALL_DISABLE_TYPOSQUATS" },

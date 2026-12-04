@@ -426,7 +426,8 @@ export interface VisSecurityConfig {
     /**
      * Supply-chain policy gates. Each sub-block enables one policy and
      * configures its behavior. When a sub-block is omitted the policy is
-     * inactive. `acceptedRisks` (above) silences specific packages without
+     * inactive, except `firstSeen` (24 hour cooldown) and `publisherChange`
+     * (`no-downgrade`), which are on by default. `acceptedRisks` (above) silences specific packages without
      * disabling a policy globally.
      *
      * The 8 policies are inspired by Socket.dev's classification:
@@ -442,11 +443,19 @@ export interface VisSecurityConfig {
     policies?: {
         /**
          * Minimum number of minutes that must pass after a version is
-         * published before vis will allow installation. Migrated from
-         * the legacy `security.minimumReleaseAge` field. Equivalent to
-         * pnpm's `minimumReleaseAge`.
-         * @default 0
+         * published before vis will install it: `vis add` refuses a younger
+         * version, `vis update` (catalog mode) holds it back, and `vis security verify-lockfile`
+         * / `vis audit` flag a locked one. Migrated from the legacy
+         * `security.minimumReleaseAge` field. Equivalent to pnpm's
+         * `minimumReleaseAge`.
+         *
+         * On by default: when `minutes` is not set the cooldown is 1440 (24
+         * hours). Set `minutes: 0` to turn it off. `vis security sync` mirrors
+         * only a value you set into the package manager's config; the default
+         * is never written there.
+         * @default 1440
          * @example { minutes: 1440, exclude: ["@myorg/*"] } // 24 hours
+         * @example { minutes: 0 } // opt out
          */
         firstSeen?: {
             /**
@@ -550,10 +559,14 @@ export interface VisSecurityConfig {
             ignoreAfter?: number;
 
             /**
-             * - `"off"`           — no trust checking (default).
+             * - `"off"`           — no trust checking in the lockfile policy.
              * - `"no-downgrade"`  — block when a package's trust level
              *   has decreased compared to previous releases (e.g., was
              *   published by trusted publisher, now only has provenance).
+             *   This is the default. `vis add` additionally runs the
+             *   `marshalls.provenance` check, which `mode: "off"` does not
+             *   change; turn that off with `marshalls.provenance.enabled: false`.
+             * @default "no-downgrade"
              */
             mode?: "no-downgrade" | "off";
         };

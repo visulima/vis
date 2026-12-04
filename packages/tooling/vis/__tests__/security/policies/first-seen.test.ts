@@ -64,11 +64,46 @@ describe(evaluateFirstSeenPolicy, () => {
         rmSync(workspaceRoot, { force: true, recursive: true });
     });
 
-    it("emits nothing when firstSeen.minutes is unset or zero", async () => {
+    it("emits nothing when firstSeen.minutes is explicitly 0", async () => {
         expect.assertions(2);
 
-        await expect(evaluateFirstSeenPolicy(buildInput(workspaceRoot), {})).resolves.toStrictEqual([]);
+        const handler = stubFetch(packument("evil", { "1.0.0": new Date(Date.now() - 60_000).toISOString() }));
+
         await expect(evaluateFirstSeenPolicy(buildInput(workspaceRoot), { security: { policies: { firstSeen: { minutes: 0 } } } })).resolves.toStrictEqual([]);
+        expect(handler).not.toHaveBeenCalled();
+    });
+
+    it("applies the 24 h default when firstSeen.minutes is unset, and says it is the default", async () => {
+        expect.assertions(4);
+
+        stubFetch(packument("evil", { "1.0.0": new Date(Date.now() - 30 * 60_000).toISOString() }));
+
+        const decisions = await evaluateFirstSeenPolicy(buildInput(workspaceRoot), {});
+
+        expect(decisions).toHaveLength(1);
+        expect(decisions[0]?.data).toMatchObject({ minimumMinutes: 1440 });
+        expect(decisions[0]?.reason).toContain("below the 1440 min firstSeen cooldown (the default; set security.policies.firstSeen.minutes to change it, 0 turns it off).");
+        expect(decisions[0]?.severity).toBe("block");
+    });
+
+    it("applies the default to a firstSeen block that only lists excludes", async () => {
+        expect.assertions(2);
+
+        stubFetch(packument("evil", { "1.0.0": new Date(Date.now() - 30 * 60_000).toISOString() }));
+
+        await expect(evaluateFirstSeenPolicy(buildInput(workspaceRoot), { security: { policies: { firstSeen: { exclude: ["other"] } } } })).resolves.toHaveLength(1);
+        await expect(evaluateFirstSeenPolicy(buildInput(workspaceRoot), { security: { policies: { firstSeen: { exclude: ["evil"] } } } })).resolves.toStrictEqual([]);
+    });
+
+    it("does not call a cooldown the user wrote the default", async () => {
+        expect.assertions(2);
+
+        stubFetch(packument("evil", { "1.0.0": new Date(Date.now() - 30 * 60_000).toISOString() }));
+
+        const decisions = await evaluateFirstSeenPolicy(buildInput(workspaceRoot), { security: { policies: { firstSeen: { minutes: 2880 } } } });
+
+        expect(decisions[0]?.reason).toContain("below the 2880 min firstSeen cooldown.");
+        expect(decisions[0]?.reason).not.toContain("default");
     });
 
     it("blocks a version published inside the cooldown window", async () => {

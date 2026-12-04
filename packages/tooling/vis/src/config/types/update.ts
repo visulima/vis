@@ -42,10 +42,12 @@ export interface VisUpdateConfig {
      * `minimumReleaseAge` — a single setting that applies to both
      * install and update.
      *
-     * Not set by default. If your package manager config
-     * (`pnpm-workspace.yaml`) has `minimumReleaseAge`, vis will
-     * read it from there as a fallback.
+     * When unset, vis reads `minimumReleaseAge` from your package manager
+     * config (`pnpm-workspace.yaml`), then falls back to
+     * `security.policies.firstSeen.minutes`, which is 1440 (24 hours) by
+     * default. Set this to `0` to hold nothing back during `vis update`.
      * @example 1440 // 24 hours
+     * @example 0 // opt out
      */
     minimumReleaseAge?: number;
 

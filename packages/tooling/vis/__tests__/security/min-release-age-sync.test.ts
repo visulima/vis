@@ -27,6 +27,25 @@ describe(syncMinimumReleaseAgeToNativeConfig, () => {
 
             expect(actions[0]).toContain("not set in vis.config");
         });
+
+        it("never writes the default cooldown into a native config the project did not opt into", () => {
+            expect.assertions(4);
+
+            const pnpm = "packages:\n  - 'packages/*'\n";
+
+            writeFileSync(join(tmpDir, "pnpm-workspace.yaml"), pnpm);
+            writeFileSync(join(tmpDir, ".npmrc"), "registry=https://registry.example.test/\n");
+            writeFileSync(join(tmpDir, "bunfig.toml"), "[install]\n");
+
+            for (const manager of ["pnpm", "npm", "bun", "yarn"] as const) {
+                syncMinimumReleaseAgeToNativeConfig(manager, tmpDir, undefined);
+            }
+
+            expect(readFileSync(join(tmpDir, "pnpm-workspace.yaml"), "utf8")).toBe(pnpm);
+            expect(readFileSync(join(tmpDir, ".npmrc"), "utf8")).toBe("registry=https://registry.example.test/\n");
+            expect(readFileSync(join(tmpDir, "bunfig.toml"), "utf8")).toBe("[install]\n");
+            expect(existsSync(join(tmpDir, ".yarnrc.yml"))).toBe(false);
+        });
     });
 
     describe("pnpm", () => {

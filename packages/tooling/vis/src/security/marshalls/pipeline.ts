@@ -16,6 +16,8 @@
  * `isMarshallDisabled`, so callers don't need to gate them individually.
  */
 
+import type { FirstSeenResolution } from "../first-seen-default";
+import { FIRST_SEEN_DEFAULT_NOTE } from "../first-seen-default";
 import { runArchivedRepoMarshall } from "./archived-repo";
 import type { AuthorFinding } from "./author";
 import { runAuthorMarshall } from "./author";
@@ -30,6 +32,8 @@ import type { MarshallFinding } from "./findings";
 import { MarshallFindings } from "./findings";
 import type { MetadataFinding } from "./metadata";
 import { runMetadataMarshall } from "./metadata";
+import type { MinReleaseAgeFinding } from "./min-release-age";
+import { runMinReleaseAgeMarshall } from "./min-release-age";
 import type { NewBinFinding } from "./new-bin";
 import { runNewBinMarshall } from "./new-bin";
 import type { PackageAgeFinding } from "./package-age";
@@ -73,6 +77,14 @@ export interface RunMarshallPipelineOptions {
     /** Override per-marshall concurrency. Defaults to {@link DEFAULT_MARSHALL_CONCURRENCY}. */
     concurrency?: number;
     config?: MarshallPipelineConfig;
+
+    /**
+     * Resolved release-age cooldown (`resolveFirstSeen`). When set and
+     * `minutes > 0`, a version published more recently than that is an
+     * error finding. Omitted by callers that gate release age themselves
+     * (`vis update`), which leaves the check off.
+     */
+    minReleaseAge?: FirstSeenResolution;
     signal?: AbortSignal;
     workspaceRoot?: string;
 }
@@ -92,7 +104,20 @@ const formatProvenanceFinding = (finding: ProvenanceFinding): MarshallFinding =>
         message: `Prior version ${finding.priorVersionWithProvenance} had provenance but ${finding.version} does not.`,
         packageName: finding.packageName,
         severity: "error",
-        suggestedAction: `Investigate why ${finding.version} dropped sigstore attestations.`,
+        suggestedAction: `Investigate why ${finding.version} dropped sigstore attestations. This check is on by default; allow one package with security.marshalls.provenance.allowlist, turn it off with security.marshalls.provenance.enabled: false, or skip it for one run with MARSHALL_DISABLE_PROVENANCE=1.`,
+    };
+};
+
+const formatMinReleaseAgeFinding = (finding: MinReleaseAgeFinding, resolution: FirstSeenResolution): MarshallFinding => {
+    const setting = `security.policies.firstSeen.minutes = ${String(resolution.minutes)}`;
+    const isDefault = resolution.source === "default";
+
+    return {
+        marshall: "minReleaseAge",
+        message: `${finding.version} was published ${String(finding.ageMinutes)} min ago, below the ${String(resolution.minutes)} min minimum release age (${setting}${isDefault ? `, ${FIRST_SEEN_DEFAULT_NOTE}` : ""}).`,
+        packageName: finding.packageName,
+        severity: "error",
+        suggestedAction: `Wait until ${finding.version} is ${String(resolution.minutes)} min old or pick an older version. To change the window set security.policies.firstSeen.minutes${isDefault ? " (0 turns the check off)" : ""}; exempt one package with security.policies.firstSeen.exclude; skip it for one run with MARSHALL_DISABLE_MIN_RELEASE_AGE=1.`,
     };
 };
 
@@ -225,8 +250,8 @@ const PACKUMENT_READERS = [
     "archivedRepo",
 ] as const satisfies ReadonlyArray<keyof MarshallPipelineConfig>;
 
-const anyPackumentReaderEnabled = (config: MarshallPipelineConfig): boolean =>
-    PACKUMENT_READERS.some((name) => {
+const anyPackumentReaderEnabled = (config: MarshallPipelineConfig, minReleaseAge: FirstSeenResolution | undefined): boolean =>
+    (minReleaseAge !== undefined && minReleaseAge.minutes > 0) || PACKUMENT_READERS.some((name) => {
         if (name === "signatures") {
             // Signatures is opt-in (default off) — only counts when explicitly enabled.
             return config.signatures?.enabled === true;
@@ -286,7 +311,7 @@ export const runMarshallPipeline = async (
     const sharedSignal = options.signal;
     const concurrency = options.concurrency ?? DEFAULT_MARSHALL_CONCURRENCY;
 
-    if (anyPackumentReaderEnabled(config)) {
+    if (anyPackumentReaderEnabled(config, options.minReleaseAge)) {
         await prefetchPackuments(packages, concurrency, options.workspaceRoot, sharedSignal);
     }
 
@@ -332,6 +357,22 @@ export const runMarshallPipeline = async (
             });
 
             return results.map((finding) => formatAuthorFinding(finding));
+        });
+    }
+
+    const { minReleaseAge } = options;
+
+    if (minReleaseAge !== undefined && minReleaseAge.minutes > 0) {
+        schedule(async () => {
+            const results = await runMinReleaseAgeMarshall(packages, {
+                concurrency,
+                exclude: minReleaseAge.exclude,
+                minutes: minReleaseAge.minutes,
+                signal: sharedSignal,
+                workspaceRoot: options.workspaceRoot,
+            });
+
+            return results.map((finding) => formatMinReleaseAgeFinding(finding, minReleaseAge));
         });
     }
 

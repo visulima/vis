@@ -1,5 +1,5 @@
 //! Whether the marshalls that read a packument and nothing else find anything for `name@version`: the five `vis inspect`
-//! runs, and `deprecation` and `packageAge`, which `vis add` runs as well.
+//! runs, and `deprecation`, `packageAge` and `minReleaseAge`, which `vis add` runs as well.
 //!
 //! `vis add` does not print a finding of its own: it shows a table and may prompt, which is Node's. What it needs is
 //! whether there is one, so each check answers with that, and `Err` for every shape the checks do not read as Node does.
@@ -8,6 +8,7 @@ use super::js_format::parse_date;
 use super::marshalls::{author_in_pipeline, metadata, new_bin, provenance, s1ngularity, Target};
 use super::packument::View;
 use crate::keys_refresh::Js;
+use crate::security_verify_online::DEFAULT_FIRST_SEEN_MINUTES;
 
 /// The checks to run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -19,6 +20,8 @@ pub(crate) struct Checks {
     pub(crate) metadata: bool,
     pub(crate) deprecation: bool,
     pub(crate) package_age: bool,
+    /// `vis add` only: a version younger than the default release-age cooldown (`min-release-age.ts`).
+    pub(crate) min_release_age: bool,
 }
 
 /// The entry `versions[version] ?? versions[latest]` of the marshalls that fall back to the newest release: the `latest`
@@ -97,6 +100,16 @@ fn too_young_or_idle(view: &View, now_ms: f64) -> Result<bool, String> {
     Ok(modified.is_some_and(|modified| (now_ms - modified) / MS_PER_DAY > UNMAINTAINED_DAYS))
 }
 
+/// The `minReleaseAge` marshall of `vis add` for a config that sets no cooldown: whether `version` was published less than
+/// [`DEFAULT_FIRST_SEEN_MINUTES`] before `now_ms`. A version with no publish time is no finding, as in Node. A project
+/// that sets a cooldown, or `MARSHALL_DISABLE_MIN_RELEASE_AGE`, is not a run this module answers.
+fn inside_release_age(view: &View, version: &str, now_ms: f64) -> Result<bool, String> {
+    let Some(stamp) = view.time(version)? else { return Ok(false) };
+    let Some(published) = parse_time(stamp)? else { return Ok(false) };
+
+    Ok(now_ms - published < DEFAULT_FIRST_SEEN_MINUTES as f64 * 60_000.0)
+}
+
 /// The first check that finds something for `name@version` in the packument, by its name (`None`: the registry does not
 /// know the package, which no check reports, or no check finds anything).
 pub(crate) fn first_finding(
@@ -124,6 +137,8 @@ pub(crate) fn first_finding(
         "deprecation"
     } else if checks.package_age && too_young_or_idle(view, now)? {
         "packageAge"
+    } else if checks.min_release_age && inside_release_age(view, version, now)? {
+        "minReleaseAge"
     } else {
         return Ok(None);
     };
@@ -206,6 +221,28 @@ mod tests {
         // A form this does not parse, or a time that is not text, is Node's.
         assert!(found(r#"{"created":"2024-01-01"}"#).is_err());
         assert!(found(r#"{"1.0.0":5}"#).is_err());
+    }
+
+    #[test]
+    fn a_version_inside_the_default_release_age_is_a_finding_and_one_outside_it_is_not() {
+        let check = only(|checks| checks.min_release_age = true);
+        let found = |time: &str| {
+            let js = parse(&format!(r#"{{"name":"p","versions":{{"1.0.0":{{}}}},"time":{{"1.0.0":{time}}}}}"#));
+
+            first_finding(Some(&view_of(&js)), "p", "1.0.0", NOW, check)
+        };
+        let day = 1.0;
+
+        // 24 h is the cooldown: a minute inside it is a finding, exactly at it is old enough.
+        assert_eq!(found(&format!(r#""{}""#, ago(day - 1.0 / 1440.0))), Ok(Some("minReleaseAge")));
+        assert_eq!(found(&format!(r#""{}""#, ago(0.0))), Ok(Some("minReleaseAge")));
+        assert_eq!(found(&format!(r#""{}""#, ago(day))), Ok(None));
+        assert_eq!(found(&format!(r#""{}""#, ago(5.0))), Ok(None));
+        // A version with no publish time is no finding; a time this does not parse is Node's.
+        let js = parse(r#"{"name":"p","versions":{"1.0.0":{}},"time":{}}"#);
+
+        assert_eq!(first_finding(Some(&view_of(&js)), "p", "1.0.0", NOW, check), Ok(None));
+        assert!(found(r#""yesterday""#).is_err());
     }
 
     #[test]

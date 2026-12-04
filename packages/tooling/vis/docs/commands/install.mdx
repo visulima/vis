@@ -16,6 +16,10 @@ Install project dependencies using the detected package manager (pnpm, npm, yarn
 
 To bypass both at once, combine the flags: `vis install --no-frozen-lockfile --run-scripts`.
 
+### Release age and trust policy
+
+The 24 hour minimum release age and the `no-downgrade` trust policy are on by default for `vis add`, `vis update` and `vis security verify-lockfile` (see [Release-age and trust defaults](../configuration.mdx#release-age-and-trust-defaults)). `vis install` itself hands the install to your package manager and does not evaluate them: it installs whatever the lockfile pins. To gate an install, run `vis security verify-lockfile` after it (or as a CI step before it), or set `minimumReleaseAge` in your package manager's own config with `vis security sync` so the package manager enforces it.
+
 ## Usage
 
 ```bash
