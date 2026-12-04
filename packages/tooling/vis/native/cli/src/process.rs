@@ -62,6 +62,20 @@ pub(crate) mod reason {
     pub(crate) const CHANGELOG_FORMATTER: &str = "a changelog formatter other than the default";
     /// `attest verify`, whose one implementation is Node's.
     pub(crate) const ATTEST_VERIFY_LEAF: &str = "the subject is named like the `verify` leaf";
+    /// A local `.bin` command on a platform where Node itself starts only a `.exe` shim directly: a parity gap.
+    pub(crate) const EXEC_LOCAL_BIN_PLATFORM: &str = "a local `.bin` command on a platform other than unix";
+    /// An `exec` whose arguments, working directory or `PATH` are not UTF-8, that has a `Path` variable beside
+    /// `PATH`, or that has no readable working directory: Node decodes, rewrites or fails on them, which a parity
+    /// gap leaves to it.
+    pub(crate) const EXEC_LOCAL_BIN_TEXT: &str =
+        "an `exec` with text, a `Path` variable or a working directory that Node reads differently";
+    /// A local `.bin` command followed by a word Node's option parser reads (`-v`, `--no-color`, `--`, ...): a
+    /// parity gap.
+    pub(crate) const EXEC_LOCAL_BIN_OPTION: &str =
+        "a local `.bin` command followed by an option word that Node's parser reads";
+    /// A local `.bin` file that cannot be started (no execute bit, a directory, a missing interpreter) or that has
+    /// no interpreter line: Node prints its own error, a parity gap.
+    pub(crate) const EXEC_LOCAL_BIN_START: &str = "a local `.bin` file that cannot be started";
 }
 
 /// The reason a `vis.config` that `state` describes is handed to Node: `evaluated` (user JavaScript, `J`) when Node must
@@ -267,6 +281,10 @@ mod kind_tests {
             PROMPT_BEFORE_EDIT => Kind::Js,
             CHANGELOG_FORMATTER => Kind::Ruled,
             ATTEST_VERIFY_LEAF => Kind::Ruled,
+            EXEC_LOCAL_BIN_PLATFORM => Kind::Parity,
+            EXEC_LOCAL_BIN_TEXT => Kind::Parity,
+            EXEC_LOCAL_BIN_OPTION => Kind::Parity,
+            EXEC_LOCAL_BIN_START => Kind::Parity,
         };
 
         for (name, text, kind) in table {

@@ -96,6 +96,11 @@
             "launcher": 69,
             "node": 164
         },
+        "exec-local-bin": {
+            "binary": 18,
+            "launcher": 69,
+            "node": 164
+        },
         "help": {
             "binary": 13,
             "launcher": 56,

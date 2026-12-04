@@ -335,7 +335,7 @@
             "expect": "Successfully ran target build"
         },
         {
-            "id": "exec",
+            "id": "exec-local-bin",
             "args": [
                 "exec",
                 "noopbin"
@@ -343,11 +343,6 @@
             "route": "exec",
             "family": "base",
             "stubs": true,
-            "floor": [
-                "pnpm",
-                "exec",
-                "noopbin"
-            ],
             "comparators": [
                 {
                     "name": "pnpm exec",
@@ -374,10 +369,27 @@
                     ]
                 }
             ],
+            "comparatorFixture": "plain",
+            "label": "a bin in node_modules/.bin, started directly"
+        },
+        {
+            "id": "exec",
+            "args": [
+                "exec",
+                "missing-bin"
+            ],
+            "route": "exec",
+            "family": "base",
+            "stubs": true,
+            "floor": [
+                "pnpm",
+                "exec",
+                "missing-bin"
+            ],
             "compare": "exit",
             "compareReason": "the printed output differs from Node's (cause not isolated: the binary passes the command to the package manager)",
-            "comparatorFixture": "plain",
-            "label": "output differs from Node, exit code compared"
+            "label": "not a local bin: the package manager runs it",
+            "expect": "stub-pm"
         },
         {
             "id": "x",
