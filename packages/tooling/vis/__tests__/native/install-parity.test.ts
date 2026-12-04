@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
 import { COLOUR_ENVIRONMENTS, DELEGATED_COLOUR_ENVIRONMENTS } from "./colour-environments";
+import { corepackStubSource } from "./corepack-stub";
 
 /**
  * `vis install` (no packages) exists twice: the Node handler (`src/commands/install/handler.ts`, with the
@@ -175,10 +176,26 @@ const both = (setup: Setup, args: string[], extra: Record<string, string> = {}):
 
 const PEER_WARNING = "WARN  unmet peer react@18.0.0";
 const PACKAGE_MANAGER_LINE = /^(bun|npm|pnpm|yarn):/m;
+const COREPACK_LINE = /^corepack:(npm|pnpm|yarn) /m;
+
+/** A stub `corepack` that writes its arguments, working directory and environment (see `corepack-stub.ts`). */
+const addCorepack = (setup: Setup): void => {
+    writeFileSync(join(setup.bindir, "corepack"), corepackStubSource("stdout"));
+    chmodSync(join(setup.bindir, "corepack"), 0o755);
+};
+
+/** The `package.json` of a fixture with a `packageManager` field of the given value. */
+const withPin = (fixture: string, pin: unknown): Record<string, string> => {
+    const base = JSON.parse((FIXTURES[fixture] as (typeof FIXTURES)[string]).files["package.json"] as string) as Record<string, unknown>;
+
+    return { "package.json": JSON.stringify({ ...base, packageManager: pin }) };
+};
 
 /** A case the native side must answer with exactly what Node prints. */
 interface ParityCase {
     args: string[];
+    /** A stub `corepack` is on PATH of both sides: the run goes through it (`used`) or starts the manager itself (`idle`). */
+    corepack?: "idle" | "used";
     /** Environment added to both sides. */
     env?: Record<string, string>;
     /** Files written over the fixture's. */
@@ -198,6 +215,8 @@ interface DelegatedCase {
     files?: Record<string, string>;
     fixture: string;
     label: string;
+    /** Files without an execute bit added to the bin directory. */
+    plain?: string[];
 }
 
 const SHAPES: string[][] = [
@@ -235,8 +254,74 @@ const manifest = (dependencies: Record<string, unknown>, field = "dependencies")
     return { "package.json": JSON.stringify({ ...PACKAGE, [field]: dependencies }) };
 };
 
+const INTEGRITY = {
+    sha256: `sha256.${"ab12".repeat(16)}`,
+    sha512: `sha512.${"0f9e".repeat(32)}`,
+};
+
+/**
+ * A `packageManager` pin that names the detected manager: Node starts the manager as `corepack &lt;manager> ...` where a
+ * `corepack` is on PATH, and the manager itself where none is. The stub `corepack` writes its arguments, working directory
+ * and whole environment to stdout, so the comparison covers what the child is started with and not only what it prints.
+ */
+const COREPACK_CASES: ParityCase[] = [
+    // Each manager at versions on either side of the ones the resolvers branch on, in a root and not.
+    ...(
+        [
+            ["pnpm-single", "pnpm@9.0.0"],
+            ["pnpm-single", "pnpm@10.0.0-rc.1"],
+            ["pnpm-root", "pnpm@12.15.0"],
+            ["pnpm-bare", "pnpm@11.28.2"],
+            ["yarn-single", "yarn@1.22.22"],
+            ["yarn-berry-root", "yarn@4.1.0"],
+            ["yarn-single", "yarn@4.1.0"],
+            ["npm-single", "npm@10.9.0"],
+            ["npm-root", "npm@11.0.0"],
+        ] as const
+    ).flatMap(([fixture, pin]) =>
+        [["install"], ["install", "--no-frozen-lockfile"], ["install", "--prod", "--silent"]].map((args): ParityCase => {
+            return { args, corepack: "used", files: withPin(fixture, pin), fixture, label: `${pin}: vis ${args.join(" ")}` };
+        }),
+    ),
+    // Every flag shape the native side parses, with a pin.
+    ...SHAPES.map((args): ParityCase => {
+        return { args, corepack: "used", files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: `pnpm@9.0.0: vis ${args.join(" ")}` };
+    }),
+    // A pin and a workspace file without a lockfile makes the directory a root, and the security notice follows.
+    { args: ["install"], corepack: "used", files: { ...withPin("pnpm-bare", "pnpm@9.0.0"), "pnpm-workspace.yaml": "packages: []\n" }, fixture: "pnpm-bare", label: "a pin and a workspace file without a lockfile" },
+    { args: ["i"], corepack: "used", files: { ...withPin("pnpm-bare", "pnpm@9.0.0"), "pnpm-workspace.yaml": "packages: []\n" }, fixture: "pnpm-bare", label: "the same, typed as the alias" },
+    // An integrity suffix is Corepack's to check.
+    { args: ["install"], corepack: "used", files: withPin("pnpm-single", `pnpm@9.0.0+${INTEGRITY.sha512}`), fixture: "pnpm-single", label: "a pin with a sha512 integrity hash" },
+    { args: ["install"], corepack: "used", files: withPin("yarn-berry-root", `yarn@4.1.0+${INTEGRITY.sha256}`), fixture: "yarn-berry-root", label: "a pin with a sha256 integrity hash" },
+    // The environment goes to Corepack untouched: it reads the `COREPACK_*` variables itself, and vis neither sets nor removes any.
+    ...[
+        { COREPACK_ENABLE_STRICT: "0" },
+        { COREPACK_ENABLE_DOWNLOAD_PROMPT: "1", COREPACK_HOME: "/corepack-home", COREPACK_NPM_REGISTRY: "https://registry.example.test" },
+        { COREPACK_DEFAULT_TO_LATEST: "0", COREPACK_ENABLE_AUTO_PIN: "0", COREPACK_ENABLE_NETWORK: "0", COREPACK_ENABLE_PROJECT_SPEC: "0", COREPACK_INTEGRITY_KEYS: "0" },
+        { COREPACK_ENABLE_UNSAFE_CUSTOM_URLS: "1", COREPACK_ON_UNVERIFIED_DOWNLOAD: "warn" },
+    ].map((env): ParityCase => {
+        return { args: ["install"], corepack: "used", env, files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: `with ${Object.keys(env).join(", ")}` };
+    }),
+    // What Corepack prints and how it ends are the run's.
+    { args: ["install"], corepack: "used", env: { STUB_STDERR: PEER_WARNING }, files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: "a pin, peer warning from Corepack" },
+    { args: ["install"], corepack: "used", env: { STUB_EXIT: "1", STUB_STDERR: "Error: This project is configured to use yarn" }, files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: "a pin, Corepack refuses" },
+    { args: ["install"], corepack: "used", env: { STUB_EXIT: "130" }, files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: "a pin, exit code 130" },
+    // Colour environments change the header of the peer hint and the output level the child gets.
+    ...COLOUR_ENVIRONMENTS.map((colour): ParityCase => {
+        return { args: ["install"], corepack: "used", env: { ...colour, STUB_STDERR: PEER_WARNING }, files: withPin("pnpm-root", "pnpm@9.0.0"), fixture: "pnpm-root", label: `a pin in ${JSON.stringify(colour)}` };
+    }),
+    // Outside a monorepo root Node loads no config, so `install.corepack: false` there changes nothing.
+    { args: ["install"], corepack: "used", files: { ...withPin("pnpm-single", "pnpm@9.0.0"), "vis.config.ts": "export default { install: { corepack: false } };\n" }, fixture: "pnpm-single", label: "a pin and install.corepack off in a config Node ignores" },
+    // `corepack` on PATH starts nothing when no pin names a manager.
+    { args: ["install"], corepack: "idle", fixture: "pnpm-single", label: "no pin, corepack on PATH" },
+    // No `corepack` on PATH: Node starts the pinned manager itself.
+    { args: ["install"], files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: "a pin, no corepack on PATH" },
+    { args: ["install"], files: withPin("yarn-berry-root", "yarn@4.1.0"), fixture: "yarn-berry-root", label: "a yarn pin, no corepack on PATH" },
+];
+
 const PARITY_CASES: ParityCase[] = [
     ...Object.keys(FIXTURES).flatMap((fixture) => SHAPES.map((args) => { return { args, fixture }; })),
+    ...COREPACK_CASES,
     // The security notice is printed for each manager's default setup in a root, and not for the alias.
     { args: ["install"], files: { ".npmrc": "registry=https://registry.example.test/\n" }, fixture: "npm-root", label: "an .npmrc without ignore-scripts" },
     // A config literal in the root that holds no key Node evaluates.
@@ -339,7 +424,28 @@ const DELEGATED_CASES: DelegatedCase[] = [
     { args: ["install"], files: { "vis.config.ts": DEFINE_CONFIG }, fixture: "pnpm-root", label: "a defineConfig config before @visulima/vis is installed" },
     { args: ["install"], files: { ".npmrc": "ignore-scripts=true\n" }, fixture: "npm-root", label: "an .npmrc that mentions ignore-scripts" },
     { args: ["install"], files: { ".yarnrc.yml": "enableScripts: false\n" }, fixture: "yarn-berry-root", label: "a .yarnrc.yml that mentions enableScripts" },
-    { args: ["install"], files: { "package.json": JSON.stringify({ ...PACKAGE, packageManager: "pnpm@9.0.0" }) }, fixture: "pnpm-single", label: "a packageManager pin" },
+    // A pin Corepack, or the native side, cannot run the way Node does.
+    ...[
+        ["pnpm@^9.0.0", "pnpm-single", "a range"],
+        ["pnpm@9", "pnpm-single", "a major version only"],
+        ["pnpm", "pnpm-single", "no version"],
+        ["pnpm@9.0.0+sha512.XYZ", "pnpm-single", "an integrity suffix that is no hex"],
+        ["pnpm@9.0.0+md5.ab12", "pnpm-single", "an integrity algorithm Corepack does not know"],
+        ["bun@1.1.0", "bun-single", "a manager Corepack does not run"],
+        ["deno@1.0.0", "pnpm-single", "a manager vis does not know"],
+        ["npm@10.0.0", "pnpm-single", "a pin of another manager than the lockfile's"],
+        ["yarn@4.1.0", "npm-single", "a yarn pin beside an npm lockfile"],
+        [9, "pnpm-single", "a pin that is no string"],
+    ].map(([pin, fixture, what]): DelegatedCase => {
+        return { args: ["install"], bin: ["corepack"], files: withPin(fixture as string, pin), fixture: fixture as string, label: `a pin of ${what} (${String(pin)})` };
+    }),
+    { args: ["install"], bin: ["corepack"], files: { ...withPin("pnpm-root", "pnpm@9.0.0"), "vis.config.ts": "export default { install: { corepack: false } };\n" }, fixture: "pnpm-root", label: "a pin and install.corepack off" },
+    { args: ["install"], bin: ["corepack"], files: { ...withPin("pnpm-root", "pnpm@9.0.0"), "vis.config.ts": "export default { install: { corepack: true } };\n" }, fixture: "pnpm-root", label: "a pin and install.corepack true" },
+    { args: ["install"], bin: ["corepack"], files: { ...withPin("pnpm-root", "pnpm@9.0.0"), "vis.config.ts": 'export default { install: { corepack: "auto" } };\n' }, fixture: "pnpm-root", label: "a pin and install.corepack auto" },
+    { args: ["install"], bin: ["aube", "corepack"], files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: "a pin and aube on PATH" },
+    { args: ["install"], bin: ["corepack"], env: { VIS_INSTALLER: "pnpm" }, files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: "a pin and VIS_INSTALLER" },
+    { args: ["install"], bin: ["corepack"], directory: "packages/app", files: { ...withPin("pnpm-root", "pnpm@9.0.0"), "packages/app/package.json": JSON.stringify({ name: "app" }) }, fixture: "pnpm-root", label: "a pin in an ancestor" },
+    { args: ["install"], files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: "a pin, corepack on PATH but the file has no execute bit", plain: ["corepack"] },
     { args: ["install"], files: { "bun.lock": "{}\n" }, fixture: "pnpm-single", label: "a bun lockfile beside another manager" },
     { args: ["install"], files: { "pnpm-lock.yaml": "lockfileVersion: 9\n" }, fixture: "npm-single", label: "two lockfile managers" },
     { args: ["install"], bin: ["aube"], fixture: "pnpm-single", label: "aube on PATH" },
@@ -367,12 +473,19 @@ describe.skipIf(!ready)("vis install: native vs Node", () => {
     it.each(PARITY_CASES.map((parity) => [`${parity.fixture}: ${parity.label ?? `vis ${parity.args.join(" ")}`}`, parity] as const))("%s", (_label: string, parity: ParityCase) => {
         expect.assertions(3);
 
-        const { native, node } = both(project(parity.fixture, parity.files), offline(parity.args), parity.env);
+        const setup = project(parity.fixture, parity.files);
 
-        // The native side answered, with what Node prints, and the comparison is about a manager that ran.
+        if (parity.corepack !== undefined) {
+            addCorepack(setup);
+        }
+
+        const { native, node } = both(setup, offline(parity.args), parity.env);
+
+        // The native side answered, with what Node prints, and the comparison is about a manager that ran: Corepack when the
+        // case expects the run to go through it, the manager itself otherwise.
         expect(native.stdout).not.toContain(marker);
         expect(native).toStrictEqual(node);
-        expect(node.stdout).toMatch(PACKAGE_MANAGER_LINE);
+        expect(node.stdout).toMatch(parity.corepack === "used" ? COREPACK_LINE : PACKAGE_MANAGER_LINE);
     });
 
     it.each(DELEGATED_CASES.map((delegated) => [`${delegated.fixture}: ${delegated.label}`, delegated] as const))("hands %s to Node", (_label: string, delegated: DelegatedCase) => {
@@ -385,10 +498,43 @@ describe.skipIf(!ready)("vis install: native vs Node", () => {
             chmodSync(join(setup.bindir, name), 0o755);
         }
 
+        for (const name of delegated.plain ?? []) {
+            writeFileSync(join(setup.bindir, name), "#!/bin/sh\nexit 0\n", { mode: 0o644 });
+        }
+
         const native = runNative(setup, offline(delegated.args), delegated.env, delegated.ci ?? true);
 
         expect(native.stdout).toContain(marker);
         expect(native.stdout).not.toMatch(PACKAGE_MANAGER_LINE);
+    });
+
+    it.each([["install"], ["install", "--frozen-lockfile"]])("hands a pinned `vis %s` that checks the lockfile to Node before Corepack starts", (...args: string[]) => {
+        expect.assertions(3);
+
+        const setup = project("pnpm-single", withPin("pnpm-single", "pnpm@9.0.0"));
+
+        addCorepack(setup);
+
+        const native = runNative(setup, args);
+
+        expect(native.stdout).toBe(`${marker}\n`);
+        expect(native.stderr).toBe("");
+        expect(native.stdout).not.toMatch(COREPACK_LINE);
+    });
+
+    it("lets Node start the pinned manager itself when install.corepack is off, which the native side hands to Node", () => {
+        expect.assertions(3);
+
+        const setup = project("pnpm-root", { ...withPin("pnpm-root", "pnpm@9.0.0"), "vis.config.ts": "export default { install: { corepack: false } };\n" });
+
+        addCorepack(setup);
+
+        const node = runNode(setup, offline(["install"]));
+
+        // Node reads the config at the root and runs the manager without Corepack.
+        expect(node.stdout).toMatch(PACKAGE_MANAGER_LINE);
+        expect(node.stdout).not.toMatch(COREPACK_LINE);
+        expect(runNative(setup, offline(["install"])).stdout).toBe(`${marker}\n`);
     });
 
     it.each(SHAPES.filter((args) => !args.includes("--offline")).map((args) => [`vis ${args.join(" ")}`, args] as const))("hands an install that checks the lockfile to Node: %s", (_label: string, args: string[]) => {

@@ -136,6 +136,27 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(addonPath
         VERBS.filter(([verbArgv]) => !NODE_CHECKED.has(verbArgv[0] as string)).map(([argv, expected]): [Backend, string, string[], (typeof VERBS)[number][1]] => [backend, argv.join(" "), argv, expected]),
     );
 
+    // Node starts the manager as `corepack <manager> ...` when a `packageManager` pin names one and `corepack` is on PATH,
+    // with a config or without one. The native path starts the manager itself, so it leaves the verbs to Node there.
+    it.each(VERBS.map(([argv]) => [argv.join(" "), argv] as const))("a packageManager pin with corepack on PATH and no config: vis %s is left to Node", (_command, argv) => {
+        expect.assertions(2);
+
+        const { bindir, cwd } = workspaceFor("pnpm");
+
+        rmSync(join(cwd, "vis.config.ts"));
+        rmSync(join(cwd, "lerna.json"));
+        rmSync(join(cwd, OTHER_LOCKFILE.pnpm));
+        writeFileSync(join(cwd, "package.json"), '{"name":"app","packageManager":"pnpm@9.0.0"}\n');
+        writeFileSync(join(cwd, "pnpm-lock.yaml"), "lockfileVersion: 9\n");
+        writeFileSync(join(bindir, "corepack"), '#!/bin/sh\necho "COREPACK:$*"\n');
+        chmodSync(join(bindir, "corepack"), 0o755);
+
+        const native = runNative([...argv], cwd, bindir);
+
+        expect(native.stdout).toContain("NODE-MARKER");
+        expect(native.stdout).not.toMatch(/^(COREPACK|PNPM):/m);
+    });
+
     it.each(leftToNode)("%s pin: vis %s is left to Node", (backend, _command, argv) => {
         expect.assertions(1);
 
