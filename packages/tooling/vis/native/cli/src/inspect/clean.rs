@@ -5,7 +5,7 @@
 //! whether there is one, so each check answers with that, and `Err` for every shape the checks do not read as Node does.
 
 use super::js_format::parse_date;
-use super::marshalls::{author_in_pipeline, metadata, new_bin, provenance, s1ngularity, Target};
+use super::marshalls::{author, metadata, new_bin, provenance, s1ngularity, Target};
 use super::packument::View;
 use crate::keys_refresh::Js;
 use crate::security_verify_online::DEFAULT_FIRST_SEEN_MINUTES;
@@ -131,7 +131,7 @@ pub(crate) fn first_finding(
     let target = Target { name, version };
     let now = now_ms as f64;
 
-    let found = if checks.author && author_in_pipeline(view, &target)? {
+    let found = if checks.author && !author(view, &target, now)?.is_empty() {
         "author"
     } else if checks.provenance && !provenance(view, &target)?.is_empty() {
         "provenance"
@@ -254,10 +254,10 @@ mod tests {
     }
 
     #[test]
-    fn the_author_check_is_the_one_the_add_pipeline_runs() {
+    fn the_author_check_applies_the_default_thresholds_the_add_pipeline_runs() {
         let check = only(|checks| checks.author = true);
         let user = |name: &str| format!(r#"{{"_npmUser":{{"name":"{name}"}}}}"#);
-        let found = |versions: &[(&str, &str, &str)], version: &str| {
+        let found = |versions: &[(&str, &str, String)], version: &str| {
             let entries: Vec<String> = versions.iter().map(|(v, who, _)| format!(r#""{v}":{}"#, user(who))).collect();
             let times: Vec<String> = versions.iter().map(|(v, _, time)| format!(r#""{v}":"{time}""#)).collect();
             let js = parse(&format!(
@@ -268,18 +268,28 @@ mod tests {
 
             first_finding(Some(&view_of(&js)), "p", version, NOW, check).map(|found| found.is_some())
         };
-        let (old, recent) = ("2020-01-01T00:00:00.000Z", "2024-06-14T00:00:00.000Z");
+        // The same publisher's other release is 70 days old or less in the cases that isolate one check, so the 183-day
+        // dormant limit never fires there.
+        let by_amy =
+            |prior: f64, latest: f64| found(&[("1.0.0", "amy", ago(prior)), ("1.1.0", "amy", ago(latest))], "1.1.0");
 
-        // A first publish by someone new reports, however young the package: the window that would excuse it is `undefined`.
-        assert_eq!(found(&[("1.0.0", "amy", recent), ("1.1.0", "bob", recent)], "1.1.0"), Ok(true));
-        assert_eq!(found(&[("1.0.0", "amy", old), ("1.1.0", "bob", old)], "1.1.0"), Ok(true));
-        // The same publisher, a brand-new package, and a version nobody published before it do not.
-        assert_eq!(found(&[("1.0.0", "amy", old), ("1.1.0", "amy", old)], "1.1.0"), Ok(false));
-        assert_eq!(found(&[("1.0.0", "amy", old)], "1.0.0"), Ok(false));
-        // A release published yesterday, and one whose maintainer was away for years, do not report either: their
-        // thresholds are `undefined` too.
-        assert_eq!(found(&[("1.0.0", "amy", old), ("1.1.0", "amy", recent)], "1.1.0"), Ok(false));
-        assert_eq!(found(&[("1.0.0", "amy", old), ("1.1.0", "amy", "2024-06-15T00:00:00.000Z")], "1.1.0"), Ok(false));
+        // A version published an hour ago, 5 days ago (the 7-day error) and 29.9 days ago (the 30-day warning) reports;
+        // one 30 or 40 days old does not.
+        for (age, reports) in
+            [(1.0 / 24.0, true), (5.0, true), (25.0, true), (29.9, true), (30.0, false), (40.0, false)]
+        {
+            assert_eq!(by_amy(age + 30.0, age), Ok(reports), "{age} days");
+        }
+
+        // A first publish by someone new reports on an established package, whatever the age of the version.
+        assert_eq!(found(&[("1.0.0", "amy", ago(100.0)), ("1.1.0", "bob", ago(60.0))], "1.1.0"), Ok(true));
+        // The same publisher, and a version nobody published before it, do not.
+        assert_eq!(by_amy(100.0, 60.0), Ok(false));
+        assert_eq!(found(&[("1.0.0", "amy", ago(400.0))], "1.0.0"), Ok(false));
+        // A maintainer whose other release is 183 days old or older reports (a warning), one at 150 days does not.
+        assert_eq!(by_amy(250.0, 100.0), Ok(true));
+        assert_eq!(by_amy(183.5, 100.0), Ok(true));
+        assert_eq!(by_amy(150.0, 100.0), Ok(false));
     }
 
     #[test]

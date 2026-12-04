@@ -7,7 +7,9 @@
 //! hands everything else to Node:
 //!
 //! - flags: only the exact tokens below, each at most once, and no package names (those go to the
-//!   `add` pipeline);
+//!   `add` pipeline), and `--offline`: without it Node checks the lockfile against the release-age and trust
+//!   policies before and after the package manager (see `src/security/install-verification.ts`), which asks the
+//!   registry and may refuse the install, so only an offline run, which skips that check, is answered here;
 //! - context: CI, no terminal, a unix platform, and no environment that changes which
 //!   installer Node picks or what its plugins print;
 //! - workspace: the working directory is either where Node finds no monorepo root (it then loads no
@@ -66,6 +68,7 @@ struct Flags {
 
 struct Plan {
     manager: ManagerRun,
+    offline: bool,
     silent: bool,
     layout: Layout,
 }
@@ -81,6 +84,17 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
             raw,
         );
     };
+
+    // Node checks the lockfile against the release-age and trust policies before and after the package manager, which
+    // asks the registry and may refuse the install. Only `--offline` skips that check, so every other run is Node's,
+    // decided here because a hand-over after the manager started would install twice.
+    if !plan.offline {
+        crate::process::delegate_because(
+            crate::process::reason::INSTALL_LOCKFILE_CHECK,
+            crate::process::Kind::Parity,
+            raw,
+        );
+    }
 
     let mut command = plan.manager.command();
 
@@ -237,6 +251,7 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
             notices,
             root: (setup.root == Root::Here).then_some(setup.cwd),
         },
+        offline: flags.offline,
         silent: flags.silent,
         layout: setup.layout,
     })
