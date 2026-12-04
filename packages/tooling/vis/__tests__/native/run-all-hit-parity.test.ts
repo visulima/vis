@@ -276,10 +276,11 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         writeFileSync(paths.stub, `console.log("${marker}");\nprocess.exit(99);\n`);
     });
 
+    // Removing the many generated workspaces takes more than the default 30 s hook timeout on a busy runner.
     afterAll(() => {
         rmSync(paths.scratch, { force: true, recursive: true });
         rmSync(home, { force: true, recursive: true });
-    });
+    }, 180_000);
 
     /** A workspace with a warm cache, and what Node printed and wrote for the all-hit run. */
     const warm = (name: string, shape: Shape, mutate?: (root: string) => void, env: Record<string, string> = baseEnvironment()) => {
