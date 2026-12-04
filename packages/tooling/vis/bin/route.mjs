@@ -257,19 +257,23 @@ const taskCacheMayExist = (cwd) => {
 };
 
 // Whether `vis run <target>` can pass the binary's native gate (`attempt` in `run.rs`): exactly one plain target and
-// no flag, in a CI context off a terminal, with none of the variables above, from a workspace root that already has
+// no flag, in a CI context off a terminal (or piped outside CI, off Windows), with none of the variables above, from a workspace root that already has
 // a task cache. The binary re-checks everything and also needs the launcher's hand-off (it answers only a run in which
 // every task is a cache hit and hands every other run to Node before printing anything), so this only skips the extra
 // process when it would delegate anyway. Windows is answered too: the binary's output there was compared with the Node
 // CLI's on Windows (`tests/windows_node_parity.rs`), and what it cannot reproduce there (a toolchain pin, a task order
 // the file system decides) it hands back like any other miss.
 const runMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker, cacheMayExist) => {
-    if (interactive || !inCi(environment) || nodeWarnsAboutColour(environment) || args.length !== 2 || args[1].startsWith("-")) {
+    if (interactive || nodeWarnsAboutColour(environment) || args.length !== 2 || args[1].startsWith("-")) {
         return false;
     }
 
-    // `CI` itself, not just `CONTINUOUS_INTEGRATION`: parts of the Node run read `process.env.CI` directly.
-    if (!environment.CI || environment.CI === "0" || environment.CI === "false") {
+    // Neither `CI` nor `CONTINUOUS_INTEGRATION` set: the piped run outside CI, which the binary answers for a project with a config (it
+    // checks that itself), but not on Windows. Any other value of either is Node's, as in the binary: parts of the Node run read
+    // `process.env.CI` directly, so `CI` itself must be set, not just `CONTINUOUS_INTEGRATION`.
+    const outsideCi = environment.CI === undefined && environment.CONTINUOUS_INTEGRATION === undefined;
+
+    if (outsideCi ? platform === "win32" : !inCi(environment) || !environment.CI || environment.CI === "0" || environment.CI === "false") {
         return false;
     }
 
