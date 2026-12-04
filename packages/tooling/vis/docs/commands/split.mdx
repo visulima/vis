@@ -1,0 +1,55 @@
+---
+title: "vis split"
+description: "Extract a workspace package into a standalone git repository, keeping its history"
+---
+
+# vis split
+
+Copies one package out of the monorepo into a new git repository with `git subtree split`. Only the commits that touched the package's directory are carried over, so the new repository starts with that package's history. The monorepo is left untouched unless you pass `--remove`.
+
+The reverse operation is [`vis import`](./import).
+
+## Usage
+
+```bash
+vis split <package> --output <dir> [options]
+```
+
+`<package>` is a project name or a workspace-relative path. `--output` is the directory for the new repository; it is required unless you use `--dry-run`.
+
+## Examples
+
+```bash
+vis split @scope/pkg --output ../pkg-repo                                               # extract to ../pkg-repo
+vis split packages/tooling/foo -o ../foo --remote git@github.com:me/foo.git --push      # extract, set origin, push
+vis split @scope/pkg -o ../pkg --remove                                                 # extract, then delete from the monorepo
+vis split @scope/pkg --dry-run                                                          # print the git plan only
+```
+
+## What it does
+
+1. Splits the package's history onto a temporary branch (`vis/split/<path>`).
+2. Creates the new repository in `--output` on the branch given by `--branch` and pulls the split history into it.
+3. With `--remote`, sets `origin`; with `--push` as well, pushes the branch. `--push` without `--remote` is ignored with a warning.
+4. With `--remove`, deletes the package directory from the monorepo and commits the removal. This requires a clean working tree.
+5. Deletes the temporary branch, also when a step fails.
+
+The output directory must be empty or absent; pass `--force` to use a non-empty one.
+
+## Options
+
+| Option           | Default                                    | Description                                                                 |
+| ---------------- | ------------------------------------------ | --------------------------------------------------------------------------- |
+| `--output`, `-o` | -                                          | Destination directory for the new repository (required unless `--dry-run`). |
+| `--branch`, `-b` | `defaultBase` from the config, else `main` | Default branch name in the new repository.                                  |
+| `--remote`       | -                                          | Git remote URL to set as `origin` in the new repository.                    |
+| `--push`         | `false`                                    | Push the new repository to `origin` (needs `--remote`).                     |
+| `--remove`       | `false`                                    | Delete the package from the monorepo afterwards and commit it.              |
+| `--annotate`     | `false`                                    | Prefix the rewritten commit messages with the package name.                 |
+| `--force`        | `false`                                    | Use a non-empty `--output` directory anyway.                                |
+| `--dry-run`      | `false`                                    | Print the git plan instead of running it.                                   |
+
+## See also
+
+- [`vis import`](./import): bring a repository into the monorepo
+- [Command reference](./reference#vis-split)

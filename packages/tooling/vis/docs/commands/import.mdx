@@ -1,0 +1,55 @@
+---
+title: "vis import"
+description: "Import an external git repository into the monorepo under a directory, keeping its history"
+---
+
+# vis import
+
+Brings another git repository into the workspace as a package, using `git subtree add`. The imported commits keep their history (or are collapsed into one with `--squash`), and the new directory is registered in the workspace configuration so the package is picked up straight away.
+
+The reverse operation is [`vis split`](./split).
+
+## Usage
+
+```bash
+vis import <source> --prefix <dir> [options]
+```
+
+`<source>` is a git URL or a local path. `--prefix` is the directory inside the monorepo that receives the code.
+
+## Examples
+
+```bash
+vis import git@github.com:me/foo.git --prefix packages/tooling/foo   # import the default branch
+vis import ../foo --prefix packages/foo --ref v1.2.0                  # import a tag, branch or commit
+vis import ../foo --prefix packages/foo --squash                      # one commit instead of the full history
+vis import ../foo --prefix packages/foo --dry-run                     # print the git plan only
+```
+
+## Requirements
+
+- The current directory is inside a git repository.
+- The working tree is clean, so the import stays one reviewable change. `--dry-run` skips this check.
+- The `--prefix` directory does not exist yet; `git subtree add` refuses to merge into an existing one.
+
+## Workspace registration
+
+Unless `--no-register` is given, the new directory is added to the workspace config (`pnpm-workspace.yaml` or `package.json` `workspaces`). If an existing glob already covers it, nothing is changed. With no workspace config found, `vis import` warns and leaves the registration to you.
+
+The import does not create `project.json` files or tags; add them if your tooling needs them.
+
+## Options
+
+| Option            | Default | Description                                               |
+| ----------------- | ------- | --------------------------------------------------------- |
+| `--prefix`, `-p`  | -       | Target directory in the monorepo (required).              |
+| `--ref`, `-r`     | `HEAD`  | Branch, tag or commit to import.                          |
+| `--squash`        | `false` | Collapse the incoming history into a single merge commit. |
+| `--message`, `-m` | -       | Commit message for the subtree merge.                     |
+| `--dry-run`       | `false` | Print the git plan instead of running it.                 |
+| `--no-register`   | `false` | Do not add the new directory to the workspace config.     |
+
+## See also
+
+- [`vis split`](./split): extract a package into its own repository
+- [Command reference](./reference#vis-import)
