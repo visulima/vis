@@ -3,13 +3,20 @@
  *
  * Resolution order:
  * 1. `npm_config_script_shell` env var (set by npm when running scripts)
- * 2. `npm config get script-shell` subprocess (cached after first call)
- * 3. Platform default (undefined = let the runner use /bin/sh or cmd.exe)
+ * 2. The files and variables npm reads for `script-shell` (see `npm-script-shell.ts`), when that
+ *    reader is certain of the answer
+ * 3. `npm config get script-shell` subprocess (cached after first call)
+ * 4. Platform default (undefined = let the runner use /bin/sh or cmd.exe)
  */
 
 import { execFileSync } from "node:child_process";
 
+import { readScriptShellFromNpmConfig } from "./npm-script-shell";
+
 let cachedShellPath: string | null | undefined;
+
+// What npm prints for a configured value: the path, or "undefined" / "null" / nothing when unset.
+const toShellPath = (value: string | null): string | undefined => (value && value !== "undefined" && value !== "null" ? value : undefined);
 
 /**
  * Detect the npm script-shell configuration.
@@ -32,7 +39,17 @@ export const detectScriptShell = (): string | undefined => {
         return envShell;
     }
 
-    // 2. Query npm config (one-time ~200ms cost, result cached).
+    // 2. Read the files and variables npm itself reads (no subprocess). It answers only when it
+    // is certain to match npm; otherwise it returns `undefined` and npm is asked below.
+    const fromFiles = readScriptShellFromNpmConfig();
+
+    if (fromFiles !== undefined) {
+        cachedShellPath = toShellPath(fromFiles) ?? null;
+
+        return cachedShellPath ?? undefined;
+    }
+
+    // 3. Query npm config (one-time ~200ms cost, result cached).
     //
     // On Windows, `npm` is a `.cmd` shim. Since Node's CVE-2024-27980
     // hardening, spawning a `.cmd` via `execFileSync` without `shell: true`
@@ -54,16 +71,18 @@ export const detectScriptShell = (): string | undefined => {
         // option isn't configured (the exact word depends on the npm version
         // and the cwd's package.json shape — workspaces roots emit "null",
         // standalone packages emit "undefined"). Treat both as unset.
-        if (result && result !== "undefined" && result !== "null" && result !== "") {
-            cachedShellPath = result;
+        const shell = toShellPath(result);
 
-            return result;
+        if (shell) {
+            cachedShellPath = shell;
+
+            return shell;
         }
     } catch {
         // npm not available or config query failed -- use platform defaults
     }
 
-    // 3. Not configured -- use platform defaults
+    // 4. Not configured -- use platform defaults
     cachedShellPath = null;
 
     return undefined;
