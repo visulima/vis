@@ -72,10 +72,11 @@ runs:
               set -euo pipefail
 
               # What package.json says, read as JSON with the Node already on the runner: whether
-              # `engines.node` is a version spec, and whether it pins pnpm. Without a Node or a
-              # readable manifest both are false, so the Node fallback below is the LTS release.
+              # `engines.node` is a version spec, whether it names pnpm as the package manager,
+              # and whether it also gives pnpm a version (the pnpm setup needs one).
               engines_node="false"
-              declares_pnpm="false"
+              selects_pnpm="false"
+              pins_pnpm="false"
               node_available="false"
               if command -v node >/dev/null 2>&1; then
                   node_available="true"
@@ -86,16 +87,20 @@ runs:
                       const devEngines = (manifest.devEngines && manifest.devEngines.packageManager) || [];
                       const managers = Array.isArray(devEngines) ? devEngines : [devEngines];
                       const engines = Boolean(manifest.engines && typeof manifest.engines.node === "string" && manifest.engines.node.trim() !== "");
-                      const pnpm =
-                          (typeof manifest.packageManager === "string" && manifest.packageManager.startsWith("pnpm@")) ||
-                          managers.some((manager) => manager && manager.name === "pnpm");
-                      console.log(`${engines} ${pnpm}`);
+                      const named = managers.filter((manager) => manager && manager.name === "pnpm");
+                      const pinned = (typeof manifest.packageManager === "string" && /^pnpm@.+/.test(manifest.packageManager)) || named.some((manager) => typeof manager.version === "string" && manager.version.trim() !== "");
+                      const selected = pinned || named.length > 0 || (typeof manifest.packageManager === "string" && manifest.packageManager.startsWith("pnpm"));
+                      console.log(`${engines} ${selected} ${pinned}`);
                   ' 2>/dev/null | tr -d '\r' || true)"
-                  case "$manifest" in
-                      "true true") engines_node="true"; declares_pnpm="true" ;;
-                      "true false") engines_node="true" ;;
-                      "false true") declares_pnpm="true" ;;
-                  esac
+                  read -r read_engines read_selected read_pinned <<< "$manifest" || true
+                  [ "${read_engines:-}" = "true" ] && engines_node="true"
+                  [ "${read_selected:-}" = "true" ] && selects_pnpm="true"
+                  [ "${read_pinned:-}" = "true" ] && pins_pnpm="true"
+              elif [ -f package.json ] && grep -Eq '"engines"[[:space:]]*:' package.json && grep -Eq '"node"[[:space:]]*:' package.json; then
+                  # No Node on the runner to read the manifest with: a text match, which can over-select
+                  # a manifest that has an `engines` key and an unrelated `node` key. Set `node-version`
+                  # or `node-version-file` explicitly to avoid it.
+                  engines_node="true"
               fi
 
               node_version="$NODE_VERSION"
@@ -137,14 +142,14 @@ runs:
               # The package manager is set up when the project is on pnpm, even with the cache off,
               # so `install-dependencies` and the user's own steps find it.
               pnpm="false"
-              if [ "$cache" = "pnpm" ] || [ -f pnpm-lock.yaml ] || [ "$declares_pnpm" = "true" ]; then
+              if [ "$cache" = "pnpm" ] || [ -f pnpm-lock.yaml ] || [ "$selects_pnpm" = "true" ]; then
                   pnpm="true"
               fi
 
               # The pnpm setup needs a version from somewhere. Fail here with the fix rather than
               # inside it. With no Node to read package.json, leave the decision to the setup step.
-              if [ "$pnpm" = "true" ] && [ "$declares_pnpm" = "false" ] && [ -z "$PNPM_VERSION" ] && [ "$node_available" = "true" ]; then
-                  echo "::error::This project uses pnpm but package.json does not pin it (packageManager or devEngines.packageManager). Set the pnpm-version input."
+              if [ "$pnpm" = "true" ] && [ "$pins_pnpm" = "false" ] && [ -z "$PNPM_VERSION" ] && [ "$node_available" = "true" ]; then
+                  echo "::error::This project uses pnpm but package.json does not pin a pnpm version (packageManager or devEngines.packageManager). Set the pnpm-version input."
                   exit 1
               fi
 
