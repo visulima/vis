@@ -1,0 +1,243 @@
+name: "Set up vis"
+description: >-
+    Set up Node.js (with a package-manager cache) and install the vis CLI
+    globally, so a workflow needs no hand-written steps for them. Run it after
+    checkout: the Node version and the cache are read from the repository.
+    Installs the package manager the project pins when that is pnpm, and adds
+    nothing else to the environment beyond what the Node setup does.
+
+inputs:
+    version:
+        description: "vis version or npm dist-tag to install (for example `8.0.0` or `next`)."
+        required: false
+        default: "latest"
+    node-version:
+        description: >-
+            Node.js version spec passed to the Node setup. When neither this nor
+            `node-version-file` is set, `.nvmrc`, `.node-version` or the
+            `engines.node` field of `package.json` is used, in that order, and
+            otherwise the current LTS release.
+        required: false
+        default: ""
+    node-version-file:
+        description: "File holding the Node.js version spec (for example `.nvmrc`)."
+        required: false
+        default: ""
+    package-manager-cache:
+        description: >-
+            Package manager whose download cache is restored and saved: `pnpm`,
+            `npm`, `yarn` or `bun`. Empty detects it from the lockfile in the
+            repository root; `none` turns the cache off.
+        required: false
+        default: ""
+    pnpm-version:
+        description: >-
+            pnpm version to install when the project uses pnpm but `package.json` does not
+            pin it (`packageManager` or `devEngines.packageManager`). Not needed when it does.
+        required: false
+        default: ""
+    install-dependencies:
+        description: "Run `vis install --frozen-lockfile` after the setup."
+        required: false
+        default: "false"
+    registry-url:
+        description: "npm registry to install from and authenticate against, for example a private registry."
+        required: false
+        default: ""
+    token:
+        description: "Auth token for `registry-url`. Set only in the environment of this action's install steps, not exported to the rest of the job. Without it, a `NODE_AUTH_TOKEN` the job already has is used."
+        required: false
+        default: ""
+
+outputs:
+    version:
+        description: "The installed vis version, as printed by `vis --version`."
+        value: "${{ steps.verify.outputs.version }}"
+    node-version:
+        description: "The installed Node.js version."
+        value: "${{ steps.node.outputs.node-version }}"
+
+runs:
+    using: "composite"
+    steps:
+        - name: "Detect Node.js version and package manager"
+          id: "detect"
+          shell: "bash"
+          env:
+              NODE_VERSION: "${{ inputs.node-version }}"
+              NODE_VERSION_FILE: "${{ inputs.node-version-file }}"
+              CACHE_INPUT: "${{ inputs.package-manager-cache }}"
+              PNPM_VERSION: "${{ inputs.pnpm-version }}"
+          run: |
+              set -euo pipefail
+
+              # What package.json says, read as JSON with the Node already on the runner: whether
+              # `engines.node` is a version spec, whether it names pnpm as the package manager,
+              # and whether it also gives pnpm a version (the pnpm setup needs one).
+              engines_node="false"
+              selects_pnpm="false"
+              pins_pnpm="false"
+              node_available="false"
+              if command -v node >/dev/null 2>&1; then
+                  node_available="true"
+              fi
+              if [ "$node_available" = "true" ] && [ -f package.json ]; then
+                  manifest="$(node -e '
+                      const manifest = JSON.parse(require("fs").readFileSync("package.json", "utf8"));
+                      const devEngines = (manifest.devEngines && manifest.devEngines.packageManager) || [];
+                      const managers = Array.isArray(devEngines) ? devEngines : [devEngines];
+                      const engines = Boolean(manifest.engines && typeof manifest.engines.node === "string" && manifest.engines.node.trim() !== "");
+                      const named = managers.filter((manager) => manager && manager.name === "pnpm");
+                      const pinned = (typeof manifest.packageManager === "string" && /^pnpm@.+/.test(manifest.packageManager)) || named.some((manager) => typeof manager.version === "string" && manager.version.trim() !== "");
+                      const selected = pinned || named.length > 0 || (typeof manifest.packageManager === "string" && manifest.packageManager.startsWith("pnpm"));
+                      console.log(`${engines} ${selected} ${pinned}`);
+                  ' 2>/dev/null | tr -d '\r' || true)"
+                  read -r read_engines read_selected read_pinned <<< "$manifest" || true
+                  [ "${read_engines:-}" = "true" ] && engines_node="true"
+                  [ "${read_selected:-}" = "true" ] && selects_pnpm="true"
+                  [ "${read_pinned:-}" = "true" ] && pins_pnpm="true"
+              elif [ -f package.json ] && grep -Eq '"engines"[[:space:]]*:' package.json && grep -Eq '"node"[[:space:]]*:' package.json; then
+                  # No Node on the runner to read the manifest with: a text match, which can over-select
+                  # a manifest that has an `engines` key and an unrelated `node` key. Set `node-version`
+                  # or `node-version-file` explicitly to avoid it.
+                  engines_node="true"
+              fi
+
+              node_version="$NODE_VERSION"
+              node_file="$NODE_VERSION_FILE"
+              if [ -z "$node_version" ] && [ -z "$node_file" ]; then
+                  if [ -f .nvmrc ]; then
+                      node_file=".nvmrc"
+                  elif [ -f .node-version ]; then
+                      node_file=".node-version"
+                  elif [ "$engines_node" = "true" ]; then
+                      node_file="package.json"
+                  else
+                      node_version="lts/*"
+                  fi
+              fi
+
+              cache="$CACHE_INPUT"
+              if [ -z "$cache" ]; then
+                  if [ -f pnpm-lock.yaml ]; then
+                      cache="pnpm"
+                  elif [ -f yarn.lock ]; then
+                      cache="yarn"
+                  elif [ -f bun.lock ] || [ -f bun.lockb ]; then
+                      cache="bun"
+                  elif [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
+                      cache="npm"
+                  else
+                      cache="none"
+                  fi
+              fi
+              case "$cache" in
+                  pnpm | npm | yarn | bun | none) ;;
+                  *)
+                      echo "::error::package-manager-cache must be pnpm, npm, yarn, bun, none or empty"
+                      exit 1
+                      ;;
+              esac
+
+              # The package manager is set up when the project is on pnpm, even with the cache off,
+              # so `install-dependencies` and the user's own steps find it.
+              pnpm="false"
+              if [ "$cache" = "pnpm" ] || [ -f pnpm-lock.yaml ] || [ "$selects_pnpm" = "true" ]; then
+                  pnpm="true"
+              fi
+
+              # The pnpm setup needs a version from somewhere. Fail here with the fix rather than
+              # inside it. With no Node to read package.json, leave the decision to the setup step.
+              if [ "$pnpm" = "true" ] && [ "$pins_pnpm" = "false" ] && [ -z "$PNPM_VERSION" ] && [ "$node_available" = "true" ]; then
+                  echo "::error::This project uses pnpm but package.json does not pin a pnpm version (packageManager or devEngines.packageManager). Set the pnpm-version input."
+                  exit 1
+              fi
+
+              # Reject control characters so a value cannot add outputs of its own.
+              for value in "$node_version" "$node_file" "$cache"; do
+                  case "$value" in
+                      *[[:cntrl:]]*)
+                          echo "::error::node-version, node-version-file and package-manager-cache must be single-line values"
+                          exit 1
+                          ;;
+                  esac
+              done
+
+              # The Node setup caches npm, yarn and pnpm; bun has its own step below.
+              node_cache=""
+              case "$cache" in
+                  pnpm | npm | yarn) node_cache="$cache" ;;
+              esac
+
+              {
+                  echo "node-version=${node_version}"
+                  echo "node-version-file=${node_file}"
+                  echo "cache=${cache}"
+                  echo "node-cache=${node_cache}"
+                  echo "pnpm=${pnpm}"
+              } >> "$GITHUB_OUTPUT"
+
+        # Reads the pinned version from `packageManager` in package.json. Before the Node setup,
+        # which needs pnpm on PATH to resolve the pnpm store for its cache.
+        - name: "Set up pnpm"
+          if: "steps.detect.outputs.pnpm == 'true'"
+          uses: "pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115" # v6.1.1
+          with:
+              version: "${{ inputs.pnpm-version }}"
+
+        # The token is not passed here: the Node setup would export it to every later step of the job.
+        # It only writes the registry into .npmrc as a `${NODE_AUTH_TOKEN}` reference.
+        # Automatic caching stays off unless a cache is chosen, so `package-manager-cache: none`
+        # really means none.
+        - name: "Set up Node.js"
+          id: "node"
+          uses: "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" # v7.1.0
+          with:
+              node-version: "${{ steps.detect.outputs.node-version }}"
+              node-version-file: "${{ steps.detect.outputs.node-version-file }}"
+              cache: "${{ steps.detect.outputs.node-cache }}"
+              package-manager-cache: "${{ steps.detect.outputs.node-cache != '' }}"
+              registry-url: "${{ inputs.registry-url }}"
+
+        # The Node setup has no bun cache, so bun's download cache is handled here.
+        - name: "Cache bun downloads"
+          if: "steps.detect.outputs.cache == 'bun'"
+          uses: "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" # v6.1.0
+          with:
+              path: "~/.bun/install/cache"
+              key: "bun-${{ runner.os }}-${{ hashFiles('**/bun.lock', '**/bun.lockb') }}"
+              restore-keys: |
+                  bun-${{ runner.os }}-
+
+        # The npm package links its platform package's native binary onto PATH.
+        - name: "Install vis"
+          shell: "bash"
+          env:
+              VIS_VERSION: "${{ inputs.version }}"
+              NODE_AUTH_TOKEN: "${{ inputs.token || env.NODE_AUTH_TOKEN }}"
+          run: |
+              set -euo pipefail
+              npm install --global "@visulima/vis@${VIS_VERSION}"
+
+        - name: "Verify vis"
+          id: "verify"
+          shell: "bash"
+          run: |
+              set -euo pipefail
+              # tr: the Windows shim prints CRLF, which must not end up in the output.
+              version="$(vis --version | tr -d '\r')"
+              if [ -z "$version" ]; then
+                  echo "::error::vis --version printed nothing"
+                  exit 1
+              fi
+              echo "vis ${version}"
+              echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+        - name: "Install dependencies"
+          if: "inputs.install-dependencies == 'true'"
+          shell: "bash"
+          env:
+              NODE_AUTH_TOKEN: "${{ inputs.token || env.NODE_AUTH_TOKEN }}"
+          run: |
+              set -euo pipefail
+              vis install --frozen-lockfile

@@ -65,6 +65,19 @@ describe(verifyLockfile, () => {
     beforeEach(() => {
         homeOverride = mkdtempSync(join(tmpdir(), "vis-verify-home-"));
         ws = mkdtempSync(join(tmpdir(), "vis-verify-ws-"));
+        // The default firstSeen cooldown asks the registry for every locked package; unless a test stubs its own answer the registry knows nothing.
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => {
+                return {
+                    json: async () => {
+                        return {};
+                    },
+                    ok: false,
+                    status: 404,
+                };
+            }),
+        );
     });
 
     afterEach(() => {
@@ -75,16 +88,52 @@ describe(verifyLockfile, () => {
         rmSync(ws, { force: true, recursive: true });
     });
 
-    it("skips when no supply-chain policy is configured", async () => {
+    it("skips only when every check is turned off", async () => {
         expect.assertions(3);
 
         writeFileSync(join(ws, "package-lock.json"), cleanNpmLock());
 
-        const result = await verifyLockfile({ packageManager: "npm", visConfig: {}, workspaceRoot: ws });
+        const result = await verifyLockfile({
+            packageManager: "npm",
+            visConfig: { security: { blockExoticSubdeps: false, policies: { firstSeen: { minutes: 0 }, publisherChange: { mode: "off" } } } },
+            workspaceRoot: ws,
+        });
 
         expect(result.status).toBe("skipped");
         expect(result.entryCount).toBe(0);
         expect(formatLockfileVerification(result)[0]).toContain("skipped");
+    });
+
+    it("does not skip a config that sets nothing: the default cooldown applies and says so", async () => {
+        expect.assertions(4);
+
+        writeFileSync(join(ws, "package-lock.json"), singlePkgNpmLock());
+
+        stubFetch({ name: "evil", time: { "1.0.0": new Date(Date.now() - 30 * 60_000).toISOString() }, versions: { "1.0.0": { version: "1.0.0" } } });
+
+        const result = await verifyLockfile({ packageManager: "npm", visConfig: {}, workspaceRoot: ws });
+        const [decision] = result.decisions;
+
+        expect(result.status).toBe("fail");
+        expect(decision?.policy).toBe("firstSeen");
+        expect(decision?.reason).toContain("below the 1440 min firstSeen cooldown (the default; set security.policies.firstSeen.minutes to change it, 0 turns it off).");
+        expect(decision?.data).toMatchObject({ minimumMinutes: 1440 });
+    });
+
+    it("lets the same version through when the cooldown is set to 0", async () => {
+        expect.assertions(1);
+
+        writeFileSync(join(ws, "package-lock.json"), singlePkgNpmLock());
+
+        stubFetch({ name: "evil", time: { "1.0.0": new Date(Date.now() - 30 * 60_000).toISOString() }, versions: { "1.0.0": { version: "1.0.0" } } });
+
+        const result = await verifyLockfile({
+            packageManager: "npm",
+            visConfig: { security: { blockExoticSubdeps: true, policies: { firstSeen: { minutes: 0 } } } },
+            workspaceRoot: ws,
+        });
+
+        expect(result.status).toBe("pass");
     });
 
     it("fails instead of silently passing when a policy is configured but no lockfile exists", async () => {

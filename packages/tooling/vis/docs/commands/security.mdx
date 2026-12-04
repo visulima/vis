@@ -48,7 +48,7 @@ vis security list --json
 
 ### sync
 
-Push `security.allowBuilds`, `minimumReleaseAge`, and `minimumReleaseAgeExclude` from `vis.config` into the active package manager's native config files:
+Push `security.allowBuilds`, `minimumReleaseAge`, and `minimumReleaseAgeExclude` from `vis.config` into the active package manager's native config files. Only values **you set** are written: when `security.policies.firstSeen.minutes` is unset, the 24 hour default that vis enforces itself is _not_ written into `pnpm-workspace.yaml`, `bunfig.toml`, `.npmrc` or `.yarnrc.yml`, and the run reports `minimumReleaseAge not set in vis.config; skipping native sync.`:
 
 ```bash
 vis security sync
@@ -117,22 +117,22 @@ vis security verify-lockfile --offline  # skip network-bound policies (firstSeen
 vis security verify-lockfile --json     # emit the verification result as JSON for CI
 ```
 
-It composes three configured checks into one pass/fail attestation:
+It composes three checks into one pass/fail attestation, all **on by default**:
 
-- `security.policies.firstSeen.minutes` — block any locked version published less than N minutes ago.
-- `security.policies.publisherChange.mode: "no-downgrade"` — block a locked version that dropped a provenance attestation a prior version carried.
+- `security.policies.firstSeen.minutes` — block any locked version published less than N minutes ago. Defaults to `1440` (24 hours); `0` turns it off.
+- `security.policies.publisherChange.mode: "no-downgrade"` — block a locked version that dropped a provenance attestation a prior version carried. This is the default; `"off"` turns it off.
 - `security.blockExoticSubdeps` — flag transitive edges resolving from a git repo or remote tarball (honoring `security.exoticSubdepsAllow`).
 
-When none of the three is configured the run is **skipped** (exit 0). A **missing lockfile fails** the attestation rather than silently passing — the closure cannot be attested. `firstSeen` / `publisherChange` are network-bound and emit an `info`-level skip under `--offline`; `blockExoticSubdeps` is offline-pure and always runs. Output mirrors pnpm's attestation lines:
+When all three are turned off the run is **skipped** (exit 0). A **missing lockfile fails** the attestation rather than silently passing — the closure cannot be attested. `firstSeen` / `publisherChange` are network-bound and emit an `info`-level skip under `--offline`; `blockExoticSubdeps` is offline-pure and always runs. Output mirrors pnpm's attestation lines:
 
 ```
 ✓ Lockfile passes supply-chain policies (148 entries, 0.4s)
 ✗ Lockfile failed supply-chain policy check (148 entries, 0.4s)
-  [firstSeen] evil@1.0.0 was published 30 min ago — below the 1440 min firstSeen cooldown.
+  [firstSeen] evil@1.0.0 was published 30 min ago — below the 1440 min firstSeen cooldown (the default; set security.policies.firstSeen.minutes to change it, 0 turns it off).
   [blockExoticSubdeps] git-dep pulled from exotic source by prod-pkg@1.0.0: github:attacker/evil#deadbeef
 ```
 
-**Native fast path.** In a CI context with no terminal, at the root of a pnpm workspace, the Rust binary runs `vis security verify-lockfile` (with `--offline`, `--json`, both or neither, each at most once) without starting Node. With `--offline` both network policies are skipped, so the answer is the number of locked packages and whether any transitive dependency edge comes from a git repository, a hosting shorthand, a bare `owner/repo` or a remote archive. Without it the binary asks the registry for the packument of every locked package (one request per name, eight at a time, over its own HTTPS client and the same packument cache the Node command uses), evaluates `firstSeen` and `publisherChange`, and prints the headline of a pass, or the headline and one error block per blocked version and exit status 1, or the JSON report. The elapsed time in the headline and in `durationMs` is the wall clock of the run, and the age in a `firstSeen` message reads the clock. The binary hands the run to Node before anything is printed or written for: a failing run with an exotic dependency edge, a missing or empty lockfile, a lockfile the binary does not read exactly, a `packageManager` pin, a `vis.config` that sets `blockExoticSubdeps`, `exoticSubdepsAllow`, `acceptedRisks` or a `publisherChange` policy, a `firstSeen` policy that is not a whole number of `minutes` with an optional list of plain `exclude` patterns (and any `firstSeen` with `--offline`), a dependency specifier outside ASCII, and Windows. A run that asks the registry also goes to Node for a proxy, CA or Node option in the environment, a registry credential or an `.npmrc` that refers to the environment, a request that fails, an answer other than 200 and 404, a redirect, a packument the binary does not read exactly (versions that are not strict semver, times in an unusual form), a name or version outside the plain forms, a text headline that would not fit one log line, and a report longer than Node delivers whole to a pipe. The packument cache is written only after the last of those checks.
+**Native fast path.** In a CI context with no terminal, at the root of a pnpm workspace, the Rust binary runs `vis security verify-lockfile` (with `--offline`, `--json`, both or neither, each at most once) without starting Node. With `--offline` both network policies are skipped, so the answer is the number of locked packages and whether any transitive dependency edge comes from a git repository, a hosting shorthand, a bare `owner/repo` or a remote archive. Without it the binary asks the registry for the packument of every locked package (one request per name, eight at a time, over its own HTTPS client and the same packument cache the Node command uses), evaluates `firstSeen` and `publisherChange`, and prints the headline of a pass, or the headline and one error block per blocked version and exit status 1, or the JSON report. The elapsed time in the headline and in `durationMs` is the wall clock of the run, and the age in a `firstSeen` message reads the clock. The binary hands the run to Node before anything is printed or written for: a failing run with an exotic dependency edge, a missing or empty lockfile, a lockfile the binary does not read exactly, a `packageManager` pin, a `vis.config` that sets `blockExoticSubdeps`, `exoticSubdepsAllow`, `acceptedRisks` or a `publisherChange` policy, a `firstSeen` policy that is not a whole number of `minutes` with an optional list of plain `exclude` patterns (which includes the opt-out `minutes: 0`, and any `firstSeen` with `--offline`; a config that sets no `firstSeen` is answered with the 24 hour default), a dependency specifier outside ASCII, and Windows. A run that asks the registry also goes to Node for a proxy, CA or Node option in the environment, a registry credential or an `.npmrc` that refers to the environment, a request that fails, an answer other than 200 and 404, a redirect, a packument the binary does not read exactly (versions that are not strict semver, times in an unusual form), a name or version outside the plain forms, a text headline that would not fit one log line, and a report longer than Node delivers whole to a pipe. The packument cache is written only after the last of those checks.
 
 ## Options
 

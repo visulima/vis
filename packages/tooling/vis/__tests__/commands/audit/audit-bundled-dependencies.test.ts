@@ -222,7 +222,8 @@ describe("vis audit with a package that bundles a dependency", () => {
     it("gates the configured vulnerability floor on a bundled finding, even one --severity hides", async () => {
         expect.assertions(3);
 
-        const config = { security: { policies: { vulnerability: { failOn: "high" } } } };
+        // The default firstSeen cooldown would add its own offline-skip row to the policy report.
+        const config = { security: { policies: { firstSeen: { minutes: 0 }, vulnerability: { failOn: "high" } } } };
 
         await execAudit({ format: "json", severity: "critical" }, config);
 

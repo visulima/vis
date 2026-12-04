@@ -9,8 +9,9 @@ import { join } from "@visulima/path";
 import { discoverWorkspace } from "../../config/workspace";
 import { VisUserError } from "../../errors/vis-user-error";
 import { pail } from "../../io/logger";
-import { resolveInstaller, runAdd, runInstall } from "../../pm/pm-runner";
+import { detectPm, resolveInstaller, runAdd, runInstall } from "../../pm/pm-runner";
 import { resolveCommandRuntime, runtimeInstallerBackend } from "../../runtime/command-runtime";
+import { resolveFirstSeen } from "../../security/first-seen-default";
 import { presentMarshallFindings } from "../../security/marshalls/decision-prompt";
 import { runMarshallPipeline } from "../../security/marshalls/pipeline";
 import { isMarshallDisabled } from "../../security/marshalls/registry";
@@ -477,19 +478,26 @@ const execute = async ({ argument, logger, options, visConfig, workspaceRoot: ws
     // its own UX, while the marshall pipeline is offline-friendly and free.
     if ((options as Record<string, unknown>).marshallCheck !== false) {
         const resolved = await resolveExplicitPackages(packages);
+        const root = wsRoot ?? process.cwd();
+        // The release age is checked against the version the manager will pick for what was typed, not the
+        // lower bound `resolveExplicitPackages` coerces a range to, and a spec that did not resolve is still checked.
+        const minReleaseAgeTargets = packages.map((typed) => {
+            const { name, versionSpec } = parsePackageArgument(typed);
 
-        if (resolved.length > 0) {
-            const findings = await runMarshallPipeline(resolved, {
-                config: visConfig?.security?.marshalls,
-                workspaceRoot: wsRoot,
-            });
-            const proceed = await presentMarshallFindings(findings);
+            return { name, spec: versionSpec };
+        });
+        const findings = await runMarshallPipeline(resolved, {
+            config: visConfig?.security?.marshalls,
+            minReleaseAge: resolveFirstSeen(visConfig, { packageManager: detectPm(root).name, workspaceRoot: root }),
+            minReleaseAgeTargets,
+            workspaceRoot: wsRoot,
+        });
+        const proceed = await presentMarshallFindings(findings);
 
-            if (!proceed) {
-                process.exitCode = 1;
+        if (!proceed) {
+            process.exitCode = 1;
 
-                return;
-            }
+            return;
         }
     }
 

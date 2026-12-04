@@ -2274,6 +2274,8 @@
         {"args": ["exec", "tool"], "launcher": "native", "binary": "node", "env": {"Path": "/usr/bin"}, "files": {"node_modules/.bin/tool": "#!/bin/sh\nexit 0\n"}, "note": "Node rewrites a Path variable too"},
         {"args": ["exec", "./node_modules/.bin/tool"], "launcher": "native", "binary": "native", "files": {"node_modules/.bin/tool": "#!/bin/sh\nexit 0\n"}, "note": "a path is not a bare name: it goes to the package manager"},
         {"args": ["exec", "-r", "tool"], "launcher": "native", "binary": "native", "files": {"node_modules/.bin/tool": "#!/bin/sh\nexit 0\n"}},
-        {"args": ["exec", "tool"], "launcher": "native", "platform": "win32", "files": {"node_modules/.bin/tool": "#!/bin/sh\nexit 0\n"}}
+        {"args": ["exec", "tool"], "launcher": "native", "platform": "win32", "files": {"node_modules/.bin/tool": "#!/bin/sh\nexit 0\n"}},
+        {"args": ["add", "react@18.2.0"], "launcher": "node", "binary": "node", "env": {"CI": "1", "COLUMNS": "80", "MARSHALL_DISABLE_MIN_RELEASE_AGE": "1"}, "stubPackageManagers": true, "note": "the release-age marshall that `vis add` runs by default has its own switch, which only Node reads"},
+        {"args": ["security", "verify-lockfile", "--offline"], "launcher": "native", "binary": "node", "env": {"CI": "1"}, "files": {"pnpm-lock.yaml": "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n\npackages:\n\n  left-pad@1.3.0:\n    resolution: {integrity: sha512-aGVsbG8=}\n\nsnapshots:\n\n  left-pad@1.3.0: {}\n", "vis.config.ts": "export default { security: { policies: { firstSeen: { minutes: 0 } } } };\n"}, "note": "a config that sets no firstSeen is answered with the 24 hour default; the opt-out `minutes: 0` is Node's"}
     ]
 }

@@ -21,6 +21,7 @@ import type { PolicyName, VisConfig } from "../config/types";
 import { lockedPackages, resolveLockfile } from "./dependency-scan";
 import type { ExoticSubdepViolation } from "./exotic-subdeps";
 import { scanExoticSubdeps } from "./exotic-subdeps";
+import { resolveFirstSeen } from "./first-seen-default";
 import type { PolicyDecision } from "./policies";
 import { evaluatePolicies } from "./policies";
 
@@ -65,8 +66,7 @@ export interface VerifyLockfileOptions {
 const isGatingDecision = (decision: PolicyDecision): boolean => decision.severity === "block" && decision.acceptedRisk === undefined;
 
 const anyPolicyConfigured = (config: VisConfig): boolean => {
-    const minutes = config.security?.policies?.firstSeen?.minutes;
-    const firstSeenOn = typeof minutes === "number" && minutes > 0;
+    const firstSeenOn = resolveFirstSeen(config).minutes > 0;
     const publisherOn = config.security?.policies?.publisherChange?.mode === "no-downgrade";
     const exoticOn = config.security?.blockExoticSubdeps === true;
 
@@ -131,7 +131,7 @@ const formatElapsed = (ms: number): string => (ms < 1000 ? `${String(ms)}ms` : `
  */
 export const formatLockfileVerification = (result: LockfileVerificationResult): string[] => {
     if (result.status === "skipped") {
-        return ["– Lockfile supply-chain verification skipped (no firstSeen / publisherChange / blockExoticSubdeps policy configured)"];
+        return ["– Lockfile supply-chain verification skipped (firstSeen, publisherChange and blockExoticSubdeps are all turned off)"];
     }
 
     if (result.lockfileMissing) {
