@@ -1,5 +1,5 @@
-//! Native `vis run <target>` for a run in which every task is a local cache hit, and for a run of one task that
-//! misses (`miss.rs`).
+//! Native `vis run <target>` for a run in which every task is a local cache hit, and for a run whose tasks do not all
+//! hit, which runs the ones that miss (`miss.rs`).
 //!
 //! Everything else is Node's. The native attempt reads the workspace, then keys each task and looks its key up in
 //! the cache (the tasks side by side, a task's key reading only its own project's files and the global inputs) **before
@@ -10,8 +10,8 @@
 //!
 //! What the answer covers:
 //!
-//! * the invocation `run <target>`, and for a run of one task `--no-cache` and `--parallel=<n>` (a positive whole
-//!   number as Node prints it), each at most once after the target; no other flag or argument;
+//! * the invocation `run <target>`, followed by `--no-cache` and `--parallel=<n>` (a positive whole number as Node prints
+//!   it), each at most once; no other flag or argument. A run of several tasks with either flag is a run of `miss.rs`;
 //! * a CI context (`CI` set, stderr and stdout not terminals), with the colour codes and the log grouping
 //!   (GitHub Actions, GitLab CI, Buildkite, Azure Pipelines) the Node renderer prints for that environment;
 //!   the Node version the summary records is the launcher's `process.version` (`VIS_NODE_VERSION`) when it started
@@ -27,8 +27,9 @@
 //!   history.
 //!
 //! Output order: Node prints the lines of tasks that run side by side in the order they happen to finish.
-//! This module prints them in a fixed order (project order, three tasks in flight like the default
-//! `--parallel`). The set of lines is the same; the order of the interleaved lines may differ.
+//! For a run of hits this module prints them in a fixed order (project order, three tasks in flight like the default
+//! `--parallel`). The set of lines is the same; the order of the interleaved lines may differ. A run of `miss.rs`
+//! prints each line when its task starts or ends.
 
 use std::env;
 use std::ffi::OsString;
@@ -39,6 +40,8 @@ use std::process::exit;
 use std::time::{Duration, Instant, SystemTime};
 
 use rayon::prelude::*;
+#[cfg(unix)]
+use task_runner_core::CacheEntry;
 use task_runner_core::{lookup_entry, CacheLookup, RunProject, TaskKey, TaskKeyer};
 
 use crate::process::reason;
@@ -149,6 +152,8 @@ enum Status {
     Success,
     /// It ran and exited with another code.
     Failure,
+    /// A signal stopped the run before it started.
+    Skipped,
 }
 
 /// One task of the run as it ended: a hit with the times its lookup took, or a task that ran.
@@ -355,7 +360,7 @@ fn probe_and_recheck(gates: &Gates, target: &str, projects: &[RunProject], hits:
 enum Decision {
     /// Every task hit: the whole answer, printed and written at once, and the service registry to make.
     Hit(Answer, Option<PathBuf>),
-    /// The one task misses: it runs.
+    /// Not every task hits, or a flag asks for a run: the tasks that miss run.
     #[cfg(unix)]
     Miss(miss::Plan),
 }
@@ -392,23 +397,13 @@ fn attempt(args: &[String]) -> Option<Decision> {
         return None;
     }
 
-    let mut hits = if ids.len() > 1 {
-        if invocation.has_flags() {
-            return decline(reason::RUN_FLAGS_MANY_TASKS);
-        }
-
-        // Without a cache directory nothing hits, and a run of more than one task that misses is Node's: no file is
-        // read for it.
-        if !gates.cache.is_dir() {
-            return None;
-        }
-
-        look_up_all(&keyer, &gates.cache)?
-    } else {
-        match look_up_all(&keyer, &gates.cache).filter(|_| !invocation.no_cache) {
-            Some(hits) => hits,
-            None => return plan_miss(&gates, &invocation, &projects, &keyer, started, clock),
-        }
+    // A run of hits prints its lines in a fixed order (see the module documentation), which is only Node's order for one
+    // task or the default three in flight; `--no-cache` skips the lookup altogether.
+    let answers_hits = !invocation.no_cache && (ids.len() == 1 || invocation.slots.is_none());
+    let hits =
+        answers_hits.then(|| gates.cache.is_dir().then(|| look_up_all(&keyer, &gates.cache)).flatten()).flatten();
+    let Some(mut hits) = hits else {
+        return plan_run(&gates, &invocation, &projects, &keyer, started, clock);
     };
 
     sort_times(&mut hits);
@@ -437,10 +432,32 @@ fn attempt(args: &[String]) -> Option<Decision> {
     answer.fits().then_some(Decision::Hit(answer, gates.services))
 }
 
-/// The run of the one task of `keyer`, which misses the cache or skips it. An entry the lookup cannot read the way Node
-/// does (one with outputs, a traced one, one that is not text) is Node's, which would replace or replay it.
+/// Keys every task and looks its key up, in project order: the entry of a task that hits, `None` for one that misses
+/// (or skips the lookup, `--no-cache`). The whole run is `None` when one task's key cannot be reproduced or its entry
+/// cannot be replayed the way Node replays it (one with outputs, a traced one, one that is not text, and without
+/// `--no-cache` a stored failure, which Node replays as a hit).
 #[cfg(unix)]
-fn plan_miss(
+fn classify_all(keyer: &TaskKeyer, cache: &Path, no_cache: bool) -> Option<Vec<(TaskKey, Option<CacheEntry>)>> {
+    (0..keyer.tasks().len())
+        .into_par_iter()
+        .map(|index| {
+            let key = keyer.key(index).ok()?;
+
+            match lookup_entry(cache, &key.hash).ok()? {
+                CacheLookup::Hit(_) if no_cache => Some((key, None)),
+                CacheLookup::Hit(entry) if entry.code == 0 => Some((key, Some(entry))),
+                CacheLookup::Hit(_) => None,
+                CacheLookup::Miss => Some((key, None)),
+            }
+        })
+        .collect()
+}
+
+/// The run of the tasks of `keyer` when they do not all hit, or when a flag asks for a run of several (`--no-cache`,
+/// `--parallel`): the ones that miss run, the others are replayed as they come. Tasks run side by side only where
+/// Node starts them in an order this module reproduces, which needs projects that depend on nothing.
+#[cfg(unix)]
+fn plan_run(
     gates: &Gates,
     invocation: &Invocation<'_>,
     projects: &[RunProject],
@@ -448,22 +465,20 @@ fn plan_miss(
     started: SystemTime,
     clock: Instant,
 ) -> Option<Decision> {
-    let key = keyer.key(0).ok()?;
-
-    // A hit the lookup of hits did not take (a stored failure, which Node replays as a hit) is Node's, unless
-    // `--no-cache` skips the lookup.
-    if matches!(lookup_entry(&gates.cache, &key.hash).ok()?, CacheLookup::Hit(_)) && !invocation.no_cache {
-        return None;
+    // Node starts a task whose project others depend on first, and lets no dependent of a failed task run.
+    if keyer.tasks().len() > 1 && !projects_are_independent(&gates.root) {
+        return decline(reason::RUN_MISS_DEPENDENCIES);
     }
 
+    let tasks = classify_all(keyer, &gates.cache, invocation.no_cache)?;
     let context =
-        miss::Context { gates, target: invocation.target, projects, key, slots: invocation.slots, started, clock };
+        miss::Context { gates, target: invocation.target, projects, tasks, slots: invocation.slots, started, clock };
 
     miss::plan(context).map(Decision::Miss)
 }
 
 #[cfg(not(unix))]
-fn plan_miss(
+fn plan_run(
     _gates: &Gates,
     _invocation: &Invocation<'_>,
     _projects: &[RunProject],
@@ -502,7 +517,8 @@ fn leave_to_node(raw_args: &[OsString]) -> ! {
     crate::process::delegate_because(reason, crate::process::Kind::of(reason), raw_args)
 }
 
-/// Answers `vis run <target>` natively when every task hits or its one task misses, or hands the whole invocation to
+/// Answers `vis run <target>` natively when every task hits or the run of the tasks that miss can be settled, or hands
+/// the whole invocation to
 /// Node.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     let (answer, services) = match attempt(args) {
@@ -779,8 +795,12 @@ mod tests {
     #[test]
     fn the_summary_is_written_like_json_stringify_with_the_hits_in_project_order() {
         let (root, cache, projects) = cached_workspace("summary", 3);
-        let hits = look_up(&root, &cache, &projects).expect("every task hits");
+        let mut hits = look_up(&root, &cache, &projects).expect("every task hits");
         let now = SystemTime::now();
+
+        // As `attempt` does: the lookups ran side by side, and the summary lists tasks by start time.
+        sort_times(&mut hits);
+
         let answer = Answer {
             look: Look { colour: false, unicode: true, grouping: render::Grouping::Separators },
             tasks: hits,
@@ -904,5 +924,87 @@ mod tests {
         assert!(text.contains(
             "\"cacheable\": true,\n      \"cacheSkipReason\": \"self-modified\",\n      \"cacheStatus\": \"MISS\","
         ));
+    }
+
+    /// Several tasks of `cached_workspace` that ran, in the order given, with fixed times and statuses.
+    fn several(name: &str, statuses: &[Status]) -> Answer {
+        let (root, cache, projects) = cached_workspace(name, statuses.len());
+        let mut tasks = look_up(&root, &cache, &projects).expect("every task hits");
+        let now = SystemTime::now();
+
+        for (task, status) in tasks.iter_mut().zip(statuses) {
+            task.status = *status;
+            task.code = if *status == Status::Failure { 3 } else { 0 };
+            task.started = now;
+            task.milliseconds = 5;
+        }
+
+        Answer {
+            look: Look { colour: false, unicode: true, grouping: render::Grouping::Separators },
+            tasks,
+            target: "build".to_owned(),
+            started: now,
+            ended: now,
+            milliseconds: 388,
+            arch: "arm64",
+            platform: "darwin",
+            node_version: "v22.0.0".to_owned(),
+        }
+    }
+
+    /// What Node printed for five tasks, two of them stopped by SIGTERM and two not started yet.
+    #[test]
+    fn a_run_that_skipped_tasks_prints_them_before_the_failures_like_node() {
+        let mut answer =
+            several("skipped", &[Status::Success, Status::Failure, Status::Failure, Status::Skipped, Status::Skipped]);
+
+        // The failures in the order they ended, the skipped tasks after them: listed in project order all the same.
+        answer.tasks.swap(1, 2);
+        answer.tasks.swap(3, 4);
+
+        assert_eq!(
+            answer.footer(),
+            "\n VIS  \u{2022}  Ran target build for 5 projects\n\n   2 tasks skipped (dependency failed or --bail)\n      -  p3:build\n      -  p4:build\n   2 tasks failed:\n      \u{2716}  p2:build\n      \u{2716}  p1:build\n       Took 388 ms\n\n  1 succeeded \u{b7} 2 failed \u{b7} 0.4s\n"
+        );
+
+        let coloured = Answer { look: Look { colour: true, ..answer.look }, ..answer };
+
+        assert!(coloured.footer_block().contains(
+            "\n\n   \u{1b}[2m2 tasks skipped (dependency failed or --bail)\u{1b}[22m\n   \u{1b}[2m   -  p3:build\u{1b}[22m\n   \u{1b}[2m   -  p4:build\u{1b}[22m\n   \u{1b}[31m2\u{1b}[39m tasks failed:\n"
+        ));
+
+        // A run that SIGINT stopped: no failure, the skipped tasks alone.
+        let interrupted = several("skipped-only", &[Status::Success, Status::Success, Status::Skipped]);
+
+        assert_eq!(
+            interrupted.footer(),
+            "\n VIS  \u{2022}  Ran target build for 3 projects\n\n   1 task skipped (dependency failed or --bail)\n      -  p2:build\n       Took 388 ms\n\n  2 succeeded \u{b7} 0.4s\n"
+        );
+    }
+
+    #[test]
+    fn the_summary_lists_tasks_by_start_time_then_in_the_order_they_ended() {
+        let mut answer = several("by-start", &[Status::Success, Status::Hit, Status::Failure]);
+        let base = answer.started;
+
+        // p2 started later; p0 and p1 in the same millisecond, p1 ended first.
+        answer.tasks[2].started = base + Duration::from_millis(5);
+        answer.tasks.swap(0, 1);
+
+        let summary: serde_json::Value = serde_json::from_str(&answer.summary().expect("a run id")).expect("JSON");
+        let ids: Vec<&str> = summary["tasks"]
+            .as_array()
+            .expect("tasks")
+            .iter()
+            .map(|task| task["taskId"].as_str().expect("id"))
+            .collect();
+
+        assert_eq!(ids, ["p1:build", "p0:build", "p2:build"]);
+        assert_eq!(summary["taskGraph"]["roots"], serde_json::json!(["p0:build", "p1:build", "p2:build"]));
+        assert_eq!(
+            summary["stats"],
+            serde_json::json!({ "cached": 1, "failed": 1, "skipped": 0, "succeeded": 1, "total": 3 })
+        );
+        assert_eq!(summary["tasks"][0]["cacheStatus"], "HIT");
     }
 }

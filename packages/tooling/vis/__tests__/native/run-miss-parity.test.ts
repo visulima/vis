@@ -1066,7 +1066,7 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, one task that
         const root = workspace(RAN, { "packages/p2/package.json": JSON.stringify({ name: "p2", scripts: { build: "echo ran > ran" }, version: "1.0.0" }), "packages/p2/src/index.ts": "export {};\n" });
 
         expectHandedOver(root, ["run", "build"], baseEnvironment());
-        expectHandedOver(root, ["run", "build", "--no-cache"], baseEnvironment(), "`run` with `--no-cache` or `--parallel` and more than one task");
+        expectHandedOver(root, ["run", "build", "--no-cache"], baseEnvironment());
     });
 
     it.each([[["run", "build", "--parallel=0"]], [["run", "build", "--parallel=05"]], [["run", "build", "--no-cache", "--no-cache"]]])("hands `vis %j` to Node", (args) => {

@@ -39,9 +39,10 @@ use std::time::{Duration, Instant, SystemTime};
 use task_runner_core::concurrent::types::{
     ConcurrentCommandConfig, ConcurrentRunnerOptions, ControlMessage, KillOthers, ProcessEvent, StdinMode,
 };
-use task_runner_core::{hash_file, write_entry, CacheWriteError, ConcurrentRunner, RunProject, TaskKey};
+use task_runner_core::{hash_file, write_entry, CacheEntry, CacheWriteError, ConcurrentRunner, RunProject, TaskKey};
 use tokio::sync::mpsc;
 
+use crate::collation::{collate, root_collation};
 use crate::process::reason;
 
 use super::child_env::child_environment;
@@ -54,27 +55,36 @@ use super::{probe_and_recheck, Answer, Finished, Status};
 /// Tasks in flight at once when `--parallel` is not given: the `VIS_TASK_SLOTS` a child sees.
 const DEFAULT_SLOTS: usize = 3;
 
-/// A run of one task that misses, settled before anything is printed or started.
-pub(super) struct Plan {
-    answer: Answer,
-    root: PathBuf,
-    cache: PathBuf,
+/// One task of the run, settled before anything is printed or started.
+struct Planned {
     script: String,
     /// The project directory relative to the root, as the failure log names it.
     project_root: String,
     directory: PathBuf,
     environment: std::collections::HashMap<String, String>,
+}
+
+/// A run whose tasks do not all hit, settled before anything is printed or started.
+pub(super) struct Plan {
+    answer: Answer,
+    root: PathBuf,
+    cache: PathBuf,
+    /// The tasks in project order, as [`Answer::tasks`] holds them before the run.
+    tasks: Vec<Planned>,
+    /// The order Node starts them in: by `id.localeCompare`, the projects depending on nothing.
+    start_order: Vec<usize>,
     clock: Instant,
     /// How long asking the pinned tools and Node took, which Node does before it starts the clock of the run.
     probes: Duration,
 }
 
-/// What the attempt settled about the run before it decided the one task misses.
+/// What the attempt settled about the run before it decided not every task hits.
 pub(super) struct Context<'a> {
     pub(super) gates: &'a Gates,
     pub(super) target: &'a str,
     pub(super) projects: &'a [RunProject],
-    pub(super) key: TaskKey,
+    /// Each task's key and the entry its lookup found, in project order.
+    pub(super) tasks: Vec<(TaskKey, Option<CacheEntry>)>,
     pub(super) slots: Option<usize>,
     pub(super) started: SystemTime,
     pub(super) clock: Instant,
@@ -105,20 +115,46 @@ fn summary_is_writable(root: &Path) -> bool {
     directory.is_dir() && is_writable(&directory) && (!summary.exists() || (summary.is_file() && is_writable(&summary)))
 }
 
-/// Settles a run of the one task of `context`, which misses the cache. `None` sends the run to Node, naming the
-/// reason where it is one of the shapes this path does not answer.
+/// The order Node's scheduler starts the tasks with `ids` (project order) in, when every project depends on nothing:
+/// by `id.localeCompare`, the sort keeping project order for ids that compare equal. `None` where this module cannot
+/// tell that order: a locale with a collation of its own, or two ids that compare equal.
+fn start_order(ids: &[&str]) -> Option<Vec<usize>> {
+    if ids.len() > 1 && !root_collation() {
+        return None;
+    }
+
+    let mut order: Vec<usize> = (0..ids.len()).collect();
+
+    order.sort_by(|&a, &b| collate(ids[a], ids[b]));
+
+    order.windows(2).all(|pair| collate(ids[pair[0]], ids[pair[1]]).is_lt()).then_some(order)
+}
+
+/// Settles the run of the tasks of `context`. `None` sends the run to Node, naming the reason where it is one of the
+/// shapes this path does not answer.
 pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
     if !cfg!(unix) {
         return decline(reason::RUN_MISS_PLATFORM);
     }
 
     let gates = context.gates;
-    let key = context.key;
-    let project = context.projects.iter().find(|project| key.id == format!("{}:{}", project.name, context.target))?;
-    let script = project.script.clone().filter(|script| !script.is_empty())?;
+
+    // Tasks that run side by side, and a hit among the tasks of a run, are not answered yet.
+    if context.tasks.len() > 1 || context.tasks.iter().any(|(_, entry)| entry.is_some()) {
+        return None;
+    }
+
+    let ids: Vec<&str> = context.tasks.iter().map(|(key, _)| key.id.as_str()).collect();
+    let Some(start_order) = start_order(&ids) else {
+        return decline(reason::RUN_MISS_ORDER);
+    };
 
     // The notice of a task that changes its own inputs names them, wrapped where the renderer wraps it.
-    if !fits_one_column(&key.id) || !key.details.nodes.iter().all(|node| fits_one_column(&node[0])) {
+    if !context
+        .tasks
+        .iter()
+        .all(|(key, _)| fits_one_column(&key.id) && key.details.nodes.iter().all(|node| fits_one_column(&node[0])))
+    {
         return decline(reason::RUN_MISS_INPUT_PATHS);
     }
 
@@ -126,34 +162,50 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
         return decline(reason::RUN_MISS_SCRIPT_SHELL);
     }
 
-    let directory = gates.root.join(&project.root);
     let slots = context.slots.unwrap_or(DEFAULT_SLOTS);
-    let Some(environment) = child_environment(&gates.root, &directory, slots) else {
-        return decline(reason::RUN_MISS_ENVIRONMENT);
-    };
+    let mut tasks = Vec::with_capacity(context.tasks.len());
+
+    for (key, _) in context.tasks {
+        let project =
+            context.projects.iter().find(|project| key.id == format!("{}:{}", project.name, context.target))?;
+        // A task that hits now can miss once the tasks before it have run (see `execute`), so every task must be one
+        // this path can start.
+        let script = project.script.clone().filter(|script| !script.is_empty())?;
+        let directory = gates.root.join(&project.root);
+        let Some(environment) = child_environment(&gates.root, &directory, slots) else {
+            return decline(reason::RUN_MISS_ENVIRONMENT);
+        };
+
+        tasks.push((Planned { script, project_root: project.root.clone(), directory, environment }, key));
+    }
 
     if !summary_is_writable(&gates.root) {
         return decline(reason::RUN_MISS_NOT_WRITABLE);
     }
 
     let now = SystemTime::now();
-    let task = Finished {
-        key,
-        graph_index: 0,
-        status: Status::Success,
-        code: 0,
-        terminal_output: String::new(),
-        self_modified: Vec::new(),
-        started: now,
-        ended: now,
-        milliseconds: 0,
-    };
+    let (tasks, keys): (Vec<Planned>, Vec<TaskKey>) = tasks.into_iter().unzip();
+    let finished: Vec<Finished> = keys
+        .into_iter()
+        .enumerate()
+        .map(|(graph_index, key)| Finished {
+            key,
+            graph_index,
+            status: Status::Success,
+            code: 0,
+            terminal_output: String::new(),
+            self_modified: Vec::new(),
+            started: now,
+            ended: now,
+            milliseconds: 0,
+        })
+        .collect();
 
-    // The pinned tools, and Node's version for the summary; asking them can change the key, which is checked again.
-    let probed = probe_and_recheck(gates, context.target, context.projects, std::slice::from_ref(&task))?;
+    // The pinned tools, and Node's version for the summary; asking them can change the keys, which are checked again.
+    let probed = probe_and_recheck(gates, context.target, context.projects, &finished)?;
 
-    // Node makes the service registry and the cache directory on every run; the entry is written into the cache after
-    // the task.
+    // Node makes the service registry and the cache directory on every run; the entries are written into the cache
+    // after the tasks.
     if !make_service_registry(gates.services.as_deref()) {
         return None;
     }
@@ -162,7 +214,7 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
         return decline(reason::RUN_MISS_NOT_WRITABLE);
     }
 
-    // Node's background sweep would remove an expired entry while the task runs; this path does not sweep.
+    // Node's background sweep would remove an expired entry while the tasks run; this path does not sweep.
     if !nothing_to_sweep(&gates.cache) {
         return None;
     }
@@ -170,7 +222,7 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
     Some(Plan {
         answer: Answer {
             look: gates.look,
-            tasks: vec![task],
+            tasks: finished,
             target: context.target.to_owned(),
             // Node's run starts after its startup checks.
             started: context.started + probed.took,
@@ -182,10 +234,8 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
         },
         root: gates.root.clone(),
         cache: gates.cache.clone(),
-        script,
-        project_root: project.root.clone(),
-        directory,
-        environment,
+        tasks,
+        start_order,
         clock: context.clock,
         probes: probed.took,
     })
@@ -387,12 +437,12 @@ fn encode_uri_component(text: &str) -> String {
 
 /// `.vis/last-failures/<id>.json` as `FailureLogLifeCycle` writes it (`JSON.stringify(entry, undefined, 2)` and a
 /// line break; `exitCode` and `runId` are undefined and left out). Best effort, like Node's.
-fn write_failure_log(plan: &Plan, task: &Finished, output: &[u16]) {
-    let directory = plan.root.join(".vis").join("last-failures");
+fn write_failure_log(root: &Path, planned: &Planned, task: &Finished, output: &[u16]) {
+    let directory = root.join(".vis").join("last-failures");
     let text = format!(
         "{{\n  \"command\": {},\n  \"cwd\": {},\n  \"hash\": {},\n  \"status\": \"failure\",\n  \"taskId\": {},\n  \"terminalOutput\": {},\n  \"timestamp\": \"{}\"\n}}\n",
-        crate::js::json_string(&plan.script),
-        crate::js::json_string(&plan.project_root),
+        crate::js::json_string(&planned.script),
+        crate::js::json_string(&planned.project_root),
         crate::js::json_string(&task.key.hash),
         crate::js::json_string(&task.key.id),
         json_string(output),
@@ -485,15 +535,17 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
     // The point of no return: from here on the run is this process's.
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
-    let id = plan.answer.tasks[0].key.id.clone();
+    // The one task of the run: the first, and only, to start.
+    let index = plan.start_order[0];
+    let id = plan.answer.tasks[index].key.id.clone();
 
     print(&mut stdout, &format!("{}{}", plan.answer.header(), plan.answer.look.start_line(&id)));
 
     let config = ConcurrentCommandConfig {
-        command: plan.script.clone(),
+        command: plan.tasks[index].script.clone(),
         name: Some(id),
-        cwd: Some(plan.directory.to_string_lossy().into_owned()),
-        env: Some(std::mem::take(&mut plan.environment)),
+        cwd: Some(plan.tasks[index].directory.to_string_lossy().into_owned()),
+        env: Some(std::mem::take(&mut plan.tasks[index].environment)),
         shell: None,
         stdin: StdinMode::Null,
         inherit_env: Some(false),
@@ -511,7 +563,7 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
     let aborted_before_entry = signal_counts() != (0, 0);
 
     {
-        let task = &mut plan.answer.tasks[0];
+        let task = &mut plan.answer.tasks[index];
 
         task.code = i64::from(ran.code);
         task.status = if ran.code == 0 { Status::Success } else { Status::Failure };
@@ -534,12 +586,12 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
 
     print(&mut stderr, &warnings);
 
-    let task = &plan.answer.tasks[0];
+    let task = &plan.answer.tasks[index];
 
     print(&mut stdout, &plan.answer.finished(task));
 
     if task.status == Status::Failure && !ran.output.is_empty() {
-        write_failure_log(&plan, task, &ran.output);
+        write_failure_log(&plan.root, &plan.tasks[index], task, &ran.output);
     }
 
     // The orchestrator's listener goes before the footer: from here a signal ends the process.
@@ -592,6 +644,14 @@ mod tests {
         assert!(is_copy(5 * second, 5 * second + second / 2 - 1));
         assert!(!is_copy(5 * second, 5 * second + second / 2));
         assert!(!is_copy(5 * second, 7 * second));
+    }
+
+    #[test]
+    fn tasks_start_in_collation_order_and_ids_that_sort_alike_are_not_ordered() {
+        assert_eq!(start_order(&["z:build", "y:build", "a:build"]), Some(vec![2, 1, 0]));
+        assert_eq!(start_order(&["b10:build", "b2:build", "B1:build"]), Some(vec![2, 0, 1]));
+        assert_eq!(start_order(&["p1:build"]), Some(vec![0]));
+        assert_eq!(start_order(&["a:build", "a:build"]), None);
     }
 
     #[test]
