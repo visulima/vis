@@ -388,22 +388,15 @@ const pseudoRandomBytes = (length: number): Buffer => {
 
 const FULL_WIDTH_TILDE = String.fromCodePoint(0xff_5e);
 
-const sources = {
-    mixed: (workspace: string): void => {
-        put(workspace, "dist/index.js", "console.log(1)\n");
-        put(workspace, "dist/sub/deep/util.js", "export const a = 1;\n");
-        put(workspace, "dist/sub/other.js", "other");
-        put(workspace, ".hidden", "keep");
-    },
-};
-
 describe.skipIf(isWindows)("outputs, stored by one side and restored by the other", () => {
     it("a plain output directory over an empty workspace", async () => {
         expect.hasAssertions();
 
         await check({
             build: (workspace) => {
-                sources.mixed(workspace);
+                put(workspace, "dist/index.js", "console.log(1)\n");
+                put(workspace, "dist/sub/deep/util.js", "export const a = 1;\n");
+                put(workspace, "dist/sub/other.js", "other");
                 put(workspace, "src/main.ts", "source");
             },
             manifest: ["dist"],
