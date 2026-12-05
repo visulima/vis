@@ -1891,19 +1891,23 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
                 expect(native.status).toBe(99);
             });
 
+            // With a config the binary answers a miss itself (the miss suite compares that with Node); without one Node prints a
+            // notice first, so a miss goes to Node as a hit does, whatever the platform's environment gate says.
             it("still hands a miss to Node", () => {
-                expect.assertions(3);
+                expect.assertions(4);
 
-                const root = configured("export default {};\n");
+                const root = configured(undefined);
 
                 write(root, "packages/p3/src/index.ts", "export const changed = true;\n");
 
                 const before = snapshot(root);
-                const native = runNative(root, ["run", "build"], paths.stub, env());
+                const decline = log();
+                const native = runNative(root, ["run", "build"], paths.stub, { ...env(), VIS_DECLINE_LOG: decline });
 
                 expect(native.stdout).toBe(`${marker}\n`);
                 expect(native.status).toBe(99);
                 expect(snapshot(root)).toStrictEqual(before);
+                expect(reasonsOf(decline)).toStrictEqual(["a piped run outside CI with no vis.config: Node prints a notice"]);
             });
         });
 
