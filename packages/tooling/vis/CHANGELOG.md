@@ -1,3 +1,48 @@
+## @visulima/vis [8.0.0-next.12](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.11...@visulima/vis@8.0.0-next.12) (2026-12-05)
+
+### Features
+
+* **vis:** render a task that ran, and its failure, in the native run answer ([717c6c6](https://github.com/visulima/vis/commit/717c6c6198a970b849e2f51d279fde4d65e6d01a))
+* **vis:** route a run that may miss to the native binary and pass signals on ([85267df](https://github.com/visulima/vis/commit/85267df5ed036bcc997b2566b0db0a2f7e51fbdd))
+* **vis:** run a task that misses the cache in the native `vis run` ([5e4ad6e](https://github.com/visulima/vis/commit/5e4ad6eb44957589204f7f826a890dcf290bf878))
+
+### Bug Fixes
+
+* **vis:** follow the Node run's signal windows in a native miss run ([fbec92b](https://github.com/visulima/vis/commit/fbec92baf7f93928364dad6ddcc1364198d17732))
+* **vis:** keep waiting for a started binary when the launcher sees an error ([76dd159](https://github.com/visulima/vis/commit/76dd1595594726e836a97b45f51ace41d0aaf44d))
+* **vis:** leave a run with a NODE_OPTIONS preload to Node ([625da1d](https://github.com/visulima/vis/commit/625da1dd08c335edb50293631479eeea48a7d4f2))
+* **vis:** leave the version probes out of a native miss run's duration ([0372f55](https://github.com/visulima/vis/commit/0372f559a989ff1297dd89a81cfe3fe9fdad0784))
+* **vis:** let a signal sent to the process group reach a native run once ([70b04a1](https://github.com/visulima/vis/commit/70b04a1f4f85926de374a6e69a91af5b17815451))
+* **vis:** make and check the workspace's service registry in a native run ([b8ae62b](https://github.com/visulima/vis/commit/b8ae62b7a528ff2a435ede5aa7214c60f68d09de))
+* **vis:** print a failed cache or summary write as the Node run prints it ([c839613](https://github.com/visulima/vis/commit/c8396132cfdf70e57f8d89cb78a362e9ddfdd3a9))
+* **vis:** satisfy the toml lint and start a limited program through a helper script ([933f39c](https://github.com/visulima/vis/commit/933f39c38c9f02df28a091959ce5b4fa84f920bb))
+* **vis:** stop a task that a signal reached while it was being started ([e601741](https://github.com/visulima/vis/commit/e601741727e0c4d32d3b57b95afe826fd6b094a3))
+
+### Performance Improvements
+
+* **vis:** start a pinned manager through corepack in the binary for install and add ([a65ac53](https://github.com/visulima/vis/commit/a65ac5303e63b2f05637cd1e37d7148f7075d230))
+
+### Documentation
+
+* **vis:** name both one-task flags and show the error frame Node prints ([91fd5fe](https://github.com/visulima/vis/commit/91fd5fe1b83fdeb77a59a0a0a2189e382ff10f68))
+
+### Tests
+
+* **vis:** a piped run outside CI reaches the binary in the routing fixture ([076c776](https://github.com/visulima/vis/commit/076c776653dda3c5ebf625444c506cd478c4bc53))
+* **vis:** compare a native miss outside CI with the Node CLI ([5b7681b](https://github.com/visulima/vis/commit/5b7681b6b386dffd3b4e6fb8a198692846eaef11))
+* **vis:** compare a native run of one task that misses with the Node CLI ([82333d3](https://github.com/visulima/vis/commit/82333d3fcc04b3405c9f155201eb3349c27e82fb))
+* **vis:** cover a pinned add with the marshall check and a pin with workspaces and no lockfile ([9cca8c2](https://github.com/visulima/vis/commit/9cca8c20252258e51d0068c91063d990d450f615))
+* **vis:** fail the miss parity suite in CI where npm's script-shell cannot be read ([b747293](https://github.com/visulima/vis/commit/b747293525261dea08fdd8a47134d51d2527aa53))
+* **vis:** give the run parity cleanup hook a longer timeout ([762f2dc](https://github.com/visulima/vis/commit/762f2dcc992774356c2c57c98ec81630da5e8a11))
+* **vis:** move only Node's CA warning out of the stderr order ([fbeb940](https://github.com/visulima/vis/commit/fbeb940de51d537a0460a7e640a88181541630c4))
+* **vis:** read both sides of the miss parity suite through files ([d1faf81](https://github.com/visulima/vis/commit/d1faf81d202adfb2831cd76fd324bb4ca3e28960))
+* **vis:** remove two order races from the native parity tests ([4c8f63a](https://github.com/visulima/vis/commit/4c8f63ab00ce03ed76769d1b8f45381777e0b56e))
+
+
+### Dependencies
+
+* **@visulima/task-runner:** upgraded to 4.0.0-next.6
+
 ## @visulima/vis [8.0.0-next.11](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.10...@visulima/vis@8.0.0-next.11) (2026-12-05)
 
 ### ⚠ BREAKING CHANGES
