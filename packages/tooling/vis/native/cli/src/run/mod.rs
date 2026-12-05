@@ -14,6 +14,8 @@
 //!   (GitHub Actions, GitLab CI, Buildkite, Azure Pipelines) the Node renderer prints for that environment;
 //!   the Node version the summary records is the launcher's `process.version` (`VIS_NODE_VERSION`) when it started
 //!   the binary, and otherwise the answer of `node --version` from the Node the run would be handed to;
+//! * the same run outside CI (neither `CI` nor `CONTINUOUS_INTEGRATION` set) when both streams are pipes and the project
+//!   has a config (see below), where Node prints the same lines (with no config it prints a notice first); not on Windows;
 //! * fewer than 1000 project directories and fewer than 1000 tasks (a bigger one is Node's before its files are read);
 //! * a pnpm workspace of script-only JS projects (`targets::script_targets`), no `vis.config` or a literal one in the
 //!   root that sets only keys that cannot change such a run (`vis_config::INERT_RUN_KEYS`; not on Windows), no
