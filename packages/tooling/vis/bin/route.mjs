@@ -265,14 +265,15 @@ const HEAP_SIZE_OPTION = /^--max-(?:old|semi)-space-size=\d+$/;
 const nodeOptionsAreInert = (value) => value === undefined || value.split(NODE_OPTIONS_SEPARATOR).every((option) => option === "" || HEAP_SIZE_OPTION.test(option));
 
 // The flags the binary takes after the target of `vis run` (`parse` in `native/cli/src/run/mod.rs`, which checks the
-// value of `--parallel=`): only for a run of one task, and not on Windows.
+// value of `--parallel=`), not on Windows.
 const RUN_NATIVE_FLAG = /^--no-cache$|^--parallel=/;
 
 // Whether `vis run <target>` can pass the binary's native gate (`attempt` in `run/mod.rs`): one plain target, in a CI
 // context (or piped outside CI, off Windows) off a terminal, with none of the variables above, from a workspace root.
 // The binary re-checks everything and hands to Node, before printing anything, a run it cannot answer: one whose tasks
-// do not all hit, unless its one task misses (it then runs that task, unix only). So off Windows the run may be native
-// without a task cache, and with `--no-cache` and `--parallel=<n>` after the target. Windows is answered for a run of
+// do not all hit, unless it can run the ones that miss (unix only, and for several tasks only where no project depends
+// on another). So off Windows the run may be native without a task cache, and with `--no-cache` and `--parallel=<n>`
+// after the target. Windows is answered for a run of
 // hits alone, with no flag: the binary's output there was compared with the Node CLI's on Windows
 // (`tests/windows_node_parity.rs`), and what it cannot reproduce there (a toolchain pin, a task order the file system
 // decides) it hands back like any other miss.

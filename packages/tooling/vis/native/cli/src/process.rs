@@ -97,8 +97,16 @@ pub(crate) mod reason {
     /// service's variables or print about it. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_REGISTERED_SERVICES: &str = "a service registered for the workspace";
-    /// `run --no-cache` or `run --parallel=<n>` for more than one task: only a run of one task takes them. A parity gap.
-    pub(crate) const RUN_FLAGS_MANY_TASKS: &str = "`run` with `--no-cache` or `--parallel` and more than one task";
+    /// A run of several tasks that does not only hit (or takes `--no-cache` or `--parallel`) in a workspace whose
+    /// projects depend on each other: Node starts the projects others depend on first and skips the dependents of a
+    /// failed task, which the binary does not reproduce. A parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_MISS_DEPENDENCIES: &str =
+        "a run of several tasks that misses the cache or takes a flag, in a workspace whose projects depend on each other";
+    /// Task ids whose start order the binary cannot decide: a locale with a collation of its own, or two ids that
+    /// compare equal. A parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_MISS_ORDER: &str = "task ids whose start order the binary cannot decide";
     /// A task that misses the cache on Windows: starting it has not been compared with Node there. A parity gap.
     pub(crate) const RUN_MISS_PLATFORM: &str = "a task that misses the cache on a platform other than unix";
     /// An npm `script-shell` setting, or a setting that moves npm's config files, that the binary cannot rule out: the
@@ -335,7 +343,8 @@ mod kind_tests {
             INSTALL_LOCKFILE_CHECK => Kind::Parity,
             RUN_NODE_OPTIONS => Kind::Parity,
             RUN_REGISTERED_SERVICES => Kind::Parity,
-            RUN_FLAGS_MANY_TASKS => Kind::Parity,
+            RUN_MISS_DEPENDENCIES => Kind::Parity,
+            RUN_MISS_ORDER => Kind::Parity,
             RUN_MISS_PLATFORM => Kind::Parity,
             RUN_MISS_SCRIPT_SHELL => Kind::Parity,
             RUN_MISS_ENVIRONMENT => Kind::Parity,

@@ -90,6 +90,7 @@ DIST="$PKG_ROOT/dist/bin.js"
 [[ -f "$DIST" ]] || die "vis is not built ($DIST missing): pnpm run build:prod, plus the task-runner addon."
 [[ -f "$LAUNCHER" ]] || die "$LAUNCHER missing."
 NODE_VERSION="$("$NODE" -p process.version)"
+VIS_PACKAGE_VERSION="$("$NODE" -p "require(process.argv[1]).version" "$PKG_ROOT/package.json")"
 
 # ---- machine ----------------------------------------------------------------------------------------------------
 
@@ -188,9 +189,13 @@ base_env() { # <with stubs: 0|1>
   local path="$NODE_DIR:/usr/bin:/bin"
   [[ "$1" == 1 ]] && path="$STUBS:$path"
   printf '%s\n' "PATH=$path" "HOME=$HOME" "TMPDIR=$TMP_FOR_ENV" "CI=1" "COLUMNS=80"
+  # macOS sets it for every process, and the Node runtime rewrites a missing one: without it the binary leaves a run that
+  # starts a task to Node.
+  [[ -z "${__CF_USER_TEXT_ENCODING:-}" ]] || printf '%s\n' "__CF_USER_TEXT_ENCODING=$__CF_USER_TEXT_ENCODING"
 }
 
-HANDOFF_ENV=("VIS_HANDOFF=launcher" "VIS_NODE_VERSION=$NODE_VERSION" "VIS_HANDBACK_STATUS=75" "VIS_NODE=$NODE")
+# What the launcher sets for the binary, `VIS_VERSION` included: a task the binary starts gets it, as from the Node CLI.
+HANDOFF_ENV=("VIS_HANDOFF=launcher" "VIS_NODE_VERSION=$NODE_VERSION" "VIS_HANDBACK_STATUS=75" "VIS_NODE=$NODE" "VIS_VERSION=$VIS_PACKAGE_VERSION")
 
 # ---- fixtures ---------------------------------------------------------------------------------------------------
 
@@ -248,6 +253,12 @@ fixture() {
         chmod +x "$dir/node_modules/.bin/noopbin"
         ;;
       cold|cmp) cp -R "$WORK/base-$size" "$dir" ;;
+      flat)
+        # The same packages with no dependency between them: a run of several tasks that miss is native only where no
+        # project depends on another. The lockfile is left as it is, so the install still reads as fresh.
+        cp -R "$WORK/base-$size" "$dir"
+        "$NODE" -e 'const fs = require("node:fs"); for (const file of process.argv.slice(1)) { const manifest = JSON.parse(fs.readFileSync(file, "utf8")); delete manifest.dependencies; fs.writeFileSync(file, `${JSON.stringify(manifest, undefined, 2)}\n`); }' "$dir"/packages/*/package.json
+        ;;
       check)
         # A workspace whose root depends on 20 packages the stand-in registry knows, each one major release behind.
         cp -R "$WORK/base-$size" "$dir"
@@ -335,7 +346,7 @@ bench_scenario() {
     # shellcheck disable=SC2016 # the generated script expands these, not this one
     printf '#!/bin/sh\nn=$(cat "%s" 2>/dev/null || echo 0)\nn=$((n + 1))\necho "$n" > "%s"\nprintf "export const value = %%s;\\n" "$n" > "%s/packages/pkg-%s/src/index.ts"\n' "$WORK/counter-$key" "$WORK/counter-$key" "$dir" "$last" > "$prepare"
     chmod +x "$prepare"
-  elif [[ "$mode" == cold ]]; then
+  elif [[ "$mode" == cold || "$mode" == miss ]]; then
     prepare="$WORK/prepare-$key.sh"
     printf '#!/bin/sh\nrm -rf "%s/node_modules/.cache/vis" "%s/.vis"\n' "$dir" "$dir" > "$prepare"
     chmod +x "$prepare"
@@ -448,6 +459,7 @@ bench_scenario() {
     [[ -z "$launcher_reason" ]] && launcher_ok=1
     [[ "$mode" == cold ]] && echo "cold run: no task cache directory, so the launcher skips the binary and the run is Node's from the start" >> "$cap/notes.txt"
     [[ "$mode" == late ]] && echo "late miss: the binary keys and looks up every task, the last one misses, the run goes to Node: launcher minus node is the cost of the failed native attempt" >> "$cap/notes.txt"
+    [[ "$mode" == miss ]] && echo "every task a miss, no project depending on another: the binary runs the tasks itself" >> "$cap/notes.txt"
   else
     prep; capture "$cap/launcher" "$dir" "$envtext"$'\n'"VIS_FALLBACK_ENTRY_OVERRIDE=$STUB_ENTRY" -- "$NODE" "$LAUNCHER" "${args[@]}"
     if "${LIB[@]}" delegated "$cap/launcher"; then

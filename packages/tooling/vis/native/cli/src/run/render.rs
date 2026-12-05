@@ -1,6 +1,6 @@
-//! What `vis run` prints: the static renderer's lines for a run whose tasks all hit, or for a run of one task that
-//! ran, in the colour and the log grouping of the environment, and the checks that every line fits the 80 columns
-//! Node renders them in.
+//! What `vis run` prints: the static renderer's lines for a run whose tasks all hit, or for a run whose tasks ran or
+//! hit as they came, in the colour and the log grouping of the environment, and the checks that every line fits the
+//! 80 columns Node renders them in.
 
 use std::env;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -288,16 +288,21 @@ impl Answer {
         format!("{}{}", self.footer_block(), self.timing_line())
     }
 
-    /// What the renderer prints after the last task (`endCommand`).
+    /// What the renderer prints after the last task (`endCommand`). The failed tasks are listed in the order of
+    /// [`Answer::tasks`], which is the order they ended in; the skipped ones (a signal stopped the run before they
+    /// started) in project order.
     pub(super) fn footer_block(&self) -> String {
         let look = self.look;
         let description = self.description();
         let took = format_ms(self.milliseconds);
         let count = |status: Status| self.tasks.iter().filter(|task| task.status == status).count();
         let (cached, succeeded, failed) = (count(Status::Hit), count(Status::Success), count(Status::Failure));
+        let mut skipped: Vec<&Finished> = self.tasks.iter().filter(|task| task.status == Status::Skipped).collect();
         let mut out = String::from("\n");
 
-        if failed == 0 {
+        skipped.sort_by_key(|task| task.graph_index);
+
+        if failed == 0 && skipped.is_empty() {
             let note = if cached > 0 { format!(" ({cached} read from cache)") } else { String::new() };
 
             out.push_str(&format!(
@@ -311,13 +316,30 @@ impl Answer {
                 )
             ));
         } else {
-            let plural = if failed == 1 { "" } else { "s" };
+            let plural = |count: usize| if count == 1 { "" } else { "s" };
 
-            out.push_str(&format!(
-                "{}  Ran {description}\n\n   {} task{plural} failed:\n",
-                look.banner("31"),
-                look.paint(&failed.to_string(), &format!("\u{1b}[31m{failed}\u{1b}[39m"))
-            ));
+            out.push_str(&format!("{}  Ran {description}\n\n", look.banner("31")));
+
+            if !skipped.is_empty() {
+                let line =
+                    format!("{} task{} skipped (dependency failed or --bail)", skipped.len(), plural(skipped.len()));
+
+                out.push_str(&format!("   {}\n", look.paint(&line, &format!("\u{1b}[2m{line}\u{1b}[22m"))));
+
+                for task in skipped {
+                    let line = format!("   -  {}", task.key.id);
+
+                    out.push_str(&format!("   {}\n", look.paint(&line, &format!("\u{1b}[2m{line}\u{1b}[22m"))));
+                }
+            }
+
+            if failed > 0 {
+                out.push_str(&format!(
+                    "   {} task{} failed:\n",
+                    look.paint(&failed.to_string(), &format!("\u{1b}[31m{failed}\u{1b}[39m")),
+                    plural(failed)
+                ));
+            }
 
             for task in self.tasks.iter().filter(|task| task.status == Status::Failure) {
                 out.push_str(&format!("      {}  {}\n", look.cross(), task.key.id));

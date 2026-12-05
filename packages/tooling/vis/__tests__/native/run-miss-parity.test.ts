@@ -26,14 +26,16 @@ import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
 import { COLOUR_ENVIRONMENTS } from "./colour-environments";
 
 /**
- * `vis run &lt;target>` for a run of one task that misses the cache: the native binary runs the task itself
- * (`native/cli/src/run/miss.rs`) and must print, write and exit like the Node CLI. Each case generates a one-package
- * workspace twice and runs Node in one copy and the binary in the other: stdout (durations masked), stderr, the exit
+ * `vis run &lt;target>` for a run whose tasks miss the cache: the native binary runs the tasks itself
+ * (`native/cli/src/run/miss.rs`) and must print, write and exit like the Node CLI. Each case generates a workspace (one
+ * package, or several under "several tasks") twice and runs Node in one copy and the binary in the other: stdout (durations masked), stderr, the exit
  * status, `.vis/last-summary.json` field by field, `.vis/last-failures/` and the cache entry byte by byte must match.
  * The entries each side writes must replay on the other side. Every shape the binary does not answer must reach
  * Node before the task starts: such a task writes a marker file, which must not exist after the binary handed over.
  *
- * Tasks print to one stream only: the order in which the lines of two pipes arrive is not fixed, in Node either.
+ * Tasks print to one stream only: the order in which the lines of two pipes arrive is not fixed, in Node either. Tasks
+ * that run side by side end in the order they happen to, so their lines are compared as sets unless one slot or a
+ * marker file fixes that order.
  *
  * The binary's fallback entry is a stub that prints a marker, so a run that quietly delegated is caught.
  */
@@ -245,7 +247,7 @@ const readsNpmConfig = ((): boolean => {
 // In CI the suite runs anyway, so a runner where the binary hands every run to Node fails it instead of skipping it.
 const inCi = Boolean(process.env["CI"]);
 
-describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, one task that misses: native vs Node", { timeout: 120_000 }, () => {
+describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, tasks that miss: native vs Node", { timeout: 120_000 }, () => {
     const paths = { declineLog: "", openFilesHelper: "", scratch: "", stub: "" };
     let counter = 0;
 
@@ -1060,15 +1062,6 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, one task that
         expectHandedOver(workspace(RAN), ["run", "build"], baseEnvironment({ __CF_USER_TEXT_ENCODING: "garbage" }), "an environment the binary cannot hand a task the way Node does");
     });
 
-    it("hands a run of two tasks that miss to Node, and --no-cache with two tasks", () => {
-        expect.hasAssertions();
-
-        const root = workspace(RAN, { "packages/p2/package.json": JSON.stringify({ name: "p2", scripts: { build: "echo ran > ran" }, version: "1.0.0" }), "packages/p2/src/index.ts": "export {};\n" });
-
-        expectHandedOver(root, ["run", "build"], baseEnvironment());
-        expectHandedOver(root, ["run", "build", "--no-cache"], baseEnvironment(), "`run` with `--no-cache` or `--parallel` and more than one task");
-    });
-
     it.each([[["run", "build", "--parallel=0"]], [["run", "build", "--parallel=05"]], [["run", "build", "--no-cache", "--no-cache"]]])("hands `vis %j` to Node", (args) => {
         expect.hasAssertions();
 
@@ -1115,5 +1108,383 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, one task that
         expect(task(nativeRoot).hash).toBe(task(nodeRoot).hash);
         expect(task(nativeRoot).hashDetails["layout"]).toBe(2);
         expect(entries(nativeRoot).map((entry) => entry.name)).toStrictEqual([task(nodeRoot).hash]);
+    });
+    describe("several tasks", () => {
+        /** The files of the packages `p2`, `p3`, ... whose `build` scripts are `scripts`; `p1` is the workspace's own. */
+        const packages = (scripts: string[]): Record<string, string> =>
+            Object.fromEntries(
+                scripts.flatMap((script, index) => {
+                    const name = `p${String(index + 2)}`;
+
+                    return [
+                        [`packages/${name}/package.json`, JSON.stringify({ name, scripts: { build: script }, version: "1.0.0" }, undefined, 2)],
+                        [`packages/${name}/src/index.ts`, `export const value = ${String(index + 2)};\n`],
+                    ];
+                }),
+            );
+
+        /** A workspace with one package per script, `p1` onwards. */
+        const several = (scripts: string[], extra: Record<string, string> = {}): string => workspace(scripts[0]!, { ...packages(scripts.slice(1)), ...extra });
+
+        /** The lines of a run, sorted: tasks that run side by side print in the order they happen to end, in Node too. */
+        const sortedLines = (text: string, root: string): string[] => mask(text.replaceAll(root, "ROOT")).split("\n").toSorted();
+
+        /** The failed tasks of the error, each with its tail, sorted: they are listed in the order they ended. */
+        const failureChunks = (text: string): string[] => {
+            const headline = "Some tasks failed.\n";
+
+            if (!text.startsWith(headline)) {
+                return [text];
+            }
+
+            return [headline, ...text.slice(headline.length).replace(/\n$/, "").split(/\n(?= {2}\S)/).toSorted()];
+        };
+
+        /** The summary with its run-specific values masked and, when the order is the tasks' timing, its tasks by id. */
+        const summaryOf = (root: string, ordered: boolean): string => {
+            const summary = JSON.parse(normaliseSummary(readSummary(root))) as { tasks: { taskId: string }[] };
+
+            if (!ordered) {
+                summary.tasks = summary.tasks.toSorted((a, b) => a.taskId.localeCompare(b.taskId));
+            }
+
+            return JSON.stringify(summary, undefined, 2);
+        };
+
+        /**
+         * Runs Node in `nodeRoot` and the binary in a copy of it, and checks that they printed, wrote and ended alike: in
+         * the same order when `ordered` (one slot, or tasks whose end order is forced), as sets of lines otherwise. The
+         * summary lists tasks that started in the same millisecond in the order they ended, so its order is compared
+         * only for a run of one slot.
+         */
+        const expectSeveral = (nodeRoot: string, args: string[], { env = baseEnvironment(), ordered = false } = {}) => {
+            const oneSlot = args.includes("--parallel=1");
+            const nativeRoot = copy(nodeRoot);
+            const node = runNode(nodeRoot, args, env);
+
+            takeDeclines();
+
+            const native = runNative(nativeRoot, args, env);
+
+            expect(takeDeclines()).toBe("");
+            expect(native.stdout).not.toContain(marker);
+            expect(native.status).toBe(node.status);
+
+            if (ordered) {
+                expect(mask(native.stdout.replaceAll(nativeRoot, "ROOT"))).toBe(mask(node.stdout.replaceAll(nodeRoot, "ROOT")));
+                expect(native.stderr).toBe(node.stderr);
+            } else {
+                expect(sortedLines(native.stdout, nativeRoot)).toStrictEqual(sortedLines(node.stdout, nodeRoot));
+                expect(failureChunks(native.stderr)).toStrictEqual(failureChunks(node.stderr));
+            }
+
+            if (existsSync(join(nodeRoot, ".vis", "last-summary.json"))) {
+                expect(summaryOf(nativeRoot, oneSlot)).toBe(summaryOf(nodeRoot, oneSlot));
+            } else {
+                expect(existsSync(join(nativeRoot, ".vis", "last-summary.json"))).toBe(false);
+            }
+
+            expect(entries(nativeRoot)).toStrictEqual(entries(nodeRoot, true));
+            expect(failureLogs(nativeRoot)).toStrictEqual(failureLogs(nodeRoot));
+
+            return { native, nativeRoot, node, nodeRoot };
+        };
+
+        const echoes = (count: number): string[] => Array.from({ length: count }, (_, index) => `echo task-${String(index + 1)}`);
+
+        it.each([[2], [3], [5], [20]])("runs %i tasks like Node", (count) => {
+            expect.hasAssertions();
+
+            const { native } = expectSeveral(several(echoes(count)), ["run", "build"]);
+
+            expect(native.status).toBe(0);
+            expect(native.stdout).toContain(`${String(count)} succeeded`);
+        });
+
+        it.each([["--parallel=1"], ["--parallel=2"], ["--parallel=50"]])("runs five tasks with %s like Node", (flag) => {
+            expect.hasAssertions();
+
+            const scripts = ["echo out-1", "echo err-2 >&2", "true", "echo out-4 && exit 4", "printf partial"];
+
+            expectSeveral(several(scripts), ["run", "build", flag], { ordered: flag === "--parallel=1" });
+        });
+
+        it("passes the slots on to every task as VIS_TASK_SLOTS, like Node", () => {
+            expect.hasAssertions();
+
+            const script = 'echo "slots=$VIS_TASK_SLOTS"';
+
+            expectSeveral(several([script, script, script]), ["run", "build", "--parallel=2"]);
+            expectSeveral(several([script, script]), ["run", "build"]);
+        });
+
+        it.each([["one failing task among passing ones", ["echo a", "echo bad && exit 3", "echo c", "echo d"]], ["only failing tasks", ["echo a && exit 1", "echo b >&2 && exit 2", "exit 3"]]])(
+            "runs %s to the end and reports every failure like Node",
+            (_name, scripts) => {
+                expect.hasAssertions();
+
+                const { native } = expectSeveral(several(scripts), ["run", "build"]);
+
+                expect(native.status).toBe(1);
+
+                expectSeveral(several(scripts), ["run", "build", "--parallel=1"], { ordered: true });
+            },
+        );
+
+        it("reports the last 2000 characters of each of two long failed outputs like Node", () => {
+            expect.hasAssertions();
+
+            const long = (tag: string) => `awk 'BEGIN { for (i = 0; i < 400; i++) print "${tag}-line-" i; exit 2 }'`;
+
+            expectSeveral(several([long("first"), "echo fine", long("second")]), ["run", "build", "--parallel=1"], { ordered: true });
+        });
+
+        // Each failing task waits until the one before it has its failure log, which Node writes after it printed the
+        // task's line: the tasks end in a fixed order, so the failures are listed in it on both sides.
+        it("lists failures in the order the tasks ended, like Node", () => {
+            expect.hasAssertions();
+
+            const after = (previous: string) => `while [ ! -f "$INIT_CWD/.vis/last-failures/${previous}%3Abuild.json" ]; do sleep 0.01; done; sleep 0.2; `;
+            const scripts = [`${after("p3")}echo first && exit 1`, "echo second && exit 2", `${after("p2")}echo third && exit 3`];
+
+            const { native } = expectSeveral(several(scripts), ["run", "build"], { ordered: true });
+
+            expect(native.stderr).toMatch(/^Some tasks failed\.\n {2}p2:build \(exit 2\):.*\n {2}p3:build \(exit 3\):.*\n {2}p1:build \(exit 1\):/s);
+        });
+
+        it("replays the hits and runs the misses of a run like Node", () => {
+            expect.hasAssertions();
+
+            const nodeRoot = several(echoes(5));
+
+            // Node fills the cache; a source change in two projects makes them miss.
+            runNode(nodeRoot, ["run", "build"]);
+
+            for (const project of ["p2", "p4"]) {
+                write(nodeRoot, `packages/${project}/src/index.ts`, "export const value = 0;\n");
+            }
+
+            const { native } = expectSeveral(nodeRoot, ["run", "build", "--parallel=1"], { ordered: true });
+
+            expect(native.stdout).toContain("5 tasks completed");
+            expect(native.stdout).toContain("(3 read from cache)");
+
+            write(nodeRoot, "packages/p5/src/index.ts", "export const value = 9;\n");
+            expectSeveral(nodeRoot, ["run", "build"]);
+        });
+
+        it("runs every task and replaces their entries with --no-cache, like Node", () => {
+            expect.hasAssertions();
+
+            const nodeRoot = several(echoes(4));
+
+            runNode(nodeRoot, ["run", "build"]);
+
+            const { native, nativeRoot } = expectSeveral(nodeRoot, ["run", "build", "--no-cache"]);
+
+            expect(native.stdout).not.toContain("[cache]");
+            expect(entries(nativeRoot)).toHaveLength(4);
+        });
+
+        it("answers a run of hits with --parallel like Node", () => {
+            expect.hasAssertions();
+
+            const nodeRoot = several(echoes(4));
+
+            runNode(nodeRoot, ["run", "build"]);
+            expectSeveral(nodeRoot, ["run", "build", "--parallel=1"], { ordered: true });
+            expectSeveral(nodeRoot, ["run", "build", "--parallel=2"]);
+        });
+
+        // `p1` writes a file into `p3`, which starts after it under one slot: Node keys `p3` when it starts it, so the
+        // file is in its key on both sides.
+        it("keys a task that starts later with the files the tasks before it wrote, like Node", () => {
+            expect.hasAssertions();
+
+            const { nativeRoot, nodeRoot } = expectSeveral(several(['echo new > "$INIT_CWD/packages/p3/src/added.ts"', "echo two", "echo three"]), ["run", "build", "--parallel=1"], {
+                ordered: true,
+            });
+            const nodes = (root: string) => (JSON.parse(readSummary(root)).tasks as { hashDetails: { nodes: Record<string, string> } }[])[2]!.hashDetails.nodes;
+
+            expect(Object.keys(nodes(nodeRoot))).toContain("packages/p3/src/added.ts");
+            expect(nodes(nativeRoot)).toStrictEqual(nodes(nodeRoot));
+        });
+
+        /** A task that marks the root with its project directory once it runs, sleeps, and would then write `late`: a task that outlived the run. */
+        const SLEEPER = 'touch "$INIT_CWD/started-$(basename "$PWD")"; echo go; sleep 2; echo late > late';
+
+        /** A workspace whose package `p&lt;i>` is named `names[i - 1]` and runs `scripts[i - 1]`, or prints its name. */
+        const named = (names: string[], scripts: string[] = names.map((name) => `echo ${name}`)): string =>
+            several(
+                scripts,
+                Object.fromEntries(names.map((name, index) => [`packages/p${String(index + 1)}/package.json`, JSON.stringify({ name, scripts: { build: scripts[index] }, version: "1.0.0" }, undefined, 2)])),
+            );
+
+        // The project directories sort differently from the task ids: Node starts by id, and lists the tasks of the
+        // summary graph by project.
+        it.each([[["z", "y", "a"]], [["B1", "b10", "b2", "a-b", "a_b", "@s/x"]]])("starts the tasks of projects named %j in Node's order", (names) => {
+            expect.hasAssertions();
+
+            const { native } = expectSeveral(named(names), ["run", "build", "--parallel=1"], { ordered: true });
+
+            expect(native.stdout.indexOf(`> ${names.toSorted((a, b) => a.localeCompare(b))[0]!}:build`)).toBeLessThan(native.stdout.indexOf(`> ${names[0]!}:build`));
+        });
+
+        it("starts twenty tasks one at a time in Node's order", () => {
+            expect.hasAssertions();
+
+            expectSeveral(several(echoes(20)), ["run", "build", "--parallel=1"], { ordered: true });
+        });
+
+        // `a` (in `p3`) starts first; the skipped tasks are listed in project order, which is not the order of their ids.
+        it.each([["SIGINT"], ["SIGTERM"]] as const)("lists the tasks %s kept from starting in project order, like Node", async (signal) => {
+            expect.hasAssertions();
+
+            const nodeRoot = named(["z", "y", "a"], [SLEEPER, SLEEPER, SLEEPER]);
+            const nativeRoot = copy(nodeRoot);
+            const args = ["run", "build", "--parallel=1"];
+            const node = await interrupt(nodeRoot, [process.execPath, nodeEntry, ...args], baseEnvironment(), signal, "started-p3", 100);
+            const native = await interrupt(nativeRoot, [binary as string, ...args], nativeEnvironment(paths.stub, paths.declineLog, baseEnvironment()), signal, "started-p3", 100);
+
+            expect(native.stdout).not.toContain(marker);
+            expect(native.status).toBe(node.status);
+            expect(mask(native.stdout)).toBe(mask(node.stdout));
+            expect(native.stdout).toContain("2 tasks skipped (dependency failed or --bail)\n      -  z:build\n      -  y:build\n");
+            expect(native.stderr).toBe(node.stderr);
+            expect(entries(nativeRoot)).toStrictEqual(entries(nodeRoot));
+        });
+
+        it.each(COLOUR_ENVIRONMENTS.map((environment) => [JSON.stringify(environment), environment] as const))("prints several tasks like Node under %s", (_name, environment) => {
+            expect.hasAssertions();
+
+            expectSeveral(several(["echo hello", "echo bad && exit 4", "true"]), ["run", "build", "--parallel=1"], { env: baseEnvironment(environment), ordered: true });
+        });
+
+        it("answers several tasks outside CI with a vis.config like Node", () => {
+            expect.hasAssertions();
+
+            const env = baseEnvironment({}, false);
+
+            expectSeveral(several(["echo hello", "echo oops >&2", "echo bad && exit 3"], { "vis.config.ts": "export default {};\n" }), ["run", "build", "--parallel=1"], { env, ordered: true });
+        });
+
+        it.each([["SIGINT"], ["SIGTERM"]] as const)("stops the running tasks and skips the rest on %s like Node", async (signal) => {
+            expect.hasAssertions();
+
+            const nodeRoot = several(["echo fast", SLEEPER, SLEEPER, SLEEPER, SLEEPER]);
+            const nativeRoot = copy(nodeRoot);
+            const args = ["run", "build", "--parallel=2"];
+            const node = await interrupt(nodeRoot, [process.execPath, nodeEntry, ...args], baseEnvironment(), signal, "started-p3", 100);
+            const native = await interrupt(nativeRoot, [binary as string, ...args], nativeEnvironment(paths.stub, paths.declineLog, baseEnvironment()), signal, "started-p3", 100);
+            const late = (root: string) => readdirSync(join(root, "packages")).filter((name) => existsSync(join(root, "packages", name, "late")));
+
+            expect(native.stdout).not.toContain(marker);
+            expect(native.status).toBe(node.status);
+            expect(native.status).toBe(signal === "SIGINT" ? 0 : 1);
+            expect(sortedLines(native.stdout, nativeRoot)).toStrictEqual(sortedLines(node.stdout, nodeRoot));
+            expect(native.stdout).toContain("2 tasks skipped (dependency failed or --bail)\n      -  p4:build\n      -  p5:build\n");
+            expect(failureChunks(native.stderr)).toStrictEqual(failureChunks(node.stderr));
+            expect(late(nativeRoot)).toStrictEqual([]);
+            expect(late(nodeRoot)).toStrictEqual([]);
+            // Only the task that ended before the signal has an entry.
+            expect(entries(nativeRoot)).toStrictEqual(entries(nodeRoot));
+            expect(entries(nativeRoot)).toHaveLength(1);
+            expect(failureLogs(nativeRoot)).toStrictEqual(failureLogs(nodeRoot));
+            expect(existsSync(join(nativeRoot, ".vis", "last-summary.json"))).toBe(false);
+            expect(existsSync(join(nodeRoot, ".vis", "last-summary.json"))).toBe(false);
+        });
+
+        it.each([["SIGINT"], ["SIGTERM"]] as const)("passes %s sent to the launcher on to the binary, which stops several tasks like Node", async (signal) => {
+            expect.hasAssertions();
+
+            const nodeRoot = several(["echo fast", SLEEPER, SLEEPER, SLEEPER]);
+            const nativeRoot = copy(nodeRoot);
+            const launcher = join(packageRoot, "bin", "vis.mjs");
+            const args = [process.execPath, launcher, "run", "build", "--parallel=2"];
+            const node = await interrupt(nodeRoot, args, { ...baseEnvironment(), VIS_NATIVE_BIN: join(paths.scratch, "no-binary") }, signal, "started-p3", 100);
+            const native = await interrupt(nativeRoot, args, { ...baseEnvironment(), VIS_FALLBACK_ENTRY_OVERRIDE: paths.stub, VIS_NATIVE_BIN: binary as string }, signal, "started-p3", 100);
+            const late = (root: string) => readdirSync(join(root, "packages")).filter((name) => existsSync(join(root, "packages", name, "late")));
+
+            expect(native.stdout).not.toContain(marker);
+            expect(native.status).toBe(node.status);
+            expect(sortedLines(native.stdout, nativeRoot)).toStrictEqual(sortedLines(node.stdout, nodeRoot));
+            expect(late(nativeRoot)).toStrictEqual([]);
+            expect(entries(nativeRoot)).toStrictEqual(entries(nodeRoot));
+            expect(existsSync(join(nativeRoot, ".vis", "last-summary.json"))).toBe(false);
+        });
+
+        /** The binary hands the run to Node before any task starts: no task's marker is written. */
+        const expectNoneRan = (root: string, args: string[], env: Record<string, string>, reason?: string): void => {
+            takeDeclines();
+
+            const native = runNative(root, args, env);
+
+            expect(native.stdout).toBe(`${marker}\n`);
+            expect(readdirSync(join(root, "packages")).filter((name) => existsSync(join(root, "packages", name, "ran")))).toStrictEqual([]);
+            expect(existsSync(join(root, ".vis", "last-summary.json"))).toBe(false);
+
+            if (reason !== undefined) {
+                expect(takeDeclines()).toContain(reason);
+            }
+        };
+
+        it.each([
+            ["a project that depends on another", { "packages/p2/package.json": JSON.stringify({ dependencies: { p1: "workspace:*" }, name: "p2", scripts: { build: RAN }, version: "1.0.0" }) }, "a run of several tasks that misses the cache or takes a flag, in a workspace whose projects depend on each other"],
+            ["a project whose config sets dependsOn", { "packages/p2/project.json": '{ "targets": { "build": { "dependsOn": ["^build"] } } }' }, undefined],
+            ["a project whose config sets cache: false", { "packages/p2/project.json": '{ "targets": { "build": { "cache": false } } }' }, undefined],
+        ])("hands a run of several tasks with %s to Node before any task starts", (_name, files, reason) => {
+            expect.hasAssertions();
+
+            const root = several([RAN, RAN, RAN], files);
+
+            expectNoneRan(root, ["run", "build"], baseEnvironment(), reason);
+            expectNoneRan(root, ["run", "build", "--no-cache"], baseEnvironment(), reason);
+            expectNoneRan(root, ["run", "build", "--parallel=2"], baseEnvironment(), reason);
+        });
+
+        it("hands several tasks to Node before any starts under a locale with a collation of its own, or with an entry it cannot replay", () => {
+            expect.hasAssertions();
+
+            expectNoneRan(several([RAN, RAN]), ["run", "build"], baseEnvironment({ LANG: "da_DK.UTF-8" }), "task ids whose start order the binary cannot decide");
+
+            // Node writes the entries; a stored failure in one of them is a hit Node replays. The markers Node's run left
+            // are removed, which gives each task its key back.
+            const root = several([RAN, RAN]);
+
+            runNode(root, ["run", "build"]);
+
+            const [stored] = entries(root);
+
+            writeFileSync(join(cacheDirectory(root), stored!.name, "code"), "1");
+
+            for (const name of ["p1", "p2"]) {
+                rmSync(join(root, "packages", name, "ran"));
+            }
+
+            rmSync(join(root, ".vis"), { force: true, recursive: true });
+            expectNoneRan(root, ["run", "build"], baseEnvironment());
+            expectNoneRan(root, ["run", "build", "--parallel=1"], baseEnvironment());
+        });
+
+        it.each([
+            ["an npm script-shell setting", { ".npmrc": "script-shell=/bin/bash\n" }, {}, "an npm script-shell setting the binary cannot rule out"],
+            ["a NODE_OPTIONS preload", { "preload.cjs": "process.env.PRELOAD_VAR = \"x\";\n" }, { NODE_OPTIONS: "--require=./preload.cjs" }, "a NODE_OPTIONS setting other than the heap sizes"],
+            ["a text encoding the Node runtime rewrites", {}, { __CF_USER_TEXT_ENCODING: "garbage" }, process.platform === "darwin" ? "an environment the binary cannot hand a task the way Node does" : undefined],
+            ["an input path the binary does not lay out", { "packages/p3/src/café.ts": "export {};\n" }, {}, "a task id or input path with characters the binary does not lay out"],
+        ])("hands several tasks with %s to Node before any starts", (_name, files, extra, reason) => {
+            expect.hasAssertions();
+
+            expectNoneRan(several([RAN, RAN, RAN], files), ["run", "build"], baseEnvironment(extra), reason);
+        });
+
+        it.skipIf(process.getuid?.() === 0)("hands several tasks to Node before any starts when the cache cannot be written", () => {
+            expect.hasAssertions();
+
+            const root = several([RAN, RAN], { "node_modules/.cache/vis/.keep": "" });
+
+            chmodSync(cacheDirectory(root), 0o555);
+            expectNoneRan(root, ["run", "build"], baseEnvironment(), "a cache or `.vis` directory the binary cannot write");
+            chmodSync(cacheDirectory(root), 0o755);
+        });
     });
 });

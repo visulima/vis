@@ -1,4 +1,4 @@
-//! `.vis/last-summary.json`, as `generateRunSummary` builds it for a run of cache hits or of one task that ran.
+//! `.vis/last-summary.json`, as `generateRunSummary` builds it for a run whose tasks hit the cache or ran.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -34,15 +34,23 @@ fn record(pairs: &[Vec<String>]) -> Json {
 impl Answer {
     /// The summary of the run, as the text Node writes. `None` when no run id can be made.
     pub(super) fn summary(&self) -> Option<String> {
-        let count = |status: Status| self.tasks.iter().filter(|task| task.status == status).count() as u64;
+        // A skipped task has no result; the summary of a run that skipped one is not written anyway (a signal stopped it).
+        let results: Vec<&Finished> = self.tasks.iter().filter(|task| task.status != Status::Skipped).collect();
+        let count = |status: Status| results.iter().filter(|task| task.status == status).count() as u64;
         let id = format!("{}_{}", iso(self.started).replace([':', '.'], "-"), random_uuid()?);
-        // `tasks` is listed by start time (the order of the lookups); `taskGraph` by project order.
+        // `tasks` is listed by the text of the start time (a stable sort, so tasks that started in the same
+        // millisecond keep the order their results came in, which is the order of `self.tasks`); `taskGraph` by
+        // project order.
+        let mut by_start = results.clone();
+
+        by_start.sort_by_cached_key(|task| iso(task.started));
+
         let graph_order = {
-            let mut sorted: Vec<&Finished> = self.tasks.iter().collect();
+            let mut sorted = results.clone();
 
-            sorted.sort_by_key(|hit| hit.graph_index);
+            sorted.sort_by_key(|task| task.graph_index);
 
-            sorted.into_iter().map(|hit| hit.key.id.clone()).collect::<Vec<_>>()
+            sorted.into_iter().map(|task| task.key.id.clone()).collect::<Vec<_>>()
         };
 
         let summary = object(vec![
@@ -65,7 +73,7 @@ impl Answer {
                     ("failed", number(count(Status::Failure))),
                     ("skipped", number(0)),
                     ("succeeded", number(count(Status::Success))),
-                    ("total", number(self.tasks.len() as u64)),
+                    ("total", number(results.len() as u64)),
                 ]),
             ),
             (
@@ -78,7 +86,7 @@ impl Answer {
                     ("roots", Json::Array(graph_order.iter().map(|id| Json::Str(id.clone())).collect())),
                 ]),
             ),
-            ("tasks", Json::Array(self.tasks.iter().map(|task| self.task(task)).collect())),
+            ("tasks", Json::Array(by_start.into_iter().map(|task| self.task(task)).collect())),
         ]);
 
         Some(stringify(&summary, "  "))
