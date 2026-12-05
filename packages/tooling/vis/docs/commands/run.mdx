@@ -661,7 +661,7 @@ SIGINT and SIGTERM act as they do in Node, depending on when they arrive:
 - **After the task ends**, the task's exit code stands. A signal keeps the summary from being written.
 - **Once the final summary is printed**, a signal ends the process.
 
-When the Node launcher started the executable, it passes either signal on.
+When the Node launcher started the executable, it passes on the first SIGINT and the first SIGTERM it receives. A signal sent to the whole process group, such as a terminal's Ctrl-C, therefore reaches the executable twice. A second copy that arrives within half a second of the first is ignored, so it cannot end a run that the signal itself did not end. When a signal ends the executable, the launcher ends itself with the same signal, as the Node CLI would.
 
 One difference is known: a failing task whose output holds a JavaScript error with its stack. Node prints a source-mapped frame of the error above the output; the native run prints the output as it is. For a task that prints `TypeError: boom` and `    at foo (/tmp/x.js:1:1)` and exits 1, the block below the separator reads in Node:
 

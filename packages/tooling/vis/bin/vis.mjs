@@ -41,8 +41,10 @@ const userArguments = process.argv.slice(2);
 const HANDBACK_STATUS = 75;
 
 // Starts the binary and waits for it. `vis run` may run a task in the binary, which stops it on SIGINT and SIGTERM as
-// the Node CLI does; a signal sent to this process alone (not to its process group) is passed on to the binary, so the
-// task stops instead of outliving this process. Every other command is waited for without a listener.
+// the Node CLI does. While the binary runs, the first SIGINT and the first SIGTERM this process receives are passed on,
+// so a signal sent to this process alone stops the task instead of leaving it running. A signal sent to the process
+// group (a terminal's Ctrl-C) reaches the binary directly as well; the binary takes the second copy for what it is (see
+// `miss.rs`). Every other command is waited for without a listener.
 const runBinary = (binary, options) => {
     if (userArguments[0] !== "run") {
         return spawnSync(binary, userArguments, options);
@@ -50,8 +52,12 @@ const runBinary = (binary, options) => {
 
     return new Promise((resolve) => {
         const child = spawn(binary, userArguments, options);
+        const forwarded = new Set();
         const forward = (signal) => () => {
-            child.kill(signal);
+            if (!forwarded.has(signal)) {
+                forwarded.add(signal);
+                child.kill(signal);
+            }
         };
         const listeners = [
             ["SIGINT", forward("SIGINT")],
@@ -106,6 +112,13 @@ if (routesToNative(userArguments)) {
         } else if (userArguments[0] === "run" && status === HANDBACK_STATUS) {
             // The binary left this `run` to Node; fall through to the in-process CLI below.
         } else if (signal) {
+            // A `run` that a signal ended: the Node CLI running in this process would have been ended by it, so end this
+            // process the same way (the listeners above are gone, and Node's own handler resets the terminal and
+            // raises it).
+            if (userArguments[0] === "run") {
+                process.kill(process.pid, signal);
+            }
+
             // Signal-terminated: follow the shell convention (128 + signal number)
             // so the exit code matches the binary's own delegation path.
             process.exit(128 + (constants.signals[signal] ?? 1));

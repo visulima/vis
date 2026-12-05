@@ -792,6 +792,68 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, one task that
         expect(existsSync(join(nativeRoot, ".vis", "last-summary.json"))).toBe(false);
     });
 
+    /**
+     * Starts `vis run build` through the launcher in a process group of its own, waits for the file `done` the task
+     * writes and `delay` ms more, then sends `signal` to the whole group, as a terminal's Ctrl-C does.
+     */
+    const signalGroup = async (cwd: string, env: Record<string, string>, signal: NodeJS.Signals, delay: number) => {
+        captures += 1;
+
+        const files = { stderr: join(paths.scratch, `stderr-${String(captures)}`), stdout: join(paths.scratch, `stdout-${String(captures)}`) };
+        const descriptors = { stderr: openSync(files.stderr, "w"), stdout: openSync(files.stdout, "w") };
+        const child = spawn(process.execPath, [join(packageRoot, "bin", "vis.mjs"), "run", "build"], {
+            cwd,
+            detached: true,
+            env,
+            stdio: ["ignore", descriptors.stdout, descriptors.stderr],
+        });
+        const closed = new Promise<{ signal: NodeJS.Signals | null; status: number | null }>((resolve) => {
+            child.on("close", (status, closedBy) => { resolve({ signal: closedBy, status }); });
+        });
+        const deadline = Date.now() + 30_000;
+
+        while (!existsSync(join(cwd, "done")) && Date.now() < deadline) {
+            await new Promise((resolve) => {
+                setTimeout(resolve, 5);
+            });
+        }
+
+        await new Promise((resolve) => {
+            setTimeout(resolve, delay);
+        });
+
+        process.kill(-(child.pid as number), signal);
+
+        const ended = await closed;
+
+        closeSync(descriptors.stdout);
+        closeSync(descriptors.stderr);
+
+        return { ...ended, stderr: readFileSync(files.stderr, "utf8"), stdout: readFileSync(files.stdout, "utf8") };
+    };
+
+    // The launcher passes on what it receives, so a signal sent to the group reaches the binary twice: directly and
+    // through the launcher. Neither copy may end the run where the one signal does not end Node's.
+    it.each([["SIGINT"], ["SIGTERM"]] as const)("ends a run like Node when %s reaches the whole process group after the task ended", async (signal) => {
+        expect.hasAssertions();
+
+        const files = Object.fromEntries(Array.from({ length: 20_000 }, (_, index) => [`packages/p1/src/many/f${String(index)}.ts`, `export const v${String(index)} = ${String(index)};\n`]));
+        const nodeRoot = workspace('touch "$INIT_CWD/done"', files);
+        const nativeRoot = copy(nodeRoot);
+        const node = await signalGroup(nodeRoot, { ...baseEnvironment(), VIS_NATIVE_BIN: join(paths.scratch, "no-binary") }, signal, 20);
+        const native = await signalGroup(nativeRoot, { ...baseEnvironment(), VIS_FALLBACK_ENTRY_OVERRIDE: paths.stub, VIS_NATIVE_BIN: binary as string }, signal, 20);
+
+        expect(native.stdout).not.toContain(marker);
+        expect(node.status).toBe(0);
+        expect([native.status, native.signal]).toStrictEqual([node.status, node.signal]);
+        expect(mask(native.stdout)).toBe(mask(node.stdout));
+        expect(native.stdout).toContain(" succeeded \u00B7 ");
+        expect(native.stderr).toBe(node.stderr);
+        expect(entries(nativeRoot)).toStrictEqual(entries(nodeRoot));
+        expect(existsSync(join(nodeRoot, ".vis", "last-summary.json"))).toBe(false);
+        expect(existsSync(join(nativeRoot, ".vis", "last-summary.json"))).toBe(false);
+    });
+
     /** The binary hands the run to Node before the task starts: the stub answers and the task's marker is never written. */
     const expectHandedOver = (root: string, args: string[], env: Record<string, string>, reason?: string): void => {
         takeDeclines();

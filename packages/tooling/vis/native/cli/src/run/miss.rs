@@ -25,13 +25,15 @@
 //!   run as aborted (`#aborted` of the orchestrator): one that came before the task ended keeps the entry from being
 //!   written, and any of them keeps the summary from being written;
 //! * once the footer is due (the orchestrator removes its listener before `endCommand`), neither is caught any more,
-//!   and a signal ends the process as it ends Node's.
+//!   and a signal ends the process as it ends Node's. The one exception is a second copy of a signal already received
+//!   within the last half second: a signal sent to the process group reaches this process directly and again through
+//!   the launcher, which passes on what it receives, and the copy must not end a run that the signal itself did not.
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::exit;
-use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use task_runner_core::concurrent::types::{
@@ -199,12 +201,40 @@ static TERMINATIONS: AtomicU32 = AtomicU32::new(0);
 /// The first of them (`SIGINT` or `SIGTERM`), 0 before any: it decides how the task is stopped.
 static FIRST_SIGNAL: AtomicI32 = AtomicI32::new(0);
 
+/// When the last SIGINT and SIGTERM arrived, in nanoseconds of the monotonic clock, 0 before any.
+static LAST_INTERRUPT: AtomicU64 = AtomicU64::new(0);
+static LAST_TERMINATION: AtomicU64 = AtomicU64::new(0);
+
 /// How often the run looks at the counts while the task runs.
 const SIGNAL_POLL: Duration = Duration::from_millis(10);
+
+/// How long after a signal another of its kind is taken for a copy of it.
+const DUPLICATE_WINDOW: Duration = Duration::from_millis(500);
+
+/// The monotonic clock in nanoseconds; `clock_gettime` is safe in a signal handler.
+fn monotonic_nanos() -> u64 {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+
+    // SAFETY: `time` is a valid `timespec` for the call to fill in.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut time) };
+
+    u64::try_from(time.tv_sec).unwrap_or(0) * 1_000_000_000 + u64::try_from(time.tv_nsec).unwrap_or(0)
+}
+
+/// The arrival time of the last signal of `signal`'s kind.
+fn last_of(signal: libc::c_int) -> &'static AtomicU64 {
+    if signal == libc::SIGINT {
+        &LAST_INTERRUPT
+    } else {
+        &LAST_TERMINATION
+    }
+}
 
 extern "C" fn count_signal(signal: libc::c_int) {
     // Atomics are safe in a signal handler.
     let _ = FIRST_SIGNAL.compare_exchange(0, signal, Ordering::SeqCst, Ordering::SeqCst);
+
+    last_of(signal).store(monotonic_nanos().max(1), Ordering::SeqCst);
 
     if signal == libc::SIGINT {
         INTERRUPTS.fetch_add(1, Ordering::SeqCst);
@@ -213,11 +243,30 @@ extern "C" fn count_signal(signal: libc::c_int) {
     }
 }
 
+/// Whether a signal at `now` is a copy of one of its kind that arrived at `last` (0 for none).
+fn is_copy(last: u64, now: u64) -> bool {
+    last != 0 && u128::from(now.saturating_sub(last)) < DUPLICATE_WINDOW.as_nanos()
+}
+
+/// After the footer is due: a copy of a signal already received is dropped, any other one takes its default action.
+extern "C" fn end_on_signal(signal: libc::c_int) {
+    if is_copy(last_of(signal).load(Ordering::SeqCst), monotonic_nanos()) {
+        return;
+    }
+
+    // SAFETY: `signal` and `raise` are safe in a signal handler; the signal is blocked until this handler returns, and
+    // then ends the process with its default action.
+    unsafe {
+        libc::signal(signal, libc::SIG_DFL);
+        libc::raise(signal);
+    }
+}
+
 /// Puts `handler` in place for SIGINT and SIGTERM. False when the system refuses.
 fn set_signal_handler(handler: libc::sighandler_t) -> bool {
     [libc::SIGINT, libc::SIGTERM].into_iter().all(|signal| {
         // SAFETY: a zeroed `sigaction` with an empty mask is a valid value; `handler` is `SIG_DFL` or a function that
-        // only touches atomics.
+        // only makes calls that are safe in a signal handler.
         unsafe {
             let mut action: libc::sigaction = std::mem::zeroed();
 
@@ -235,9 +284,9 @@ fn catch_signals() -> bool {
     set_signal_handler(count_signal as extern "C" fn(libc::c_int) as libc::sighandler_t)
 }
 
-/// Gives SIGINT and SIGTERM their default action back.
+/// Gives SIGINT and SIGTERM their default action back, past a copy of one already received.
 fn release_signals() {
-    set_signal_handler(libc::SIG_DFL);
+    set_signal_handler(end_on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t);
 }
 
 /// The SIGINTs and SIGTERMs received so far.
@@ -528,6 +577,17 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_signal_within_half_a_second_of_one_of_its_kind_is_a_copy() {
+        let second = 1_000_000_000;
+
+        assert!(!is_copy(0, 5 * second));
+        assert!(is_copy(5 * second, 5 * second));
+        assert!(is_copy(5 * second, 5 * second + second / 2 - 1));
+        assert!(!is_copy(5 * second, 5 * second + second / 2));
+        assert!(!is_copy(5 * second, 7 * second));
+    }
 
     #[test]
     fn task_ids_are_encoded_like_encode_uri_component() {
