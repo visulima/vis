@@ -1,3 +1,87 @@
+## @visulima/vis [8.0.0-next.11](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.10...@visulima/vis@8.0.0-next.11) (2026-12-05)
+
+### ⚠ BREAKING CHANGES
+
+* **vis:** `vis add`, `vis update` (catalog mode), `vis security verify-lockfile`
+and `vis audit` now refuse, hold back or flag versions published less than 24 hours ago for
+projects that never configured these settings. To opt out, set
+`security: { policies: { firstSeen: { minutes: 0 }, publisherChange: { mode: "off" } } }`
+in `vis.config.ts`. For one run use `MARSHALL_DISABLE_MIN_RELEASE_AGE=1`;
+for one package use `security.policies.firstSeen.exclude`. `vis add` also
+runs a provenance check, which `security.marshalls.provenance.enabled: false`
+turns off.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+
+### Features
+
+* **vis:** add `vis add --save-types` to save the [@types](https://github.com/types) package of untyped additions ([da0e586](https://github.com/visulima/vis/commit/da0e586896a4154f8e37b8570a2cab9554b585ce))
+* **vis:** append every hand-over to a decline log when VIS_DECLINE_LOG is set ([727f60f](https://github.com/visulima/vis/commit/727f60fd0c1d94fbd6e7f628cea1f51af91024b7))
+* **vis:** check the lockfile against the release-age and trust policies in `vis install` ([f8a7cb6](https://github.com/visulima/vis/commit/f8a7cb6f2d85df58ee8b81969c137792c594cc12))
+* **vis:** check workspace import boundaries from the CLI ([b72e852](https://github.com/visulima/vis/commit/b72e852a22e130de8cb28455ca9d05d776d353a7))
+* **vis:** count the hand-overs to Node that the parity suites hit ([aa3847a](https://github.com/visulima/vis/commit/aa3847a8463abe8307cfaf6eb39afe347d369165))
+* **vis:** enforce a 24 h release-age cooldown and the no-downgrade trust policy by default ([d4d8141](https://github.com/visulima/vis/commit/d4d81411975675e0957564ba8eadb587e402a383))
+* **vis:** print the dry-run plan of vis run as JSON ([3cfd1c0](https://github.com/visulima/vis/commit/3cfd1c0e9521ce70e0c558f657c546a042f1ce5b))
+
+### Bug Fixes
+
+* **security:** key the packument cache by registry, pin the launcher identity and benchmark the native check path ([#346](https://github.com/visulima/vis/issues/346)) ([c444340](https://github.com/visulima/vis/commit/c4443405e7294e416b1731ac6bd045238fd2b1b7))
+* **task-runner:** keep match-all and shell variables out of the tracked env fingerprint ([5d944f3](https://github.com/visulima/vis/commit/5d944f3f101d8b12b59a40406b2947349890a2da))
+* **task-runner:** track a shell variable named exactly through getEnvs ([4dd1ea7](https://github.com/visulima/vis/commit/4dd1ea75a806158c91d36d9e8d94d834b612ace9))
+* **vis:** apply the default author thresholds in the marshall pipeline ([6a2da11](https://github.com/visulima/vis/commit/6a2da1113edd40839f9730ce21b28fc893e719f9))
+* **vis:** check the release age of the version the manager picks and honour its exclusions ([e1e4f45](https://github.com/visulima/vis/commit/e1e4f4508904f928d155a54f230b869b5b17f697))
+* **vis:** chunk staged file lists under the cmd.exe command line limit ([be5fc68](https://github.com/visulima/vis/commit/be5fc681857d033ca503d2813dcf98cf0d5d9281))
+* **vis:** do not let event-loop timing decide the typeless-config warning ([9c6b643](https://github.com/visulima/vis/commit/9c6b643285b6143d5c857dfaf9528de9832635d8))
+* **vis:** keep the decline census variable out of the compared child environments ([9df03b0](https://github.com/visulima/vis/commit/9df03b01e232f0a0867306923f13fa26dbaafa98))
+* **vis:** keep the dry-run plan free of side effects and in step with the runner ([df5415e](https://github.com/visulima/vis/commit/df5415e3174f418ae2cb54ae78d7359e18eac0bb))
+* **vis:** keep the lockfile check and always-task reporting on a dry run ([173eb98](https://github.com/visulima/vis/commit/173eb98c6f0154479823de81f2adc3ad1d04c51a))
+* **vis:** keep the registry token out of the Node setup step ([c1d6d00](https://github.com/visulima/vis/commit/c1d6d00df0106b6b656446cdd5cb7d92129fd69d))
+* **vis:** label a decline-log line with a command word, never an option value ([932dc58](https://github.com/visulima/vis/commit/932dc58ec53fca86bd97d41ec835b1c632034b71))
+* **vis:** list the release subcommands when help is registered lazily ([26f616f](https://github.com/visulima/vis/commit/26f616f27b7ecbe154ac5fd03f782bd5ff6c4e40))
+* **vis:** make import boundary checks match how packages are imported ([7a2ac6d](https://github.com/visulima/vis/commit/7a2ac6d85042892dd77426584ec40f3dd3028dc6))
+* **vis:** make the native local-bin exec safe for FIFOs, non-UTF-8 environments and negated option words ([5f5fa6d](https://github.com/visulima/vis/commit/5f5fa6de7a81c761db0169f318c3ac904051baf5))
+* **vis:** print no tip when stderr is not a terminal ([#352](https://github.com/visulima/vis/issues/352)) ([097d4d4](https://github.com/visulima/vis/commit/097d4d4c1a9bd644b657c07c16205f40b645e546))
+* **vis:** read package.json as JSON in the setup action and handle unpinned pnpm projects ([16cb25f](https://github.com/visulima/vis/commit/16cb25f5a4ef2cf6381feb540fd81473f7b952a5))
+* **vis:** read the reason module of process.rs the same on a CRLF checkout ([071abb7](https://github.com/visulima/vis/commit/071abb72e9f9df03f459696e1456a75ffb7a0955))
+* **vis:** tighten the `--save-types` checks for typed packages and registry lookups ([cb17c24](https://github.com/visulima/vis/commit/cb17c24c63168c48b7e1fb2003c777bbb63e558c))
+
+### Performance Improvements
+
+* **vis:** answer a cached `run` in CI when the vis.config cannot change it ([#351](https://github.com/visulima/vis/issues/351)) ([d8a78ee](https://github.com/visulima/vis/commit/d8a78eec8cb10e9bd984734bec39958a427621fc))
+* **vis:** answer a piped cached `run` outside CI in a project with a config ([#353](https://github.com/visulima/vis/issues/353)) ([2071572](https://github.com/visulima/vis/commit/20715724c500ff38b3d8b54bea407f48bef6b0f6))
+* **vis:** import a command's dependencies only when it runs ([82dc313](https://github.com/visulima/vis/commit/82dc31305423b5f85ff42d3a59535978b61e263b))
+* **vis:** load the help renderer only when help is shown ([57989fc](https://github.com/visulima/vis/commit/57989fce72eed53909b00e61bbb051a3bf175e4b))
+* **vis:** run a local node_modules/.bin command from the native exec ([85f8815](https://github.com/visulima/vis/commit/85f8815a44f3b3b609348ae1473802548ea0dccc))
+* **vis:** skip the heap-tuning re-exec for `run` when the default heap limit is already large ([02f0525](https://github.com/visulima/vis/commit/02f0525f1c49ced93e3e18300655cbabde520c85))
+
+### Documentation
+
+* **vis:** add dashboard, import, split and x command pages ([11e846e](https://github.com/visulima/vis/commit/11e846e28e4eafcdbe22d5542a613ef86148ff4a))
+* **vis:** add the --save-types flag to the generated command reference ([1697e74](https://github.com/visulima/vis/commit/1697e7422de7e6b7a47cf025eb9aa40f386c32ac))
+* **vis:** document the setup action for GitHub Actions ([a8a0fff](https://github.com/visulima/vis/commit/a8a0fff03b77784f286afb6c55ace5cbee020724))
+* **vis:** generate a command reference page from the command manifest ([21a564f](https://github.com/visulima/vis/commit/21a564f0a01dcf9ed972508442ad007e53175e74))
+* **vis:** regenerate the command reference for the add option description ([d2d1c9d](https://github.com/visulima/vis/commit/d2d1c9da218fe8d15bd2360b6dea6c2d2ff6b71d))
+* **vis:** state the Node-only and output-path limits, and list the file runner's own options ([c05d92e](https://github.com/visulima/vis/commit/c05d92e99bdf2bb90f3f87abedba9814ae644edc))
+
+### Code Refactoring
+
+* **vis:** inline the single-use setting string in the release-age finding ([e6b7b19](https://github.com/visulima/vis/commit/e6b7b19fd3a29cffdfa649c3d19d04223240a9c8))
+* **vis:** inline the single-use Windows limit constant ([8aaa942](https://github.com/visulima/vis/commit/8aaa942d9b5d37d2587157b06127f2ac0cfce749))
+* **vis:** keep the command reference generator internals private ([e7157b1](https://github.com/visulima/vis/commit/e7157b167fd9a75aaa0e5160a2d13c6565d566e9))
+* **vis:** share the dry-run JSON writer ([36de916](https://github.com/visulima/vis/commit/36de91691bb85b27c0097a3066b8d7afce14bc8e))
+
+### Tests
+
+* **vis:** guard the startup module count and that lazy commands resolve ([fc940a0](https://github.com/visulima/vis/commit/fc940a0b29c13eb50a5738d86cbd9d0470377d8e))
+* **vis:** leave the decline census variable out of the exec parity comparison ([5dc6a56](https://github.com/visulima/vis/commit/5dc6a568df18e8e7ab1007c7b92b035028498374))
+* **vis:** name the census variable away on the binary's side only ([12bfb5d](https://github.com/visulima/vis/commit/12bfb5d5faae4bdc8c5b0d4387fbdfcfd79a1a28))
+* **vis:** record that a local bin goes to Node on Windows in the routing fixture ([d9807ec](https://github.com/visulima/vis/commit/d9807ecd77857f85183e6d9f8229a0aec136147c))
+
+
+### Dependencies
+
+* **@visulima/task-runner:** upgraded to 4.0.0-next.5
+
 ## @visulima/vis [8.0.0-next.10](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.9...@visulima/vis@8.0.0-next.10) (2026-11-30)
 
 ### Features
