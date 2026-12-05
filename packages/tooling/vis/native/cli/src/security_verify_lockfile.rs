@@ -45,7 +45,7 @@ use crate::output::{node_may_cut_short, write_stdout, Output, STREAM_LIMIT};
 use crate::pail::{Layout, Level};
 use crate::pm_detect::ancestor_pins_package_manager;
 use crate::pnpm_lock::{self, DependencyMap};
-use crate::security_verify_online::{self, Decision, FirstSeen, Verdict};
+use crate::security_verify_online::{self, Decision, FirstSeen, Package, Verdict};
 use crate::vis_config::{self, ConfigState};
 
 /// The two policies, in the order the registry of `src/security/policies/index.ts` lists them.
@@ -193,7 +193,7 @@ fn config_policy(cwd: &Path, offline: bool) -> Result<FirstSeen, String> {
 
 /// Whether `pnpm-workspace.yaml` names `minimumReleaseAgeExclude`, or cannot be read to tell. Matching the key anywhere
 /// in the text only over-reports (a comment, a longer key), which hands the run to Node.
-fn lists_native_exclusions(cwd: &Path) -> bool {
+pub(crate) fn lists_native_exclusions(cwd: &Path) -> bool {
     match fs::read_to_string(cwd.join("pnpm-workspace.yaml")) {
         Ok(text) => text.contains("minimumReleaseAgeExclude"),
         Err(error) => error.kind() != std::io::ErrorKind::NotFound,
@@ -366,9 +366,12 @@ fn answer(args: &[String]) -> Result<Answer, String> {
     // Everything above is decided from the files alone; from here on the registry is asked, and the packument cache is
     // written only once the run is sure to answer.
     let verdict = if flags.offline {
-        Verdict { decisions: Vec::new(), cache: Vec::new() }
+        Verdict { decisions: Vec::new(), cache: Vec::new(), judged: Vec::new() }
     } else {
-        security_verify_online::verify(&cwd, &locked, Some(&policy))?
+        let packages: Vec<Package<'_>> =
+            locked.iter().map(|entry| Package { name: &entry.name, version: &entry.version }).collect();
+
+        security_verify_online::verify(&cwd, &packages, Some(&policy))?
     };
     let milliseconds = start.elapsed().as_millis();
     let failed = !verdict.decisions.is_empty();

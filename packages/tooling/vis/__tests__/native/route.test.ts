@@ -304,7 +304,7 @@ describe("launcher routing (bin/route.mjs)", () => {
     describe("`vis install` flag shapes (plan in install.rs)", () => {
         const ci = { CI: "1" };
 
-        it.each([[["install"]], [["i"]], [["install", "-D", "--silent"]], [["install", "-F", "app", "--filter=lib"]], [["install", "--no-frozen-lockfile", "--lockfile-only"]]])(
+        it.each([[["install"]], [["i"]], [["install", "-D", "--silent"]], [["install", "-F", "app", "--filter=lib"]], [["install", "--no-frozen-lockfile", "--lockfile-only", "--offline"]], [["install", "--ci"]], [["i", "--ci", "--silent"]], [["install", "--ci", "--no-frozen-lockfile"]]])(
             "routes `vis %j` in CI",
             (args: string[]) => {
                 expect.assertions(1);
@@ -315,10 +315,13 @@ describe("launcher routing (bin/route.mjs)", () => {
 
         it.each([
             [["install", "react"]],
-            [["install", "--ci"]],
+            [["install", "--ci", "--ci"]],
             [["install", "--force", "--force"]],
             [["install", "-D", "--prod"]],
             [["install", "--frozen-lockfile", "--no-frozen-lockfile"]],
+            [["install", "--no-frozen-lockfile"]],
+            [["install", "--lockfile-only"]],
+            [["install", "--no-frozen-lockfile", "--lockfile-only"]],
             [["install", "-F"]],
             [["install", "--filter", "-D"]],
             [["install", "--filter="]],
@@ -327,6 +330,21 @@ describe("launcher routing (bin/route.mjs)", () => {
             expect.assertions(1);
 
             expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(false);
+        });
+
+        it("reads the two variables that turn a policy of the lockfile check off, and keeps every other MARSHALL_* variable in Node", () => {
+            expect.assertions(3);
+
+            expect(routesToNative(["install"], "linux", { ...ci, MARSHALL_DISABLE_MIN_RELEASE_AGE: "1", MARSHALL_DISABLE_PROVENANCE: "1" }, "/work/app", false)).toBe(true);
+            expect(routesToNative(["install"], "linux", { ...ci, MARSHALL_DISABLE_ALL: "1" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(["install"], "linux", { ...ci, MARSHALL_DISABLE_TYPOSQUATS: "1" }, "/work/app", false)).toBe(false);
+        });
+
+        it("keeps an install that asks the registry in Node when a proxy is set, and an offline one native", () => {
+            expect.assertions(2);
+
+            expect(routesToNative(["install"], "linux", { ...ci, HTTPS_PROXY: "http://proxy.example.test:3128" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(["install", "--offline"], "linux", { ...ci, HTTPS_PROXY: "http://proxy.example.test:3128" }, "/work/app", false)).toBe(true);
         });
 
         it("keeps a plain install in Node outside CI, on a terminal, on Windows and where output settings could change", () => {

@@ -115,23 +115,47 @@ pub(super) fn cache_entry(packument: &Js, now_ms: u64) -> Option<String> {
     Some(text)
 }
 
+/// Why a lookup has no packument to read: the request failed, or the answer is not one this module reads the way
+/// `response.json()` and `stripPackument` do.
+#[derive(Debug)]
+pub(crate) enum Miss {
+    Request(HttpError),
+    Unread(String),
+}
+
+impl Miss {
+    /// The reason for a hand-off.
+    pub(crate) fn reason(self) -> String {
+        match self {
+            Self::Request(error) => format!("the registry request failed: {error}"),
+            Self::Unread(reason) => reason,
+        }
+    }
+}
+
+impl From<String> for Miss {
+    fn from(reason: String) -> Self {
+        Self::Unread(reason)
+    }
+}
+
 /// Asks the registry for `url`. A 404 is the answer "no such package"; every other failure, and every answer this
-/// module cannot read the way `response.json()` and `stripPackument` do, is the reason for a hand-off.
-pub(super) fn fetch(client: &HttpClient, url: &str) -> Result<Answer, String> {
+/// module cannot read the way `response.json()` and `stripPackument` do, is a [`Miss`].
+pub(super) fn fetch(client: &HttpClient, url: &str) -> Result<Answer, Miss> {
     let response = match client.get(url, &[("accept", "application/json")]) {
         Ok(response) => response,
         Err(HttpError::Status { code: 404, .. }) => return Ok(Answer::NotFound),
-        Err(error) => return Err(format!("the registry request failed: {error}")),
+        Err(error) => return Err(Miss::Request(error)),
     };
     let text = response.text().map_err(|error| format!("the answer is not UTF-8 text: {error}"))?;
 
     if text.starts_with('\u{feff}') {
-        return Err("the answer starts with a byte-order mark".to_owned());
+        return Err(Miss::Unread("the answer starts with a byte-order mark".to_owned()));
     }
 
     let raw: Js = serde_json::from_str(text).map_err(|_| "the answer is not JSON this module reads".to_owned())?;
 
-    strip(raw).map(Answer::Found)
+    Ok(Answer::Found(strip(raw)?))
 }
 
 /// Removes member `key` from an object's entries.

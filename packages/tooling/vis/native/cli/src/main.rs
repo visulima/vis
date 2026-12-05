@@ -62,6 +62,7 @@ mod info;
 mod init;
 mod inspect;
 mod install;
+mod install_check;
 mod js;
 mod json;
 mod keys_refresh;

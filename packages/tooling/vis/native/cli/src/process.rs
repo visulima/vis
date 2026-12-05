@@ -83,11 +83,17 @@ pub(crate) mod reason {
     /// A local `.bin` file that cannot be started (no execute bit, a directory, a missing interpreter) or that has
     /// no interpreter line: Node prints its own error, a parity gap.
     pub(crate) const EXEC_LOCAL_BIN_START: &str = "a local `.bin` file that cannot be started";
-    /// `install` without `--offline`: Node checks the lockfile against the release-age and trust policies around the
-    /// package manager, which asks the registry and may refuse the install, and a hand-over after the manager started
-    /// would install twice. A parity gap: the check is not ported.
-    pub(crate) const INSTALL_LOCKFILE_CHECK: &str =
-        "`install` checks the lockfile against the release-age and trust policies";
+    /// `install` with the lockfile check and a flag that lets the manager write the lockfile (`--no-frozen-lockfile`
+    /// without `--ci`, `--lockfile-only`): Node checks the written lockfile after the install, and fails open only when a
+    /// registry request throws. The binary reads fewer answers exactly than `fetch` does (a redirect, a byte-order mark,
+    /// a publish time in another form), and after the install it can no longer hand over. A parity gap.
+    pub(crate) const INSTALL_LOCKFILE_CHANGES: &str =
+        "`install` lets the manager change the lockfile, which Node checks again after the install";
+    /// `install` without `--offline` for a manager whose lockfile the binary does not read (npm, yarn and bun): Node
+    /// checks that lockfile against the release-age and trust policies around the manager, and a hand-over after the
+    /// manager started would install twice. A parity gap: only the pnpm lockfile is read natively.
+    pub(crate) const INSTALL_LOCKFILE_UNREAD: &str =
+        "`install` checks a lockfile the binary does not read against the release-age and trust policies";
     /// `add --save-types`, which reads the installed packages and asks the registry after the manager ran: Node's for good.
     pub(crate) const ADD_SAVE_TYPES: &str = "`add --save-types` reads the installed packages after the manager ran";
     /// A `NODE_OPTIONS` setting other than the heap sizes: the Node CLI runs a preload or a loader, reads an env file
@@ -340,7 +346,8 @@ mod kind_tests {
             EXEC_LOCAL_BIN_OPTION => Kind::Parity,
             EXEC_LOCAL_BIN_START => Kind::Parity,
             ADD_SAVE_TYPES => Kind::Ruled,
-            INSTALL_LOCKFILE_CHECK => Kind::Parity,
+            INSTALL_LOCKFILE_CHANGES => Kind::Parity,
+            INSTALL_LOCKFILE_UNREAD => Kind::Parity,
             RUN_NODE_OPTIONS => Kind::Parity,
             RUN_REGISTERED_SERVICES => Kind::Parity,
             RUN_MISS_DEPENDENCIES => Kind::Parity,
