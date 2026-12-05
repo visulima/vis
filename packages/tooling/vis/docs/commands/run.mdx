@@ -636,7 +636,7 @@ If your `destroy` target already declares `dependsOn` pointing the right way (e.
 
 ## Fully cached runs
 
-A plain `vis run <target>` (no other argument or flag, except `--parallel=<n>` for a run of one task) in a CI environment can be answered by the native `vis` executable without starting Node, when every task is a local cache hit. It prints what the static output prints for such a run, writes `.vis/last-summary.json`, and exits with the same code. A run in which any task is not a clean hit is handed to the Node implementation before anything is printed or written, so the result is the same either way.
+A plain `vis run <target>` (no other argument or flag, except `--no-cache` and `--parallel=<n>` for a run of one task) in a CI environment can be answered by the native `vis` executable without starting Node, when every task is a local cache hit. It prints what the static output prints for such a run, writes `.vis/last-summary.json`, and exits with the same code. A run in which any task is not a clean hit is handed to the Node implementation before anything is printed or written, so the result is the same either way.
 
 The native answer covers script-only JS workspaces without a `vis.config`, with a lockfile that is current against `node_modules`, no outputs and no `cache: false`. A toolchain pin on `node`, `pnpm` or `npm` (`engines`, `packageManager`, `.nvmrc`, `.node-version`) is answered when the tool on `PATH` reports a version that meets it, so Node's startup check would print nothing; the binary asks the tools the way Node does (`<tool> --version`, two seconds at most). An unmet pin, a tool that cannot answer, and the other pin sources (`volta`, `.tool-versions`, mise and proto files, a pin on another tool) go to Node. It prints the colour codes and the CI log groups (GitHub Actions, GitLab CI, Buildkite, Azure Pipelines) that Node prints for the same environment, and it records the version of the Node it would otherwise run (`VIS_NODE`, else `node` on `PATH`) in the run summary, taken from the launcher when it started the binary and from `node --version` otherwise. When tasks run side by side, Node prints their lines in the order they finish; the native answer prints the same lines in a fixed order (project order, three tasks in flight), so compare the lines as a set when you diff the two. It also leaves a run to Node when any cache entry is older than the cache's expiry window (7 days), because Node removes such entries while it runs.
 
@@ -663,7 +663,25 @@ SIGINT and SIGTERM act as they do in Node, depending on when they arrive:
 
 When the Node launcher started the executable, it passes either signal on.
 
-One difference is known. When the output of a failing task holds a JavaScript error with its stack (`TypeError: ...` followed by `at ...` lines), Node prints a source-mapped code frame above the output. The native run prints the output as it is.
+One difference is known: a failing task whose output holds a JavaScript error with its stack. Node prints a source-mapped frame of the error above the output; the native run prints the output as it is. For a task that prints `TypeError: boom` and `    at foo (/tmp/x.js:1:1)` and exits 1, the block below the separator reads in Node:
+
+```text
+✖ p1:build
+✖ TypeError: boom
+
+    at foo (/tmp/x.js:1)
+────────────────────────────────────────
+TypeError: boom
+    at foo (/tmp/x.js:1:1)
+```
+
+The rule is 80 columns wide (shortened here). With a deeper stack, or a source file Node can read for the lines around the error, the frame grows to about eleven lines. The native run prints the same block without the frame:
+
+```text
+✖ p1:build
+TypeError: boom
+    at foo (/tmp/x.js:1:1)
+```
 
 ## How It Works
 
