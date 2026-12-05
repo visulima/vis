@@ -121,7 +121,7 @@ impl Answer {
             ("exitCode", Json::Int(hit.code)),
             ("hash", text(&hit.key.hash)),
             ("hashDetails", object(hash_details)),
-            ("outputs", Json::Array(Vec::new())),
+            ("outputs", Json::Array(hit.key.outputs.iter().map(|output| text(output)).collect())),
             ("startTime", Json::Str(iso(hit.started))),
             ("target", object(vec![("project", text(project)), ("target", text(&self.target))])),
             ("taskId", Json::Str(hit.key.id.clone())),

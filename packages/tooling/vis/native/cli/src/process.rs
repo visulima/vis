@@ -119,6 +119,17 @@ pub(crate) mod reason {
     /// task would start under another shell. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_MISS_SCRIPT_SHELL: &str = "an npm script-shell setting the binary cannot rule out";
+    /// A run whose config declares task outputs and whose tasks do not all hit the cache (or that takes a flag): a
+    /// miss would have to store the outputs, and a restore beside a task that runs is not ordered as Node orders it.
+    /// A parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_OUTPUTS_NOT_ALL_HITS: &str =
+        "a run with declared task outputs that does not hit the cache for every task, or takes a flag";
+    /// A hit whose outputs the binary cannot restore as Node does: a manifest it cannot read as paths, a path that is
+    /// not a plain path below the workspace root or that reaches the cache or `.vis`, or, in a run of several tasks,
+    /// a path outside its own project or projects inside each other, where one restore could change another task's
+    /// key or race it. A parity gap.
+    pub(crate) const RUN_OUTPUTS_RESTORE: &str = "a cache hit whose outputs the binary cannot restore as Node does";
     /// An environment the binary cannot hand the task as Node would: a variable that is not text, no `PATH` or
     /// `VIS_VERSION`, or a macOS text encoding variable the Node runtime rewrites. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
@@ -351,6 +362,8 @@ mod kind_tests {
             RUN_NODE_OPTIONS => Kind::Parity,
             RUN_REGISTERED_SERVICES => Kind::Parity,
             RUN_MISS_DEPENDENCIES => Kind::Parity,
+            RUN_OUTPUTS_NOT_ALL_HITS => Kind::Parity,
+            RUN_OUTPUTS_RESTORE => Kind::Parity,
             RUN_MISS_ORDER => Kind::Parity,
             RUN_MISS_PLATFORM => Kind::Parity,
             RUN_MISS_SCRIPT_SHELL => Kind::Parity,
