@@ -1,0 +1,2181 @@
+//! A task's declared outputs inside a local cache entry, in the layout `Cache.put` and
+//! `Cache.restoreOutputs` (`src/cache.ts`, `archiveOutputsCompressed` and
+//! `restoreOutputsCompressed`) use, so either side reads what the other wrote:
+//!
+//! - `outputs.tar.br`: a tar archive of the output files in a brotli stream (text mode,
+//!   quality 4), each file under its workspace-relative path;
+//! - `outputs-manifest.json`: a JSON array of the output paths the archive was made from,
+//!   written last. A restore swaps at exactly these paths.
+//!
+//! The contract is that each side reads the other's archive, mode and mtime included. The
+//! bytes need not be equal (nothing hashes the archive), and are not: the Rust writer streams
+//! and the TypeScript writer builds the whole tar in memory.
+//!
+//! # What the TypeScript side does that this module reproduces
+//!
+//! Recorded by running it (`__tests__/unit/native-run-outputs-parity.test.ts`):
+//!
+//! - **Empty files, empty directories and symlinks do not survive a restore.** The archive
+//!   holds a 0-byte file (as a header with no data), but the extractor writes only entries
+//!   that have data, so the file is not restored. Directories and symlinks are never archived.
+//!   An output that is only such things leaves nothing in the extracted tree, and the swap
+//!   then fails on the missing source: the whole restore is `false` and the existing tree stays.
+//! - **Entry names are sanitised, not refused** (the tar reader does it before the traversal
+//!   check): `\` becomes `/`, a drive prefix and leading `/` are dropped, `.` and empty parts
+//!   vanish and `..` pops a part (`../x` is extracted as `x`). Only a name that is empty after
+//!   that, such as `..`, is refused, and one refusal fails the restore.
+//! - **A path over 100 bytes is stored cut short by the TypeScript writer** (its tar writer has a
+//!   100-byte name field and no long-name extension). Its reader does understand a GNU long
+//!   name. So a file under a long path that Node stored is restored under the cut-short name by
+//!   Node and by this module alike (a defect on the Node side, kept so both restore the same
+//!   tree), while an archive this module wrote holds the full name in a GNU long-name entry,
+//!   which Node restores correctly.
+//! - A file is created with `open(O_CREAT, mode)`, so the mode is subject to the umask and a
+//!   setuid bit may be dropped by the platform; with `preserve_perms` off it gets `0666`.
+//!   Directories made by the extraction get `0777` under the umask, and carry no mtime.
+//! - A manifest that is not a JSON array of strings, or that names the workspace root or an
+//!   empty path, makes the restore `false` and touches nothing. An empty array is a success
+//!   that does nothing.
+//!
+//! - **A pre-1970 mtime is stored as text with a minus sign** (`-2201441000` for 1960), because
+//!   its writer pads `-<octal>` on the left with zeros: a value within about four years of 1970
+//!   is `000000000-1`, which its reader takes as 0 (the epoch). The tar crate's own reader fails
+//!   on any of these, so the field is read here the way `parseInt(field, 8)` does (also a
+//!   base-256 negative), only when `preserve_mtime` is on, and the writer produces the same text
+//!   for a negative value.
+//! - **The seconds in a header** are those of the staged copy its writer archives. On Node 22 and
+//!   24 (macOS and Linux alike) that copy has the original's time rounded to the nearest
+//!   millisecond, because the asynchronous `cp` sets it through a `Date`; the writer then divides
+//!   by 1000 and truncates toward zero, so a time within half a millisecond below a second is
+//!   stored as the next second. `header_seconds` reproduces that. On Node 26 the copy keeps the
+//!   nanoseconds (and on macOS it was seen to do either from one run to the next), so for such a
+//!   time the TypeScript archive can hold the second below. The difference is one second, on
+//!   files whose time is within half a millisecond of a second boundary.
+//! - **Overlapping outputs.** Its writer copies the outputs concurrently, so for `dist` and
+//!   `dist/types/a.d.ts` which of the two reaches the manifest is a race, and its restore of a
+//!   manifest that holds both fails (the inner path is gone once `dist` has moved). Here a path
+//!   with an ancestor in the same list, and a repeated path (compared by components, so `./dist/`
+//!   is `dist`), is dropped, on store and on restore alike: the manifest of `["dist",
+//!   "dist/types/a.d.ts"]` is `["dist"]`, and a manifest that holds both restores.
+//!
+//! Where this module is stricter on purpose: a manifest path that is absolute or contains `..`
+//! is refused (the TypeScript side would join it into the cache entry's directory), and
+//! removing a replaced or discarded tree makes a read-only directory writable first, so a
+//! read-only old output never leaves an `.old-` path behind. An existing destination is found
+//! with `symlink_metadata`, so a dangling symlink there is backed up and put back by a rollback,
+//! where a restore that follows links would replace it with no way back.
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::fmt;
+use std::fs::{self, File, FileTimes, OpenOptions};
+use std::io::{self, BufWriter, Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::cache_write::unique_id;
+
+/// The archive of an entry's outputs.
+pub const ARCHIVE_FILE: &str = "outputs.tar.br";
+/// The sidecar naming the output paths the archive holds.
+pub const MANIFEST_FILE: &str = "outputs-manifest.json";
+
+/// `BROTLI_PARAM_QUALITY` of `BROTLI_COMPRESS_OPTIONS` in `src/archive.ts`.
+const BROTLI_QUALITY: i32 = 4;
+const BROTLI_BUFFER: usize = 64 * 1024;
+
+/// Why outputs were not written. `Display` reads `outputs write failed: <message>`.
+#[derive(Debug)]
+pub struct OutputsError {
+    operation: &'static str,
+    path: PathBuf,
+    source: io::Error,
+}
+
+impl fmt::Display for OutputsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "outputs write failed: {} ({} {})", self.source, self.operation, self.path.display())
+    }
+}
+
+impl std::error::Error for OutputsError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+fn write_error<'a>(operation: &'static str, path: &'a Path) -> impl FnOnce(io::Error) -> OutputsError + 'a {
+    move |source| OutputsError { operation, path: path.to_path_buf(), source }
+}
+
+/// A file to archive: its parts of the workspace-relative path, and what the header records.
+struct SourceFile {
+    parts: Vec<String>,
+    source: PathBuf,
+    mode: u32,
+    /// Seconds since the epoch, negative before 1970.
+    mtime: i64,
+}
+
+/// Archives `relative_paths` (workspace-relative, already resolved: this does not expand
+/// globs) of `workspace_root` into `entry_dir` as `outputs.tar.br` and `outputs-manifest.json`,
+/// as `archiveOutputsCompressed` does after `resolveOutputs`.
+///
+/// Returns the paths that were archived, in input order, which is the manifest; `None`, with
+/// nothing written, when none was. A path that has an ancestor in the list, or repeats one, is
+/// left out of the manifest and of the archive (see the module documentation). A path is skipped, as one that cannot be copied is on the
+/// TypeScript side, when it does not exist, cannot be read, holds a named pipe or socket, a
+/// name that is not UTF-8, or is not a plain relative path (absolute, empty or with `..`).
+///
+/// The archive is what `collectEntries` (`src/archive.ts`) lists, depth first with the names of
+/// each directory in UTF-16 code unit order: regular files only (symlinks and special files are
+/// left out, a directory with no file in it does not appear), with the low 12 bits of the mode
+/// and the mtime in seconds.
+///
+/// On an error the archive and the manifest this call wrote are removed, and the caller
+/// discards `entry_dir` (it is the temporary directory `Cache.put` swaps into place).
+pub fn write_outputs(
+    workspace_root: &Path,
+    entry_dir: &Path,
+    relative_paths: &[String],
+) -> Result<Option<Vec<String>>, OutputsError> {
+    let mut staged = Vec::new();
+    let mut found = Vec::new();
+
+    for relative in relative_paths {
+        if let Some(files) = stage_output(workspace_root, relative) {
+            staged.push(relative.clone());
+            found.push(files);
+        }
+    }
+
+    if staged.is_empty() {
+        return Ok(None);
+    }
+
+    // The collapse is over what could be staged: an ancestor that could not be copied does not
+    // stand for the paths below it.
+    let kept = non_overlapping(&staged);
+    let mut files: Vec<SourceFile> = Vec::new();
+    let mut manifest_paths = Vec::with_capacity(kept.len());
+
+    for index in kept {
+        manifest_paths.push(staged[index].clone());
+        files.append(&mut found[index]);
+    }
+
+    let staged = manifest_paths;
+
+    files.sort_by(|a, b| cmp_parts(&a.parts, &b.parts));
+    files.dedup_by(|a, b| a.parts == b.parts);
+
+    let archive = entry_dir.join(ARCHIVE_FILE);
+
+    if let Err(error) = write_archive(&archive, &files) {
+        let _ = fs::remove_file(&archive);
+
+        return Err(error);
+    }
+
+    let manifest = entry_dir.join(MANIFEST_FILE);
+    // `JSON.stringify` of an array of strings: no spaces, the same escapes.
+    let written = serde_json::to_string(&staged)
+        .map_err(|error| OutputsError {
+            operation: "serialise",
+            path: manifest.clone(),
+            source: io::Error::other(error),
+        })
+        .and_then(|json| fs::write(&manifest, json).map_err(write_error("write", &manifest)));
+
+    if let Err(error) = written {
+        let _ = fs::remove_file(&archive);
+        let _ = fs::remove_file(&manifest);
+
+        return Err(error);
+    }
+
+    Ok(Some(staged))
+}
+
+/// The indices of the paths that stay when a path with an ancestor in the list, and a repeat of
+/// an earlier path, are dropped. Paths are compared by their components; every path given must
+/// be a plain relative path (an invalid one is kept as it is). The order is the input's.
+fn non_overlapping(paths: &[String]) -> Vec<usize> {
+    let parts: Vec<Option<Vec<&str>>> = paths.iter().map(|path| path_parts(path)).collect();
+    let mut first: HashMap<&[&str], usize> = HashMap::new();
+
+    for (index, parts) in parts.iter().enumerate() {
+        if let Some(parts) = parts {
+            first.entry(parts.as_slice()).or_insert(index);
+        }
+    }
+
+    (0..paths.len())
+        .filter(|&index| match &parts[index] {
+            None => true,
+            Some(parts) => {
+                first.get(parts.as_slice()) == Some(&index)
+                    && (1..parts.len()).all(|length| !first.contains_key(&parts[..length]))
+            }
+        })
+        .collect()
+}
+
+/// The parts of a workspace-relative path, or `None` when it is not a plain relative path.
+fn path_parts(relative: &str) -> Option<Vec<&str>> {
+    if relative.starts_with('/') || relative.starts_with('\\') {
+        return None;
+    }
+
+    let mut parts = Vec::new();
+
+    for part in relative.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => return None,
+            other if is_plain_name(other) => parts.push(other),
+            _ => return None,
+        }
+    }
+
+    (!parts.is_empty()).then_some(parts)
+}
+
+/// One ordinary name: no separator, drive or root of the platform in it. A part that is not
+/// would make `PathBuf::push` replace or leave the base path (`C:` on Windows). On Unix every
+/// part left after the `..` and empty checks passes, whatever characters it has.
+fn is_plain_name(part: &str) -> bool {
+    let mut components = Path::new(part).components();
+
+    matches!((components.next(), components.next()), (Some(Component::Normal(_)), None))
+}
+
+/// The files `fs.cp` plus `collectEntries` take from one output, or `None` when the copy would
+/// have failed (so the path is not staged and not in the manifest).
+fn stage_output(workspace_root: &Path, relative: &str) -> Option<Vec<SourceFile>> {
+    let parts: Vec<String> = path_parts(relative)?.into_iter().map(str::to_owned).collect();
+    let mut source = workspace_root.to_path_buf();
+
+    source.extend(&parts);
+
+    let file_type = fs::symlink_metadata(&source).ok()?.file_type();
+    let mut files = Vec::new();
+
+    collect(&source, parts, file_type, &mut files).ok()?;
+
+    Some(files)
+}
+
+fn collect(path: &Path, parts: Vec<String>, file_type: fs::FileType, files: &mut Vec<SourceFile>) -> io::Result<()> {
+    if file_type.is_dir() {
+        for child in fs::read_dir(path)? {
+            let child = child?;
+            let name = child
+                .file_name()
+                .into_string()
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "a name that is not UTF-8"))?;
+            let mut child_parts = parts.clone();
+
+            child_parts.push(name);
+            collect(&child.path(), child_parts, child.file_type()?, files)?;
+        }
+
+        Ok(())
+    } else if file_type.is_file() {
+        // The open is the readability check `cp` makes; the same handle gives the header's fields.
+        let metadata = File::open(path)?.metadata()?;
+
+        files.push(SourceFile {
+            parts,
+            source: path.to_path_buf(),
+            mode: mode_bits(&metadata),
+            mtime: metadata.modified().map_or(0, header_seconds),
+        });
+
+        Ok(())
+    } else if is_pipe_or_socket(&file_type) {
+        Err(io::Error::new(io::ErrorKind::InvalidInput, "a named pipe or socket cannot be copied"))
+    } else {
+        // A symlink, or a device node: copied or not, `collectEntries` leaves it out.
+        Ok(())
+    }
+}
+
+/// The seconds the TypeScript writer records for a modification time on Node 22 and 24. It
+/// archives a staged copy of the file, and its asynchronous `cp` with `preserveTimestamps` gives
+/// the copy the time of the original through a `Date`, which holds whole milliseconds:
+/// `Math.round(mtimeMs)`, with `mtimeMs` computed as Node's `stat` does (`sec * 1000 + nsec / 1e6`
+/// in a double, so a time within half a millisecond below a second is the next second). Its tar
+/// writer then divides the copy's milliseconds by 1000 and truncates toward zero.
+///
+/// Node 26 was seen to keep the nanoseconds of the copy, which gives the second below for such a
+/// time; the module documentation says so.
+fn header_seconds(modified: SystemTime) -> i64 {
+    let (seconds, nanos) = match modified.duration_since(UNIX_EPOCH) {
+        Ok(after) => (i64::try_from(after.as_secs()).unwrap_or(i64::MAX), after.subsec_nanos()),
+        Err(before) => {
+            let before = before.duration();
+            let whole = i64::try_from(before.as_secs()).unwrap_or(i64::MAX);
+
+            // `statx` reports a time before the epoch as a negative second and a positive fraction.
+            match before.subsec_nanos() {
+                0 => (-whole, 0),
+                fraction => (-whole - 1, 1_000_000_000 - fraction),
+            }
+        }
+    };
+    let milliseconds = seconds as f64 * 1000.0 + f64::from(nanos) / 1e6;
+
+    // `Math.round` rounds a half up; the cast cuts toward zero, as the division by 1000 does.
+    ((milliseconds + 0.5).floor() as i64) / 1000
+}
+
+/// The 12-byte mtime field of a header the way the TypeScript writer writes it:
+/// `padStart(11, "0")` of the octal text (`-<octal>` below zero, so the zeros land left of the
+/// minus sign), cut at 12 bytes, the rest NUL.
+fn mtime_field(seconds: i64) -> [u8; 12] {
+    let octal = if seconds < 0 { format!("-{:o}", seconds.unsigned_abs()) } else { format!("{seconds:o}") };
+    let text = format!("{octal:0>11}");
+    let mut field = [0_u8; 12];
+    let length = text.len().min(12);
+
+    field[..length].copy_from_slice(&text.as_bytes()[..length]);
+
+    field
+}
+
+/// The value of a header's mtime field as `parseInt(field, 8)` reads it (an optional sign, then
+/// octal digits up to the first other byte), or a base-256 number when the top bit is set.
+/// `None` when it holds no number. The tar crate's own reader fails on a minus sign.
+fn parse_mtime_field(field: &[u8; 12]) -> Option<i64> {
+    if field[0] & 0x80 != 0 {
+        let mut value: i128 = if field[0] == 0xff { -1 } else { 0 };
+
+        for &byte in &field[1..] {
+            value = (value << 8) | i128::from(byte);
+        }
+
+        return i64::try_from(value).ok();
+    }
+
+    let text = field.iter().take_while(|&&byte| byte != 0).map(|&byte| char::from(byte)).collect::<String>();
+    let text = text.trim_start();
+    let (negative, digits) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    let digits: String = digits.chars().take_while(|digit| ('0'..='7').contains(digit)).collect();
+    let magnitude = i64::from_str_radix(&digits, 8).ok()?;
+
+    Some(if negative { -magnitude } else { magnitude })
+}
+
+fn system_time(seconds: i64) -> Option<SystemTime> {
+    let offset = Duration::from_secs(seconds.unsigned_abs());
+
+    if seconds < 0 {
+        UNIX_EPOCH.checked_sub(offset)
+    } else {
+        UNIX_EPOCH.checked_add(offset)
+    }
+}
+
+#[cfg(unix)]
+fn is_pipe_or_socket(file_type: &fs::FileType) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+
+    file_type.is_fifo() || file_type.is_socket()
+}
+
+#[cfg(not(unix))]
+fn is_pipe_or_socket(_: &fs::FileType) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn mode_bits(metadata: &fs::Metadata) -> u32 {
+    use std::os::unix::fs::MetadataExt;
+
+    metadata.mode() & 0o7777
+}
+
+#[cfg(not(unix))]
+fn mode_bits(metadata: &fs::Metadata) -> u32 {
+    if metadata.permissions().readonly() {
+        0o444
+    } else {
+        0o644
+    }
+}
+
+/// `a < b` of JavaScript strings: UTF-16 code units, which is not the byte order of UTF-8
+/// once a name has a character outside the basic plane.
+fn cmp_utf16(a: &str, b: &str) -> Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
+}
+
+/// The order of a depth-first walk that sorts the names of each directory: part by part.
+fn cmp_parts(a: &[String], b: &[String]) -> Ordering {
+    for (left, right) in a.iter().zip(b) {
+        match cmp_utf16(left, right) {
+            Ordering::Equal => {}
+            other => return other,
+        }
+    }
+
+    a.len().cmp(&b.len())
+}
+
+fn write_archive(archive: &Path, files: &[SourceFile]) -> Result<(), OutputsError> {
+    let file = File::create(archive).map_err(write_error("create", archive))?;
+    let params = brotli::enc::BrotliEncoderParams {
+        quality: BROTLI_QUALITY,
+        mode: brotli::enc::backward_references::BrotliEncoderMode::BROTLI_MODE_TEXT,
+        ..Default::default()
+    };
+    let encoder = brotli::CompressorWriter::with_params(BufWriter::new(file), BROTLI_BUFFER, &params);
+    let mut builder = tar::Builder::new(encoder);
+    let mut data = Vec::new();
+
+    for source in files {
+        data.clear();
+
+        File::open(&source.source)
+            .and_then(|mut opened| opened.read_to_end(&mut data))
+            .map_err(write_error("read", &source.source))?;
+
+        let mut header = tar::Header::new_gnu();
+
+        header.set_size(data.len() as u64);
+        header.set_mode(source.mode);
+        // Set again below as the text the TypeScript writer writes, which `set_mtime` cannot for a negative value.
+        header.as_old_mut().mtime = mtime_field(source.mtime);
+        header.set_uid(0);
+        header.set_gid(0);
+
+        // A name over 100 bytes goes into a GNU long-name entry: what the TypeScript reader
+        // understands, unlike its own writer, which cuts the name.
+        builder
+            .append_data(&mut header, source.parts.join("/"), data.as_slice())
+            .map_err(write_error("write", archive))?;
+    }
+
+    let encoder = builder.into_inner().map_err(write_error("write", archive))?;
+    let mut buffered = encoder.finish().map_err(write_error("write", archive))?;
+
+    buffered.flush().map_err(write_error("write", archive))
+}
+
+/// Per-call fidelity of a restore. Both default to `true`, as `ExtractOptions` does.
+#[derive(Clone, Copy, Debug)]
+pub struct RestoreOptions {
+    pub preserve_mtime: bool,
+    pub preserve_perms: bool,
+}
+
+impl Default for RestoreOptions {
+    fn default() -> Self {
+        Self { preserve_mtime: true, preserve_perms: true }
+    }
+}
+
+/// Why a restore did not happen: the cache entry or the extraction was unusable, or a swap
+/// step failed (and was rolled back). `Cache.restoreOutputs` answers `false` for all of them.
+#[derive(Debug)]
+pub struct RestoreError(String);
+
+impl fmt::Display for RestoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "outputs restore failed: {}", self.0)
+    }
+}
+
+impl std::error::Error for RestoreError {}
+
+fn failed(step: &str, detail: impl fmt::Display) -> RestoreError {
+    RestoreError(format!("{step}: {detail}"))
+}
+
+/// Restores the outputs `entry_dir` holds into `workspace_root`, as `restoreOutputsCompressed`
+/// does. `Ok` is its `true`: the outputs are in place, or the entry has no archive and there
+/// is nothing to do. `Err` is its `false`, and the workspace is as it was.
+///
+/// 1. The archive is extracted into `<entry>/.restore-<id>`.
+/// 2. The manifest gives the swap roots, the exact output paths and not the archive's top
+///    directory (which for `packages/x/dist` is `packages`, with every sibling in it).
+///    No manifest, or one that is not an array of strings, is a failure; a path that is empty,
+///    the workspace root, absolute or with `..` is too, before anything moves.
+/// 3. For each path, in sorted order: the extracted tree is moved to `<path>.restoring-<id>`
+///    (a copy when it is on another file system), an existing `<path>` is moved to
+///    `<path>.old-<id>`, and the new tree is moved to `<path>`.
+/// 4. Any failure undoes every step, so the old trees are back and no new tree is in place;
+///    after a success the old trees are removed.
+///
+/// No `.restore-`, `.restoring-`, `.old-` or `.failed-` path is left behind, except an
+/// `.old-` tree whose move back failed, which is kept rather than deleted. Directories the
+/// swap had to create above a path stay.
+pub fn restore_outputs(workspace_root: &Path, entry_dir: &Path, options: RestoreOptions) -> Result<(), RestoreError> {
+    restore_with(workspace_root, entry_dir, options, &|from, to| fs::rename(from, to))
+}
+
+struct Swap {
+    /// The path in the workspace.
+    destination: PathBuf,
+    /// Where the new tree waits next to it.
+    prepared: PathBuf,
+    /// Where the old tree waits while the new one is installed.
+    backup: PathBuf,
+    /// The parts of the path inside the extracted tree.
+    parts: Vec<String>,
+    backed_up: bool,
+    installed: bool,
+}
+
+/// [`restore_outputs`] with the rename as a parameter, which is how a test makes it fail or
+/// cross a file system.
+fn restore_with(
+    workspace_root: &Path,
+    entry_dir: &Path,
+    options: RestoreOptions,
+    rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
+) -> Result<(), RestoreError> {
+    let archive = entry_dir.join(ARCHIVE_FILE);
+
+    // No archive, readable or not: the entry has no saved outputs.
+    if fs::metadata(&archive).is_err() {
+        return Ok(());
+    }
+
+    let staging = entry_dir.join(format!(".restore-{}", unique_id()));
+    let mut swaps = Vec::new();
+    let result = swap(workspace_root, entry_dir, &archive, &staging, options, rename, &mut swaps);
+
+    if result.is_err() {
+        roll_back(&mut swaps, rename);
+    }
+
+    remove_tree(&staging);
+
+    for swap in &swaps {
+        remove_tree(&swap.prepared);
+
+        // A backup that is still the only copy of the old tree stays for the operator.
+        if swap.backed_up && !swap.installed {
+            continue;
+        }
+
+        remove_tree(&swap.backup);
+    }
+
+    result
+}
+
+fn swap(
+    workspace_root: &Path,
+    entry_dir: &Path,
+    archive: &Path,
+    staging: &Path,
+    options: RestoreOptions,
+    rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
+    swaps: &mut Vec<Swap>,
+) -> Result<(), RestoreError> {
+    extract(archive, staging, options).map_err(|error| failed("extract", error))?;
+
+    let manifest = read_manifest(entry_dir)?;
+    let id = unique_id();
+
+    // Every path is checked before any is dropped: an unsafe one fails the restore wherever it is.
+    if let Some(entry) = manifest.iter().find(|entry| path_parts(entry).is_none()) {
+        return Err(failed("manifest", format!("{entry:?} is not a path inside the workspace")));
+    }
+
+    for index in non_overlapping(&manifest) {
+        let entry = &manifest[index];
+        let Some(parts) = path_parts(entry) else { continue };
+        let mut destination = workspace_root.to_path_buf();
+
+        destination.extend(&parts);
+
+        if !destination.starts_with(workspace_root) {
+            return Err(failed("manifest", format!("{entry:?} is not a path inside the workspace")));
+        }
+
+        swaps.push(Swap {
+            prepared: suffixed(&destination, &format!(".restoring-{id}")),
+            backup: suffixed(&destination, &format!(".old-{id}")),
+            destination,
+            parts: parts.into_iter().map(str::to_owned).collect(),
+            backed_up: false,
+            installed: false,
+        });
+    }
+
+    // Pre-position: next to the destination, so that the install is a rename inside one directory.
+    for swap in swaps.iter() {
+        let mut extracted = staging.to_path_buf();
+
+        extracted.extend(&swap.parts);
+
+        if let Some(parent) = swap.destination.parent() {
+            fs::create_dir_all(parent).map_err(|error| failed("mkdir", format!("{error} ({})", parent.display())))?;
+        }
+
+        match rename(&extracted, &swap.prepared) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
+                copy_tree(&extracted, &swap.prepared, options.preserve_mtime)
+                    .map_err(|error| failed("copy", format!("{error} ({})", extracted.display())))?;
+            }
+            Err(error) => return Err(failed("pre-position", format!("{error} ({})", extracted.display()))),
+        }
+    }
+
+    // Backup: whatever is at the destination moves aside, a link included (a dangling one
+    // has nothing to stat), so that a rollback can put it back.
+    for swap in swaps.iter_mut() {
+        if fs::symlink_metadata(&swap.destination).is_err() {
+            continue;
+        }
+
+        rename(&swap.destination, &swap.backup)
+            .map_err(|error| failed("backup", format!("{error} ({})", swap.destination.display())))?;
+        swap.backed_up = true;
+    }
+
+    // Install.
+    for swap in swaps.iter_mut() {
+        rename(&swap.prepared, &swap.destination)
+            .map_err(|error| failed("install", format!("{error} ({})", swap.destination.display())))?;
+        swap.installed = true;
+    }
+
+    for swap in swaps.iter().filter(|swap| swap.backed_up) {
+        remove_tree(&swap.backup);
+    }
+
+    Ok(())
+}
+
+/// Undoes the steps in order using renames only: a tree that was installed goes aside and the
+/// backup comes back.
+fn roll_back(swaps: &mut [Swap], rename: &dyn Fn(&Path, &Path) -> io::Result<()>) {
+    for swap in swaps {
+        if swap.installed {
+            let trash = suffixed(&swap.destination, &format!(".failed-{}", unique_id()));
+            let _ = rename(&swap.destination, &trash);
+
+            if swap.backed_up {
+                let _ = rename(&swap.backup, &swap.destination);
+            }
+
+            swap.installed = false;
+
+            remove_tree(&trash);
+        } else if swap.backed_up {
+            let _ = rename(&swap.backup, &swap.destination);
+        }
+    }
+}
+
+fn suffixed(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = OsString::from(path);
+
+    name.push(suffix);
+
+    PathBuf::from(name)
+}
+
+/// The array of output paths, sorted as `Array.prototype.sort` does. Not yet checked or collapsed.
+fn read_manifest(entry_dir: &Path) -> Result<Vec<String>, RestoreError> {
+    let path = entry_dir.join(MANIFEST_FILE);
+    let bytes = fs::read(&path).map_err(|error| failed("manifest", format!("{error} ({})", path.display())))?;
+    let mut manifest: Vec<String> = serde_json::from_str(&String::from_utf8_lossy(&bytes))
+        .map_err(|error| failed("manifest", format!("not a JSON array of strings: {error}")))?;
+
+    manifest.sort_by(|a, b| cmp_utf16(a, b));
+
+    Ok(manifest)
+}
+
+/// Extracts the archive into `staging` as `extractTarBrotli` does: files with data only,
+/// under sanitised names, with the mode and mtime of the header.
+fn extract(archive: &Path, staging: &Path, options: RestoreOptions) -> io::Result<()> {
+    fs::create_dir_all(staging)?;
+
+    let decoder = brotli::Decompressor::new(File::open(archive)?, BROTLI_BUFFER);
+    let mut tar = tar::Archive::new(decoder);
+
+    for entry in tar.entries()? {
+        let mut entry = entry?;
+
+        if entry.header().size()? == 0
+            || !(entry.header().entry_type().is_file() || entry.header().entry_type().is_contiguous())
+        {
+            continue;
+        }
+
+        let name = sanitize_path(&String::from_utf8_lossy(&entry.path_bytes()));
+        let Some(target) = safe_join(staging, &name) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("refusing to extract tar entry with unsafe path: {name}"),
+            ));
+        };
+
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+
+        let mode = if options.preserve_perms { Some(entry.header().mode()?) } else { None };
+        // Read only when it is used: a header whose mtime this reader cannot parse still restores
+        // without it, as the TypeScript restore with `preserveMtime` off does.
+        let mtime = options.preserve_mtime.then(|| entry.header().as_old().mtime);
+        let mut file = create_file(&target, mode)?;
+
+        io::copy(&mut entry, &mut file)?;
+
+        if let Some(field) = mtime {
+            let time = parse_mtime_field(&field).and_then(system_time).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("{name}: the mtime field is not a time"))
+            })?;
+
+            file.set_times(FileTimes::new().set_accessed(time).set_modified(time))?;
+        }
+    }
+
+    // The whole stream, as `decompressBuffer` reads it: damage after the last entry fails too.
+    io::copy(&mut tar.into_inner(), &mut io::sink())?;
+
+    Ok(())
+}
+
+#[cfg(unix)]
+fn create_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut options = OpenOptions::new();
+
+    options.write(true).create(true).truncate(true);
+
+    if let Some(mode) = mode {
+        options.mode(mode);
+    }
+
+    options.open(path)
+}
+
+#[cfg(not(unix))]
+fn create_file(path: &Path, _mode: Option<u32>) -> io::Result<File> {
+    OpenOptions::new().write(true).create(true).truncate(true).open(path)
+}
+
+/// The name clean-up the TypeScript tar reader applies to every entry before the traversal check.
+fn sanitize_path(path: &str) -> String {
+    let mut normalized = path.replace('\\', "/");
+    let bytes = normalized.as_bytes();
+
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/' {
+        normalized.drain(..3);
+    }
+
+    let normalized = normalized.trim_start_matches('/');
+    let leading_dot_slash = normalized.starts_with("./");
+    let mut resolved: Vec<&str> = Vec::new();
+
+    for part in normalized.split('/') {
+        match part {
+            ".." => {
+                resolved.pop();
+            }
+            "." | "" => {}
+            other => resolved.push(other),
+        }
+    }
+
+    let mut result = resolved.join("/");
+
+    if leading_dot_slash && !result.starts_with("./") {
+        result.insert_str(0, "./");
+    }
+
+    if path.ends_with('/') && !result.ends_with('/') {
+        result.push('/');
+    }
+
+    result
+}
+
+/// `safeJoinForExtract` (`src/archive.ts`): where an entry named `name` is written inside
+/// `destination`, or `None` when the name is empty, absolute, has a drive prefix or leaves
+/// `destination`.
+fn safe_join(destination: &Path, name: &str) -> Option<PathBuf> {
+    let bytes = name.as_bytes();
+
+    if name.is_empty()
+        || name == "."
+        || name == "./"
+        || name.starts_with('/')
+        || name.starts_with('\\')
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'/' || bytes[2] == b'\\'))
+    {
+        return None;
+    }
+
+    let mut parts: Vec<&str> = Vec::new();
+
+    for part in name.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other if is_plain_name(other) => parts.push(other),
+            _ => return None,
+        }
+    }
+
+    let mut joined = destination.to_path_buf();
+
+    joined.extend(parts);
+
+    joined.starts_with(destination).then_some(joined)
+}
+
+/// `cp -r` with the mode, and the mtime when asked: the pre-position across file systems.
+fn copy_tree(from: &Path, to: &Path, preserve_mtime: bool) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(from)?;
+
+    if metadata.is_dir() {
+        fs::create_dir(to)?;
+
+        for child in fs::read_dir(from)? {
+            let child = child?;
+
+            copy_tree(&child.path(), &to.join(child.file_name()), preserve_mtime)?;
+        }
+
+        return Ok(());
+    }
+
+    // `fs::copy` keeps the permission bits.
+    fs::copy(from, to)?;
+
+    if preserve_mtime {
+        if let Ok(modified) = metadata.modified() {
+            // A read-only handle is enough to set the times, except on Windows.
+            let handle = OpenOptions::new().write(cfg!(windows)).read(true).open(to)?;
+
+            handle.set_times(FileTimes::new().set_accessed(modified).set_modified(modified))?;
+        }
+    }
+
+    Ok(())
+}
+
+/// Removes a file, link or directory tree, best effort. A directory that is not writable is
+/// made writable first, which a plain removal (`rm -rf` in `restoreOutputsCompressed`) does not.
+fn remove_tree(path: &Path) {
+    let Ok(metadata) = fs::symlink_metadata(path) else { return };
+
+    if !metadata.is_dir() {
+        let _ = fs::remove_file(path);
+
+        return;
+    }
+
+    if fs::remove_dir_all(path).is_err() {
+        make_writable(path);
+
+        let _ = fs::remove_dir_all(path);
+    }
+}
+
+#[cfg(unix)]
+fn make_writable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Ok(metadata) = fs::symlink_metadata(path) else { return };
+
+    if !metadata.is_dir() {
+        return;
+    }
+
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(metadata.permissions().mode() | 0o700));
+
+    if let Ok(children) = fs::read_dir(path) {
+        for child in children.flatten() {
+            make_writable(&child.path());
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn make_writable(_: &Path) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+
+    /// A temporary directory, removed (read-only trees included) when it goes out of scope.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+
+            let unique = NEXT.fetch_add(1, AtomicOrdering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("outputs-{name}-{}-{unique}", std::process::id()));
+
+            remove_tree(&dir);
+            fs::create_dir_all(&dir).unwrap();
+
+            Self(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            remove_tree(&self.0);
+        }
+    }
+
+    /// A workspace and a cache entry directory side by side, removed with `cleanup`.
+    struct Fixture {
+        workspace: PathBuf,
+        entry: PathBuf,
+        cleanup: Scratch,
+    }
+
+    fn fixture(name: &str) -> Fixture {
+        let cleanup = Scratch::new(name);
+        let workspace = cleanup.0.join("ws");
+        let entry = cleanup.0.join("entry");
+
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&entry).unwrap();
+
+        Fixture { workspace, entry, cleanup }
+    }
+
+    fn put(workspace: &Path, path: &str, content: &str) {
+        let target = workspace.join(path);
+
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(target, content).unwrap();
+    }
+
+    fn paths(list: &[&str]) -> Vec<String> {
+        list.iter().map(|path| (*path).to_owned()).collect()
+    }
+
+    fn store(workspace: &Path, entry: &Path, list: &[&str]) -> Option<Vec<String>> {
+        write_outputs(workspace, entry, &paths(list)).unwrap()
+    }
+
+    fn restore(workspace: &Path, entry: &Path) -> Result<(), RestoreError> {
+        restore_outputs(workspace, entry, RestoreOptions::default())
+    }
+
+    /// Every path under `root` with the kind, mode and size of files, sorted.
+    fn tree(root: &Path) -> Vec<String> {
+        fn walk(root: &Path, relative: &str, out: &mut Vec<String>) {
+            let mut names: Vec<_> =
+                fs::read_dir(root.join(relative)).unwrap().map(|e| e.unwrap().file_name()).collect();
+
+            names.sort();
+
+            for name in names {
+                let child = if relative.is_empty() {
+                    name.to_string_lossy().into_owned()
+                } else {
+                    format!("{relative}/{}", name.to_string_lossy())
+                };
+                let metadata = fs::symlink_metadata(root.join(&child)).unwrap();
+
+                if metadata.is_dir() {
+                    out.push(format!("{child}/"));
+                    walk(root, &child, out);
+                } else if metadata.is_symlink() {
+                    out.push(format!("{child} ->"));
+                } else {
+                    out.push(format!("{child} {:o} {}", mode_bits(&metadata), metadata.len()));
+                }
+            }
+        }
+
+        let mut out = Vec::new();
+
+        walk(root, "", &mut out);
+
+        out
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+
+        names.sort();
+
+        names
+    }
+
+    /// No swap path anywhere under `base`.
+    fn assert_no_leftovers(base: &Path) {
+        fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
+            for child in fs::read_dir(dir).unwrap() {
+                let path = child.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+
+                if [".restore-", ".restoring-", ".old-", ".failed-", ".outputs-stage-"]
+                    .iter()
+                    .any(|mark| name.contains(mark))
+                {
+                    found.push(path.clone());
+                }
+
+                if path.is_dir() && !path.is_symlink() {
+                    walk(&path, found);
+                }
+            }
+        }
+
+        let mut found = Vec::new();
+
+        walk(base, &mut found);
+
+        assert!(found.is_empty(), "leftover swap paths: {found:?}");
+    }
+
+    /// The entries of a stored archive: name, mode, mtime and bytes, in archive order.
+    fn archive_entries(entry: &Path) -> Vec<(String, u32, u64, Vec<u8>)> {
+        let decoder = brotli::Decompressor::new(File::open(entry.join(ARCHIVE_FILE)).unwrap(), 4096);
+        let mut archive = tar::Archive::new(decoder);
+        let mut found = Vec::new();
+
+        for item in archive.entries().unwrap() {
+            let mut item = item.unwrap();
+            let mut bytes = Vec::new();
+
+            item.read_to_end(&mut bytes).unwrap();
+            found.push((
+                String::from_utf8_lossy(&item.path_bytes()).into_owned(),
+                item.header().mode().unwrap(),
+                item.header().mtime().unwrap(),
+                bytes,
+            ));
+        }
+
+        found
+    }
+
+    /// A tar archive of raw `(name, content)` entries, names written as given (a `..` or an
+    /// absolute name included), in a brotli stream, as `entry/outputs.tar.br`.
+    fn write_raw_archive(entry: &Path, files: &[(&str, &[u8])]) {
+        write_raw_archive_with(entry, files, None);
+    }
+
+    /// [`write_raw_archive`] with the 12 bytes of every header's mtime field as given.
+    fn write_raw_archive_with(entry: &Path, files: &[(&str, &[u8])], mtime_field: Option<[u8; 12]>) {
+        let mut tar = Vec::new();
+
+        for (name, content) in files {
+            let mut header = tar::Header::new_gnu();
+
+            header.set_size(content.len() as u64);
+            header.set_mode(0o644);
+            header.set_mtime(1_700_000_000);
+            header.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+
+            if let Some(field) = mtime_field {
+                header.as_old_mut().mtime = field;
+            }
+
+            header.set_cksum();
+            tar.extend_from_slice(header.as_bytes());
+            tar.extend_from_slice(content);
+            tar.resize(tar.len().div_ceil(512) * 512, 0);
+        }
+
+        tar.resize(tar.len() + 1024, 0);
+
+        let mut compressed = Vec::new();
+        let mut writer = brotli::CompressorWriter::new(&mut compressed, 4096, 4, 22);
+
+        writer.write_all(&tar).unwrap();
+        drop(writer);
+        fs::write(entry.join(ARCHIVE_FILE), compressed).unwrap();
+    }
+
+    fn write_manifest(entry: &Path, json: &str) {
+        fs::write(entry.join(MANIFEST_FILE), json).unwrap();
+    }
+
+    #[test]
+    fn an_output_directory_round_trips_with_mode_and_mtime() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("round-trip");
+
+        put(&workspace, "dist/a.js", "a");
+        put(&workspace, "dist/sub/b.js", "bb");
+        chmod(&workspace.join("dist/a.js"), 0o755);
+
+        let time = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+
+        File::open(workspace.join("dist/sub/b.js")).unwrap().set_times(FileTimes::new().set_modified(time)).unwrap();
+
+        let before = tree(&workspace);
+
+        assert_eq!(store(&workspace, &entry, &["dist"]), Some(paths(&["dist"])));
+        assert_eq!(names(&entry), [MANIFEST_FILE, ARCHIVE_FILE]);
+        assert_eq!(fs::read_to_string(entry.join(MANIFEST_FILE)).unwrap(), r#"["dist"]"#);
+
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(tree(&workspace), before);
+        assert_eq!(fs::metadata(workspace.join("dist/sub/b.js")).unwrap().modified().unwrap(), time);
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    fn chmod(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[cfg(not(unix))]
+    fn chmod(_: &Path, _: u32) {}
+
+    #[test]
+    fn archive_entries_are_sorted_depth_first_by_utf16_code_units() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("order");
+
+        // U+FF5E is one UTF-16 unit above the surrogates; an emoji is a surrogate pair, so it sorts
+        // first in code units and last in UTF-8 bytes.
+        for name in ["b", "a/z", "a/B", "\u{ff5e}", "\u{1f600}", "a.txt"] {
+            put(&workspace, &format!("dist/{name}"), "x");
+        }
+
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        let order: Vec<String> = archive_entries(&entry).into_iter().map(|e| e.0).collect();
+
+        // `a` sorts before `a.txt`, so the directory and everything in it comes first.
+        assert_eq!(order, ["dist/a/B", "dist/a/z", "dist/a.txt", "dist/b", "dist/\u{1f600}", "dist/\u{ff5e}"]);
+    }
+
+    #[test]
+    fn bytes_after_the_brotli_stream_are_ignored() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("trailing");
+
+        put(&workspace, "dist/a", "a");
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        let mut bytes = fs::read(entry.join(ARCHIVE_FILE)).unwrap();
+
+        bytes.extend([0xff; 16]);
+        fs::write(entry.join(ARCHIVE_FILE), bytes).unwrap();
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+
+        // The TypeScript reader's answer to this depends on timing (its stream sometimes aborts on
+        // the extra bytes), so it is not pinned against it.
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(fs::read_to_string(workspace.join("dist/a")).unwrap(), "a");
+    }
+
+    #[test]
+    fn several_outputs_share_a_parent_and_one_swap_leaves_the_siblings() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("siblings");
+
+        put(&workspace, "packages/x/dist/x.js", "x");
+        put(&workspace, "packages/y/dist/y.js", "y");
+        put(&workspace, "packages/x/src/keep.ts", "src");
+
+        store(&workspace, &entry, &["packages/x/dist", "packages/y/dist"]).unwrap();
+        fs::write(workspace.join("packages/x/dist/x.js"), "changed").unwrap();
+        fs::write(workspace.join("packages/x/dist/stale.js"), "stale").unwrap();
+        fs::write(workspace.join("packages/x/src/keep.ts"), "edited").unwrap();
+
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(fs::read_to_string(workspace.join("packages/x/dist/x.js")).unwrap(), "x");
+        assert!(!workspace.join("packages/x/dist/stale.js").exists());
+        assert_eq!(fs::read_to_string(workspace.join("packages/x/src/keep.ts")).unwrap(), "edited");
+        assert_eq!(fs::read_to_string(workspace.join("packages/y/dist/y.js")).unwrap(), "y");
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[test]
+    fn a_file_output_and_a_missing_output() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("file-output");
+
+        put(&workspace, "out.txt", "hello");
+
+        assert_eq!(store(&workspace, &entry, &["missing", "out.txt", "also/missing"]), Some(paths(&["out.txt"])));
+
+        fs::write(workspace.join("out.txt"), "other").unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(fs::read_to_string(workspace.join("out.txt")).unwrap(), "hello");
+    }
+
+    #[test]
+    fn nothing_is_written_when_nothing_is_staged() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("nothing");
+
+        put(&workspace, "keep/file", "x");
+
+        assert_eq!(store(&workspace, &entry, &[]), None);
+        assert_eq!(store(&workspace, &entry, &["missing"]), None);
+        // Not plain relative paths.
+        assert_eq!(store(&workspace, &entry, &["", ".", "../ws/keep", "/etc"]), None);
+        assert!(names(&entry).is_empty());
+    }
+
+    #[test]
+    fn symlinks_special_files_and_empty_directories_are_not_archived() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("kinds");
+
+        put(&workspace, "dist/real.txt", "real");
+        fs::create_dir_all(workspace.join("dist/empty/deeper")).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("real.txt", workspace.join("dist/link")).unwrap();
+            std::os::unix::fs::symlink("nowhere", workspace.join("dist/dangling")).unwrap();
+            std::os::unix::fs::symlink("real.txt", workspace.join("top-link")).unwrap();
+        }
+
+        store(&workspace, &entry, &["dist", "top-link"]).unwrap();
+
+        let stored: Vec<String> = archive_entries(&entry).into_iter().map(|e| e.0).collect();
+
+        assert_eq!(stored, ["dist/real.txt"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_named_pipe_leaves_its_output_out_of_the_manifest() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("fifo");
+
+        put(&workspace, "good/file", "x");
+        put(&workspace, "piped/file", "x");
+
+        let pipe = workspace.join("piped/pipe");
+        let status = std::process::Command::new("mkfifo").arg(&pipe).status().unwrap();
+
+        assert!(status.success());
+        assert_eq!(store(&workspace, &entry, &["good", "piped"]), Some(paths(&["good"])));
+        assert_eq!(archive_entries(&entry).len(), 1);
+    }
+
+    #[test]
+    fn the_manifest_is_json_stringify_of_the_staged_paths() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("manifest");
+
+        put(&workspace, "a \"q\"\t\u{e9}\u{65e5}/f", "x");
+        put(&workspace, "z", "x");
+
+        store(&workspace, &entry, &["a \"q\"\t\u{e9}\u{65e5}", "missing", "z"]).unwrap();
+
+        assert_eq!(fs::read_to_string(entry.join(MANIFEST_FILE)).unwrap(), r#"["a \"q\"\té日","z"]"#);
+    }
+
+    #[test]
+    fn a_path_over_100_bytes_is_stored_with_its_full_name() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("long");
+        let deep = format!("dist/{}/{}/file.txt", "d".repeat(60), "e".repeat(60));
+
+        put(&workspace, &deep, "long");
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        let stored = archive_entries(&entry);
+
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].0, deep);
+
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(fs::read_to_string(workspace.join(&deep)).unwrap(), "long");
+    }
+
+    #[test]
+    fn a_name_cut_to_100_bytes_by_the_other_writer_restores_under_the_cut_name() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("cut");
+        let full = format!("dist/{}/{}/file.txt", "d".repeat(60), "e".repeat(60));
+
+        // What the TypeScript writer stores for `full`: the first 100 bytes, no long-name entry.
+        write_raw_archive(&entry, &[(&full[..100], b"cut"), ("dist/short.txt", b"short")]);
+        write_manifest(&entry, r#"["dist"]"#);
+
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(fs::read_to_string(workspace.join(&full[..100])).unwrap(), "cut");
+        assert!(!workspace.join(&full).exists());
+        assert_eq!(fs::read_to_string(workspace.join("dist/short.txt")).unwrap(), "short");
+    }
+
+    #[test]
+    fn empty_files_are_stored_but_not_restored() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("empty-file");
+
+        put(&workspace, "dist/zero", "");
+        put(&workspace, "dist/full", "x");
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        assert_eq!(archive_entries(&entry).len(), 2);
+
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(
+            tree(&workspace.join("dist")),
+            [format!("full {:o} 1", mode_bits(&fs::metadata(workspace.join("dist/full")).unwrap()))]
+        );
+    }
+
+    #[test]
+    fn an_output_with_nothing_to_extract_fails_and_leaves_the_tree() {
+        // A 0-byte file, a directory with no file in it and a symlink all leave the archive with
+        // nothing the extraction writes, so the swap finds no source.
+        let outputs: &[&str] = if cfg!(unix) { &["zero", "hollow", "link"] } else { &["zero", "hollow"] };
+
+        for &output in outputs {
+            let Fixture { workspace, entry, cleanup: _cleanup } = fixture("only-empty");
+
+            put(&workspace, "zero", "");
+            fs::create_dir_all(workspace.join("hollow/inner")).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink("zero", workspace.join("link")).unwrap();
+
+            assert_eq!(store(&workspace, &entry, &[output]), Some(paths(&[output])), "{output}");
+
+            let before = tree(&workspace);
+
+            assert!(restore(&workspace, &entry).is_err(), "{output}");
+            assert_eq!(tree(&workspace), before, "{output}");
+            assert_no_leftovers(workspace.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn no_archive_is_a_success_that_does_nothing() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("no-archive");
+
+        put(&workspace, "dist/a", "a");
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(tree(&workspace).len(), 2);
+        assert!(names(&entry).is_empty());
+    }
+
+    #[test]
+    fn a_missing_or_unusable_manifest_fails_with_the_tree_untouched() {
+        for (case, manifest) in [
+            ("missing", None),
+            ("garbage", Some("nope")),
+            ("object", Some("{\"a\":1}")),
+            ("null", Some("null")),
+            ("string", Some("\"dist\"")),
+            ("numbers", Some("[5]")),
+        ] {
+            let Fixture { workspace, entry, cleanup: _cleanup } = fixture(case);
+
+            put(&workspace, "dist/old.txt", "old");
+            put(&workspace, "src/x.txt", "x");
+            store(&workspace, &entry, &["src"]).unwrap();
+
+            match manifest {
+                Some(json) => write_manifest(&entry, json),
+                None => fs::remove_file(entry.join(MANIFEST_FILE)).unwrap(),
+            }
+
+            let before = tree(&workspace);
+
+            assert!(restore(&workspace, &entry).is_err(), "{case}");
+            assert_eq!(tree(&workspace), before, "{case}");
+            assert_no_leftovers(workspace.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn an_empty_manifest_is_a_success_that_does_nothing() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("empty-manifest");
+
+        put(&workspace, "dist/a", "a");
+        store(&workspace, &entry, &["dist"]).unwrap();
+        write_manifest(&entry, "[]");
+        fs::write(workspace.join("dist/a"), "changed").unwrap();
+
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(fs::read_to_string(workspace.join("dist/a")).unwrap(), "changed");
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[test]
+    fn a_manifest_naming_the_root_or_an_unsafe_path_fails_before_anything_moves() {
+        for manifest in
+            [r#"[""]"#, r#"["."]"#, r#"["./"]"#, r#"["dist","."]"#, r#"["../x"]"#, r#"["dist/../../x"]"#, r#"["/abs"]"#]
+        {
+            let Fixture { workspace, entry, cleanup: _cleanup } = fixture("unsafe-manifest");
+
+            put(&workspace, "dist/a", "new");
+            store(&workspace, &entry, &["dist"]).unwrap();
+            fs::write(workspace.join("dist/a"), "existing").unwrap();
+            write_manifest(&entry, manifest);
+
+            assert!(restore(&workspace, &entry).is_err(), "{manifest}");
+            assert_eq!(fs::read_to_string(workspace.join("dist/a")).unwrap(), "existing", "{manifest}");
+            assert_eq!(names(workspace.parent().unwrap()), ["entry", "ws"], "{manifest}");
+            assert_no_leftovers(workspace.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn overlapping_outputs_are_collapsed_to_the_outermost_on_store() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("overlap-store");
+
+        put(&workspace, "dist/a.js", "a");
+        put(&workspace, "dist/types/a.d.ts", "t");
+        put(&workspace, "other/f", "o");
+        put(&workspace, "dist2/f", "2");
+        put(&workspace, "dis/f", "1");
+
+        for (given, kept) in [
+            (&["dist", "dist/types/a.d.ts"][..], &["dist"][..]),
+            (&["dist/types/a.d.ts", "dist"], &["dist"]),
+            (&["dist", "dist"], &["dist"]),
+            (&["dist", "./dist/", "dist/"], &["dist"]),
+            (&["dist/types", "dist/types/a.d.ts"], &["dist/types"]),
+            (&["dist", "other", "dist/a.js"], &["dist", "other"]),
+            // A prefix of a name is not an ancestor.
+            (&["dist", "dist2", "dis"], &["dist", "dist2", "dis"]),
+        ] {
+            assert_eq!(store(&workspace, &entry, given), Some(paths(kept)), "{given:?}");
+            assert_eq!(fs::read_to_string(entry.join(MANIFEST_FILE)).unwrap(), serde_json::to_string(kept).unwrap());
+        }
+
+        // The archive holds each file once, whichever way the paths overlapped.
+        store(&workspace, &entry, &["dist", "dist/types/a.d.ts"]).unwrap();
+
+        let stored: Vec<String> = archive_entries(&entry).into_iter().map(|e| e.0).collect();
+
+        assert_eq!(stored, ["dist/a.js", "dist/types/a.d.ts"]);
+    }
+
+    #[test]
+    fn a_path_below_an_ancestor_that_could_not_be_stored_stays() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("overlap-ancestor-missing");
+
+        put(&workspace, "dist/types/a.d.ts", "t");
+
+        // `gone` is not there, so `gone/x` is not either: nothing stands for the existing path.
+        assert_eq!(
+            store(&workspace, &entry, &["gone", "gone/x", "dist/types/a.d.ts"]),
+            Some(paths(&["dist/types/a.d.ts"]))
+        );
+    }
+
+    #[test]
+    fn an_overlapping_manifest_restores_by_its_outermost_paths() {
+        for manifest in [
+            r#"["dist","dist/types/a.d.ts"]"#,
+            r#"["dist/types/a.d.ts","dist"]"#,
+            r#"["dist","dist","./dist/"]"#,
+            r#"["dist","dist/types","dist/types/a.d.ts"]"#,
+        ] {
+            let Fixture { workspace, entry, cleanup: _cleanup } = fixture("overlap-restore");
+
+            put(&workspace, "dist/a.js", "a");
+            put(&workspace, "dist/types/a.d.ts", "t");
+            store(&workspace, &entry, &["dist"]).unwrap();
+            write_manifest(&entry, manifest);
+            put(&workspace, "dist/a.js", "existing");
+            put(&workspace, "dist/stale.js", "stale");
+
+            restore(&workspace, &entry).unwrap();
+
+            assert_eq!(fs::read_to_string(workspace.join("dist/a.js")).unwrap(), "a", "{manifest}");
+            assert_eq!(fs::read_to_string(workspace.join("dist/types/a.d.ts")).unwrap(), "t", "{manifest}");
+            assert!(!workspace.join("dist/stale.js").exists(), "{manifest}");
+            assert_no_leftovers(workspace.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn an_unsafe_path_in_an_overlapping_manifest_still_fails_the_restore() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("overlap-unsafe");
+
+        put(&workspace, "dist/a.js", "a");
+        store(&workspace, &entry, &["dist"]).unwrap();
+        // Below `dist`, so it would be collapsed away: it is refused first.
+        write_manifest(&entry, r#"["dist","dist/../../x"]"#);
+        put(&workspace, "dist/a.js", "existing");
+
+        assert!(restore(&workspace, &entry).is_err());
+        assert_eq!(fs::read_to_string(workspace.join("dist/a.js")).unwrap(), "existing");
+    }
+
+    #[test]
+    fn a_trailing_slash_in_the_manifest_names_the_same_path() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("slash");
+
+        put(&workspace, "dist/a", "new");
+        store(&workspace, &entry, &["dist"]).unwrap();
+        write_manifest(&entry, r#"["dist/"]"#);
+        fs::write(workspace.join("dist/a"), "existing").unwrap();
+
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(fs::read_to_string(workspace.join("dist/a")).unwrap(), "new");
+    }
+
+    #[test]
+    fn a_corrupted_archive_fails_with_the_tree_untouched() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("corrupt");
+
+        put(&workspace, "dist/a", "a");
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        let good = fs::read(entry.join(ARCHIVE_FILE)).unwrap();
+
+        for (case, bytes) in [
+            ("garbage", b"garbage garbage garbage".to_vec()),
+            ("empty", Vec::new()),
+            ("truncated", good[..good.len() / 2].to_vec()),
+        ] {
+            fs::write(entry.join(ARCHIVE_FILE), bytes).unwrap();
+
+            let before = tree(&workspace);
+
+            assert!(restore(&workspace, &entry).is_err(), "{case}");
+            assert_eq!(tree(&workspace), before, "{case}");
+            assert_eq!(names(&entry), [MANIFEST_FILE, ARCHIVE_FILE], "{case}");
+        }
+    }
+
+    #[test]
+    fn entry_names_are_sanitised_like_the_tar_reader_does() {
+        for (name, extracted) in [
+            ("dist/a.txt", Some("dist/a.txt")),
+            ("../x", Some("x")),
+            ("/abs", Some("abs")),
+            ("a/../../y", Some("y")),
+            ("./dist/b.txt", Some("dist/b.txt")),
+            ("dist\\w.txt", Some("dist/w.txt")),
+            ("C:/win/z", Some("win/z")),
+            ("..", None),
+            ("/", None),
+        ] {
+            let Fixture { workspace, entry, cleanup: _cleanup } = fixture("names");
+
+            put(&workspace, "dist/old.txt", "old");
+            write_raw_archive(&entry, &[("dist/keep", b"k"), (name, b"data")]);
+            write_manifest(&entry, r#"["dist"]"#);
+
+            let outcome = restore(&workspace, &entry);
+
+            match extracted {
+                Some(path) => {
+                    outcome.unwrap();
+                    // Only `dist` is installed; the sanitised file is wherever it landed in the extraction.
+                    assert_eq!(workspace.join(path).exists(), path.starts_with("dist/"), "{name}");
+                    assert_eq!(names(&workspace), ["dist"], "{name}");
+                    assert_eq!(names(workspace.parent().unwrap()), ["entry", "ws"], "{name}");
+                }
+                None => {
+                    assert!(outcome.is_err(), "{name}");
+                    assert_eq!(fs::read_to_string(workspace.join("dist/old.txt")).unwrap(), "old", "{name}");
+                }
+            }
+
+            assert_no_leftovers(workspace.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_traversal_name_never_writes_outside_the_extraction() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("traversal");
+
+        write_raw_archive(&entry, &[("dist/a", b"a"), ("../../escape", b"e"), ("dist/../../../escape2", b"e")]);
+        write_manifest(&entry, r#"["dist"]"#);
+
+        restore(&workspace, &entry).unwrap();
+
+        let base = workspace.parent().unwrap();
+
+        assert_eq!(names(base), ["entry", "ws"]);
+        assert_eq!(names(&workspace), ["dist"]);
+        assert_eq!(names(&workspace.join("dist")), ["a"]);
+    }
+
+    #[test]
+    fn a_file_and_a_directory_replace_each_other() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("kind-swap");
+
+        put(&workspace, "dist/a", "file");
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        // A directory where a file output is, and a file where a directory is.
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        fs::write(workspace.join("dist"), "i am a file").unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(fs::read_to_string(workspace.join("dist/a")).unwrap(), "file");
+
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        put(&workspace, "dist/a/inner", "i");
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(fs::read_to_string(workspace.join("dist/a")).unwrap(), "file");
+
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("kind-swap-file");
+
+        put(&workspace, "out", "x");
+        store(&workspace, &entry, &["out"]).unwrap();
+        fs::remove_file(workspace.join("out")).unwrap();
+        put(&workspace, "out/inner", "i");
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(fs::read_to_string(workspace.join("out")).unwrap(), "x");
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[test]
+    fn a_missing_output_directory_and_its_parents_are_created() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("fresh");
+
+        put(&workspace, "packages/x/dist/a", "a");
+        store(&workspace, &entry, &["packages/x/dist"]).unwrap();
+        fs::remove_dir_all(workspace.join("packages")).unwrap();
+
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(fs::read_to_string(workspace.join("packages/x/dist/a")).unwrap(), "a");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_tree_is_replaced_and_leaves_no_backup() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("read-only");
+
+        put(&workspace, "dist/a", "new");
+        put(&workspace, "dist/sub/b", "new");
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        put(&workspace, "dist/sub/old", "old");
+        chmod(&workspace.join("dist/a"), 0o444);
+        chmod(&workspace.join("dist/sub"), 0o555);
+        chmod(&workspace.join("dist"), 0o555);
+
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(fs::read_to_string(workspace.join("dist/a")).unwrap(), "new");
+        assert!(!workspace.join("dist/sub/old").exists());
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mode_and_mtime_follow_the_options() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("options");
+
+        put(&workspace, "dist/ro", "r");
+        put(&workspace, "dist/exec", "x");
+        chmod(&workspace.join("dist/ro"), 0o444);
+        chmod(&workspace.join("dist/exec"), 0o755);
+
+        let past = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+
+        File::open(workspace.join("dist/ro")).unwrap().set_times(FileTimes::new().set_modified(past)).unwrap();
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(mode_bits(&fs::metadata(workspace.join("dist/ro")).unwrap()), 0o444);
+        assert_eq!(mode_bits(&fs::metadata(workspace.join("dist/exec")).unwrap()), 0o755);
+        assert_eq!(fs::metadata(workspace.join("dist/ro")).unwrap().modified().unwrap(), past);
+
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        restore_outputs(&workspace, &entry, RestoreOptions { preserve_mtime: false, preserve_perms: false }).unwrap();
+
+        assert_eq!(mode_bits(&fs::metadata(workspace.join("dist/ro")).unwrap()), 0o666 & !current_umask());
+        assert_eq!(mode_bits(&fs::metadata(workspace.join("dist/exec")).unwrap()), 0o666 & !current_umask());
+        assert_ne!(fs::metadata(workspace.join("dist/ro")).unwrap().modified().unwrap(), past);
+    }
+
+    #[cfg(unix)]
+    fn current_umask() -> u32 {
+        let scratch = Scratch::new("umask");
+        let probe = scratch.0.join("probe");
+
+        fs::write(&probe, "").unwrap();
+
+        !mode_bits(&fs::metadata(probe).unwrap()) & 0o666
+    }
+
+    #[test]
+    fn a_failed_install_rolls_every_tree_back() {
+        for failing in 1..=2 {
+            let Fixture { workspace, entry, cleanup: _cleanup } = fixture("rollback-install");
+
+            for project in ["a", "b", "c"] {
+                put(&workspace, &format!("{project}/dist/f"), "new");
+            }
+
+            store(&workspace, &entry, &["a/dist", "b/dist", "c/dist"]).unwrap();
+
+            // `c` has no old tree, `a` and `b` have.
+            put(&workspace, "a/dist/f", "old-a");
+            put(&workspace, "b/dist/f", "old-b");
+            put(&workspace, "b/dist/extra", "extra");
+            fs::remove_dir_all(workspace.join("c/dist")).unwrap();
+
+            let before = tree(&workspace);
+            let installs = Cell::new(0);
+            let outcome = restore_with(&workspace, &entry, RestoreOptions::default(), &|from, to| {
+                if from.to_string_lossy().contains(".restoring-") {
+                    installs.set(installs.get() + 1);
+
+                    if installs.get() == failing + 1 {
+                        return Err(io::Error::other("injected"));
+                    }
+                }
+
+                fs::rename(from, to)
+            });
+
+            assert!(outcome.is_err());
+            assert_eq!(tree(&workspace), before, "failing install {failing}");
+            assert_eq!(fs::read_to_string(workspace.join("b/dist/extra")).unwrap(), "extra");
+            assert_no_leftovers(workspace.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_failed_backup_rolls_the_earlier_backups_back() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("rollback-backup");
+
+        put(&workspace, "a/dist/f", "new");
+        put(&workspace, "b/dist/f", "new");
+        store(&workspace, &entry, &["a/dist", "b/dist"]).unwrap();
+        put(&workspace, "a/dist/f", "old-a");
+        put(&workspace, "b/dist/f", "old-b");
+
+        let before = tree(&workspace);
+        let outcome = restore_with(&workspace, &entry, RestoreOptions::default(), &|from, to| {
+            if to.to_string_lossy().contains("b/dist.old-") {
+                return Err(io::Error::other("injected"));
+            }
+
+            fs::rename(from, to)
+        });
+
+        assert!(outcome.is_err());
+        assert_eq!(tree(&workspace), before);
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[test]
+    fn a_failed_pre_position_leaves_the_old_trees() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("rollback-prepare");
+
+        put(&workspace, "a/dist/f", "new");
+        put(&workspace, "b/dist/f", "new");
+        store(&workspace, &entry, &["a/dist", "b/dist"]).unwrap();
+        put(&workspace, "a/dist/f", "old-a");
+        put(&workspace, "b/dist/f", "old-b");
+
+        let before = tree(&workspace);
+        let outcome = restore_with(&workspace, &entry, RestoreOptions::default(), &|from, to| {
+            if to.to_string_lossy().contains("b/dist.restoring-") {
+                return Err(io::Error::other("injected"));
+            }
+
+            fs::rename(from, to)
+        });
+
+        assert!(outcome.is_err());
+        assert_eq!(tree(&workspace), before);
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[test]
+    fn a_rollback_that_cannot_move_the_old_tree_back_keeps_it() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("rollback-fails");
+
+        put(&workspace, "a/dist/f", "new");
+        store(&workspace, &entry, &["a/dist"]).unwrap();
+        put(&workspace, "a/dist/f", "old");
+
+        // The install fails, and so does moving the backup back.
+        let outcome = restore_with(&workspace, &entry, RestoreOptions::default(), &|from, to| {
+            if from.to_string_lossy().contains(".restoring-") || from.to_string_lossy().contains(".old-") {
+                return Err(io::Error::other("injected"));
+            }
+
+            fs::rename(from, to)
+        });
+
+        assert!(outcome.is_err());
+
+        let kept: Vec<String> =
+            names(&workspace.join("a")).into_iter().filter(|name| name.starts_with("dist.old-")).collect();
+
+        assert_eq!(kept.len(), 1);
+        assert_eq!(fs::read_to_string(workspace.join("a").join(&kept[0]).join("f")).unwrap(), "old");
+    }
+
+    #[test]
+    fn a_pre_position_across_file_systems_copies_with_mode_and_mtime() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("exdev");
+
+        put(&workspace, "dist/a", "a");
+        put(&workspace, "dist/sub/b", "b");
+
+        let past = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+
+        File::open(workspace.join("dist/sub/b")).unwrap().set_times(FileTimes::new().set_modified(past)).unwrap();
+        chmod(&workspace.join("dist/a"), 0o755);
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        let before = tree(&workspace);
+
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+
+        let crossed = Cell::new(0);
+
+        restore_with(&workspace, &entry, RestoreOptions::default(), &|from, to| {
+            if to.to_string_lossy().contains(".restoring-") {
+                crossed.set(crossed.get() + 1);
+
+                return Err(io::ErrorKind::CrossesDevices.into());
+            }
+
+            fs::rename(from, to)
+        })
+        .unwrap();
+
+        assert_eq!(crossed.get(), 1);
+        assert_eq!(tree(&workspace), before);
+        assert_eq!(fs::metadata(workspace.join("dist/sub/b")).unwrap().modified().unwrap(), past);
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[test]
+    fn a_large_tree_round_trips() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("large");
+
+        for index in 0..3000 {
+            put(
+                &workspace,
+                &format!("dist/d{}/f{index}.txt", index % 40),
+                &format!("file {index}\n").repeat(index % 7 + 1),
+            );
+        }
+
+        let before = tree(&workspace);
+
+        store(&workspace, &entry, &["dist"]).unwrap();
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(tree(&workspace), before);
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    /// The raw mtime field of every entry of a stored archive, as text up to the first NUL.
+    fn stored_mtime_fields(entry: &Path) -> Vec<String> {
+        let mut tar = Vec::new();
+
+        brotli::Decompressor::new(File::open(entry.join(ARCHIVE_FILE)).unwrap(), 4096).read_to_end(&mut tar).unwrap();
+
+        let mut fields = Vec::new();
+        let mut offset = 0;
+
+        while tar[offset] != 0 {
+            let size =
+                usize::from_str_radix(String::from_utf8_lossy(&tar[offset + 124..offset + 135]).trim(), 8).unwrap();
+            let field = &tar[offset + 136..offset + 148];
+
+            fields.push(String::from_utf8_lossy(field.split(|&byte| byte == 0).next().unwrap()).into_owned());
+            offset += 512 + size.div_ceil(512) * 512;
+        }
+
+        fields
+    }
+
+    fn set_mtime(path: &Path, time: SystemTime) {
+        File::options().write(true).open(path).unwrap().set_times(FileTimes::new().set_modified(time)).unwrap();
+    }
+
+    fn before_epoch(seconds: u64, millis: u32) -> SystemTime {
+        UNIX_EPOCH - Duration::new(seconds, millis * 1_000_000)
+    }
+
+    #[test]
+    fn the_seconds_of_a_header_follow_the_rounded_milliseconds_then_truncation() {
+        let after = |seconds: u64, nanos: u32| UNIX_EPOCH + Duration::new(seconds, nanos);
+
+        assert_eq!(header_seconds(after(1_700_000_000, 999_000_000)), 1_700_000_000);
+        assert_eq!(header_seconds(UNIX_EPOCH), 0);
+        // Rounded to a millisecond first: 0.9995 s and above is the next second.
+        assert_eq!(header_seconds(after(1_700_000_000, 999_499_000)), 1_700_000_000);
+        assert_eq!(header_seconds(after(1_700_000_000, 999_500_000)), 1_700_000_001);
+        assert_eq!(header_seconds(after(1_700_000_000, 999_700_000)), 1_700_000_001);
+        assert_eq!(header_seconds(after(1_700_000_000, 999_999_500)), 1_700_000_001);
+        assert_eq!(header_seconds(after(1_700_000_000, 400_000)), 1_700_000_000);
+        // Towards zero, not down: -1.5 s is -1, and -302400000.5 s is -302400000.
+        assert_eq!(header_seconds(before_epoch(1, 500)), -1);
+        assert_eq!(header_seconds(before_epoch(302_400_000, 500)), -302_400_000);
+        assert_eq!(header_seconds(before_epoch(302_400_000, 0)), -302_400_000);
+        // -999.6 ms rounds to -1000 ms, -0.4 ms to 0.
+        assert_eq!(header_seconds(UNIX_EPOCH - Duration::from_micros(999_600)), -1);
+        assert_eq!(header_seconds(UNIX_EPOCH - Duration::from_nanos(400_000)), 0);
+        assert_eq!(header_seconds(UNIX_EPOCH - Duration::from_nanos(1)), 0);
+    }
+
+    #[test]
+    fn the_mtime_field_is_the_text_the_typescript_writer_writes() {
+        let text = |seconds| {
+            let field = mtime_field(seconds);
+
+            String::from_utf8(field.to_vec()).unwrap().trim_end_matches('\0').to_owned()
+        };
+
+        assert_eq!(text(0), "00000000000");
+        assert_eq!(text(1_700_000_000), "14524770400");
+        assert_eq!(text(2_200_000_000), "20310253000");
+        assert_eq!(text(7_258_118_400), "66047414400");
+        // The zeros of `padStart` go left of the minus sign.
+        assert_eq!(text(-1), "000000000-1");
+        assert_eq!(text(-86_400), "0000-250600");
+        assert_eq!(text(-302_400_000), "-2201441000");
+        // Twelve characters fill the field with no NUL.
+        assert_eq!(text(-2_264_002_620), "-20674370074");
+        assert_eq!(mtime_field(-2_264_002_620)[11], b'4');
+    }
+
+    #[test]
+    fn the_mtime_field_is_read_like_parse_int() {
+        let field = |text: &str| {
+            let mut field = [0_u8; 12];
+
+            field[..text.len()].copy_from_slice(text.as_bytes());
+
+            parse_mtime_field(&field)
+        };
+
+        assert_eq!(field("14524770400"), Some(1_700_000_000));
+        assert_eq!(field("20310253000"), Some(2_200_000_000));
+        assert_eq!(field("-2201441000"), Some(-302_400_000));
+        assert_eq!(field("-20674370074"), Some(-2_264_002_620));
+        // `parseInt` stops at the minus sign that the left padding put after the zeros: 0.
+        assert_eq!(field("0000-250600"), Some(0));
+        assert_eq!(field("000000000-1"), Some(0));
+        assert_eq!(field("  17"), Some(15));
+        assert_eq!(field("+17"), Some(15));
+        // Up to the first byte that is not an octal digit.
+        assert_eq!(field("17 9"), Some(15));
+        assert_eq!(field(""), None);
+        assert_eq!(field("garbage"), None);
+        assert_eq!(field("-"), None);
+        assert_eq!(field("9"), None);
+
+        // Base 256: 0x80 and the value, or 0xff and the two's complement.
+        let mut positive = [0_u8; 12];
+        positive[0] = 0x80;
+        positive[8..].copy_from_slice(&1_700_000_000_u32.to_be_bytes());
+
+        assert_eq!(parse_mtime_field(&positive), Some(1_700_000_000));
+
+        let mut negative = [0xff_u8; 12];
+        negative[8..].copy_from_slice(&(-302_400_000_i32).to_be_bytes());
+        assert_eq!(parse_mtime_field(&negative), Some(-302_400_000));
+    }
+
+    #[test]
+    fn a_pre_1970_mtime_is_stored_as_text_and_restored() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("pre-1970");
+
+        for (name, time) in [
+            ("1960", before_epoch(302_400_000, 0)),
+            ("1960-half", before_epoch(302_400_000, 500)),
+            ("1965", before_epoch(140_000_000, 0)),
+            ("1969", before_epoch(86_400, 0)),
+            ("1970-edge", before_epoch(1, 500)),
+        ] {
+            put(&workspace, &format!("dist/{name}"), name);
+            set_mtime(&workspace.join(format!("dist/{name}")), time);
+        }
+
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        // In name order: 1960, 1960-half, 1965, 1969, 1970-edge. Inside the four years before
+        // the epoch the padded text reads as 0, as it does in TypeScript.
+        assert_eq!(
+            stored_mtime_fields(&entry),
+            ["-2201441000", "-2201441000", "-1026035400", "0000-250600", "000000000-1"]
+        );
+
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        let seconds = |name: &str| {
+            let modified = fs::metadata(workspace.join("dist").join(name)).unwrap().modified().unwrap();
+
+            match modified.duration_since(UNIX_EPOCH) {
+                Ok(after) => i64::try_from(after.as_secs()).unwrap(),
+                Err(before) => -i64::try_from(before.duration().as_secs()).unwrap(),
+            }
+        };
+
+        assert_eq!(seconds("1960"), -302_400_000);
+        assert_eq!(seconds("1960-half"), -302_400_000);
+        assert_eq!(seconds("1965"), -140_000_000);
+        assert_eq!(seconds("1969"), 0);
+        assert_eq!(seconds("1970-edge"), 0);
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[test]
+    fn a_header_mtime_that_cannot_be_read_fails_only_when_it_is_used() {
+        let mut garbage = [0_u8; 12];
+
+        garbage[..7].copy_from_slice(b"garbage");
+
+        for (case, field) in [("garbage", garbage), ("empty", [0_u8; 12])] {
+            let Fixture { workspace, entry, cleanup: _cleanup } = fixture("bad-mtime");
+
+            write_raw_archive_with(&entry, &[("dist/a.txt", b"new")], Some(field));
+            write_manifest(&entry, r#"["dist"]"#);
+            put(&workspace, "dist/old.txt", "old");
+
+            let before = tree(&workspace);
+
+            assert!(restore(&workspace, &entry).is_err(), "{case}");
+            assert_eq!(tree(&workspace), before, "{case}");
+            assert_no_leftovers(workspace.parent().unwrap());
+
+            restore_outputs(&workspace, &entry, RestoreOptions { preserve_mtime: false, preserve_perms: true })
+                .unwrap();
+
+            assert_eq!(fs::read_to_string(workspace.join("dist/a.txt")).unwrap(), "new", "{case}");
+            assert!(!workspace.join("dist/old.txt").exists(), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_base_256_negative_mtime_is_restored() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("base-256");
+        let mut field = [0xff_u8; 12];
+
+        field[8..].copy_from_slice(&(-302_400_000_i32).to_be_bytes());
+        write_raw_archive_with(&entry, &[("dist/a.txt", b"new")], Some(field));
+        write_manifest(&entry, r#"["dist"]"#);
+
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(
+            fs::metadata(workspace.join("dist/a.txt")).unwrap().modified().unwrap(),
+            before_epoch(302_400_000, 0)
+        );
+    }
+
+    #[test]
+    fn a_failing_manifest_write_removes_the_archive() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("manifest-fails");
+
+        put(&workspace, "dist/a", "a");
+        // A directory where the manifest goes: the write fails after the archive is written.
+        fs::create_dir(entry.join(MANIFEST_FILE)).unwrap();
+
+        let error = write_outputs(&workspace, &entry, &paths(&["dist"])).unwrap_err();
+
+        assert!(error.to_string().starts_with("outputs write failed: "), "{error}");
+        assert_eq!(names(&entry), [MANIFEST_FILE]);
+        assert!(entry.join(MANIFEST_FILE).is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_symlink_at_a_destination_is_backed_up_and_put_back_by_a_rollback() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("dangling");
+
+        put(&workspace, "a.txt", "new a");
+        put(&workspace, "b", "new b");
+        store(&workspace, &entry, &["a.txt", "b"]).unwrap();
+        fs::remove_file(workspace.join("a.txt")).unwrap();
+        fs::remove_file(workspace.join("b")).unwrap();
+        std::os::unix::fs::symlink("missing-a", workspace.join("a.txt")).unwrap();
+        std::os::unix::fs::symlink("missing-b", workspace.join("b")).unwrap();
+
+        // The second install fails: the first is undone and both links are where they were.
+        let destination = workspace.join("b");
+        let outcome = restore_with(&workspace, &entry, RestoreOptions::default(), &|from, to| {
+            if to == destination && from.to_string_lossy().contains(".restoring-") {
+                return Err(io::Error::other("injected"));
+            }
+
+            fs::rename(from, to)
+        });
+
+        assert!(outcome.is_err());
+        assert_eq!(fs::read_link(workspace.join("a.txt")).unwrap(), Path::new("missing-a"));
+        assert_eq!(fs::read_link(workspace.join("b")).unwrap(), Path::new("missing-b"));
+        assert_eq!(names(&workspace), ["a.txt", "b"]);
+        assert_no_leftovers(workspace.parent().unwrap());
+
+        // Without the failure the links are replaced by the files and no backup stays.
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(fs::read_to_string(workspace.join("a.txt")).unwrap(), "new a");
+        assert_eq!(fs::read_to_string(workspace.join("b")).unwrap(), "new b");
+        assert_eq!(names(&workspace), ["a.txt", "b"]);
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[test]
+    fn sanitising_and_joining_names() {
+        assert_eq!(sanitize_path("dist/a"), "dist/a");
+        assert_eq!(sanitize_path("dist//a/./b"), "dist/a/b");
+        assert_eq!(sanitize_path("../../a"), "a");
+        assert_eq!(sanitize_path("./a"), "./a");
+        assert_eq!(sanitize_path("a/"), "a/");
+        assert_eq!(sanitize_path("c:\\x\\y"), "x/y");
+        assert_eq!(sanitize_path(".."), "");
+        assert_eq!(sanitize_path("../"), "/");
+
+        let destination = Path::new("/stage");
+
+        assert_eq!(safe_join(destination, "a/b"), Some(PathBuf::from("/stage/a/b")));
+        assert_eq!(safe_join(destination, "./a"), Some(PathBuf::from("/stage/a")));
+        assert_eq!(safe_join(destination, ""), None);
+        assert_eq!(safe_join(destination, "."), None);
+        assert_eq!(safe_join(destination, "./"), None);
+        assert_eq!(safe_join(destination, "/a"), None);
+        assert_eq!(safe_join(destination, "\\a"), None);
+        assert_eq!(safe_join(destination, "c:/a"), None);
+        assert_eq!(safe_join(destination, "../a"), None);
+        assert_eq!(safe_join(destination, "a/../../b"), None);
+        assert_eq!(safe_join(destination, "a/../b"), Some(PathBuf::from("/stage/b")));
+        // A colon is an ordinary character in a Unix name.
+        #[cfg(unix)]
+        assert_eq!(safe_join(destination, "a:b/c"), Some(PathBuf::from("/stage/a:b/c")));
+        // On Windows a part with a drive would replace the base path when joined.
+        #[cfg(windows)]
+        {
+            assert_eq!(safe_join(Path::new("C:\\stage"), "dir/D:/x"), None);
+            assert_eq!(path_parts("dist/D:/x"), None);
+        }
+    }
+}

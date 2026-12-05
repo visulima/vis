@@ -115,6 +115,56 @@ pub fn native_run_write_entry(cache_dir: String, hash: String, code: i64, termin
     }
 }
 
+/// What `native_run_write_outputs` stored: the manifest, the paths it archived (`null` when
+/// none, and nothing is written), or the failure message.
+#[napi(object)]
+pub struct NativeRunStoredOutputs {
+    pub manifest: Option<Vec<String>>,
+    pub error: Option<String>,
+}
+
+/// Archives the workspace-relative `paths` of `workspace_root` into `entry_dir` as
+/// `outputs.tar.br` and `outputs-manifest.json`, as `Cache.put` does for resolved outputs.
+#[napi(catch_unwind)]
+pub fn native_run_write_outputs(
+    workspace_root: String,
+    entry_dir: String,
+    paths: Vec<String>,
+) -> NativeRunStoredOutputs {
+    match core::write_outputs(std::path::Path::new(&workspace_root), std::path::Path::new(&entry_dir), &paths) {
+        Ok(manifest) => NativeRunStoredOutputs { manifest, error: None },
+        Err(error) => NativeRunStoredOutputs { manifest: None, error: Some(error.to_string()) },
+    }
+}
+
+/// The answer of `native_run_restore_outputs`: `restored` is what `Cache.restoreOutputs`
+/// returns, and `error` says why it is `false`.
+#[napi(object)]
+pub struct NativeRunRestoredOutputs {
+    pub restored: bool,
+    pub error: Option<String>,
+}
+
+/// Restores the outputs of the entry in `entry_dir` into `workspace_root`, as
+/// `Cache.restoreOutputs` does; `preserve_mtime` and `preserve_perms` default to `true`.
+#[napi(catch_unwind)]
+pub fn native_run_restore_outputs(
+    workspace_root: String,
+    entry_dir: String,
+    preserve_mtime: Option<bool>,
+    preserve_perms: Option<bool>,
+) -> NativeRunRestoredOutputs {
+    let options = core::RestoreOptions {
+        preserve_mtime: preserve_mtime.unwrap_or(true),
+        preserve_perms: preserve_perms.unwrap_or(true),
+    };
+
+    match core::restore_outputs(std::path::Path::new(&workspace_root), std::path::Path::new(&entry_dir), options) {
+        Ok(()) => NativeRunRestoredOutputs { restored: true, error: None },
+        Err(error) => NativeRunRestoredOutputs { restored: false, error: Some(error.to_string()) },
+    }
+}
+
 /// The answer of a cache lookup: `status` is `hit`, `miss` or `not-reproducible`.
 #[napi(object)]
 pub struct NativeRunCacheLookup {

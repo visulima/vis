@@ -261,10 +261,11 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, tasks that mi
         writeFileSync(paths.openFilesHelper, OPEN_FILES_HELPER);
     });
 
+    // Removing the many generated workspaces takes more than the default 30 s hook timeout on a busy runner.
     afterAll(() => {
         rmSync(paths.scratch, { force: true, recursive: true });
         rmSync(home, { force: true, recursive: true });
-    });
+    }, 180_000);
 
     it("can rule out npm's script-shell setting on this machine", () => {
         expect.assertions(1);
@@ -1469,7 +1470,10 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, tasks that mi
         it.each([
             ["an npm script-shell setting", { ".npmrc": "script-shell=/bin/bash\n" }, {}, "an npm script-shell setting the binary cannot rule out"],
             ["a NODE_OPTIONS preload", { "preload.cjs": "process.env.PRELOAD_VAR = \"x\";\n" }, { NODE_OPTIONS: "--require=./preload.cjs" }, "a NODE_OPTIONS setting other than the heap sizes"],
-            ["a text encoding the Node runtime rewrites", {}, { __CF_USER_TEXT_ENCODING: "garbage" }, process.platform === "darwin" ? "an environment the binary cannot hand a task the way Node does" : undefined],
+            // Only the macOS Node runtime rewrites the variable; elsewhere the binary hands tasks the same one and runs them.
+            ...(process.platform === "darwin"
+                ? [["a text encoding the Node runtime rewrites", {}, { __CF_USER_TEXT_ENCODING: "garbage" }, "an environment the binary cannot hand a task the way Node does"] as const]
+                : []),
             ["an input path the binary does not lay out", { "packages/p3/src/café.ts": "export {};\n" }, {}, "a task id or input path with characters the binary does not lay out"],
         ])("hands several tasks with %s to Node before any starts", (_name, files, extra, reason) => {
             expect.hasAssertions();

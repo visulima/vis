@@ -11,6 +11,7 @@ mod file_hasher;
 mod graph;
 pub mod js;
 mod key_parts;
+mod outputs;
 mod run_graph;
 mod run_key;
 mod task_config;
@@ -30,6 +31,10 @@ pub use graph::{
     CycleResult, TaskGraph,
 };
 pub use key_parts::{hash_global_inputs, hash_task_command, GlobalInputs};
+pub use outputs::{
+    restore_outputs, write_outputs, OutputsError, RestoreError, RestoreOptions, ARCHIVE_FILE as OUTPUTS_ARCHIVE_FILE,
+    MANIFEST_FILE as OUTPUTS_MANIFEST_FILE,
+};
 pub use run_graph::{
     build_task_graph, unkeyed_tasks, DependencyKind, DependsOn, NotReproducible, ProjectDependency, RunProject,
     RunTask, RunTaskGraph,
