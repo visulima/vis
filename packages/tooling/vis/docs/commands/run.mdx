@@ -651,6 +651,7 @@ Everything that decides the run is checked before the task starts, because a run
 - the run has more than one task, or the cache entry it finds cannot be replayed exactly;
 - an npm `script-shell` setting, or a setting that moves npm's config files, may be set (in a variable or an `.npmrc`);
 - the environment holds something Node would hand the task differently;
+- a service is registered for the workspace (`vis service`);
 - a task id or input path is not printable ASCII;
 - the cache directory or `.vis` cannot be written;
 - the conditions of a fully cached run above are not met.

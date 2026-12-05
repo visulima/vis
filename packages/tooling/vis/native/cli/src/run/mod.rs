@@ -67,7 +67,10 @@ mod wrap;
 
 #[cfg(test)]
 use preflight::is_cerebro_variable;
-use preflight::{decline, declined_reason, gates, lockfile_is_fresh, node_version_text, nothing_to_sweep, Gates};
+use preflight::{
+    decline, declined_reason, gates, lockfile_is_fresh, make_service_registry, node_version_text, nothing_to_sweep,
+    Gates,
+};
 use render::{layout_fits, Look};
 
 /// Threads the workspace read, the keys and the lookups share. They are made of small file system calls that stop
@@ -350,8 +353,8 @@ fn probe_and_recheck(gates: &Gates, target: &str, projects: &[RunProject], hits:
 
 /// What the native path does with the run.
 enum Decision {
-    /// Every task hit: the whole answer, printed and written at once.
-    Hit(Answer),
+    /// Every task hit: the whole answer, printed and written at once, and the service registry to make.
+    Hit(Answer, Option<PathBuf>),
     /// The one task misses: it runs.
     #[cfg(unix)]
     Miss(miss::Plan),
@@ -431,7 +434,7 @@ fn attempt(args: &[String]) -> Option<Decision> {
         node_version: probed.node_version,
     };
 
-    answer.fits().then_some(Decision::Hit(answer))
+    answer.fits().then_some(Decision::Hit(answer, gates.services))
 }
 
 /// The run of the one task of `keyer`, which misses the cache or skips it. An entry the lookup cannot read the way Node
@@ -502,16 +505,16 @@ fn leave_to_node(raw_args: &[OsString]) -> ! {
 /// Answers `vis run <target>` natively when every task hits or its one task misses, or hands the whole invocation to
 /// Node.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
-    let answer = match attempt(args) {
+    let (answer, services) = match attempt(args) {
         None => leave_to_node(raw_args),
-        Some(Decision::Hit(answer)) => answer,
+        Some(Decision::Hit(answer, services)) => (answer, services),
         #[cfg(unix)]
         Some(Decision::Miss(plan)) => miss::execute(plan, raw_args),
     };
 
     // The summary comes first: if it cannot be written, Node reports that (on stderr) and this run
-    // has printed nothing.
-    if write_summary(&answer).is_none() {
+    // has printed nothing. The service registry Node makes on every run is made before it.
+    if !make_service_registry(services.as_deref()) || write_summary(&answer).is_none() {
         leave_to_node(raw_args);
     }
 

@@ -46,7 +46,7 @@ use crate::process::reason;
 
 use super::child_env::child_environment;
 use super::output::{error_tail, json_string, lossy, OutputBuffer};
-use super::preflight::{decline, nothing_to_sweep, Gates};
+use super::preflight::{decline, make_service_registry, nothing_to_sweep, Gates};
 use super::summary_json::iso;
 use super::wrap::fits_one_column;
 use super::{probe_and_recheck, Answer, Finished, Status};
@@ -152,7 +152,12 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
     // The pinned tools, and Node's version for the summary; asking them can change the key, which is checked again.
     let probed = probe_and_recheck(gates, context.target, context.projects, std::slice::from_ref(&task))?;
 
-    // Node makes the cache directory on every run; the entry is written into it after the task.
+    // Node makes the service registry and the cache directory on every run; the entry is written into the cache after
+    // the task.
+    if !make_service_registry(gates.services.as_deref()) {
+        return None;
+    }
+
     if fs::create_dir_all(&gates.cache).is_err() || !gates.cache.is_dir() || !is_writable(&gates.cache) {
         return decline(reason::RUN_MISS_NOT_WRITABLE);
     }

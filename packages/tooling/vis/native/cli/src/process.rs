@@ -93,6 +93,10 @@ pub(crate) mod reason {
     /// A `NODE_OPTIONS` setting other than the heap sizes: the Node CLI runs a preload or a loader, reads an env file
     /// or prints in its own process, which the binary does not. A parity gap.
     pub(crate) const RUN_NODE_OPTIONS: &str = "a NODE_OPTIONS setting other than the heap sizes";
+    /// A service registered for the workspace (`vis service`): the Node run reads the registry and may hand a task the
+    /// service's variables or print about it. A parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_REGISTERED_SERVICES: &str = "a service registered for the workspace";
     /// `run --no-cache` or `run --parallel=<n>` for more than one task: only a run of one task takes them. A parity gap.
     pub(crate) const RUN_FLAGS_MANY_TASKS: &str = "`run` with `--no-cache` or `--parallel` and more than one task";
     /// A task that misses the cache on Windows: starting it has not been compared with Node there. A parity gap.
@@ -330,6 +334,7 @@ mod kind_tests {
             ADD_SAVE_TYPES => Kind::Ruled,
             INSTALL_LOCKFILE_CHECK => Kind::Parity,
             RUN_NODE_OPTIONS => Kind::Parity,
+            RUN_REGISTERED_SERVICES => Kind::Parity,
             RUN_FLAGS_MANY_TASKS => Kind::Parity,
             RUN_MISS_PLATFORM => Kind::Parity,
             RUN_MISS_SCRIPT_SHELL => Kind::Parity,

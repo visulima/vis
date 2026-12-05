@@ -259,6 +259,37 @@ pub(super) fn nothing_to_sweep(cache: &Path) -> bool {
     true
 }
 
+/// The directory `vis service` registers the workspace at `root`'s services in, which the Node run reads, and makes, on
+/// every run (`getRegistryDir`): `<home>/.vis/workspaces/<the first 12 hex digits of the SHA-256 of the root>/services`.
+/// `None` without a `HOME` to put it under.
+#[cfg(unix)]
+fn service_registry(root: &Path) -> Option<PathBuf> {
+    use sha2::{Digest, Sha256};
+
+    let home = env::var_os("HOME").filter(|home| !home.is_empty())?;
+    let digest = Sha256::digest(root.to_str()?.as_bytes());
+    let bucket: String = digest.iter().take(6).map(|byte| format!("{byte:02x}")).collect();
+
+    Some(Path::new(&home).join(".vis").join("workspaces").join(bucket).join("services"))
+}
+
+/// Whether no service is registered in `registry`: it does not exist yet, or it is a directory with no `*.json` entry.
+/// Anything else (an entry, or a path Node could not make a directory of) is Node's.
+#[cfg(unix)]
+fn no_registered_services(registry: &Path) -> bool {
+    match fs::read_dir(registry) {
+        Ok(entries) => entries
+            .into_iter()
+            .all(|entry| entry.is_ok_and(|entry| !entry.file_name().to_string_lossy().ends_with(".json"))),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Makes the service registry as Node does on every run. False when it cannot be made, which Node reports.
+pub(super) fn make_service_registry(registry: Option<&Path>) -> bool {
+    registry.is_none_or(|registry| fs::create_dir_all(registry).is_ok())
+}
+
 /// What the process and the working directory settle before any workspace file is read.
 pub(super) struct Gates {
     pub(super) look: Look,
@@ -270,6 +301,8 @@ pub(super) struct Gates {
     pub(super) root: PathBuf,
     pub(super) pins: Pins,
     pub(super) cache: PathBuf,
+    /// The workspace's service registry, which an answered run makes; `None` on Windows, where it is not looked at.
+    pub(super) services: Option<PathBuf>,
 }
 
 /// The checks `vis run` makes before it reads the workspace: the environment, a root that is the working directory with
@@ -322,5 +355,19 @@ pub(super) fn gates(args: &[String]) -> Option<Gates> {
 
     let cache = default_task_cache_directory(&root)?;
 
-    Some(Gates { look, arch, platform, launcher_version, root, pins, cache })
+    // A registered service can put variables into a task's environment and print about its state.
+    #[cfg(unix)]
+    let services = {
+        let registry = service_registry(&root)?;
+
+        if !no_registered_services(&registry) {
+            return decline(reason::RUN_REGISTERED_SERVICES);
+        }
+
+        Some(registry)
+    };
+    #[cfg(not(unix))]
+    let services = None;
+
+    Some(Gates { look, arch, platform, launcher_version, root, pins, cache, services })
 }
