@@ -17,11 +17,13 @@
 //!
 //! SIGINT and SIGTERM are this process's own while the Node run has a listener for them, and mean what they mean there:
 //!
-//! * while the task runs, each stops it (the core signals its process group): SIGINT then ends the run with the
-//!   success form and exit 0, SIGTERM with the failure form (`exit 143`) and exit 1, as for Node;
-//! * before the task has started, and after it has ended, a signal stops nothing (Node's runner listens only while the
-//!   task runs) but marks the run as aborted (`#aborted` of the orchestrator): one that came before the task ended
-//!   keeps the entry from being written, and any of them keeps the summary from being written;
+//! * from the header until the task ends, each stops the task (the core signals its process group) as soon as it has
+//!   started: SIGINT then ends the run with the success form and exit 0, SIGTERM with the failure form (`exit 143`)
+//!   and exit 1, as for Node. A signal that arrives while the task is being started cannot be told apart from one
+//!   just before, so both stop it; Node lets a task that it had not started yet when the signal came run to its end;
+//! * after the task has ended, a signal stops nothing (Node's runner listens only while the task runs) but marks the
+//!   run as aborted (`#aborted` of the orchestrator): one that came before the task ended keeps the entry from being
+//!   written, and any of them keeps the summary from being written;
 //! * once the footer is due (the orchestrator removes its listener before `endCommand`), neither is caught any more,
 //!   and a signal ends the process as it ends Node's.
 
@@ -29,7 +31,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::exit;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use task_runner_core::concurrent::types::{
@@ -190,11 +192,16 @@ struct Ran {
 static INTERRUPTS: AtomicU32 = AtomicU32::new(0);
 static TERMINATIONS: AtomicU32 = AtomicU32::new(0);
 
+/// The first of them (`SIGINT` or `SIGTERM`), 0 before any: it decides how the task is stopped.
+static FIRST_SIGNAL: AtomicI32 = AtomicI32::new(0);
+
 /// How often the run looks at the counts while the task runs.
 const SIGNAL_POLL: Duration = Duration::from_millis(10);
 
 extern "C" fn count_signal(signal: libc::c_int) {
-    // An atomic add is safe in a signal handler.
+    // Atomics are safe in a signal handler.
+    let _ = FIRST_SIGNAL.compare_exchange(0, signal, Ordering::SeqCst, Ordering::SeqCst);
+
     if signal == libc::SIGINT {
         INTERRUPTS.fetch_add(1, Ordering::SeqCst);
     } else {
@@ -244,8 +251,8 @@ fn take(buffer: &mut OutputBuffer, event: ProcessEvent) {
     }
 }
 
-/// Runs `config` to its end. A SIGINT that arrives once the task has started interrupts the run, a SIGTERM terminates
-/// it; one that arrived before is left to the caller, as Node's runner was not listening yet.
+/// Runs `config` to its end. Once the task has started, a SIGINT received since [`catch_signals`] interrupts the run and
+/// a SIGTERM terminates it, whichever came first, including one that arrived while the task was being started.
 async fn run_task(config: ConcurrentCommandConfig) -> Ran {
     // The options `runConcurrently` gets from the executor: stop the others on a failure; the rest is the default.
     let runner = ConcurrentRunner::new(
@@ -255,10 +262,18 @@ async fn run_task(config: ConcurrentCommandConfig) -> Ran {
     let (events, mut received) = mpsc::unbounded_channel();
     let (control, control_received) = mpsc::unbounded_channel();
     let mut buffer = OutputBuffer::default();
-    // The counts when the task started, once it has; the run is stopped once.
-    let mut started: Option<(u32, u32)> = None;
+    let mut started = false;
     let mut stopped = false;
     let mut poll = tokio::time::interval(SIGNAL_POLL);
+    // The run is stopped once, as soon as the task exists and a signal has come.
+    let stop_if_signalled = |started: bool, stopped: &mut bool| {
+        if started && !*stopped && signal_counts() != (0, 0) {
+            *stopped = true;
+
+            let _ =
+                control.send(ControlMessage::Abort { graceful: FIRST_SIGNAL.load(Ordering::SeqCst) == libc::SIGINT });
+        }
+    };
     let run = runner.run(events, control_received);
 
     tokio::pin!(run);
@@ -268,20 +283,13 @@ async fn run_task(config: ConcurrentCommandConfig) -> Ran {
             result = &mut run => break result,
             Some(event) = received.recv() => {
                 if matches!(event, ProcessEvent::Started { .. }) {
-                    started = Some(signal_counts());
+                    started = true;
+                    stop_if_signalled(started, &mut stopped);
                 }
 
                 take(&mut buffer, event);
             }
-            _ = poll.tick() => {
-                let (Some((interrupts, terminations)), false) = (started, stopped) else { continue };
-                let (now_interrupts, now_terminations) = signal_counts();
-
-                if now_interrupts > interrupts || now_terminations > terminations {
-                    stopped = true;
-                    let _ = control.send(ControlMessage::Abort { graceful: now_interrupts > interrupts });
-                }
-            }
+            _ = poll.tick() => stop_if_signalled(started, &mut stopped),
         }
     };
 

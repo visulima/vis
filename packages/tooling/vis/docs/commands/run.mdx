@@ -657,8 +657,8 @@ Everything that decides the run is checked before the task starts, because a run
 
 SIGINT and SIGTERM act as they do in Node, depending on when they arrive:
 
-- **While the task runs**, either signal stops it, and neither the entry nor the summary is written. After SIGINT the run reports success and exits 0. After SIGTERM it reports the failure (`exit 143`) and exits 1.
-- **Before the task starts, or after it ends**, the task is not stopped and keeps its exit code. A signal before the task ends keeps the entry from being written; any of them keeps the summary from being written.
+- **From the start line until the task ends**, either signal stops the task as soon as it has started, and neither the entry nor the summary is written. After SIGINT the run reports success and exits 0. After SIGTERM it reports the failure (`exit 143`) and exits 1. The native run also stops a task that the signal reached before it started; Node lets such a task run to its end.
+- **After the task ends**, the task's exit code stands. A signal keeps the summary from being written.
 - **Once the final summary is printed**, a signal ends the process.
 
 When the Node launcher started the executable, it passes either signal on.

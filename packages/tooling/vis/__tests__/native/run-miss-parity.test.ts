@@ -698,6 +698,51 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, one task that
         expect(existsSync(join(nativeRoot, ".vis", "last-summary.json"))).toBe(false);
     });
 
+    // The start line is printed just before the task is started: a signal sent the moment it appears lands before or
+    // while the task starts, and must still stop it once it exists.
+    it.each([
+        ["SIGINT", 0],
+        ["SIGTERM", 1],
+    ] as const)("stops a task that %s reaches while it is being started", async (signal, status) => {
+        expect.hasAssertions();
+
+        const root = workspace('echo $$ > "$INIT_CWD/pid"; sleep 2; echo late > "$INIT_CWD/late"');
+        const child = spawn(binary as string, ["run", "build"], { cwd: root, env: nativeEnvironment(paths.stub, paths.declineLog, baseEnvironment()) });
+        let stdout = "";
+
+        let sent = false;
+
+        const signalled = new Promise<void>((resolve) => {
+            child.stdout.on("data", (chunk: Buffer) => {
+                stdout += chunk.toString();
+
+                // Once: a second signal after the footer is due would end the process, as it ends Node's.
+                if (!sent && stdout.includes("> p1:build\n")) {
+                    sent = true;
+                    child.kill(signal);
+                    resolve();
+                }
+            });
+        });
+
+        const closed = new Promise<number | null>((resolve) => {
+            child.on("close", resolve);
+        });
+
+        await signalled;
+
+        await expect(closed).resolves.toBe(status);
+
+        // The task would write `late` after its sleep; a child that outlived the run writes it.
+        await new Promise((resolve) => {
+            setTimeout(resolve, 2500);
+        });
+
+        expect(existsSync(join(root, "late"))).toBe(false);
+        expect(entries(root)).toStrictEqual([]);
+        expect(existsSync(join(root, ".vis", "last-summary.json"))).toBe(false);
+    });
+
     // The task ends at once, and reading its 20,000 inputs again takes far longer than the 20 ms the signal waits: it
     // lands after the orchestrator decided to write the entry and before the summary, where Node still listens.
     it.each([["SIGINT"], ["SIGTERM"]] as const)("writes the entry but no summary when %s arrives after the task ended, like Node", async (signal) => {
