@@ -1926,7 +1926,11 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
                 expect(answered.status).toBe(0);
 
                 const missed = configured("export default {};\n");
+                const manifest = JSON.parse(readFileSync(join(missed, "packages/p3/package.json"), "utf8")) as Record<string, unknown>;
 
+                // A miss in a workspace whose projects depend on each other is Node's (projects that depend on nothing
+                // would run their misses natively).
+                write(missed, "packages/p3/package.json", JSON.stringify({ ...manifest, dependencies: { p1: "workspace:*" } }));
                 write(missed, "packages/p3/src/index.ts", "export const changed = true;\n");
 
                 const handed = runLauncher(missed, ["run", "build"], paths.stub, env);
