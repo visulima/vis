@@ -15,17 +15,18 @@
 //! cannot read) is a hand-off: the run ends before anything is printed or written, and the packument cache is only written
 //! once every request has been answered.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::http::HttpError;
 use crate::inspect::{
-    has_provenance, is_plain_version, parse_time, prior_with_provenance, CacheAction, Packuments, View,
+    has_provenance, is_plain_version, parse_time, prior_with_provenance, CacheAction, Miss, Packuments, View,
 };
 use crate::json::Json;
 use crate::keys_refresh::FETCH_TIMEOUT;
-use crate::pnpm_lock::Entry;
 
 /// `DEFAULT_MARSHALL_CONCURRENCY`.
 const WORKERS: usize = 8;
@@ -69,6 +70,15 @@ pub(crate) struct Decision {
 }
 
 impl Decision {
+    pub(crate) fn policy(&self) -> &'static str {
+        self.policy
+    }
+
+    /// `name@version`, as the lockfile ledger records an entry.
+    pub(crate) fn id(&self) -> String {
+        format!("{}@{}", self.name, self.version)
+    }
+
     /// The line the text report prints under the headline.
     pub(crate) fn line(&self) -> String {
         format!("  [{}] {}", self.policy, self.reason)
@@ -87,10 +97,54 @@ impl Decision {
     }
 }
 
-/// What the registry says about the locked packages: the decisions in Node's order, and the cache to write.
+/// What the registry says about the locked packages: the decisions in Node's order, the cache to write, and the places
+/// in the lockfile of the versions whose packument lists them with a publish time (what both policies read).
 pub(crate) struct Verdict {
     pub(crate) decisions: Vec<Decision>,
     pub(crate) cache: Vec<CacheAction>,
+    pub(crate) judged: Vec<usize>,
+}
+
+/// A locked version, as the policies read it.
+#[derive(Clone, Copy)]
+pub(crate) struct Package<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) version: &'a str,
+}
+
+/// Which of the two policies run.
+#[derive(Clone, Copy)]
+pub(crate) struct Policies<'a> {
+    /// `firstSeen`, with its settings.
+    pub(crate) first_seen: Option<&'a FirstSeen>,
+    /// `publisherChange` in its default `no-downgrade` mode.
+    pub(crate) publisher: bool,
+}
+
+/// Why the registry gave no answer to judge by.
+pub(crate) enum Failure {
+    /// The request for `name`'s packument failed, as Node's `getPackument` would see it fail: the first such package in
+    /// lockfile order. `several` when another package failed too (then which one Node names depends on which of its
+    /// requests ends first), and `cache` what the lookups that succeeded leave in the packument cache.
+    Registry { name: String, error: HttpError, several: bool, cache: Vec<CacheAction> },
+    /// Anything else: an answer, a packument or a lockfile entry this crate does not read the way Node does.
+    Other(String),
+}
+
+impl Failure {
+    /// The reason for a hand-off.
+    pub(crate) fn reason(self) -> String {
+        match self {
+            Self::Registry { error, .. } => Miss::Request(error).reason(),
+            Self::Other(reason) => reason,
+        }
+    }
+}
+
+impl From<String> for Failure {
+    fn from(reason: String) -> Self {
+        Self::Other(reason)
+    }
 }
 
 /// What one version of a package turned up.
@@ -103,6 +157,7 @@ struct Hit {
 }
 
 /// The versions of one package name that the lockfile lists, with their places in the lockfile.
+#[derive(Debug)]
 struct Group<'a> {
     name: &'a str,
     versions: Vec<(usize, &'a str)>,
@@ -187,55 +242,75 @@ fn publisher_hit(
     Ok(prior_with_provenance(view, version)?.map(str::to_owned))
 }
 
-/// Both policies over the versions of one name; a name the registry does not know turns up nothing.
+/// The policies over the versions of one name, and the places of the versions the packument lists with a publish time;
+/// a name the registry does not know turns up nothing.
 fn evaluate(
     view: Option<&View<'_>>,
     group: &Group<'_>,
     now: f64,
-    policy: Option<&FirstSeen>,
-) -> Result<Vec<Hit>, String> {
-    let Some(view) = view else { return Ok(Vec::new()) };
+    policies: Policies<'_>,
+) -> Result<(Vec<Hit>, Vec<usize>), String> {
+    let Some(view) = view else { return Ok((Vec::new(), Vec::new())) };
     let mut hits = Vec::new();
+    let mut judged = Vec::new();
 
     for (index, version) in &group.versions {
-        let first_seen = match policy {
+        let first_seen = match policies.first_seen {
             Some(policy) => first_seen_hit(view, group.name, version, now, policy)?,
             None => None,
         };
         let published_ms = published_at(view, version)?;
-        let publisher = publisher_hit(view, version, published_ms, now)?;
+        let publisher = if policies.publisher { publisher_hit(view, version, published_ms, now)? } else { None };
+
+        if view.entry(version).is_some() && published_ms.is_some() {
+            judged.push(*index);
+        }
 
         if first_seen.is_some() || publisher.is_some() {
             hits.push(Hit { index: *index, first_seen, publisher, published_ms });
         }
     }
 
-    Ok(hits)
+    Ok((hits, judged))
 }
 
-type Found = Result<(Vec<Hit>, Vec<CacheAction>), String>;
+type Found = Result<((Vec<Hit>, Vec<usize>), Vec<CacheAction>), Failure>;
 
-/// Reads every group's packument on [`WORKERS`] threads. The first group in lockfile order that fails decides the
-/// reason, as `mapWithConcurrency` rejects with it; the threads stop taking new names once one has failed.
+/// Reads every group's packument on `workers` threads. The first group in lockfile order that fails decides the
+/// reason, as `mapWithConcurrency` rejects with it; unless `keep_going`, the threads stop taking new names once one has
+/// failed (Node's workers go on, so its cache ends up with every packument that could be read).
 fn read_all(
     registry: &Packuments,
     groups: &[Group<'_>],
     now: f64,
-    policy: Option<&FirstSeen>,
-) -> Result<Vec<Found>, String> {
+    policies: Policies<'_>,
+    workers: usize,
+    keep_going: bool,
+) -> Vec<Found> {
     let slots: Mutex<Vec<Option<Found>>> = Mutex::new(groups.iter().map(|_| None).collect());
     let cursor = AtomicUsize::new(0);
     let failed = AtomicBool::new(false);
 
     thread::scope(|scope| {
-        for _ in 0..WORKERS.min(groups.len()) {
+        for _ in 0..workers.clamp(1, groups.len().max(1)) {
             scope.spawn(|| {
                 while !failed.load(Ordering::Relaxed) {
                     let index = cursor.fetch_add(1, Ordering::Relaxed);
                     let Some(group) = groups.get(index) else { break };
-                    let found = registry.read(group.name, |view| evaluate(view, group, now, policy));
+                    let found =
+                        registry.lookup(group.name, |view| evaluate(view, group, now, policies)).map_err(|miss| {
+                            match miss {
+                                Miss::Request(error) => Failure::Registry {
+                                    name: group.name.to_owned(),
+                                    error,
+                                    several: false,
+                                    cache: Vec::new(),
+                                },
+                                Miss::Unread(reason) => Failure::Other(reason),
+                            }
+                        });
 
-                    if found.is_err() {
+                    if found.is_err() && !keep_going {
                         failed.store(true, Ordering::Relaxed);
                     }
 
@@ -253,26 +328,33 @@ fn read_all(
         Err(poisoned) => poisoned.into_inner(),
     };
 
-    Ok(slots.into_iter().map(|slot| slot.unwrap_or_else(|| Err("a package was not read".to_owned()))).collect())
+    slots
+        .into_iter()
+        .map(|slot| slot.unwrap_or_else(|| Err(Failure::Other("a package was not read".to_owned()))))
+        .collect()
 }
 
 /// The names and versions the registry is asked about, or the reason for a hand-off: one that is not in the plain form
 /// the cache and the request URL write alike.
-fn groups(locked: &[Entry]) -> Result<Vec<Group<'_>>, String> {
-    let mut groups: Vec<Group<'_>> = Vec::new();
+fn groups<'a>(locked: &[Package<'a>]) -> Result<Vec<Group<'a>>, String> {
+    let mut groups: Vec<Group<'a>> = Vec::new();
+    let mut places: HashMap<&str, usize> = HashMap::new();
 
     for (index, entry) in locked.iter().enumerate() {
-        if !is_plain_name(&entry.name) {
+        if !is_plain_name(entry.name) {
             return Err(format!("the package name {:?} is not in the plain form", entry.name));
         }
 
-        if !is_plain_version(&entry.version) {
+        if !is_plain_version(entry.version) {
             return Err(format!("the version {:?} of {} is not strict semver", entry.version, entry.name));
         }
 
-        match groups.iter_mut().find(|group| group.name == entry.name) {
-            Some(group) => group.versions.push((index, &entry.version)),
-            None => groups.push(Group { name: &entry.name, versions: vec![(index, &entry.version)] }),
+        match places.get(entry.name) {
+            Some(&at) => groups[at].versions.push((index, entry.version)),
+            None => {
+                places.insert(entry.name, groups.len());
+                groups.push(Group { name: entry.name, versions: vec![(index, entry.version)] });
+            }
         }
     }
 
@@ -294,17 +376,63 @@ fn clock() -> Result<f64, String> {
         as f64)
 }
 
-/// Asks the registry about every locked package and evaluates the policies, or says why Node has to.
+/// Asks the registry about every locked package and evaluates both policies, or says why Node has to.
 pub(crate) fn verify(
     cwd: &std::path::Path,
-    locked: &[Entry],
+    locked: &[Package<'_>],
     first_seen: Option<&FirstSeen>,
 ) -> Result<Verdict, String> {
-    let groups = groups(locked)?;
     let registry = Packuments::new(cwd.to_path_buf(), FETCH_TIMEOUT)?;
+
+    verify_with(&registry, locked, Policies { first_seen, publisher: true }, WORKERS, false).map_err(Failure::reason)
+}
+
+/// The results of one pass, folded into `hits`, `judged` and `cache`, or the failure of the first group that failed.
+fn fold(
+    found: Vec<Found>,
+    hits: &mut Vec<Hit>,
+    judged: &mut Vec<usize>,
+    cache: &mut Vec<CacheAction>,
+) -> Result<(), Failure> {
+    let mut failures = Vec::new();
+
+    for found in found {
+        match found {
+            Ok(((found, versions), changes)) => {
+                hits.extend(found);
+                judged.extend(versions);
+                cache.extend(changes);
+            }
+            Err(failure) => failures.push(failure),
+        }
+    }
+
+    let several = failures.len() > 1;
+
+    match failures.into_iter().next() {
+        None => Ok(()),
+        Some(Failure::Registry { name, error, .. }) => {
+            Err(Failure::Registry { name, error, several, cache: std::mem::take(cache) })
+        }
+        Some(other) => Err(other),
+    }
+}
+
+/// Asks `registry` about every locked package on `workers` threads (the answers and their order do not depend on how many)
+/// and evaluates the policies that run. With `keep_going` a failed request does not stop the others (see [`read_all`]).
+pub(crate) fn verify_with(
+    registry: &Packuments,
+    locked: &[Package<'_>],
+    policies: Policies<'_>,
+    workers: usize,
+    keep_going: bool,
+) -> Result<Verdict, Failure> {
+    let first_seen = policies.first_seen;
+    let groups = groups(locked)?;
     // Node reads the clock once per policy, before that policy's first request.
     let now = clock()?;
     let mut hits: Vec<Hit> = Vec::new();
+    let mut judged = Vec::new();
     let mut cache = Vec::new();
 
     // `firstSeen` skips an excluded version before it asks for the packument, so a package whose versions are all excluded
@@ -316,27 +444,24 @@ pub(crate) fn verify(
         None => (groups, Vec::new()),
     };
 
-    for found in read_all(&registry, &first_pass, now, first_seen)? {
-        let (found, changes) = found?;
+    fold(read_all(registry, &first_pass, now, policies, workers, keep_going), &mut hits, &mut judged, &mut cache)?;
 
-        hits.extend(found);
-        cache.extend(changes);
-    }
-
-    if first_seen.is_some() {
+    // Without `publisherChange` nothing asks for a package whose versions `firstSeen` all excludes.
+    if first_seen.is_some() && policies.publisher {
         let later = clock()?;
 
         drop_expired_publisher_hits(&mut hits, later);
 
-        for found in read_all(&registry, &second_pass, later, first_seen)? {
-            let (found, changes) = found?;
-
-            hits.extend(found);
-            cache.extend(changes);
-        }
+        fold(
+            read_all(registry, &second_pass, later, policies, workers, keep_going),
+            &mut hits,
+            &mut judged,
+            &mut cache,
+        )?;
     }
 
     hits.sort_by_key(|hit| hit.index);
+    judged.sort_unstable();
 
     // With `firstSeen` Node runs two passes, and reads the clock again for `publisherChange` once the first pass has
     // fetched everything: a version that crossed the window meanwhile is no finding. Later can only drop a finding.
@@ -349,12 +474,12 @@ pub(crate) fn verify(
     if let Some(policy) = first_seen {
         for hit in &hits {
             let Some((age, published)) = &hit.first_seen else { continue };
-            let Entry { name, version, .. } = &locked[hit.index];
+            let Package { name, version } = locked[hit.index];
 
             decisions.push(Decision {
                 policy: "firstSeen",
-                name: name.clone(),
-                version: version.clone(),
+                name: name.to_owned(),
+                version: version.to_owned(),
                 reason: first_seen_reason(name, version, *age, policy),
                 data: vec![
                     (
@@ -373,12 +498,12 @@ pub(crate) fn verify(
 
     for hit in &hits {
         let Some(prior) = &hit.publisher else { continue };
-        let Entry { name, version, .. } = &locked[hit.index];
+        let Package { name, version } = locked[hit.index];
 
         decisions.push(Decision {
             policy: "publisherChange",
-            name: name.clone(),
-            version: version.clone(),
+            name: name.to_owned(),
+            version: version.to_owned(),
             reason: format!(
                 "{name}@{version} dropped the provenance attestation that {name}@{prior} carried \u{2014} publisher trust downgrade."
             ),
@@ -386,7 +511,7 @@ pub(crate) fn verify(
         });
     }
 
-    Ok(Verdict { decisions, cache })
+    Ok(Verdict { decisions, cache, judged })
 }
 
 /// A decision for the tests of the report.
@@ -544,7 +669,10 @@ mod tests {
     fn a_name_the_registry_does_not_know_turns_up_nothing() {
         let group = Group { name: "p", versions: vec![(0, "1.0.0")] };
 
-        assert!(evaluate(None, &group, NOW, Some(&policy(60, &[]))).unwrap().is_empty());
+        let policies = Policies { first_seen: Some(&policy(60, &[])), publisher: true };
+        let (hits, judged) = evaluate(None, &group, NOW, policies).unwrap();
+
+        assert!(hits.is_empty() && judged.is_empty());
     }
 
     #[test]

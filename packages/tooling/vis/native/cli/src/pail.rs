@@ -103,7 +103,8 @@ impl Layout {
     }
 
     /// [`Self::block_fitting`] for a message that may also hold the em dash (`—`), which pail measures as two columns
-    /// like the arrow. Only `vis init`'s `--schema` notice prints one.
+    /// like the arrow, and the ballot X (`✗`), which it measures as one. `vis init`'s `--schema` notice prints the dash,
+    /// and the lockfile reports print both.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn block_fitting_with_dash(self, level: Level, message: &str) -> Option<String> {
         self.fitting(level, message, true)
@@ -115,7 +116,8 @@ impl Layout {
 
         for line in message.split('\n') {
             if !line.chars().all(|character| {
-                matches!(character, ' '..='~' | '\u{2192}' | '\u{2699}') || (dash && character == '\u{2014}')
+                matches!(character, ' '..='~' | '\u{2192}' | '\u{2699}')
+                    || (dash && matches!(character, '\u{2014}' | '\u{2717}'))
             }) {
                 return None;
             }

@@ -55,8 +55,8 @@ use args::{Flags, Marshall};
 pub(crate) use clean::{entry_or_latest, first_finding, latest_inside_release_age, parse_time, Checks};
 pub(crate) use marshalls::{has_provenance, prior_with_provenance};
 use marshalls::{Finding, Target};
-pub(crate) use packument::View;
 use packument::{Answer, Cached};
+pub(crate) use packument::{Miss, View};
 
 use crate::cache::dirs::vis_cache_dir;
 use crate::http::node_fetch::{fetch_config, network_environment_is_plain, url_is_plain};
@@ -227,6 +227,26 @@ impl Packuments {
         Ok(packuments)
     }
 
+    /// Whether a lookup of any package name could be handed over for its registry: the reason when an `.npmrc` refers to
+    /// the environment, holds a credential for a registry it names, or names a registry whose URL `fetch` and the client
+    /// may read differently. A caller that cannot hand over once it has started checks this first.
+    pub(crate) fn check_registries(&self) -> Result<(), String> {
+        let registries = match &self.context.registry {
+            Some(registry) => vec![registry.clone()],
+            None => npmrc::registries(&self.context.home, &self.context.root)?,
+        };
+
+        for registry in registries {
+            let url = format!("{}/name", packument::registry_base(&registry));
+
+            if !url_is_plain(&url) {
+                return Err(format!("the registry URL {url:?} is not a URL `fetch` and the client read alike"));
+            }
+        }
+
+        Ok(())
+    }
+
     /// The packuments of a run from `root`, with the places, the clock and the client given.
     pub(crate) fn at(root: PathBuf, home: PathBuf, cache_dir: String, now_ms: u64, client: HttpClient) -> Self {
         Self {
@@ -251,6 +271,21 @@ impl Packuments {
         name: &str,
         read: impl FnOnce(Option<&View<'_>>) -> Result<T, String>,
     ) -> Result<(T, Vec<CacheAction>), String> {
+        let (found, cache) = packument_of(name, &self.context, &self.client).map_err(Miss::reason)?;
+
+        match found {
+            None => Ok((read(None)?, cache)),
+            Some(found) => Ok((read(Some(&View::new(&found)?))?, cache)),
+        }
+    }
+
+    /// [`Packuments::read`], with a request that fails kept apart from the other reasons: `Err(Miss::Request)` is the
+    /// registry's failure, which a caller may report as Node does; every other reason is a [`Miss::Unread`].
+    pub(crate) fn lookup<T>(
+        &self,
+        name: &str,
+        read: impl FnOnce(Option<&View<'_>>) -> Result<T, String>,
+    ) -> Result<(T, Vec<CacheAction>), Miss> {
         let (found, cache) = packument_of(name, &self.context, &self.client)?;
 
         match found {
@@ -267,7 +302,7 @@ impl Packuments {
         name: &str,
         spec: Option<&str>,
     ) -> Result<Option<(String, Vec<CacheAction>)>, String> {
-        let (found, cache) = packument_of(name, &self.context, &self.client)?;
+        let (found, cache) = packument_of(name, &self.context, &self.client).map_err(Miss::reason)?;
         let Some(found) = found else { return Ok(None) };
         let view = View::new(&found)?;
         let Some(version) = resolve(&view, spec)? else { return Ok(None) };
@@ -281,7 +316,7 @@ impl Packuments {
 }
 
 /// What `getPackument` returns for the package: the cut-down document, and the cache change that goes with it.
-fn packument_of(name: &str, context: &Context, client: &HttpClient) -> Result<(Option<Js>, Vec<CacheAction>), String> {
+fn packument_of(name: &str, context: &Context, client: &HttpClient) -> Result<(Option<Js>, Vec<CacheAction>), Miss> {
     // The registry comes first: the cache file is named by it.
     let registry = match &context.registry {
         Some(registry) => registry.clone(),
@@ -296,14 +331,14 @@ fn packument_of(name: &str, context: &Context, client: &HttpClient) -> Result<(O
     let url = format!("{base}/{}", name.replacen('/', "%2f", 1));
 
     if !url_is_plain(&url) {
-        return Err(format!("the registry URL {url:?} is not a URL `fetch` and the client read alike"));
+        return Err(Miss::Unread(format!("the registry URL {url:?} is not a URL `fetch` and the client read alike")));
     }
 
     Ok(match packument::fetch(client, &url)? {
         Answer::NotFound => (None, if stale_file { vec![CacheAction::Remove(file)] } else { Vec::new() }),
         Answer::Found(found) => {
-            let text =
-                packument::cache_entry(&found, context.now_ms).ok_or("the packument cannot be written as JSON")?;
+            let text = packument::cache_entry(&found, context.now_ms)
+                .ok_or_else(|| Miss::Unread("the packument cannot be written as JSON".to_owned()))?;
 
             (Some(found), vec![CacheAction::Write { file, text }])
         }
@@ -337,7 +372,7 @@ fn resolve<'a>(view: &View<'a>, spec: Option<&str>) -> Result<Option<&'a str>, S
 /// The whole run, up to what it prints: pure but for the packument and download-count caches it reads, the registry and
 /// download API requests, and the clock in `context`.
 fn plan(flags: &Flags, run: &[Marshall], context: &Context, client: &HttpClient) -> Result<Plan, String> {
-    let (found, mut cache) = packument_of(&flags.name, context, client)?;
+    let (found, mut cache) = packument_of(&flags.name, context, client).map_err(Miss::reason)?;
     let missing = |message: String| -> Result<Plan, String> {
         let layout = context
             .layout

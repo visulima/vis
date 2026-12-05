@@ -99,22 +99,20 @@ fn read(file: &Path) -> Result<Option<Config>, String> {
     Ok(Some(parse(&text)))
 }
 
-/// The registry URL for `name`, read from `~/.npmrc` and `<root>/.npmrc`, or the reason for a hand-off.
-pub(super) fn registry_for(name: &str, home: &Path, root: &Path) -> Result<String, String> {
+/// `~/.npmrc` and `<root>/.npmrc` merged, or the reason for a hand-off.
+fn config(home: &Path, root: &Path) -> Result<Config, String> {
     let user = read(&home.join(".npmrc"))?;
     let project = read(&root.join(".npmrc"))?;
-    let config = match (user, project) {
+
+    Ok(match (user, project) {
         (Some(user), Some(project)) => merge(user, project),
         (Some(only), None) | (None, Some(only)) => only,
         (None, None) => Config::empty(),
-    };
+    })
+}
 
-    let scope_registry = name
-        .starts_with('@')
-        .then(|| name.split('/').next().and_then(|scope| config.registries.get(scope)))
-        .flatten()
-        .filter(|registry| !registry.is_empty());
-    let url = scope_registry.unwrap_or(&config.default_registry);
+/// `url`, or the reason for a hand-off when an `.npmrc` holds an auth token for its host.
+fn without_credential<'a>(config: &Config, url: &'a str) -> Result<&'a str, String> {
     let without_scheme = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
     let host = without_scheme.strip_suffix('/').unwrap_or(without_scheme);
 
@@ -122,7 +120,32 @@ pub(super) fn registry_for(name: &str, home: &Path, root: &Path) -> Result<Strin
         return Err(format!("the registry {host} has an auth token in an .npmrc"));
     }
 
-    Ok(url.clone())
+    Ok(url)
+}
+
+/// The registry URL for `name`, read from `~/.npmrc` and `<root>/.npmrc`, or the reason for a hand-off.
+pub(super) fn registry_for(name: &str, home: &Path, root: &Path) -> Result<String, String> {
+    let config = config(home, root)?;
+    let scope_registry = name
+        .starts_with('@')
+        .then(|| name.split('/').next().and_then(|scope| config.registries.get(scope)))
+        .flatten()
+        .filter(|registry| !registry.is_empty());
+
+    without_credential(&config, scope_registry.unwrap_or(&config.default_registry)).map(str::to_owned)
+}
+
+/// Every registry [`registry_for`] can answer with for some package name (the default and each scope's), or the reason
+/// for a hand-off that it would give for one of them. A caller that cannot hand over later checks these first.
+pub(super) fn registries(home: &Path, root: &Path) -> Result<Vec<String>, String> {
+    let config = config(home, root)?;
+    let mut found = vec![without_credential(&config, &config.default_registry)?.to_owned()];
+
+    for registry in config.registries.values().filter(|registry| !registry.is_empty()) {
+        found.push(without_credential(&config, registry)?.to_owned());
+    }
+
+    Ok(found)
 }
 
 #[cfg(test)]

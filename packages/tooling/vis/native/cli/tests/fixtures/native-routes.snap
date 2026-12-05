@@ -1763,6 +1763,7 @@
 ["i"] => i
 ["i","--"] => i
 ["i","--","--help"] => i
+["i","--ci","--silent"] => i
 ["i","--format","json"] => i
 ["i","--help"] => surface
 ["i","--no-color","-h"] => surface
@@ -1947,6 +1948,7 @@
 ["install","--filter","app","-r","--offline"] => install
 ["install","--force","--force"] => install
 ["install","--format","json"] => install
+["install","--frozen-lockfile"] => install
 ["install","--frozen-lockfile","-D","--silent"] => install
 ["install","--frozen-lockfile","-D","--silent","--offline"] => install
 ["install","--help"] => surface

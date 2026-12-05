@@ -1,8 +1,10 @@
-import { spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -67,11 +69,13 @@ let counter: number;
 const STUBS = ["bun", "npm", "pnpm", "yarn"] as const;
 
 // Prints `<name>:<arguments>` on stdout, then whatever the case asks for: a line on stderr, a line on stdout,
-// an exit code. The knobs come from the environment the case passes to both sides.
+// an exit code, a lockfile written over the project's (`STUB_LOCKFILE`, a file to copy). The knobs come from the
+// environment the case passes to both sides.
 const stubSource = (name: string): string =>
     [
         "#!/bin/sh",
         `echo "${name}:$*"`,
+        'if [ -n "$STUB_LOCKFILE" ]; then cp "$STUB_LOCKFILE" pnpm-lock.yaml; fi',
         'if [ -n "$STUB_STDERR" ]; then echo "$STUB_STDERR" >&2; fi',
         'if [ -n "$STUB_STDOUT" ]; then echo "$STUB_STDOUT"; fi',
         'if [ -n "$STUB_ENV" ]; then env | grep -E "^(CEREBRO_|VIS_MONOREPO_ROOT|FORCE_COLOR|NO_COLOR)" | sort; fi',
@@ -233,12 +237,14 @@ const SHAPES: string[][] = [
     ["install", "--run-scripts"],
     ["install", "--no-frozen-lockfile", "--lockfile-only"],
     ["install", "--force", "--no-frozen-lockfile", "--offline"],
+    ["install", "--ci"],
+    ["install", "--ci", "--no-frozen-lockfile", "--silent"],
 ];
 
 /**
- * `--offline` is what lets the native side answer: without it Node checks the lockfile against the release-age and trust
- * policies around the manager, which asks the registry and may refuse the install, so the native side hands the run to
- * Node (see "hands an install that checks the lockfile to Node" below). Every case that is about something else adds it.
+ * Without `--offline` both sides check the lockfile against the release-age and trust policies around the manager, which
+ * asks the registry (see "the lockfile check" below, with a stub registry). Every case that is about something else adds
+ * `--offline`, so it neither asks a registry nor writes a ledger, and both sides can share one project.
  */
 const offline = (args: string[]): string[] => (args.includes("--offline") ? args : [...args, "--offline"]);
 
@@ -279,7 +285,7 @@ const COREPACK_CASES: ParityCase[] = [
             ["npm-root", "npm@11.0.0"],
         ] as const
     ).flatMap(([fixture, pin]) =>
-        [["install"], ["install", "--no-frozen-lockfile"], ["install", "--prod", "--silent"]].map((args): ParityCase => {
+        [["install"], ["install", "--no-frozen-lockfile"], ["install", "--prod", "--silent"], ["install", "--ci"]].map((args): ParityCase => {
             return { args, corepack: "used", files: withPin(fixture, pin), fixture, label: `${pin}: vis ${args.join(" ")}` };
         }),
     ),
@@ -380,7 +386,7 @@ const DELEGATED_CASES: DelegatedCase[] = [
     // Shapes of the command line.
     ...[
         ["install", "react"],
-        ["install", "--ci"],
+        ["install", "--ci", "--ci"],
         ["install", "--prefer-offline"],
         ["install", "--installer", "npm"],
         ["install", "--no-aube"],
@@ -512,20 +518,6 @@ describe.skipIf(!ready)("vis install: native vs Node", () => {
         expect(native.stdout).not.toMatch(PACKAGE_MANAGER_LINE);
     });
 
-    it.each([["install"], ["install", "--frozen-lockfile"]])("hands a pinned `vis %s` that checks the lockfile to Node before Corepack starts", (...args: string[]) => {
-        expect.assertions(3);
-
-        const setup = project("pnpm-single", withPin("pnpm-single", "pnpm@9.0.0"));
-
-        addCorepack(setup);
-
-        const native = runNative(setup, args);
-
-        expect(native.stdout).toBe(`${marker}\n`);
-        expect(native.stderr).toBe("");
-        expect(native.stdout).not.toMatch(COREPACK_LINE);
-    });
-
     it("lets Node start the pinned manager itself when install.corepack is off, which the native side hands to Node", () => {
         expect.assertions(3);
 
@@ -539,18 +531,6 @@ describe.skipIf(!ready)("vis install: native vs Node", () => {
         expect(node.stdout).toMatch(PACKAGE_MANAGER_LINE);
         expect(node.stdout).not.toMatch(COREPACK_LINE);
         expect(runNative(setup, offline(["install"])).stdout).toBe(`${marker}\n`);
-    });
-
-    it.each(SHAPES.filter((args) => !args.includes("--offline")).map((args) => [`vis ${args.join(" ")}`, args] as const))("hands an install that checks the lockfile to Node: %s", (_label: string, args: string[]) => {
-        expect.assertions(3);
-
-        const setup = project("pnpm-root");
-        const native = runNative(setup, args);
-
-        // Before anything is printed or run: no manager line, no notice, only the stub Node's marker.
-        expect(native.stdout).toBe(`${marker}\n`);
-        expect(native.stderr).toBe("");
-        expect(native.stdout).not.toMatch(PACKAGE_MANAGER_LINE);
     });
 
     it("prints the security line of each manager's enforcement in a monorepo root, and none outside one", () => {
@@ -600,5 +580,537 @@ describe.skipIf(!ready)("vis install: native vs Node", () => {
         rmSync(join(setup.bindir, "pnpm"));
 
         expect(runNative(setup, offline(["install"])).stdout).toContain(marker);
+    });
+
+    /**
+     * The lockfile check, which runs without `--offline`: before the manager when a lockfile exists, and after it when the
+     * install created or changed the lockfile. A stub registry in a separate process (the runs block this one) answers both
+     * sides through the `.npmrc` of each project, so nothing reaches the network. The ledger is keyed by the project's path,
+     * so each side runs in a project and a home of its own; the paths of the two are masked to `&lt;ROOT>`, the ledger's file
+     * name to `&lt;KEY>`, the `createdAt` of a fresh packument cache entry, and the age of a version published minutes before.
+     */
+    describe("the lockfile check", () => {
+        const MINUTE = 60_000;
+        const T0 = Date.now();
+        const ago = (minutes: number): string => new Date(T0 - minutes * MINUTE).toISOString();
+        const PROVENANCE = { attestations: { provenance: { predicateType: "https://slsa.dev/provenance/v1" } } };
+
+        interface Release {
+            provenance?: boolean;
+            time?: string;
+        }
+
+        const packument = (name: string, releases: Record<string, Release>): Record<string, unknown> => {
+            return {
+                "dist-tags": { latest: Object.keys(releases).at(-1) },
+                name,
+                time: Object.fromEntries(Object.entries(releases).flatMap(([release, { time }]) => (time === undefined ? [] : [[release, time]]))),
+                versions: Object.fromEntries(
+                    Object.entries(releases).map(([release, { provenance }]) => [release, { dist: { integrity: `sha512-${release}`, tarball: `https://registry.example.test/${name}-${release}.tgz`, ...(provenance ? PROVENANCE : {}) }, name, version: release }]),
+                ),
+            };
+        };
+
+        /** Every package the cases use, by registry path. A package that is not here is a 404. */
+        const ANSWERS: Record<string, { body: string; status?: number }> = {
+            "/@scope%2fclean": { body: JSON.stringify(packument("@scope/clean", { "1.0.0": { provenance: true, time: ago(5000) } })) },
+            "/also-broken": { body: "{}", status: 503 },
+            "/broken": { body: "{}", status: 500 },
+            "/clean": { body: JSON.stringify(packument("clean", { "1.0.0": { provenance: true, time: ago(9000) }, "1.1.0": { provenance: true, time: ago(3000) } })) },
+            "/downgraded": { body: JSON.stringify(packument("downgraded", { "1.0.0": { provenance: true, time: ago(9000) }, "2.0.0": { time: ago(2000) } })) },
+            "/fresh": { body: JSON.stringify(packument("fresh", { "1.0.0": { time: ago(5) } })) },
+            "/not-json": { body: "<html></html>" },
+            "/other": { body: JSON.stringify(packument("other", { "2.0.0": { time: ago(9000) } })) },
+            "/timeless": { body: JSON.stringify(packument("timeless", { "1.0.0": {} })) },
+        };
+
+        const STUB = String.raw`
+const http = require("node:http");
+const answers = JSON.parse(require("node:fs").readFileSync(process.env.ANSWERS_FILE, "utf8"));
+let log = [];
+const server = http.createServer((req, res) => {
+    const path = req.url.split("?")[0];
+    if (path === "/__log") { res.setHeader("connection", "close"); res.end(JSON.stringify(log)); log = []; return; }
+    log.push({ path, ua: req.headers["user-agent"] ?? null });
+    const found = answers[path];
+    if (found === undefined) { res.statusCode = 404; res.end("{}"); return; }
+    res.statusCode = found.status ?? 200;
+    res.setHeader("content-type", "application/json");
+    res.end(found.body);
+});
+server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address().port) + "\n"));
+`;
+
+        let stub: ChildProcess;
+        let base: string;
+
+        beforeAll(async () => {
+            const answersFile = join(scratch, "answers.json");
+
+            writeFileSync(answersFile, JSON.stringify(ANSWERS));
+            // `FORCE_COLOR` keeps the port plain digits whatever the colour settings of the runner are.
+            stub = spawn(process.execPath, ["-e", STUB], { env: { ANSWERS_FILE: answersFile, FORCE_COLOR: "0", PATH: process.env["PATH"] ?? "" }, stdio: ["ignore", "pipe", "inherit"] });
+            base = await new Promise<string>((_resolve) => {
+                stub.stdout?.once("data", (chunk: Buffer) => {
+                    _resolve(`http://127.0.0.1:${chunk.toString().trim()}`);
+                });
+            });
+        });
+
+        afterAll(() => {
+            stub.kill();
+        });
+
+        /** The paths the registry was asked for since the last call, by the binary (its user agent starts with `vis/`) and by Node. */
+        const requests = async (): Promise<{ native: string[]; node: string[] }> => {
+            const response = await fetch(`${base}/__log`);
+            const log = (await response.json()) as { path: string; ua: string | null }[];
+            const of = (native: boolean): string[] => log.filter((entry) => (entry.ua?.startsWith("vis/") ?? false) === native).map((entry) => entry.path).toSorted();
+
+            return { native: of(true), node: of(false) };
+        };
+
+        /** A pnpm lockfile (version 9) that lists these `name@version` entries. */
+        const lockfile = (entries: string[]): string => {
+            const key = (entry: string): string => (entry.startsWith("@") ? `'${entry}'` : entry);
+            const packages = entries.map((entry) => `  ${key(entry)}:\n    resolution: {integrity: sha512-${Buffer.from(entry).toString("base64")}}\n`).join("\n");
+            const snapshots = entries.map((entry) => `  ${key(entry)}: {}\n`).join("\n");
+
+            return `lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n\npackages:\n\n${packages}\nsnapshots:\n\n${snapshots}`;
+        };
+
+        /** The files of a project whose lockfile lists `entries` and whose `.npmrc` names the stub registry. */
+        const checked = (entries: string[], more: Record<string, string> = {}): Record<string, string> => {
+            return { ".npmrc": `registry=${base}/\n`, "pnpm-lock.yaml": lockfile(entries), ...more };
+        };
+
+        /** Every file under `directory`, with the paths of the run masked as in the outputs. */
+        const tree = (directory: string, root: string): Record<string, string> => {
+            const files: Record<string, string> = {};
+
+            if (!existsSync(directory)) {
+                return files;
+            }
+
+            for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
+                if (entry.isFile()) {
+                    const path = join(entry.parentPath, entry.name);
+                    const name = relative(directory, path).replace(/^(\.vis\/cache\/lockfile-verified\/)[0-9a-f]{24}\.json$/, "$1<KEY>.json");
+
+                    const text = readFileSync(path, "utf8").replace(/"createdAt":(\d+)/, (whole, stamp: string) => (Math.abs(Date.now() - Number(stamp)) < 120_000 ? '"createdAt":"NOW"' : whole));
+
+                    files[name] = root === "" ? text : text.replaceAll(root, "<ROOT>");
+                }
+            }
+
+            return files;
+        };
+
+        /** A report with pail's line breaks taken out, for the assertions that read a sentence of it. */
+        const flat = (text: string): string => text.replaceAll(/\s+/g, " ");
+
+        const mask = (run: Run, root: string): Run => {
+            const text = (value: string): string => value.replaceAll(root, "<ROOT>").replaceAll(/published \d+ min ago/g, "published <AGE> min ago");
+
+            return { ...run, stderr: text(run.stderr), stdout: text(run.stdout) };
+        };
+
+        interface Sides {
+            native: Run;
+            nativeSide: Setup;
+            node: Run;
+            nodeSide: Setup;
+        }
+
+        interface Options {
+            corepack?: boolean;
+            env?: Record<string, string>;
+            fixture?: string;
+            /** Files the homes start with, by path below the home. */
+            home?: Record<string, string>;
+        }
+
+        const sides = (files: Record<string, string>, args: string[], { corepack = false, env = {}, fixture = "pnpm-single", home = {} }: Options = {}): Sides => {
+            const nodeSide = project(fixture, files);
+            const nativeSide = project(fixture, files);
+
+            for (const setup of [nodeSide, nativeSide]) {
+                if (corepack) {
+                    addCorepack(setup);
+                }
+
+                for (const [name, text] of Object.entries(home)) {
+                    mkdirSync(dirname(join(setup.home, name)), { recursive: true });
+                    writeFileSync(join(setup.home, name), text);
+                }
+            }
+
+            return { native: runNative(nativeSide, args, env), nativeSide, node: runNode(nodeSide, args, env), nodeSide };
+        };
+
+        /** Both sides on projects of their own: the binary must answer, with what Node prints and leaves, in the project and in HOME. */
+        const answered = (files: Record<string, string>, args: string[], options: Options = {}): Sides => {
+            const result = sides(files, args, options);
+            const { native, nativeSide, node, nodeSide } = result;
+            const rootOf = (setup: Setup): string => dirname(setup.home);
+
+            expect(native.stdout, native.stderr).not.toContain(marker);
+            expect(mask(native, rootOf(nativeSide))).toStrictEqual(mask(node, rootOf(nodeSide)));
+            expect(tree(nativeSide.home, rootOf(nativeSide))).toStrictEqual(tree(nodeSide.home, rootOf(nodeSide)));
+            expect(tree(nativeSide.cwd, rootOf(nativeSide))).toStrictEqual(tree(nodeSide.cwd, rootOf(nodeSide)));
+
+            return result;
+        };
+
+        /** The binary hands the run to Node before it prints, runs or writes anything. */
+        const declined = (files: Record<string, string>, args: string[], { env = {}, fixture = "pnpm-single", home = {} }: Options = {}): void => {
+            const setup = project(fixture, files);
+
+            for (const [name, text] of Object.entries(home)) {
+                mkdirSync(dirname(join(setup.home, name)), { recursive: true });
+                writeFileSync(join(setup.home, name), text);
+            }
+
+            const before = { home: tree(setup.home, ""), project: tree(setup.cwd, "") };
+            const native = runNative(setup, args, env);
+
+            expect(native.stdout).toBe(`${marker}\n`);
+            expect(native.stderr).toBe("");
+            expect({ home: tree(setup.home, ""), project: tree(setup.cwd, "") }).toStrictEqual(before);
+        };
+
+        const CLEAN = ["clean@1.1.0", "other@2.0.0", "@scope/clean@1.0.0", "unknown@1.0.0"];
+        const LEDGER = ".vis/cache/lockfile-verified";
+
+        it("prints the pass line, asks for every package once, and records what passed", async () => {
+            expect.hasAssertions();
+
+            await requests();
+
+            const { native, nativeSide } = answered(checked(CLEAN), ["install"]);
+            const asked = await requests();
+
+            expect(native.stdout).toContain("Lockfile passes supply-chain policies (4 new entries checked).");
+            expect(native.stdout).toMatch(/^pnpm:install --frozen-lockfile --ignore-scripts$/m);
+            expect(native.status).toBe(0);
+            expect(asked.native).toStrictEqual(["/@scope%2fclean", "/clean", "/other", "/unknown"]);
+            // The package the registry does not know is asked about again next time: it is not on record.
+            expect(Object.values(tree(nativeSide.home, ""))).toContain('{"entries":["@scope/clean@1.0.0","clean@1.1.0","other@2.0.0"]}');
+        });
+
+        it.each([["install", "--frozen-lockfile"], ["install", "--silent"], ...SHAPES.filter((args) => !args.includes("--offline"))].map((args) => [args]))("answers `vis %j` with the check", (args: string[]) => {
+            expect.hasAssertions();
+
+            answered(checked(CLEAN), args);
+            answered(checked(CLEAN), args, { fixture: "pnpm-root" });
+        });
+
+        it.each(["50", "80", "100"])("refuses a young locked version and a provenance downgrade before the manager starts, at %s columns", (columns: string) => {
+            expect.hasAssertions();
+
+            const { native } = answered(checked(["clean@1.1.0", "fresh@1.0.0", "downgraded@2.0.0"]), ["install"], { env: { COLUMNS: columns } });
+
+            expect(native.status).toBe(1);
+            expect(native.stdout).toBe("");
+            expect(flat(native.stderr)).toContain("\u2717 Lockfile failed supply-chain policy check (2 of 3 entries checked). Nothing was installed.");
+            expect(flat(native.stderr)).toContain("[firstSeen] fresh@1.0.0 was published");
+            expect(flat(native.stderr)).toContain("[publisherChange] downgraded@2.0.0 dropped the provenance attestation");
+        });
+
+        it("refuses before the security notice of a root is followed by anything, and before --ci removes node_modules", () => {
+            expect.hasAssertions();
+
+            const files = checked(["fresh@1.0.0"], { "node_modules/kept/package.json": "{}" });
+            const { native, nativeSide } = answered(files, ["install", "--ci"], { fixture: "pnpm-root" });
+
+            expect(native.status).toBe(1);
+            expect(native.stderr).toMatch(/^security: pnpm blocks build scripts by default/);
+            expect(existsSync(join(nativeSide.cwd, "node_modules", "kept", "package.json"))).toBe(true);
+        });
+
+        it("checks, removes node_modules and runs a frozen install for --ci", () => {
+            expect.hasAssertions();
+
+            const files = checked(CLEAN, { "node_modules/old/package.json": "{}" });
+
+            for (const args of [["install", "--ci"], ["install", "--ci", "--silent"], ["install", "--ci", "--no-frozen-lockfile"]]) {
+                const { native, nativeSide } = answered(files, args);
+
+                expect(native.stdout).toContain("Clean install: removing node_modules...");
+                expect(existsSync(join(nativeSide.cwd, "node_modules"))).toBe(false);
+            }
+
+            answered({ ...checked(CLEAN), node_modules: "a file\n" }, ["install", "--ci"]);
+        });
+
+        it.each([
+            [{ MARSHALL_DISABLE_MIN_RELEASE_AGE: "1" }, 1],
+            [{ MARSHALL_DISABLE_MIN_RELEASE_AGE: "0" }, 1],
+            [{ MARSHALL_DISABLE_MIN_RELEASE_AGE: "false" }, 1],
+            [{ MARSHALL_DISABLE_PROVENANCE: "yes" }, 1],
+            [{ MARSHALL_DISABLE_MIN_RELEASE_AGE: "1", MARSHALL_DISABLE_PROVENANCE: "1" }, 0],
+        ])("turns a policy off for the run with %j", (env: Record<string, string>, status: number) => {
+            expect.hasAssertions();
+
+            const { native } = answered(checked(["fresh@1.0.0", "downgraded@2.0.0"]), ["install"], { env });
+
+            expect(native.status).toBe(status);
+        });
+
+        it("asks nothing with both policies off or with --offline", async () => {
+            expect.hasAssertions();
+
+            await requests();
+
+            answered(checked(CLEAN), ["install"], { env: { MARSHALL_DISABLE_MIN_RELEASE_AGE: "1", MARSHALL_DISABLE_PROVENANCE: "1" } });
+            answered(checked(CLEAN), ["install", "--offline"]);
+
+            await expect(requests()).resolves.toStrictEqual({ native: [], node: [] });
+        });
+
+        it("asks only about the entries the ledger does not hold, and takes a ledger Node wrote in its own words", async () => {
+            expect.hasAssertions();
+
+            // The key of a workspace is its path, so the ledger is written by a first run in the same project and home.
+            const setup = project("pnpm-single", checked(CLEAN));
+
+            await requests();
+            runNode(setup, ["install"]);
+
+            const warmed = await requests();
+
+            expect(warmed.node).toHaveLength(5);
+
+            writeFileSync(join(setup.cwd, "pnpm-lock.yaml"), lockfile([...CLEAN, "fresh@1.0.0"]));
+
+            const native = runNative(setup, ["install"]);
+
+            expect(native.status).toBe(1);
+            expect(native.stderr).toContain("(1 of 2 entries checked)");
+            await expect(requests()).resolves.toStrictEqual({ native: ["/fresh", "/unknown"], node: [] });
+        });
+
+        it.each([
+            ["node", "native", {}],
+            ["native", "node", {}],
+            ["node", "node", {}],
+            ["native", "native", {}],
+            ["node", "native", { MARSHALL_DISABLE_PROVENANCE: "1" }],
+            ["native", "node", { MARSHALL_DISABLE_MIN_RELEASE_AGE: "1" }],
+        ])("warms the ledger for the other side: %s first, then %s asks nothing, with %j", async (first: string, second: string, env: Record<string, string>) => {
+            expect.hasAssertions();
+
+            for (const fixture of ["pnpm-single", "pnpm-root"]) {
+                const setup = project(fixture, checked(["clean@1.1.0", "other@2.0.0"]));
+                const run = (side: string): Run => (side === "node" ? runNode(setup, ["install"], env) : runNative(setup, ["install"], env));
+
+                await requests();
+
+                const warm = run(first);
+
+                expect(warm.stdout).toContain("Lockfile passes supply-chain policies (2 new entries checked).");
+
+                // Without the packument cache, only the ledger can answer.
+                rmSync(join(setup.home, ".vis", "cache", "packuments"), { force: true, recursive: true });
+                await requests();
+
+                const repeat = run(second);
+
+                expect(repeat.stdout).not.toContain(marker);
+                expect(repeat.stdout).not.toContain("Lockfile passes");
+                expect(repeat.status).toBe(0);
+                await expect(requests()).resolves.toStrictEqual({ native: [], node: [] });
+                expect(readdirSync(join(setup.home, LEDGER))).toHaveLength(1);
+            }
+        });
+
+        it("keeps a ledger written under other settings apart: an opt-out is another key", () => {
+            expect.hasAssertions();
+
+            const setup = project("pnpm-single", checked(["clean@1.1.0"]));
+
+            runNode(setup, ["install"]);
+
+            // The packument cache answers, but the entry is asked about again under the other key.
+            expect(runNative(setup, ["install"], { MARSHALL_DISABLE_PROVENANCE: "1" }).stdout).toContain("Lockfile passes supply-chain policies (1 new entry checked).");
+            expect(readdirSync(join(setup.home, LEDGER))).toHaveLength(2);
+        });
+
+        it("takes the forms of a ledger Node reads, and treats one it reads as empty the same way", () => {
+            expect.hasAssertions();
+
+            for (const text of ["﻿{\"entries\":[\"clean@1.1.0\"]}", "null", "[]", "{\"entries\":\"clean@1.1.0\"}", "{\"entries\":[1,\"x@1.0.0\"]}"]) {
+                const setup = project("pnpm-single", checked(["clean@1.1.0"]));
+
+                // The key of the project: what the first run writes.
+                runNode(setup, ["install", "--silent"]);
+
+                const [file] = readdirSync(join(setup.home, LEDGER));
+
+                writeFileSync(join(setup.home, LEDGER, file as string), text);
+
+                const node = runNode(setup, ["install"]);
+
+                writeFileSync(join(setup.home, LEDGER, file as string), text);
+
+                const native = runNative(setup, ["install"]);
+
+                expect(native).toStrictEqual(node);
+            }
+        });
+
+        it("hands a ledger it does not parse as JSON.parse does to Node", () => {
+            expect.hasAssertions();
+
+            const setup = project("pnpm-single", checked(["clean@1.1.0"]));
+
+            runNode(setup, ["install", "--silent"]);
+
+            const [file] = readdirSync(join(setup.home, LEDGER));
+
+            writeFileSync(join(setup.home, LEDGER, file as string), "{not json");
+
+            const native = runNative(setup, ["install"]);
+
+            expect(native.stdout).toBe(`${marker}\n`);
+        });
+
+        it("fails open when the registry answers one package with an error status while one policy runs: a warning, nothing recorded, the install goes on", () => {
+            expect.hasAssertions();
+
+            for (const env of [{ MARSHALL_DISABLE_MIN_RELEASE_AGE: "1" }, { MARSHALL_DISABLE_PROVENANCE: "1" }]) {
+                const { native, nativeSide } = answered(checked(["clean@1.1.0", "broken@1.0.0"]), ["install"], { env });
+
+                expect(flat(native.stderr)).toContain("Registry returned 500 for broken The check was skipped;");
+                expect(native.stdout).toMatch(/^pnpm:install/m);
+                expect(native.status).toBe(0);
+                expect(existsSync(join(nativeSide.home, LEDGER))).toBe(false);
+            }
+        });
+
+        it("hands a refusal while both policies run to Node, which asks again for the second policy", () => {
+            expect.hasAssertions();
+
+            declined(checked(["clean@1.1.0", "broken@1.0.0"]), ["install"]);
+        });
+
+        it("hands the check to Node when the registry cannot be reached, refuses several packages, or answers with what it does not read", async () => {
+            expect.hasAssertions();
+
+            const port = await new Promise<number>((_resolve) => {
+                const server = createServer();
+
+                server.listen(0, "127.0.0.1", () => {
+                    const { port: free } = server.address() as { port: number };
+
+                    server.close(() => {
+                        _resolve(free);
+                    });
+                });
+            });
+
+            declined({ ...checked(["clean@1.1.0"]), ".npmrc": `registry=http://127.0.0.1:${String(port)}/\n` }, ["install"]);
+            declined(checked(["broken@1.0.0", "also-broken@1.0.0"]), ["install"]);
+            declined(checked(["not-json@1.0.0"]), ["install"]);
+        });
+
+        it("hands to Node what the check before the manager does not reproduce", () => {
+            expect.hasAssertions();
+
+            declined(checked(CLEAN, { ".npmrc": `registry=${base}/\n//${base.replace("http://", "")}/:_authToken=secret\n` }), ["install"]);
+            declined(checked(CLEAN, { ".npmrc": "registry=${REGISTRY}\n" }), ["install"], { env: { REGISTRY: `${base}/` } });
+            declined(checked(CLEAN), ["install"], { env: { HTTPS_PROXY: "http://proxy.example.test:3128" } });
+            declined(checked(CLEAN), ["install"], { env: { NODE_EXTRA_CA_CERTS: "/nonexistent.pem" } });
+            declined(checked(CLEAN, { "pnpm-workspace.yaml": "minimumReleaseAgeExclude:\n  - fresh\n" }), ["install"]);
+            declined(checked(["loose@1.0"]), ["install"]);
+
+            // Any `security` key in the config of a root, the policy settings among them, is Node's to read.
+            for (const policies of [{ firstSeen: { minutes: 0 } }, { firstSeen: { exclude: ["fresh"] } }, { publisherChange: { mode: "off" } }]) {
+                declined(checked(["fresh@1.0.0"], { "vis.config.ts": `export default { security: { policies: ${JSON.stringify(policies)} } };\n` }), ["install"], { fixture: "pnpm-root" });
+            }
+
+            declined(checked(CLEAN), ["install"], { env: { MARSHALL_DISABLE_ALL: "1" } });
+        });
+
+        it("checks with the defaults outside a root, where Node loads no config, whatever the config turns off", () => {
+            expect.hasAssertions();
+
+            const config = { "vis.config.ts": "export default { security: { policies: { firstSeen: { minutes: 0 }, publisherChange: { mode: \"off\" } } } };\n" };
+
+            expect(answered(checked(["fresh@1.0.0"], config), ["install"]).native.status).toBe(1);
+        });
+
+        it("reads a lockfile key with a peer suffix as the lockfile reader of Node does", () => {
+            expect.hasAssertions();
+
+            answered(checked(["clean@1.1.0(react@18.0.0)", "other@2.0.0"]), ["install"]);
+        });
+
+        it.each([["npm-single"], ["yarn-single"], ["yarn-berry-root"], ["bun-single"]])("hands the check of a %s lockfile, which the binary does not read, to Node, and answers when both policies are off", (fixture: string) => {
+            expect.hasAssertions();
+
+            declined({}, ["install"], { fixture });
+            answered({}, ["install"], { env: { MARSHALL_DISABLE_MIN_RELEASE_AGE: "1", MARSHALL_DISABLE_PROVENANCE: "1" }, fixture });
+        });
+
+        it("hands bun's binary lockfile to Node, which warns that it cannot read it", () => {
+            expect.hasAssertions();
+
+            const setup = project("bun-single");
+
+            rmSync(join(setup.cwd, "bun.lock"));
+            writeFileSync(join(setup.cwd, "bun.lockb"), "binary\n");
+
+            expect(runNative(setup, ["install"]).stdout).toBe(`${marker}\n`);
+            expect(runNode(setup, ["install"]).stderr).toContain("The lockfile is bun.lockb, a binary format vis cannot read");
+        });
+
+        it("checks a lockfile the manager created or changed after it ran, and refuses it there with the packages installed", () => {
+            expect.hasAssertions();
+
+            const changed = join(scratch, "changed-lock.yaml");
+
+            writeFileSync(changed, lockfile(["clean@1.1.0", "fresh@1.0.0"]));
+
+            // A changed lockfile with a young entry: the run fails after the manager, and no peer hint follows.
+            const rejected = answered(checked(["clean@1.1.0"]), ["install", "--no-frozen-lockfile"], { env: { STUB_LOCKFILE: changed, STUB_STDERR: PEER_WARNING } });
+
+            expect(rejected.native.status).toBe(1);
+            expect(flat(rejected.native.stderr)).toContain("(1 of 1 entries checked). The packages are already in node_modules.");
+            expect(rejected.native.stdout).not.toContain("Peer dependency");
+
+            // A lockfile created by the install: no check before, one after.
+            const created = answered({ ".npmrc": `registry=${base}/\n` }, ["install"], { env: { STUB_LOCKFILE: changed, STUB_STDERR: PEER_WARNING }, fixture: "pnpm-bare" });
+
+            expect(created.native.stderr).toContain("(1 of 2 entries checked)");
+
+            // A changed lockfile that passes: the pass line follows the manager's output.
+            writeFileSync(changed, lockfile(["clean@1.1.0", "other@2.0.0"]));
+
+            const passed = answered(checked(["clean@1.1.0"]), ["install", "--no-frozen-lockfile"], { env: { STUB_LOCKFILE: changed, STUB_STDERR: PEER_WARNING } });
+
+            expect(passed.native.stdout).toMatch(/pnpm:install --ignore-scripts\n[^\n]*SUCCESS[^\n]*\n\nLockfile passes supply-chain policies \(1 new entry checked\)\.\n[^\n]*INFO/);
+            expect(passed.native.status).toBe(0);
+
+            // A registry that fails after the install: the warnings, and the manager's exit code.
+            writeFileSync(changed, lockfile(["clean@1.1.0", "broken@1.0.0", "also-broken@1.0.0"]));
+            answered(checked(["clean@1.1.0"]), ["install", "--no-frozen-lockfile"], { env: { STUB_LOCKFILE: changed } });
+
+            // A manager that fails runs no check after it.
+            writeFileSync(changed, lockfile(["fresh@1.0.0"]));
+
+            expect(answered(checked(["clean@1.1.0"]), ["install"], { env: { STUB_EXIT: "2", STUB_LOCKFILE: changed } }).native.status).toBe(2);
+        });
+
+        it.each([["pnpm@9.0.0"], ["pnpm@10.0.0-rc.1"]])("checks before Corepack starts a pinned %s", (pin: string) => {
+            expect.hasAssertions();
+
+            const files = { ...checked(CLEAN), ...withPin("pnpm-single", pin) };
+
+            expect(answered(files, ["install"], { corepack: true }).native.stdout).toMatch(COREPACK_LINE);
+            expect(answered({ ...files, "pnpm-lock.yaml": lockfile(["fresh@1.0.0"]) }, ["install"], { corepack: true }).native.stdout).not.toMatch(COREPACK_LINE);
+
+            answered(files, ["install", "--ci"], { corepack: true });
+        });
     });
 });

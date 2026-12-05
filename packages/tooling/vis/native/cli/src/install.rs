@@ -7,9 +7,12 @@
 //! hands everything else to Node:
 //!
 //! - flags: only the exact tokens below, each at most once, and no package names (those go to the
-//!   `add` pipeline), and `--offline`: without it Node checks the lockfile against the release-age and trust
-//!   policies before and after the package manager (see `src/security/install-verification.ts`), which asks the
-//!   registry and may refuse the install, so only an offline run, which skips that check, is answered here;
+//!   `add` pipeline);
+//! - the lockfile check: without `--offline` Node checks the lockfile against the release-age and trust policies
+//!   before and after the package manager (see `src/security/install-verification.ts`), which asks the registry and
+//!   may refuse the install. [`crate::install_check`] runs the same check for a pnpm lockfile and names what it hands
+//!   over; `MARSHALL_DISABLE_MIN_RELEASE_AGE` and `MARSHALL_DISABLE_PROVENANCE` each turn one of its policies off;
+//! - `--ci`: the check, then `node_modules` removed, then a frozen install (with `--immutable-cache` for yarn berry);
 //! - context: CI, no terminal, a unix platform, and no environment that changes which
 //!   installer Node picks or what its plugins print; a `packageManager` pin that names the detected manager as
 //!   `name@x.y.z[+algorithm.hex]` is run as Node runs it, through `corepack <manager> ...` where `corepack` is on
@@ -20,9 +23,8 @@
 //! - `package.json`: no dependency name or alias matches the typosquat blocklist, because Node
 //!   prompts or aborts for those.
 //!
-//! Every reason to delegate is decided before the package manager starts, because a delegation after
-//! it ran would install twice. If the package manager cannot be started at all, nothing has run and
-//! Node answers.
+//! Every reason to delegate is decided before anything is printed or written, because a delegation after the manager
+//! ran would install twice. A package manager that is not on `PATH` is Node's to report.
 
 use std::ffi::OsString;
 use std::fs;
@@ -36,8 +38,10 @@ use regex::bytes::{Regex, RegexBuilder};
 use serde_json::Value;
 use vis_core::resolve::{resolve_install, InstallOptions};
 
+use crate::install_check::{self, Check};
 use crate::pail::{Layout, Level};
-use crate::pm_run::{filter_value, security_notices, setup_through_corepack, ManagerRun, Root};
+use crate::pm_run::{filter_value, on_path, security_notices, setup_through_corepack, ManagerRun, Root};
+use crate::process::{delegate_because, Kind};
 use crate::typosquat::{self, Scan};
 
 /// The hint Node prints after an install whose output has peer-dependency warnings
@@ -54,6 +58,7 @@ const MAX_CAPTURED_BYTES: usize = 256 * 1024;
 struct Flags {
     /// The command was typed as `i`: Node's plugins match the typed name, so the alias runs none of them.
     alias: bool,
+    ci: bool,
     dev: bool,
     filter: Vec<String>,
     force: bool,
@@ -70,6 +75,13 @@ struct Flags {
 
 struct Plan {
     manager: ManagerRun,
+    /// The manager Node picks, which decides the lockfile the check reads.
+    name: String,
+    /// Lines for stderr before the lockfile check: the security-enforcement notice.
+    notices: Vec<String>,
+    /// Lines for stderr after it, before the manager starts: the resolver's warnings.
+    warnings: Vec<String>,
+    ci: bool,
     offline: bool,
     silent: bool,
     layout: Layout,
@@ -80,40 +92,89 @@ struct Plan {
 /// `raw` is the untouched argv, handed to Node as it arrived; `args` is the lossy view used for parsing.
 pub fn run(args: &[String], raw: &[OsString]) -> ! {
     let Some(plan) = plan(args, raw) else {
-        crate::process::delegate_because(
-            "an `install` shape the binary does not answer",
-            crate::process::Kind::Parity,
-            raw,
-        );
+        delegate_because("an `install` shape the binary does not answer", Kind::Parity, raw);
+    };
+    let cwd = plan.manager.cwd.clone();
+    let check = match install_check::prepare(&cwd, &plan.name, plan.offline) {
+        Ok(check) => check,
+        Err(reason) => delegate_because(&reason, Kind::of(&reason), raw),
+    };
+    let lockfile = install_check::fingerprint(&cwd);
+    let before = match (&check, lockfile) {
+        (Some(check), Some(_)) => match install_check::before(check, plan.layout, plan.silent) {
+            Ok(report) => Some(report),
+            Err(reason) => delegate_because(&reason, Kind::of(&reason), raw),
+        },
+        _ => None,
     };
 
-    // Node checks the lockfile against the release-age and trust policies before and after the package manager, which
-    // asks the registry and may refuse the install. Only `--offline` skips that check, so every other run is Node's,
-    // decided here because a hand-over after the manager started would install twice.
-    if !plan.offline {
-        crate::process::delegate_because(
-            crate::process::reason::INSTALL_LOCKFILE_CHECK,
-            crate::process::Kind::Parity,
-            raw,
-        );
+    // Nothing has been printed or written yet, so a package manager Node cannot start either is Node's to report.
+    if !on_path(&plan.manager.bin) {
+        delegate_because("the package manager is not on PATH", Kind::Parity, raw);
+    }
+
+    if let Some(Err(reason)) = before.as_ref().map(install_check::Report::commit) {
+        delegate_because(&reason, Kind::of(&reason), raw);
+    }
+
+    let mut printed = false;
+
+    {
+        let mut stderr = io::stderr().lock();
+
+        for notice in &plan.notices {
+            let _ = writeln!(stderr, "{notice}");
+            printed = true;
+        }
+    }
+
+    if let Some(report) = &before {
+        printed |= emit(report);
+
+        if report.rejected {
+            exit(1);
+        }
+    }
+
+    // `--ci` removes `node_modules` itself, after the check and before the frozen install.
+    if plan.ci {
+        let _ = io::stdout()
+            .write_all(plan.layout.block(Level::Info, "Clean install: removing node_modules...").as_bytes());
+
+        if let Err(error) = remove_node_modules(&cwd.join("node_modules")) {
+            let message = format!("Failed to remove node_modules: {error}");
+            let _ = io::stderr().write_all(plan.layout.block(Level::Error, &message).as_bytes());
+
+            exit(1);
+        }
+
+        printed = true;
+    }
+
+    {
+        let mut stderr = io::stderr().lock();
+
+        for warning in &plan.warnings {
+            let _ = writeln!(stderr, "{warning}");
+            printed = true;
+        }
     }
 
     let mut command = plan.manager.command();
 
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
 
-    // Nothing has been printed yet, so a package manager that cannot start is Node's to report.
-    let Ok(mut child) = command.spawn() else {
-        crate::process::delegate_because("the package manager could not be started", crate::process::Kind::Parity, raw);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(_) if !printed => {
+            delegate_because("the package manager could not be started", Kind::Parity, raw);
+        }
+        Err(error) => {
+            eprintln!("Error: Failed to execute '{}': {error}", plan.manager.bin);
+
+            exit(1)
+        }
     };
-
-    let mut stderr = io::stderr().lock();
-
-    for notice in &plan.manager.notices {
-        let _ = writeln!(stderr, "{notice}");
-    }
-
-    drop(stderr);
 
     let captured = Arc::new(Mutex::new(Vec::new()));
     let mut readers = Vec::new();
@@ -137,6 +198,13 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
         let _ = reader.join();
     }
 
+    // A lockfile the install created or changed holds entries nothing has checked yet.
+    if let Some(check) = &check {
+        if code == 0 && install_check::fingerprint(&cwd) != lockfile {
+            after(check, &plan);
+        }
+    }
+
     let output = captured.lock().map(|buffer| buffer.clone()).unwrap_or_default();
 
     // After the package manager's own report, and only when it printed the warnings.
@@ -148,6 +216,40 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
     }
 
     exit(code)
+}
+
+/// The check after the manager: its report, and exit 1 when it rejects the lockfile (Node returns before the peer hint).
+fn after(check: &Check, plan: &Plan) {
+    let report = install_check::after(check, plan.layout, plan.silent);
+
+    // A cache write that fails after the install has no one to hand over to; the next run asks again.
+    let _ = report.commit();
+
+    emit(&report);
+
+    if report.rejected {
+        exit(1);
+    }
+}
+
+/// Writes a check's report; whether it printed anything.
+fn emit(report: &install_check::Report) -> bool {
+    let _ = io::stdout().write_all(report.stdout.as_bytes());
+    let _ = io::stdout().flush();
+    let _ = io::stderr().write_all(report.stderr.as_bytes());
+
+    !report.stdout.is_empty() || !report.stderr.is_empty()
+}
+
+/// `fs.rm(path, { force: true, recursive: true })`: nothing to do for a path that does not exist, a directory removed
+/// with its contents, and anything else (a file, a link, even one to a directory) removed itself.
+fn remove_node_modules(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+    }
 }
 
 /// Copy `from` to `to` as it arrives, and keep the last `MAX_CAPTURED_BYTES` of it in `captured`.
@@ -209,7 +311,8 @@ fn has_peer_dependency_warnings(output: &[u8]) -> bool {
 /// The plan for this invocation, or `None` to delegate.
 fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
     let flags = parse(args)?;
-    let setup = setup_through_corepack(args, raw, &[])?;
+    let allowed = install_check::VARIABLES.map(str::to_owned);
+    let setup = setup_through_corepack(args, raw, &allowed)?;
 
     if typosquat_scan(&setup.cwd) != Scan::Clean {
         return None;
@@ -229,8 +332,8 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
             dev: flags.dev,
             filter: flags.filter.clone(),
             force: flags.force,
-            // Node freezes unless `--no-frozen-lockfile` says otherwise, lockfile or not.
-            frozen_lockfile: !flags.no_frozen_lockfile,
+            // Node freezes unless `--no-frozen-lockfile` says otherwise, lockfile or not; `--ci` always freezes.
+            frozen_lockfile: flags.ci || !flags.no_frozen_lockfile,
             ignore_scripts: !flags.run_scripts,
             lockfile_only: flags.lockfile_only,
             no_optional: flags.no_optional,
@@ -243,18 +346,33 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
     )
     .ok()?;
 
-    notices.extend(resolved.warnings.iter().map(|warning| format!("warning: {warning}")));
+    let warnings = resolved.warnings.iter().map(|warning| format!("warning: {warning}")).collect();
+    let mut resolved_args = resolved.args;
 
-    let (bin, args) = setup.command_line(resolved.bin, resolved.args);
+    // `applyImmutableCache`: under `--ci` yarn berry also keeps its cache as it is, next to the `--immutable` lockfile.
+    if flags.ci
+        && setup.manager == "yarn"
+        && !setup.version.starts_with("1.")
+        && resolved_args.iter().any(|arg| arg == "--immutable")
+        && !resolved_args.iter().any(|arg| arg == "--immutable-cache")
+    {
+        resolved_args.push("--immutable-cache".to_owned());
+    }
+
+    let (bin, args) = setup.command_line(resolved.bin, resolved_args);
 
     Some(Plan {
         manager: ManagerRun {
             args,
             bin,
             cwd: setup.cwd.clone(),
-            notices,
+            notices: Vec::new(),
             root: (setup.root == Root::Here).then_some(setup.cwd),
         },
+        name: setup.manager,
+        notices,
+        warnings,
+        ci: flags.ci,
         offline: flags.offline,
         silent: flags.silent,
         layout: setup.layout,
@@ -285,6 +403,10 @@ fn parse(args: &[String]) -> Option<Flags> {
             "-f" | "--force" => {
                 flags.force = true;
                 "force"
+            }
+            "--ci" => {
+                flags.ci = true;
+                "ci"
             }
             "--frozen-lockfile" => "frozen-lockfile",
             "--no-frozen-lockfile" => {
@@ -400,7 +522,8 @@ mod tests {
         assert!(parse(&tokens(&["install", "-F", "-D"])).is_none());
         assert!(parse(&tokens(&["install", "--filter="])).is_none());
         assert!(parse(&tokens(&["install", "-Df"])).is_none());
-        assert!(parse(&tokens(&["install", "--ci"])).is_none());
+        assert!(parse(&tokens(&["install", "--ci"])).is_some_and(|flags| flags.ci));
+        assert!(parse(&tokens(&["install", "--ci", "--ci"])).is_none());
         assert!(parse(&tokens(&["install", "--"])).is_none());
     }
 

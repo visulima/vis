@@ -548,6 +548,7 @@ const secretsMayRunNatively = (platform, environment, args, cwd, interactive, ho
 // The flags `vis install` takes natively (`parse` in `install.rs`): each at most once, none of them with a value
 // except `--filter`, and no package names (those run the `add` pipeline).
 const INSTALL_FLAGS = [
+    ["--ci"],
     ["-D", "--dev"],
     ["-P", "--prod"],
     ["-f", "--force"],
@@ -636,10 +637,18 @@ const installContextIsNative = (platform, environment, args, interactive, allowe
     );
 };
 
+// The `MARSHALL_*` variables `vis install` reads itself: each turns one policy of the lockfile check off (`VARIABLES` in
+// `install_check.rs`).
+const INSTALL_CHECK_VARIABLES = ["MARSHALL_DISABLE_MIN_RELEASE_AGE", "MARSHALL_DISABLE_PROVENANCE"];
+
 // Whether `vis install` can pass the binary's native gate (`plan` in `install.rs`): the plain install in that
-// context. The binary re-checks everything, including the workspace root, the config and `package.json`; this only
-// skips the extra process when it would delegate anyway.
-const installMayRunNatively = (platform, environment, args, interactive) => installContextIsNative(platform, environment, args, interactive) && installShapeIsNative(args.slice(1));
+// context. Without `--offline` the lockfile check asks the registry (`prepare` in `install_check.rs`), so the environment
+// must hold no proxy, CA or Node option. The binary re-checks everything, including the workspace root, the config,
+// `package.json`, the lockfile and the `.npmrc`; this only skips the extra process when it would delegate anyway.
+const installMayRunNatively = (platform, environment, args, interactive) =>
+    installContextIsNative(platform, environment, args, interactive, INSTALL_CHECK_VARIABLES)
+    && installShapeIsNative(args.slice(1))
+    && (args.includes("--offline") || networkEnvironmentIsPlain(environment));
 
 // The flags `vis add` takes natively (`parse` in `add.rs`): each at most once, none of them with a value except
 // `--filter`.
