@@ -181,7 +181,7 @@ fn io_error<'a>(operation: &'static str, path: &'a Path) -> impl FnOnce(io::Erro
 /// temporary and trash names, which only have to differ between writers. The standard library
 /// has no random source of its own, so the two halves are hashes under a randomly keyed
 /// `RandomState` of the process id, the clock and a counter.
-fn unique_id() -> String {
+pub(crate) fn unique_id() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
 
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_nanos());

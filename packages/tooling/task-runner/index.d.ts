@@ -319,6 +319,26 @@ export interface NativeRunDependency {
 /** Looks up the local cache entry of `hash` in `cache_dir`, read-only. */
 export declare function nativeRunLookupEntry(cacheDir: string, hash: string): NativeRunCacheLookup;
 
+/**
+ * Restores the outputs of the entry in `entry_dir` into `workspace_root`, as
+ * `Cache.restoreOutputs` does; `preserve_mtime` and `preserve_perms` default to `true`.
+ */
+export declare function nativeRunRestoreOutputs(
+    workspaceRoot: string,
+    entryDir: string,
+    preserveMtime?: boolean | undefined | null,
+    preservePerms?: boolean | undefined | null,
+): NativeRunRestoredOutputs;
+
+/**
+ * The answer of `native_run_restore_outputs`: `restored` is what `Cache.restoreOutputs`
+ * returns, and `error` says why it is `false`.
+ */
+export interface NativeRunRestoredOutputs {
+    restored: boolean;
+    error?: string;
+}
+
 /** A workspace project and its script for the run target. */
 export interface NativeRunProject {
     name: string;
@@ -362,6 +382,21 @@ export interface NativeRunTaskKeys {
  * the entry it replaced is removed.
  */
 export declare function nativeRunWriteEntry(cacheDir: string, hash: string, code: number, terminalOutput: string): string | null;
+
+/**
+ * What `native_run_write_outputs` stored: the manifest, the paths it archived (`null` when
+ * none, and nothing is written), or the failure message.
+ */
+export interface NativeRunStoredOutputs {
+    manifest?: Array<string>;
+    error?: string;
+}
+
+/**
+ * Archives the workspace-relative `paths` of `workspace_root` into `entry_dir` as
+ * `outputs.tar.br` and `outputs-manifest.json`, as `Cache.put` does for resolved outputs.
+ */
+export declare function nativeRunWriteOutputs(workspaceRoot: string, entryDir: string, paths: Array<string>): NativeRunStoredOutputs;
 
 /** Represents a task graph for native graph operations. */
 export interface NativeTaskGraph {
