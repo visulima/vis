@@ -599,9 +599,15 @@ fn start_runner_thread(done: std::sync::mpsc::Sender<(usize, Ran)>) -> Option<mp
                     let done = done.clone();
 
                     tokio::spawn(async move {
-                        let ran = run_task(start.config).await;
-
-                        let _ = done.send((start.index, ran));
+                        // A panic inside the task is caught by the runtime and would leave the run waiting for a
+                        // result that never comes (this thread keeps a sender alive), so it ends the run the way a
+                        // lost runtime thread does.
+                        match tokio::spawn(run_task(start.config)).await {
+                            Ok(ran) => {
+                                let _ = done.send((start.index, ran));
+                            }
+                            Err(_) => exit(1),
+                        }
                     });
                 }
 
