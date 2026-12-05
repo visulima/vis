@@ -1596,9 +1596,9 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         const names = (root: string): string[] => snapshot(root).map((entry) => entry.split(" ")[0] as string);
 
         /**
-         * What the state directory of the home holds (`~/.vis`), without the bucket Node makes for the workspace on every run, in CI
-         * as well (`workspaces/&lt;hash>/services`), which the binary does not make. Nothing outside it is compared: the package
-         * manager and the other tests leave their own files in the shared home.
+         * What the state directory of the home holds (`~/.vis`), without the bucket both sides make for the workspace on every run
+         * (`workspaces/&lt;hash>/services`, compared in the miss suite). Nothing outside it is compared: the package manager and the
+         * other tests leave their own files in the shared home.
          */
         const homeNames = (): string[] => (existsSync(join(home, ".vis")) ? readdirSync(join(home, ".vis"), { recursive: true }).map(String).filter((name) => !name.startsWith("workspaces")).toSorted() : []);
 

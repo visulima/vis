@@ -160,6 +160,34 @@ describe.skipIf(!binary)("vis CLI front-end (native binary + launcher)", () => {
         expect(result.status).toBe(5);
     });
 
+    it("falls through to the in-process Node entry when the binary for a `run` cannot be started", () => {
+        expect.assertions(2);
+
+        // A workspace root the launcher sends `run` to the binary from, and a binary without an execute bit.
+        const root = join(temporaryDirectory, "run-root");
+        const unusable = join(temporaryDirectory, "not-executable");
+
+        mkdirSync(join(root, "packages", "a"), { recursive: true });
+        writeFileSync(join(root, "package.json"), "{\"name\":\"root\"}");
+        writeFileSync(join(root, "pnpm-workspace.yaml"), "packages:\n  - \"packages/*\"\n");
+        writeFileSync(unusable, "");
+
+        // The launcher marks a binary it could not start; the stub shows whether that is how the run reached Node.
+        const stub = join(temporaryDirectory, "failed-binary.mjs");
+
+        writeFileSync(stub, "console.log('FAILED-BINARY:' + process.env.VIS_NATIVE_BIN_FAILED); process.exit(5);\n");
+
+        const result = spawnSync(process.execPath, [launcher, "run", "build"], {
+            cwd: root,
+            encoding: "utf8",
+            // Built from scratch: the test runner's own `NODE_ENV=test` would keep the run in Node before the binary.
+            env: { CI: "1", HOME: temporaryDirectory, PATH: process.env["PATH"] ?? "", VIS_FALLBACK_ENTRY_OVERRIDE: stub, VIS_NATIVE_BIN: unusable },
+        });
+
+        expect(result.stdout).toContain("FAILED-BINARY:1");
+        expect(result.status).toBe(5);
+    });
+
     describe("help surface routing", () => {
         const viaLauncher = (...args: string[]) => spawnSync(process.execPath, [launcher, ...args], { encoding: "utf8", env: launcherEnvironment() });
 

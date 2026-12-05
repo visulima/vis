@@ -1,4 +1,5 @@
-//! Native `vis run <target>` for a run in which every task is a local cache hit.
+//! Native `vis run <target>` for a run in which every task is a local cache hit, and for a run of one task that
+//! misses (`miss.rs`).
 //!
 //! Everything else is Node's. The native attempt reads the workspace, then keys each task and looks its key up in
 //! the cache (the tasks side by side, a task's key reading only its own project's files and the global inputs) **before
@@ -9,7 +10,8 @@
 //!
 //! What the answer covers:
 //!
-//! * the invocation `run <target>` and nothing else: no flag, no further argument;
+//! * the invocation `run <target>`, and for a run of one task `--no-cache` and `--parallel=<n>` (a positive whole
+//!   number as Node prints it), each at most once after the target; no other flag or argument;
 //! * a CI context (`CI` set, stderr and stdout not terminals), with the colour codes and the log grouping
 //!   (GitHub Actions, GitLab CI, Buildkite, Azure Pipelines) the Node renderer prints for that environment;
 //!   the Node version the summary records is the launcher's `process.version` (`VIS_NODE_VERSION`) when it started
@@ -39,19 +41,36 @@ use std::time::{Duration, Instant, SystemTime};
 use rayon::prelude::*;
 use task_runner_core::{lookup_entry, CacheLookup, RunProject, TaskKey, TaskKeyer};
 
+use crate::process::reason;
+
 use crate::collation::{collate, root_collation};
 use crate::graph::{project_graph, GraphResult};
 use crate::targets::{script_targets_below, Targets};
 use crate::text::is_ascii_graphic;
 use crate::toolchain::{self, Versions};
 
+#[cfg(unix)]
+mod child_env;
+mod duration;
+#[cfg(unix)]
+mod miss;
+#[cfg(unix)]
+mod node_error;
+#[cfg(unix)]
+mod output;
 mod preflight;
 mod render;
+#[cfg(unix)]
+mod script_shell;
 mod summary_json;
+mod wrap;
 
 #[cfg(test)]
 use preflight::is_cerebro_variable;
-use preflight::{declined_reason, gates, lockfile_is_fresh, node_version_text, nothing_to_sweep, Gates};
+use preflight::{
+    decline, declined_reason, gates, lockfile_is_fresh, make_service_registry, node_version_text, nothing_to_sweep,
+    Gates,
+};
 use render::{layout_fits, Look};
 
 /// Threads the workspace read, the keys and the lookups share. They are made of small file system calls that stop
@@ -62,11 +81,57 @@ const MAX_THREADS: usize = 4;
 /// A run of this many tasks or more is Node's: the summary line and the counts change layout.
 const MAX_TASKS: usize = 1000;
 
-/// Whether the arguments are `run <target>` with a plain target.
-fn parse(args: &[String]) -> Option<&str> {
-    let [command, target] = args else { return None };
+/// The largest `--parallel` taken: a count Node prints as plain digits, far above any machine.
+const MAX_SLOTS: usize = 100_000;
 
-    (command == "run" && is_target_word(target)).then_some(target.as_str())
+/// What `vis run` was asked for.
+#[derive(Debug, PartialEq, Eq)]
+struct Invocation<'a> {
+    target: &'a str,
+    /// `--no-cache`: the lookup is skipped, the entry is still written.
+    no_cache: bool,
+    /// `--parallel=<n>`.
+    slots: Option<usize>,
+}
+
+impl Invocation<'_> {
+    fn has_flags(&self) -> bool {
+        self.no_cache || self.slots.is_some()
+    }
+}
+
+/// `<n>` of `--parallel=<n>` when it is a whole number from 1 to [`MAX_SLOTS`] written the way `String(n)` writes it
+/// (no sign, no leading zero, no exponent); Node takes any number there, and the others stay its.
+fn parse_slots(text: &str) -> Option<usize> {
+    if text.is_empty() || text.starts_with('0') || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+
+    text.parse().ok().filter(|slots| (1..=MAX_SLOTS).contains(slots))
+}
+
+/// Whether the arguments are `run <target>` with a plain target, followed by `--no-cache` and `--parallel=<n>`, each
+/// at most once, in any order.
+fn parse(args: &[String]) -> Option<Invocation<'_>> {
+    let [command, target, flags @ ..] = args else { return None };
+
+    if command != "run" || !is_target_word(target) {
+        return None;
+    }
+
+    let mut invocation = Invocation { target, no_cache: false, slots: None };
+
+    for flag in flags {
+        if flag == "--no-cache" && !invocation.no_cache {
+            invocation.no_cache = true;
+        } else {
+            let slots = flag.strip_prefix("--parallel=").filter(|_| invocation.slots.is_none())?;
+
+            invocation.slots = Some(parse_slots(slots)?);
+        }
+    }
+
+    Some(invocation)
 }
 
 /// A name that renders on one line and needs no escaping: printable ASCII, no space, not a flag.
@@ -74,21 +139,39 @@ fn is_target_word(text: &str) -> bool {
     !text.starts_with('-') && !text.is_empty() && is_ascii_graphic(text)
 }
 
-/// One task that hit, with the times its lookup took.
-struct Hit {
+/// How a task of the run ended. Only a run of hits is answered off unix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(unix), allow(dead_code))]
+enum Status {
+    /// Its entry was in the cache.
+    Hit,
+    /// It ran and exited 0 (or was interrupted, which Node reports the same way).
+    Success,
+    /// It ran and exited with another code.
+    Failure,
+}
+
+/// One task of the run as it ended: a hit with the times its lookup took, or a task that ran.
+struct Finished {
     key: TaskKey,
     /// Position of the task in the task graph (project order).
     graph_index: usize,
+    status: Status,
+    /// The exit code: the stored one of a hit, the child's of a task that ran.
+    code: i64,
     terminal_output: String,
+    /// The inputs a task that ran changed while it ran, in the order of its key; its entry was not written.
+    self_modified: Vec<String>,
     started: SystemTime,
     ended: SystemTime,
     milliseconds: u64,
 }
 
-/// The whole answer, built before anything is printed or written.
+/// The whole answer of a run of hits, built before anything is printed or written; for a task that runs, the parts
+/// it prints as it goes.
 struct Answer {
     look: Look,
-    hits: Vec<Hit>,
+    tasks: Vec<Finished>,
     target: String,
     started: SystemTime,
     ended: SystemTime,
@@ -129,7 +212,7 @@ fn keys_of(keyer: &TaskKeyer) -> Option<Vec<String>> {
 /// task's key reads only its own project's files and the global inputs, and the tasks are independent: they are
 /// worked on side by side and the first one that is not a clean hit stops the rest, which is `None`. Nothing
 /// is printed or written before every task has hit.
-fn look_up_all(keyer: &TaskKeyer, cache: &Path) -> Option<Vec<Hit>> {
+fn look_up_all(keyer: &TaskKeyer, cache: &Path) -> Option<Vec<Finished>> {
     (0..keyer.tasks().len())
         .into_par_iter()
         .map(|graph_index| {
@@ -143,10 +226,13 @@ fn look_up_all(keyer: &TaskKeyer, cache: &Path) -> Option<Vec<Hit>> {
                 return None;
             }
 
-            Some(Hit {
+            Some(Finished {
                 key,
                 graph_index,
+                status: Status::Hit,
+                code: entry.code,
                 terminal_output: entry.terminal_output,
+                self_modified: Vec::new(),
                 started: lookup_started,
                 ended: SystemTime::now(),
                 milliseconds: lookup_clock.elapsed().as_millis() as u64,
@@ -157,7 +243,7 @@ fn look_up_all(keyer: &TaskKeyer, cache: &Path) -> Option<Vec<Hit>> {
 
 /// Gives the tasks, in project order, the lookup times in the order the lookups began: the lookups ran side by side,
 /// and the summary lists tasks by start time.
-fn sort_times(hits: &mut [Hit]) {
+fn sort_times(hits: &mut [Finished]) {
     let mut times: Vec<(SystemTime, SystemTime, u64)> =
         hits.iter().map(|hit| (hit.started, hit.ended, hit.milliseconds)).collect();
 
@@ -224,9 +310,9 @@ struct Probed {
 }
 
 /// Asks the pinned tools (and Node, for the summary) for their versions, which costs a process each, so it waits
-/// until every task has hit; they are asked at the same time. Node asks before it starts the clock of the run, so the
+/// until every task has hit (or, for a task that misses, until just before it starts); they are asked at the same time. Node asks before it starts the clock of the run, so the
 /// time this takes is not part of the run's duration. Then checks that asking changed nothing the hits depended on.
-fn probe_and_recheck(gates: &Gates, target: &str, projects: &[RunProject], hits: &[Hit]) -> Option<Probed> {
+fn probe_and_recheck(gates: &Gates, target: &str, projects: &[RunProject], hits: &[Finished]) -> Option<Probed> {
     let clock = Instant::now();
     let started = SystemTime::now();
     let pin_binaries = gates.pins.binaries()?;
@@ -265,11 +351,27 @@ fn probe_and_recheck(gates: &Gates, target: &str, projects: &[RunProject], hits:
     Some(Probed { node_version, started, took: clock.elapsed() })
 }
 
+/// What the native path does with the run.
+enum Decision {
+    /// Every task hit: the whole answer, printed and written at once, and the service registry to make.
+    Hit(Answer, Option<PathBuf>),
+    /// The one task misses: it runs.
+    #[cfg(unix)]
+    Miss(miss::Plan),
+}
+
 /// Reads the workspace, keys every task, and looks every key up. `None` means "Node answers".
-fn attempt(args: &[String]) -> Option<Answer> {
+fn attempt(args: &[String]) -> Option<Decision> {
     let started = SystemTime::now();
     let clock = Instant::now();
-    let target = parse(args)?.to_owned();
+    let invocation = parse(args)?;
+    let target = invocation.target.to_owned();
+
+    // A flag has not been compared with Node on Windows.
+    if cfg!(windows) && invocation.has_flags() {
+        return None;
+    }
+
     let gates = gates(args)?;
 
     size_thread_pool();
@@ -290,7 +392,24 @@ fn attempt(args: &[String]) -> Option<Answer> {
         return None;
     }
 
-    let mut hits = look_up_all(&keyer, &gates.cache)?;
+    let mut hits = if ids.len() > 1 {
+        if invocation.has_flags() {
+            return decline(reason::RUN_FLAGS_MANY_TASKS);
+        }
+
+        // Without a cache directory nothing hits, and a run of more than one task that misses is Node's: no file is
+        // read for it.
+        if !gates.cache.is_dir() {
+            return None;
+        }
+
+        look_up_all(&keyer, &gates.cache)?
+    } else {
+        match look_up_all(&keyer, &gates.cache).filter(|_| !invocation.no_cache) {
+            Some(hits) => hits,
+            None => return plan_miss(&gates, &invocation, &projects, &keyer, started, clock),
+        }
+    };
 
     sort_times(&mut hits);
 
@@ -305,7 +424,7 @@ fn attempt(args: &[String]) -> Option<Answer> {
     let ended = hits.iter().map(|hit| hit.ended).fold(probed.started, SystemTime::max);
     let answer = Answer {
         look: gates.look,
-        hits,
+        tasks: hits,
         target,
         started,
         ended,
@@ -315,7 +434,44 @@ fn attempt(args: &[String]) -> Option<Answer> {
         node_version: probed.node_version,
     };
 
-    answer.fits().then_some(answer)
+    answer.fits().then_some(Decision::Hit(answer, gates.services))
+}
+
+/// The run of the one task of `keyer`, which misses the cache or skips it. An entry the lookup cannot read the way Node
+/// does (one with outputs, a traced one, one that is not text) is Node's, which would replace or replay it.
+#[cfg(unix)]
+fn plan_miss(
+    gates: &Gates,
+    invocation: &Invocation<'_>,
+    projects: &[RunProject],
+    keyer: &TaskKeyer,
+    started: SystemTime,
+    clock: Instant,
+) -> Option<Decision> {
+    let key = keyer.key(0).ok()?;
+
+    // A hit the lookup of hits did not take (a stored failure, which Node replays as a hit) is Node's, unless
+    // `--no-cache` skips the lookup.
+    if matches!(lookup_entry(&gates.cache, &key.hash).ok()?, CacheLookup::Hit(_)) && !invocation.no_cache {
+        return None;
+    }
+
+    let context =
+        miss::Context { gates, target: invocation.target, projects, key, slots: invocation.slots, started, clock };
+
+    miss::plan(context).map(Decision::Miss)
+}
+
+#[cfg(not(unix))]
+fn plan_miss(
+    _gates: &Gates,
+    _invocation: &Invocation<'_>,
+    _projects: &[RunProject],
+    _keyer: &TaskKeyer,
+    _started: SystemTime,
+    _clock: Instant,
+) -> Option<Decision> {
+    decline(reason::RUN_MISS_PLATFORM)
 }
 
 /// Writes `.vis/last-summary.json` exactly where and how a hit run does.
@@ -346,13 +502,19 @@ fn leave_to_node(raw_args: &[OsString]) -> ! {
     crate::process::delegate_because(reason, crate::process::Kind::of(reason), raw_args)
 }
 
-/// Answers `vis run <target>` natively when every task hits, or hands the whole invocation to Node.
+/// Answers `vis run <target>` natively when every task hits or its one task misses, or hands the whole invocation to
+/// Node.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
-    let Some(answer) = attempt(args) else { leave_to_node(raw_args) };
+    let (answer, services) = match attempt(args) {
+        None => leave_to_node(raw_args),
+        Some(Decision::Hit(answer, services)) => (answer, services),
+        #[cfg(unix)]
+        Some(Decision::Miss(plan)) => miss::execute(plan, raw_args),
+    };
 
     // The summary comes first: if it cannot be written, Node reports that (on stderr) and this run
-    // has printed nothing.
-    if write_summary(&answer).is_none() {
+    // has printed nothing. The service registry Node makes on every run is made before it.
+    if !make_service_registry(services.as_deref()) || write_summary(&answer).is_none() {
         leave_to_node(raw_args);
     }
 
@@ -374,21 +536,78 @@ mod tests {
     }
 
     #[test]
-    fn only_run_with_a_plain_target_is_parsed() {
-        assert_eq!(parse(&argv(&["run", "build"])), Some("build"));
-        assert_eq!(parse(&argv(&["run", "build:ci"])), Some("build:ci"));
+    fn only_run_with_a_plain_target_and_the_two_flags_is_parsed() {
+        let plain = |target| Some(Invocation { target, no_cache: false, slots: None });
+
+        assert_eq!(parse(&argv(&["run", "build"])), plain("build"));
+        assert_eq!(parse(&argv(&["run", "build:ci"])), plain("build:ci"));
+        assert_eq!(
+            parse(&argv(&["run", "build", "--no-cache"])),
+            Some(Invocation { target: "build", no_cache: true, slots: None })
+        );
+        assert_eq!(
+            parse(&argv(&["run", "build", "--parallel=12", "--no-cache"])),
+            Some(Invocation { target: "build", no_cache: true, slots: Some(12) })
+        );
+        assert_eq!(
+            parse(&argv(&["run", "build", "--parallel=100000"])),
+            Some(Invocation { target: "build", no_cache: false, slots: Some(100_000) })
+        );
 
         for shape in [
             &["run"][..],
             &["run", "build", "extra"],
             &["run", "--parallel=2"],
+            &["run", "--no-cache", "build"],
             &["run", "-x"],
             &["run", ""],
             &["run", "a b"],
             &["run", "bu\u{e9}"],
+            &["run", "build", "--no-cache", "--no-cache"],
+            &["run", "build", "--parallel=2", "--parallel=3"],
+            &["run", "build", "--parallel", "2"],
+            &["run", "build", "--parallel="],
+            &["run", "build", "--parallel=0"],
+            &["run", "build", "--parallel=05"],
+            &["run", "build", "--parallel=-1"],
+            &["run", "build", "--parallel=+4"],
+            &["run", "build", "--parallel=1.5"],
+            &["run", "build", "--parallel=1e1"],
+            &["run", "build", "--parallel=100001"],
+            &["run", "build", "--cache"],
             &["list"],
         ] {
             assert_eq!(parse(&argv(shape)), None, "{shape:?}");
+        }
+    }
+
+    #[test]
+    fn only_heap_sizes_in_node_options_leave_the_run_native() {
+        use std::ffi::OsStr;
+
+        let inert = |text: &str| preflight::node_options_are_inert(Some(OsStr::new(text)));
+
+        assert!(preflight::node_options_are_inert(None));
+        assert!(inert(""));
+        assert!(inert("--max-old-space-size=4096"));
+        assert!(inert("  --max-old-space-size=4096 --max-semi-space-size=64 "));
+
+        for text in [
+            "--require=./preload.cjs",
+            "--require ./preload.cjs",
+            "-r ./preload.cjs",
+            "--import=./preload.mjs",
+            "--loader=./loader.mjs",
+            "--experimental-loader ./loader.mjs",
+            "--env-file=.env",
+            "--inspect",
+            "--max-old-space-size=",
+            "--max-old-space-size=4g",
+            "--max_old_space_size=4096",
+            "--max-old-space-size=4096 --trace-warnings",
+            "\"--max-old-space-size=4096\"",
+        ] {
+            assert!(!inert(text), "{text}");
         }
     }
 
@@ -467,7 +686,7 @@ mod tests {
         (root, cache, projects)
     }
 
-    fn look_up(root: &Path, cache: &Path, projects: &[RunProject]) -> Option<Vec<Hit>> {
+    fn look_up(root: &Path, cache: &Path, projects: &[RunProject]) -> Option<Vec<Finished>> {
         look_up_all(&TaskKeyer::new(root.to_str().expect("utf-8"), "build", projects).expect("keyer"), cache)
     }
 
@@ -564,7 +783,7 @@ mod tests {
         let now = SystemTime::now();
         let answer = Answer {
             look: Look { colour: false, unicode: true, grouping: render::Grouping::Separators },
-            hits,
+            tasks: hits,
             target: "build".to_owned(),
             started: now,
             ended: now,
@@ -586,5 +805,104 @@ mod tests {
         assert_eq!(value["tasks"].as_array().map(Vec::len), Some(3));
         assert_eq!(value["tasks"][0]["hashDetails"]["layout"], 2);
         assert_eq!(value["tasks"][0]["target"]["project"], "p0");
+    }
+
+    /// One task of `cached_workspace` that ran, with fixed times.
+    fn ran(name: &str, status: Status, code: i64, output: &str, self_modified: &[&str]) -> Answer {
+        let (root, cache, projects) = cached_workspace(name, 1);
+        let mut tasks = look_up(&root, &cache, &projects[..1]).expect("the task hits");
+        let now = SystemTime::now();
+
+        tasks[0].status = status;
+        tasks[0].code = code;
+        tasks[0].terminal_output = output.to_owned();
+        tasks[0].self_modified = self_modified.iter().map(|path| (*path).to_owned()).collect();
+        tasks[0].milliseconds = 22;
+
+        Answer {
+            look: Look { colour: false, unicode: true, grouping: render::Grouping::Separators },
+            tasks,
+            target: "build".to_owned(),
+            started: now,
+            ended: now,
+            milliseconds: 71,
+            arch: "arm64",
+            platform: "darwin",
+            node_version: "v22.0.0".to_owned(),
+        }
+    }
+
+    /// The lines Node printed for a task that ran (`echo hello && echo world`, and `exit 3`), its durations fixed.
+    #[test]
+    fn a_task_that_ran_prints_what_node_prints() {
+        let separator = "\u{2014}".repeat(80);
+        let success = ran("ran-ok", Status::Success, 0, "hello\nworld\n", &[]);
+
+        assert_eq!(
+            success.header(),
+            " VIS  \u{2022}  Running target build for project p0\n  With additional flags:\n    --visOptions={}\n\n"
+        );
+        assert_eq!(success.look.start_line("p0:build"), "> p0:build\n");
+        assert_eq!(
+            success.finished(&success.tasks[0]),
+            format!("\u{2713}  p0:build (22 ms)\n{separator}\n\u{2713} p0:build\nhello\nworld\n{separator}\n")
+        );
+        assert_eq!(
+            success.footer(),
+            "\n VIS  \u{2022}  Successfully ran target build for project p0\n\n   \u{2713}  1 tasks completed  \u{b7}  Took 71 ms\n\n  1 succeeded \u{b7} 0.1s\n"
+        );
+
+        let failure = ran("ran-fail", Status::Failure, 3, "", &[]);
+
+        assert_eq!(failure.finished(&failure.tasks[0]), "\u{2716}  p0:build (22 ms)\n");
+        assert_eq!(
+            failure.footer(),
+            "\n VIS  \u{2022}  Ran target build for project p0\n\n   1 task failed:\n      \u{2716}  p0:build\n       Took 71 ms\n\n  1 failed \u{b7} 0.1s\n"
+        );
+
+        let coloured = Answer { look: Look { colour: true, ..failure.look }, ..failure };
+
+        assert_eq!(
+            coloured.footer(),
+            "\n\u{1b}[1m\u{1b}[7m VIS \u{1b}[22m\u{1b}[27m \u{1b}[1m\u{1b}[31m\u{2022}\u{1b}[22m\u{1b}[39m  Ran target build for project p0\n\n   \u{1b}[31m1\u{1b}[39m task failed:\n      \u{1b}[31m\u{2716}\u{1b}[39m  p0:build\n   \u{1b}[2m    Took 71 ms\u{1b}[22m\n\n  1 failed \u{b7} 0.1s\n"
+        );
+
+        let changed = ran("ran-self", Status::Success, 0, "done\n", &["packages/p0/src/index.ts"]);
+
+        assert!(changed.finished(&changed.tasks[0]).starts_with(
+            "  \u{24d8} p0:build: caching skipped \u{2014} task modified its own input\n(packages/p0/src/index.ts)\n\u{2713}  p0:build (22 ms)\n"
+        ));
+    }
+
+    #[test]
+    fn the_summary_of_a_task_that_ran_is_a_miss() {
+        let summary = |answer: &Answer| -> serde_json::Value {
+            serde_json::from_str(&answer.summary().expect("a run id")).expect("JSON")
+        };
+        let success = summary(&ran("summary-ok", Status::Success, 0, "", &[]));
+
+        assert_eq!(
+            success["stats"],
+            serde_json::json!({ "cached": 0, "failed": 0, "skipped": 0, "succeeded": 1, "total": 1 })
+        );
+        assert_eq!(success["tasks"][0]["cacheStatus"], "MISS");
+        assert_eq!(success["tasks"][0]["exitCode"], 0);
+        assert!(success["tasks"][0].get("cacheSkipReason").is_none());
+
+        let failure = summary(&ran("summary-fail", Status::Failure, 3, "", &[]));
+
+        assert_eq!(
+            failure["stats"],
+            serde_json::json!({ "cached": 0, "failed": 1, "skipped": 0, "succeeded": 0, "total": 1 })
+        );
+        assert_eq!(failure["tasks"][0]["exitCode"], 3);
+
+        let changed = ran("summary-self", Status::Success, 0, "", &["packages/p0/src/index.ts"]);
+        let text = changed.summary().expect("a run id");
+
+        // The reason sits between `cacheable` and `cacheStatus`, where `generateRunSummary` puts it.
+        assert!(text.contains(
+            "\"cacheable\": true,\n      \"cacheSkipReason\": \"self-modified\",\n      \"cacheStatus\": \"MISS\","
+        ));
     }
 }

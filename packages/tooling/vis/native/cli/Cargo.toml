@@ -44,6 +44,14 @@ vis-core = { path = "../core" }
 task-runner-core = { path = "../../../task-runner/native/core" }
 # `run`: the tasks of a fully cached run are keyed and looked up on every core.
 rayon = "1"
+# `run`: a task that misses the cache runs through the core's runner, which is async; the runtime is built only for
+# such a run (one thread).
+tokio = { version = "1", features = [
+  "rt",
+  "sync",
+  "macros",
+  "time",
+] }
 # `hook run` fast path. `prek-identify` is pinned to the addon's version so both
 # classify files identically. The fast path compiles every pattern with `unicode(false)`
 # (see src/hook/filter.rs), so ASCII semantics match JS `RegExp` whichever regex features

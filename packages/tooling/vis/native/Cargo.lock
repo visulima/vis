@@ -2573,6 +2573,7 @@ dependencies = [
  "sort-package-json",
  "task-runner-core",
  "terminal_size",
+ "tokio",
  "ureq",
  "vis-core",
  "windows-sys 0.61.2",

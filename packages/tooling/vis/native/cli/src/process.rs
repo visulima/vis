@@ -90,6 +90,33 @@ pub(crate) mod reason {
         "`install` checks the lockfile against the release-age and trust policies";
     /// `add --save-types`, which reads the installed packages and asks the registry after the manager ran: Node's for good.
     pub(crate) const ADD_SAVE_TYPES: &str = "`add --save-types` reads the installed packages after the manager ran";
+    /// A `NODE_OPTIONS` setting other than the heap sizes: the Node CLI runs a preload or a loader, reads an env file
+    /// or prints in its own process, which the binary does not. A parity gap.
+    pub(crate) const RUN_NODE_OPTIONS: &str = "a NODE_OPTIONS setting other than the heap sizes";
+    /// A service registered for the workspace (`vis service`): the Node run reads the registry and may hand a task the
+    /// service's variables or print about it. A parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_REGISTERED_SERVICES: &str = "a service registered for the workspace";
+    /// `run --no-cache` or `run --parallel=<n>` for more than one task: only a run of one task takes them. A parity gap.
+    pub(crate) const RUN_FLAGS_MANY_TASKS: &str = "`run` with `--no-cache` or `--parallel` and more than one task";
+    /// A task that misses the cache on Windows: starting it has not been compared with Node there. A parity gap.
+    pub(crate) const RUN_MISS_PLATFORM: &str = "a task that misses the cache on a platform other than unix";
+    /// An npm `script-shell` setting, or a setting that moves npm's config files, that the binary cannot rule out: the
+    /// task would start under another shell. A parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_MISS_SCRIPT_SHELL: &str = "an npm script-shell setting the binary cannot rule out";
+    /// An environment the binary cannot hand the task as Node would: a variable that is not text, no `PATH` or
+    /// `VIS_VERSION`, or a macOS text encoding variable the Node runtime rewrites. A parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_MISS_ENVIRONMENT: &str = "an environment the binary cannot hand a task the way Node does";
+    /// A task id or input path the cache notice would print in characters whose width the binary does not know. A
+    /// parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_MISS_INPUT_PATHS: &str = "a task id or input path with characters the binary does not lay out";
+    /// A cache directory or a `.vis` directory the binary cannot create or write: Node prints its own warning. A parity
+    /// gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_MISS_NOT_WRITABLE: &str = "a cache or `.vis` directory the binary cannot write";
 }
 
 /// The reason a `vis.config` that `state` describes is handed to Node: `evaluated` (user JavaScript, `J`) when Node must
@@ -306,6 +333,14 @@ mod kind_tests {
             EXEC_LOCAL_BIN_START => Kind::Parity,
             ADD_SAVE_TYPES => Kind::Ruled,
             INSTALL_LOCKFILE_CHECK => Kind::Parity,
+            RUN_NODE_OPTIONS => Kind::Parity,
+            RUN_REGISTERED_SERVICES => Kind::Parity,
+            RUN_FLAGS_MANY_TASKS => Kind::Parity,
+            RUN_MISS_PLATFORM => Kind::Parity,
+            RUN_MISS_SCRIPT_SHELL => Kind::Parity,
+            RUN_MISS_ENVIRONMENT => Kind::Parity,
+            RUN_MISS_INPUT_PATHS => Kind::Parity,
+            RUN_MISS_NOT_WRITABLE => Kind::Parity,
         };
 
         for (name, text, kind) in table {

@@ -1,0 +1,93 @@
+//! The message of a Node file system error, which the Node run prints for a cache entry or a summary it could not
+//! write: `<CODE>: <libuv message>, <syscall> '<path>'` (`rename '<from>' -> '<to>'` for a rename).
+//!
+//! An error number this table does not name keeps the system's own text (`<message>, <syscall> '<path>'`), which is
+//! not Node's.
+
+use std::io;
+use std::path::Path;
+
+/// libuv's name and message (`uv_err_name`, `uv_strerror`) of an error number.
+fn libuv_text(errno: i32) -> Option<(&'static str, &'static str)> {
+    let text = match errno {
+        libc::EACCES => ("EACCES", "permission denied"),
+        libc::EBUSY => ("EBUSY", "resource busy or locked"),
+        libc::EEXIST => ("EEXIST", "file already exists"),
+        libc::EFBIG => ("EFBIG", "file too large"),
+        libc::EINVAL => ("EINVAL", "invalid argument"),
+        libc::EIO => ("EIO", "i/o error"),
+        libc::EISDIR => ("EISDIR", "illegal operation on a directory"),
+        libc::ELOOP => ("ELOOP", "too many symbolic links encountered"),
+        libc::EMFILE => ("EMFILE", "too many open files"),
+        libc::ENAMETOOLONG => ("ENAMETOOLONG", "name too long"),
+        libc::ENFILE => ("ENFILE", "file table overflow"),
+        libc::ENOENT => ("ENOENT", "no such file or directory"),
+        libc::ENOSPC => ("ENOSPC", "no space left on device"),
+        libc::ENOTDIR => ("ENOTDIR", "not a directory"),
+        libc::ENOTEMPTY => ("ENOTEMPTY", "directory not empty"),
+        libc::EPERM => ("EPERM", "operation not permitted"),
+        libc::EROFS => ("EROFS", "read-only file system"),
+        libc::EXDEV => ("EXDEV", "cross-device link not permitted"),
+        _ => return None,
+    };
+
+    Some(text)
+}
+
+/// What `fs.writeFile` reports for an error of `std::fs::write`, which does not say whether opening or writing
+/// failed: the errors only a write can give have no path (`write`), every other one comes from the open.
+fn write_call(errno: Option<i32>, path: &Path) -> String {
+    match errno {
+        Some(libc::ENOSPC | libc::EIO | libc::EFBIG) => "write".to_owned(),
+        _ => format!("open '{}'", path.display()),
+    }
+}
+
+/// The message of `error`, raised by `operation` (`mkdir`, `write`, `rename`) on `path`; a rename moved `from` there.
+pub(super) fn message(error: &io::Error, operation: &str, path: &Path, from: Option<&Path>) -> String {
+    let errno = error.raw_os_error();
+    let call = match (operation, from) {
+        ("write", _) => write_call(errno, path),
+        ("rename", Some(from)) => format!("rename '{}' -> '{}'", from.display(), path.display()),
+        _ => format!("{operation} '{}'", path.display()),
+    };
+
+    match errno.and_then(libuv_text) {
+        Some((code, text)) => format!("{code}: {text}, {call}"),
+        None => format!("{error}, {call}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn os(errno: i32) -> io::Error {
+        io::Error::from_raw_os_error(errno)
+    }
+
+    /// What the Node CLI printed for a cache directory and a `.vis` it could not write to.
+    #[test]
+    fn errors_read_like_node_errors() {
+        let path = Path::new("/w/node_modules/.cache/vis/.tmp-x");
+
+        assert_eq!(
+            message(&os(libc::EACCES), "mkdir", path, None),
+            "EACCES: permission denied, mkdir '/w/node_modules/.cache/vis/.tmp-x'"
+        );
+        assert_eq!(
+            message(&os(libc::EACCES), "write", Path::new("/w/.vis/last-summary.json"), None),
+            "EACCES: permission denied, open '/w/.vis/last-summary.json'"
+        );
+        assert_eq!(
+            message(&os(libc::EROFS), "write", path, None),
+            "EROFS: read-only file system, open '/w/node_modules/.cache/vis/.tmp-x'"
+        );
+        assert_eq!(message(&os(libc::ENOSPC), "write", path, None), "ENOSPC: no space left on device, write");
+        assert_eq!(
+            message(&os(libc::ENOTEMPTY), "rename", Path::new("/c/h"), Some(Path::new("/c/.tmp-h"))),
+            "ENOTEMPTY: directory not empty, rename '/c/.tmp-h' -> '/c/h'"
+        );
+        assert!(message(&io::Error::other("custom"), "mkdir", path, None).starts_with("custom, mkdir '"));
+    }
+}

@@ -71,6 +71,23 @@ pub(super) fn is_cerebro_variable(name: &str, ignore_case: bool) -> bool {
     }
 }
 
+/// Whether a `NODE_OPTIONS` value changes nothing a run shows or hands its task: unset, or only the heap sizes
+/// (`--max-old-space-size=<n>`, `--max-semi-space-size=<n>`). Every other option is the Node process's own: a preload
+/// (`--require`, `--import`) or a loader runs code that can print or set variables the task then inherits, an
+/// `--env-file` sets variables, an inspector prints, and so on.
+pub(super) fn node_options_are_inert(value: Option<&std::ffi::OsStr>) -> bool {
+    let Some(value) = value else { return true };
+    let Some(text) = value.to_str() else { return false };
+
+    text.split_ascii_whitespace().all(|option| {
+        ["--max-old-space-size=", "--max-semi-space-size="].iter().any(|prefix| {
+            option
+                .strip_prefix(prefix)
+                .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+        })
+    })
+}
+
 /// Where the run happens, as far as what Node prints depends on it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Setting {
@@ -106,6 +123,10 @@ fn environment_look(args: &[String]) -> Option<(Look, Setting)> {
         return None;
     }
 
+    if !node_options_are_inert(env::var_os("NODE_OPTIONS").as_deref()) {
+        return decline(reason::RUN_NODE_OPTIONS);
+    }
+
     // Windows names its variables without regard to case, and Node reads `process.env.CEREBRO_*` the same way.
     if env::vars_os().any(|(key, _)| key.to_str().is_some_and(|key| is_cerebro_variable(key, cfg!(windows)))) {
         return None;
@@ -130,7 +151,7 @@ thread_local! {
 }
 
 /// Gives up on the native answer and remembers why, for [`declined_reason`].
-fn decline<T>(reason: &'static str) -> Option<T> {
+pub(super) fn decline<T>(reason: &'static str) -> Option<T> {
     DECLINED.set(Some(reason));
 
     None
@@ -238,6 +259,37 @@ pub(super) fn nothing_to_sweep(cache: &Path) -> bool {
     true
 }
 
+/// The directory `vis service` registers the workspace at `root`'s services in, which the Node run reads, and makes, on
+/// every run (`getRegistryDir`): `<home>/.vis/workspaces/<the first 12 hex digits of the SHA-256 of the root>/services`.
+/// `None` without a `HOME` to put it under.
+#[cfg(unix)]
+fn service_registry(root: &Path) -> Option<PathBuf> {
+    use sha2::{Digest, Sha256};
+
+    let home = env::var_os("HOME").filter(|home| !home.is_empty())?;
+    let digest = Sha256::digest(root.to_str()?.as_bytes());
+    let bucket: String = digest.iter().take(6).map(|byte| format!("{byte:02x}")).collect();
+
+    Some(Path::new(&home).join(".vis").join("workspaces").join(bucket).join("services"))
+}
+
+/// Whether no service is registered in `registry`: it does not exist yet, or it is a directory with no `*.json` entry.
+/// Anything else (an entry, or a path Node could not make a directory of) is Node's.
+#[cfg(unix)]
+fn no_registered_services(registry: &Path) -> bool {
+    match fs::read_dir(registry) {
+        Ok(entries) => entries
+            .into_iter()
+            .all(|entry| entry.is_ok_and(|entry| !entry.file_name().to_string_lossy().ends_with(".json"))),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Makes the service registry as Node does on every run. False when it cannot be made, which Node reports.
+pub(super) fn make_service_registry(registry: Option<&Path>) -> bool {
+    registry.is_none_or(|registry| fs::create_dir_all(registry).is_ok())
+}
+
 /// What the process and the working directory settle before any workspace file is read.
 pub(super) struct Gates {
     pub(super) look: Look,
@@ -249,11 +301,14 @@ pub(super) struct Gates {
     pub(super) root: PathBuf,
     pub(super) pins: Pins,
     pub(super) cache: PathBuf,
+    /// The workspace's service registry, which an answered run makes; `None` on Windows, where it is not looked at.
+    pub(super) services: Option<PathBuf>,
 }
 
 /// The checks `vis run` makes before it reads the workspace: the environment, a root that is the working directory with
-/// no Deno file at or above it and a config that cannot change the run (or none, in CI), a fresh lockfile, no legacy
-/// task-runner directory or run history, and a cache directory that exists. `None` means "Node answers".
+/// no Deno file at or above it and a config that cannot change the run (or none, in CI), a fresh lockfile, and no
+/// legacy task-runner directory or run history. The cache directory need not exist: a run of one task that misses
+/// creates it, as Node does. `None` means "Node answers".
 pub(super) fn gates(args: &[String]) -> Option<Gates> {
     let (look, setting) = environment_look(args)?;
     let (arch, platform) = node_environment()?;
@@ -300,10 +355,19 @@ pub(super) fn gates(args: &[String]) -> Option<Gates> {
 
     let cache = default_task_cache_directory(&root)?;
 
-    // No cache directory means no hit; Node creates it.
-    if !cache.is_dir() {
-        return None;
-    }
+    // A registered service can put variables into a task's environment and print about its state.
+    #[cfg(unix)]
+    let services = {
+        let registry = service_registry(&root)?;
 
-    Some(Gates { look, arch, platform, launcher_version, root, pins, cache })
+        if !no_registered_services(&registry) {
+            return decline(reason::RUN_REGISTERED_SERVICES);
+        }
+
+        Some(registry)
+    };
+    #[cfg(not(unix))]
+    let services = None;
+
+    Some(Gates { look, arch, platform, launcher_version, root, pins, cache, services })
 }

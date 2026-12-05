@@ -1,4 +1,4 @@
-//! `.vis/last-summary.json`, as `generateRunSummary` builds it for a run of cache hits.
+//! `.vis/last-summary.json`, as `generateRunSummary` builds it for a run of cache hits or of one task that ran.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -7,7 +7,7 @@ use vis_core::date::iso_from_millis;
 use crate::js::random_uuid;
 use crate::json::{stringify, Json};
 
-use super::{Answer, Hit};
+use super::{Answer, Finished, Status};
 
 /// An ISO 8601 UTC time with milliseconds, `Date.prototype.toISOString`.
 pub(super) fn iso(time: SystemTime) -> String {
@@ -34,11 +34,11 @@ fn record(pairs: &[Vec<String>]) -> Json {
 impl Answer {
     /// The summary of the run, as the text Node writes. `None` when no run id can be made.
     pub(super) fn summary(&self) -> Option<String> {
-        let count = self.hits.len() as u64;
+        let count = |status: Status| self.tasks.iter().filter(|task| task.status == status).count() as u64;
         let id = format!("{}_{}", iso(self.started).replace([':', '.'], "-"), random_uuid()?);
         // `tasks` is listed by start time (the order of the lookups); `taskGraph` by project order.
         let graph_order = {
-            let mut sorted: Vec<&Hit> = self.hits.iter().collect();
+            let mut sorted: Vec<&Finished> = self.tasks.iter().collect();
 
             sorted.sort_by_key(|hit| hit.graph_index);
 
@@ -61,11 +61,11 @@ impl Answer {
             (
                 "stats",
                 object(vec![
-                    ("cached", number(count)),
-                    ("failed", number(0)),
+                    ("cached", number(count(Status::Hit))),
+                    ("failed", number(count(Status::Failure))),
                     ("skipped", number(0)),
-                    ("succeeded", number(0)),
-                    ("total", number(count)),
+                    ("succeeded", number(count(Status::Success))),
+                    ("total", number(self.tasks.len() as u64)),
                 ]),
             ),
             (
@@ -78,14 +78,14 @@ impl Answer {
                     ("roots", Json::Array(graph_order.iter().map(|id| Json::Str(id.clone())).collect())),
                 ]),
             ),
-            ("tasks", Json::Array(self.hits.iter().map(|hit| self.task(hit)).collect())),
+            ("tasks", Json::Array(self.tasks.iter().map(|task| self.task(task)).collect())),
         ]);
 
         Some(stringify(&summary, "  "))
     }
 
     /// One entry of `tasks`.
-    fn task(&self, hit: &Hit) -> Json {
+    fn task(&self, hit: &Finished) -> Json {
         let details = &hit.key.details;
         let mut hash_details = vec![("command", text(&details.command))];
 
@@ -98,20 +98,28 @@ impl Answer {
 
         let (project, _) = hit.key.id.rsplit_once(':').unwrap_or((&hit.key.id, ""));
 
-        object(vec![
-            ("cacheable", Json::Bool(true)),
-            ("cacheStatus", text("HIT")),
+        let mut fields = vec![("cacheable", Json::Bool(true))];
+
+        // `getCacheSkipReason`: the entry of a task that changed its own inputs was not written.
+        if !hit.self_modified.is_empty() {
+            fields.push(("cacheSkipReason", text("self-modified")));
+        }
+
+        fields.extend([
+            ("cacheStatus", text(if hit.status == Status::Hit { "HIT" } else { "MISS" })),
             ("dependencies", Json::Array(Vec::new())),
             ("duration", number(hit.milliseconds)),
             ("endTime", Json::Str(iso(hit.ended))),
-            ("exitCode", number(0)),
+            ("exitCode", Json::Int(hit.code)),
             ("hash", text(&hit.key.hash)),
             ("hashDetails", object(hash_details)),
             ("outputs", Json::Array(Vec::new())),
             ("startTime", Json::Str(iso(hit.started))),
             ("target", object(vec![("project", text(project)), ("target", text(&self.target))])),
             ("taskId", Json::Str(hit.key.id.clone())),
-        ])
+        ]);
+
+        object(fields)
     }
 }
 
