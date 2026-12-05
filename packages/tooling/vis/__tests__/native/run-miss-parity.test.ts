@@ -1,6 +1,20 @@
-import type { SpawnSyncReturns } from "node:child_process";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+    chmodSync,
+    closeSync,
+    cpSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    openSync,
+    readdirSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    statSync,
+    utimesSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -266,21 +280,37 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, one task that
         return to;
     };
 
-    /** The Node CLI; for a case that starts the binary on its own, with the environment the binary would hand it. */
-    const runNode = (cwd: string, args: string[], env: Record<string, string> = baseEnvironment(), start: Start = {}): SpawnSyncReturns<string> => {
-        const [command, argv] = launch(paths.openFilesHelper, process.execPath, [nodeEntry, ...args], start);
+    let captures = 0;
 
-        return spawnSync(command, argv, {
-            cwd,
-            encoding: "utf8",
-            env: start.alone ? { ...aloneEnvironment(paths.stub, paths.declineLog, env), VIS_LAUNCHER: "native" } : env,
-        });
+    /**
+     * Runs `command` with stdout and stderr in files. Into a pipe, the Node CLI loses the end of a large output on
+     * Linux: it ends with `process.exit` while its writes to the pipe are still pending. Writes to a file are
+     * synchronous, so each side's output is complete and the comparison is of what each prints.
+     */
+    const capture = (command: string, argv: string[], options: { cwd: string; env: Record<string, string> }): { status: number | null; stderr: string; stdout: string } => {
+        captures += 1;
+
+        const files = { stderr: join(paths.scratch, `stderr-${String(captures)}`), stdout: join(paths.scratch, `stdout-${String(captures)}`) };
+        const descriptors = { stderr: openSync(files.stderr, "w"), stdout: openSync(files.stdout, "w") };
+        const { status } = spawnSync(command, argv, { ...options, stdio: ["ignore", descriptors.stdout, descriptors.stderr] });
+
+        closeSync(descriptors.stdout);
+        closeSync(descriptors.stderr);
+
+        return { status, stderr: readFileSync(files.stderr, "utf8"), stdout: readFileSync(files.stdout, "utf8") };
     };
 
-    const runNative = (cwd: string, args: string[], env: Record<string, string> = baseEnvironment(), start: Start = {}): SpawnSyncReturns<string> => {
+    /** The Node CLI; for a case that starts the binary on its own, with the environment the binary would hand it. */
+    const runNode = (cwd: string, args: string[], env: Record<string, string> = baseEnvironment(), start: Start = {}) => {
+        const [command, argv] = launch(paths.openFilesHelper, process.execPath, [nodeEntry, ...args], start);
+
+        return capture(command, argv, { cwd, env: start.alone ? { ...aloneEnvironment(paths.stub, paths.declineLog, env), VIS_LAUNCHER: "native" } : env });
+    };
+
+    const runNative = (cwd: string, args: string[], env: Record<string, string> = baseEnvironment(), start: Start = {}) => {
         const [command, argv] = launch(paths.openFilesHelper, binary as string, args, start);
 
-        return spawnSync(command, argv, { cwd, encoding: "utf8", env: nativeEnvironment(paths.stub, paths.declineLog, env, start) });
+        return capture(command, argv, { cwd, env: nativeEnvironment(paths.stub, paths.declineLog, env, start) });
     };
 
     /** The reasons the binary named since the last call. */
