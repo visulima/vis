@@ -487,6 +487,31 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(normaliseSummary(readSummary(root))).toBe(normaliseSummary(readSummary(nodeRoot)));
         });
 
+        it.each([
+            ["an empty tasks block", "export default { tasks: {} };\n"],
+            ["a tasks entry with a description only", "export default { tasks: { build: { description: 'Build it' }, test: {} } };\n"],
+            ["a tasks entry with an empty outputs list", "export default { tasks: { build: { outputs: [] } } };\n"],
+            ["a tasks block next to an inert key", "export default { sponsor: {}, tasks: { lint: { description: 'x' } } };\n"],
+        ])("answers like Node under %s", (_name, source) => {
+            expect.hasAssertions();
+
+            // Node keys the run under this config as it does under none, so the entries of the base workspace are hits.
+            const nodeRoot = fresh(base.root);
+            const root = fresh(base.root);
+
+            write(nodeRoot, "vis.config.ts", source);
+            write(root, "vis.config.ts", source);
+
+            const node = runNode(nodeRoot, ["run", "build"]);
+            const native = runNative(root, ["run", "build"], paths.stub);
+
+            expect(node.stdout).toContain("5 read from cache");
+            expect(native.stdout).not.toContain(marker);
+            expect(lines(native.stdout).toSorted()).toStrictEqual(lines(node.stdout).toSorted());
+            expect(native.stderr).toBe(node.stderr);
+            expect(normaliseSummary(readSummary(root))).toBe(normaliseSummary(readSummary(nodeRoot)));
+        });
+
         const delegated = (label: string, setup: (root: string) => void, env?: Record<string, string>, args = ["run", "build"], handoff = true): void => {
             it(`delegates when ${label}`, () => {
                 expect.assertions(4);
@@ -545,7 +570,10 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             write(root, "packages/p2/project.json", JSON.stringify({ name: "p2", targets: { build: { outputs: ["{projectRoot}/dist"] } } }));
         });
         delegated("a vis.config sets a key that can change the run", (root) => {
-            write(root, "vis.config.ts", "export default { tasks: {} };\n");
+            write(root, "vis.config.ts", "export default { tasks: { build: { inputs: ['{projectRoot}/src/**/*'] } } };\n");
+        });
+        delegated("a vis.config tasks entry sets a command", (root) => {
+            write(root, "vis.config.ts", "export default { tasks: { build: { command: 'echo x' } } };\n");
         });
         delegated("there is no lockfile", (root) => {
             rmSync(join(root, "pnpm-lock.yaml"));

@@ -806,6 +806,8 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             const before = ["a.js", "x.sh"].map((file) => statSync(join(root, "packages/p1/dist", file)));
 
             rmSync(join(root, "packages/p1/dist"), { recursive: true });
+            // The binary restores the same modes and mtimes (the tree it leaves is compared with Node's, modes and mtimes included).
+            expectNativeEqualsNode(root);
             runNode(root);
 
             const after = ["a.js", "x.sh"].map((file) => statSync(join(root, "packages/p1/dist", file)));
@@ -1171,6 +1173,30 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
                 // Node's leftover is read-only and would stop the suite from removing the scratch directory.
                 spawnSync("chmod", ["-R", "u+rwX", root]);
             }
+        });
+
+        it("restores four projects whose outputs are inputs of their own projects, the fourth keyed after the first three", () => {
+            expect.hasAssertions();
+
+            const script = (name: string): string => `mkdir -p build && echo ${name} > build/out.js && ${RUN_LOG}`;
+            const root = workspace({ p1: script("p1"), p2: script("p2"), p3: script("p3"), p4: script("p4") }, { "vis.config.ts": configOf({ outputs: ["{projectRoot}/build/**"] }) });
+
+            // The first run keys each project without `build`, the second with it, the third hits.
+            for (let run = 0; run < 3; run += 1) {
+                runNode(root);
+            }
+
+            expect(runCount(root)).toBe(8);
+
+            // Every output is gone: each task hits the entry of the first run, and its restore brings `build` back, which
+            // is an input of the project the next run keys.
+            for (const name of ["p1", "p2", "p3", "p4"]) {
+                rmSync(join(root, `packages/${name}/build`), { recursive: true });
+            }
+
+            expectNativeEqualsNode(root, ["run", "build"], true);
+            // And over trees that are all in place.
+            expectNativeEqualsNode(root, ["run", "build"], true);
         });
 
         it("hands over two projects when one project is inside the other, and when an output is outside its own project", () => {

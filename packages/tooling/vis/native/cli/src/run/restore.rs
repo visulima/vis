@@ -23,7 +23,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use task_runner_core::{
     restore_outputs, RestoreOptions, RunTask, OUTPUTS_ARCHIVE_FILE as ARCHIVE, OUTPUTS_MANIFEST_FILE as MANIFEST,
@@ -148,20 +148,26 @@ impl Restores {
         true
     }
 
-    /// Restores each task's outputs, in project order, and adds the time it took to the task and to the run: Node
-    /// ends a task's line after its restore. A restore that fails changes nothing the output or the summary shows.
+    /// Restores each task's outputs, in project order, and adds the time it took to the task and to the run: Node ends a
+    /// task's line after its restore. A task's end moves by what its own restore took, so its span and its duration
+    /// agree, and the run's end by what all of them took, because the restores run one after the other. A restore
+    /// that fails changes nothing the output or the summary shows.
     pub(super) fn run(&self, answer: &mut Answer) {
+        let mut total = Duration::ZERO;
+
         for (index, entry) in &self.items {
             let began = Instant::now();
             let _ = restore_outputs(&self.root, entry, RestoreOptions::default());
-            let took = began.elapsed().as_millis() as u64;
+            let took = began.elapsed();
             let task = &mut answer.tasks[*index];
 
-            task.milliseconds += took;
-            task.ended = task.ended.max(SystemTime::now());
-            answer.milliseconds += took;
-            answer.ended = answer.ended.max(task.ended);
+            task.milliseconds += took.as_millis() as u64;
+            task.ended += took;
+            total += took;
         }
+
+        answer.milliseconds += total.as_millis() as u64;
+        answer.ended = answer.tasks.iter().map(|task| task.ended).fold(answer.ended + total, SystemTime::max);
     }
 }
 
