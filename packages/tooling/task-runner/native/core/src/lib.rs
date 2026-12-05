@@ -18,7 +18,7 @@ mod task_config;
 mod task_hasher;
 mod worktree;
 
-pub use cache_entry::{lookup_entry, CacheEntry, CacheLookup};
+pub use cache_entry::{lookup_entry, lookup_entry_with_outputs, CacheEntry, CacheLookup};
 pub use cache_write::{write_entry, CacheWriteError, WrittenEntry};
 pub use concurrent::runner::ConcurrentRunner;
 pub use error::Error;
@@ -30,7 +30,7 @@ pub use graph::{
     find_all_cycles, find_back_edges, find_cycle, get_dependent_tasks, get_transitive_deps, topological_sort,
     CycleResult, TaskGraph,
 };
-pub use key_parts::{hash_global_inputs, hash_task_command, GlobalInputs};
+pub use key_parts::{canonical_outputs_json, hash_global_inputs, hash_task_command, GlobalInputs};
 pub use outputs::{
     restore_outputs, write_outputs, OutputsError, RestoreError, RestoreOptions, ARCHIVE_FILE as OUTPUTS_ARCHIVE_FILE,
     MANIFEST_FILE as OUTPUTS_MANIFEST_FILE,

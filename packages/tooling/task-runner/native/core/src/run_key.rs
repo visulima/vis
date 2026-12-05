@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use crate::file_hasher::{collect_files, hash_files_batch};
 use crate::js::json_string;
-use crate::key_parts::{hash_global_inputs, hash_task_command};
+use crate::key_parts::{canonical_outputs_json, hash_global_inputs, hash_task_command};
 use crate::run_graph::{
     build_task_graph, has_glob_magic, unkeyed_tasks, DependsOn, NotReproducible, RunProject, RunTask, RunTaskGraph,
 };
@@ -29,6 +29,8 @@ pub struct TaskKey {
     pub keyed: bool,
     /// The parts the key hashes, as Node records them in `hashDetails`.
     pub details: TaskHashDetails,
+    /// The declared outputs the key covers, expanded, in the order they were declared: what the summary records.
+    pub outputs: Vec<String>,
 }
 
 /// The task graph of a run and the key of each of its tasks, in graph order.
@@ -45,7 +47,7 @@ impl TaskKeys {
 }
 
 /// The command hash of a plain script task: the overrides the run builds for it are
-/// `{"command":…,"visOptions":{}}` and its outputs are always empty in this shape.
+/// `{"command":…,"visOptions":{}}`, and its outputs are the declared ones, canonicalised as the Node hasher does.
 fn command_hash(task: &RunTask, target: &str) -> String {
     let command = json_string(&task.command);
 
@@ -54,7 +56,7 @@ fn command_hash(task: &RunTask, target: &str) -> String {
         target,
         None,
         &command,
-        "[]",
+        &canonical_outputs_json(&task.outputs),
         &format!(r#"{{"command":{command},"visOptions":{{}}}}"#),
     )
 }
@@ -224,6 +226,7 @@ pub fn compute_task_keys(
             hash: hashes[&task.id].clone(),
             keyed: !unkeyed.contains(&task.id),
             details: details_by_id.remove(&task.id).expect("every task was hashed"),
+            outputs: task.outputs.clone(),
         })
         .collect();
 
@@ -260,7 +263,13 @@ impl TaskKeyer {
         let task = &self.prepared.graph.tasks[index];
         let details = task_details(&self.prepared, &self.target, task, &HashMap::new())?;
 
-        Ok(TaskKey { id: task.id.clone(), hash: compute_task_hash(&details), keyed: true, details })
+        Ok(TaskKey {
+            id: task.id.clone(),
+            hash: compute_task_hash(&details),
+            keyed: true,
+            details,
+            outputs: task.outputs.clone(),
+        })
     }
 }
 
@@ -323,6 +332,7 @@ mod tests {
             project: "p2".into(),
             root: "packages/p2".into(),
             command: "true".into(),
+            outputs: Vec::new(),
             dependencies: Vec::new(),
         };
         let command = command_hash(&task, "build");

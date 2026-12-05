@@ -41,6 +41,17 @@ pub(crate) fn is_hash(hash: &str) -> bool {
 /// `outputs-manifest.json`), one from a traced run (`fingerprint.json`), or a
 /// text file that is not valid UTF-8.
 pub fn lookup_entry(cache_dir: &Path, hash: &str) -> Result<CacheLookup, NotReproducible> {
+    lookup(cache_dir, hash, false)
+}
+
+/// [`lookup_entry`] for a caller that restores the outputs of an entry itself: an entry that holds an archive or a
+/// manifest is a hit like any other (the caller finds them next to the entry's files), and everything else is
+/// answered as `lookup_entry` answers it.
+pub fn lookup_entry_with_outputs(cache_dir: &Path, hash: &str) -> Result<CacheLookup, NotReproducible> {
+    lookup(cache_dir, hash, true)
+}
+
+fn lookup(cache_dir: &Path, hash: &str, allow_outputs: bool) -> Result<CacheLookup, NotReproducible> {
     if !is_hash(hash) {
         return Err(NotReproducible::InvalidHash(hash.to_owned()));
     }
@@ -57,9 +68,11 @@ pub fn lookup_entry(cache_dir: &Path, hash: &str) -> Result<CacheLookup, NotRepr
 
     let Some(code) = parse_int(&code_text) else { return Ok(CacheLookup::Miss) };
 
-    for restored in ["outputs.tar.br", "outputs-manifest.json"] {
-        if entry.join(restored).exists() {
-            return Err(NotReproducible::EntryHasOutputs(hash.to_owned()));
+    if !allow_outputs {
+        for restored in ["outputs.tar.br", "outputs-manifest.json"] {
+            if entry.join(restored).exists() {
+                return Err(NotReproducible::EntryHasOutputs(hash.to_owned()));
+            }
         }
     }
 
@@ -169,6 +182,35 @@ mod tests {
 
             assert_eq!(lookup_entry(&dir, HASH), Err(expected), "{file}");
         }
+    }
+
+    #[test]
+    fn a_caller_that_restores_outputs_takes_an_entry_that_holds_them() {
+        for file in ["outputs.tar.br", "outputs-manifest.json"] {
+            let dir = entry("0", "x");
+
+            put(&dir, file, b"");
+
+            assert_eq!(
+                lookup_entry_with_outputs(&dir, HASH),
+                Ok(CacheLookup::Hit(CacheEntry { code: 0, terminal_output: "x".into() })),
+                "{file}"
+            );
+        }
+
+        // Everything else is as strict as the plain lookup.
+        let dir = entry("0", "x");
+
+        put(&dir, "fingerprint.json", b"");
+        put(&dir, "outputs.tar.br", b"");
+
+        assert_eq!(lookup_entry_with_outputs(&dir, HASH), Err(NotReproducible::EntryIsTraced(HASH.into())));
+
+        let dir = entry("abc", "");
+
+        put(&dir, "outputs.tar.br", b"");
+
+        assert_eq!(lookup_entry_with_outputs(&dir, HASH), Ok(CacheLookup::Miss));
     }
 
     #[test]
