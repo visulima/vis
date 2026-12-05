@@ -140,7 +140,7 @@
         { "args": ["status", "extra"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
         { "args": ["status"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "interactive": true },
         { "args": ["status", "--help"], "launcher": "native", "binary": "native" },
-        { "args": ["run", "build"], "launcher": "node", "binary": "node" },
+        { "args": ["run", "build"], "launcher": "native", "binary": "node", "note": "a piped run outside CI reaches the binary off Windows (it answers a project with a config); this fixture has none, so the binary hands it to Node" },
         { "args": ["-v"], "launcher": "node", "binary": "node" },
         { "args": ["list"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
         { "args": ["list", "--json"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
