@@ -1,5 +1,7 @@
 import type { createCerebro } from "@visulima/cerebro";
 
+import { exitAfterFlush } from "./util/exit-after-flush";
+
 /** A configured cerebro instance, as returned by `createCerebro`. */
 type Cli = ReturnType<typeof createCerebro>;
 
@@ -10,8 +12,9 @@ type Cli = ReturnType<typeof createCerebro>;
  *
  * The error-handler plugin is added with `exitOnError: false`, so it renders any
  * error and the `catch` only has to preserve a non-zero `exitCode`. The `finally`
- * forces an explicit `process.exit` because interactive (TUI) commands can leave
- * stray handles that keep the event loop from draining on its own.
+ * forces an explicit exit because interactive (TUI) commands can leave stray
+ * handles that keep the event loop from draining on its own, but only after the
+ * output has reached its readers: `process.exit` drops what a pipe has not taken yet.
  */
 export const runAndExit = async (cli: Cli): Promise<void> => {
     try {
@@ -20,7 +23,6 @@ export const runAndExit = async (cli: Cli): Promise<void> => {
         // errorHandlerPlugin already rendered the error
         process.exitCode = process.exitCode || 1;
     } finally {
-        // eslint-disable-next-line unicorn/no-process-exit -- explicit exit is the reliable termination path (TUI commands can keep the loop alive)
-        process.exit(process.exitCode ?? 0);
+        await exitAfterFlush(process.exitCode ?? 0);
     }
 };

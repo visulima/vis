@@ -5,6 +5,7 @@ import { errorHandlerPlugin } from "@visulima/cerebro/plugins/error-handler";
 import { runAndExit } from "./cli-run";
 import dlxCommand from "./commands/dlx";
 import { isUserError } from "./errors/vis-user-error";
+import { exitAfterFlush } from "./util/exit-after-flush";
 import addLazyHelp from "./util/lazy-help";
 import getPackageVersion from "./util/package-version";
 
@@ -29,8 +30,8 @@ if (process.argv.includes("--no-color")) {
 // the user's intent (print the visx version) would never reach cerebro.
 if (process.argv.slice(2).some((argument) => argument === "--version" || argument === "-v" || argument === "-V")) {
     process.stdout.write(`${getPackageVersion()}\n`);
-    // eslint-disable-next-line unicorn/no-process-exit -- binx is the CLI entry; exit short-circuits the cerebro re-dispatch below.
-    process.exit(0);
+    // Exit short-circuits the cerebro re-dispatch below.
+    await exitAfterFlush(0);
 }
 
 // Re-frame the invocation as `vis dlx <args>` so cerebro's parser sees
