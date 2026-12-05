@@ -200,7 +200,7 @@ const runnable = Boolean(binary) && process.platform !== "win32" && existsSync(n
 /**
  * Whether the binary can rule out npm's `script-shell` setting on this machine: it reads only the npm majors and the
  * config files it knows, and hands every run to Node elsewhere (an npm that is not 10 or 11, a built-in or global
- * npmrc that moves the files). The cases below then compare nothing, so they are skipped with that reason.
+ * npmrc that moves the files). The cases below then compare nothing, so they are skipped with that reason outside CI.
  */
 const readsNpmConfig = ((): boolean => {
     if (!runnable) {
@@ -222,7 +222,10 @@ const readsNpmConfig = ((): boolean => {
     return !declined;
 })();
 
-describe.skipIf(!runnable || !readsNpmConfig)("vis run, one task that misses: native vs Node", { timeout: 120_000 }, () => {
+// In CI the suite runs anyway, so a runner where the binary hands every run to Node fails it instead of skipping it.
+const inCi = Boolean(process.env["CI"]);
+
+describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, one task that misses: native vs Node", { timeout: 120_000 }, () => {
     const paths = { declineLog: "", openFilesHelper: "", scratch: "", stub: "" };
     let counter = 0;
 
@@ -239,6 +242,12 @@ describe.skipIf(!runnable || !readsNpmConfig)("vis run, one task that misses: na
     afterAll(() => {
         rmSync(paths.scratch, { force: true, recursive: true });
         rmSync(home, { force: true, recursive: true });
+    });
+
+    it("can rule out npm's script-shell setting on this machine", () => {
+        expect.assertions(1);
+
+        expect(readsNpmConfig).toBe(true);
     });
 
     const workspace = (script: string, extra?: Record<string, string>): string => {
