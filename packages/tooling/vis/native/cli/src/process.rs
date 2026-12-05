@@ -58,6 +58,9 @@ pub(crate) mod reason {
     /// (or sets one with another shape, or sits above the root, or has a name whose loading depends on the package or is
     /// no load at all: `.json`, `.js`, `.cts`, `.cjs`): a parity gap, so [`Kind::of`] does not name it.
     pub(crate) const RUN_CONFIG_NOT_INERT: &str = "a vis.config with a setting that can change a cached run";
+    /// A piped `run` outside CI in a project with no `vis.config`: Node prints a notice before the run. Those projects
+    /// stay Node's for now, so a parity gap.
+    pub(crate) const RUN_OUTSIDE_CI_NO_CONFIG: &str = "a piped run outside CI with no vis.config: Node prints a notice";
     /// The questions Node asks on a terminal when `init` is run by hand: a terminal UI.
     pub(crate) const INIT_PROMPT: &str = "stdin is a terminal: Node asks the questions";
     /// A prompt Node shows before it edits: a terminal UI.
@@ -268,6 +271,7 @@ mod kind_tests {
         assert_eq!(Kind::of(reason::INIT_PROMPT), Kind::Js);
         assert_eq!(Kind::of(reason::CONFIG_STATIC_NODE_ONLY), Kind::Parity);
         assert_eq!(Kind::of(reason::RUN_CONFIG_NOT_INERT), Kind::Parity);
+        assert_eq!(Kind::of(reason::RUN_OUTSIDE_CI_NO_CONFIG), Kind::Parity);
         assert_eq!(Kind::of(reason::CHANGELOG_FORMATTER), Kind::Ruled);
         assert_eq!(Kind::of(reason::ATTEST_VERIFY_LEAF), Kind::Ruled);
         assert_eq!(Kind::of(reason::ADD_SAVE_TYPES), Kind::Ruled);
@@ -314,6 +318,7 @@ mod kind_tests {
             CONFIG_NODE_EVALUATES => Kind::Js,
             CONFIG_STATIC_NODE_ONLY => Kind::Parity,
             RUN_CONFIG_NOT_INERT => Kind::Parity,
+            RUN_OUTSIDE_CI_NO_CONFIG => Kind::Parity,
             INIT_PROMPT => Kind::Js,
             PROMPT_BEFORE_EDIT => Kind::Js,
             CHANGELOG_FORMATTER => Kind::Ruled,

@@ -88,10 +88,34 @@ pub(super) fn node_options_are_inert(value: Option<&std::ffi::OsStr>) -> bool {
     })
 }
 
+/// Where the run happens, as far as what Node prints depends on it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Setting {
+    /// `CI` is set (and so is the CI check of Node's `is-in-ci`).
+    Ci,
+    /// Neither `CI` nor `CONTINUOUS_INTEGRATION` is set. Node then prints the same lines as in CI, except a notice that
+    /// names a missing config, which only a project with a config avoids.
+    OutsideCi,
+}
+
+/// The [`Setting`] of this process, `None` for the environments only Node answers: `CI` or `CONTINUOUS_INTEGRATION` set
+/// to a value that is no clear yes (`0`, `false`, empty) or only the second one, where parts of the Node run read
+/// `process.env.CI` directly and the CI check reads both; and every environment outside CI on Windows, where the
+/// output has not been compared with Node's.
+fn setting() -> Option<Setting> {
+    if in_ci() && ci_variable() {
+        return Some(Setting::Ci);
+    }
+
+    (!cfg!(windows) && !variable_set("CI") && !variable_set("CONTINUOUS_INTEGRATION")).then_some(Setting::OutsideCi)
+}
+
 /// The part of the context only the process knows: where the output goes, which variables are set,
 /// who started the binary. The workspace is looked at later. `None` means "Node answers".
-fn environment_look(args: &[String]) -> Option<Look> {
-    if !in_ci() || !ci_variable() || std::io::stdout().is_terminal() || std::io::stderr().is_terminal() {
+fn environment_look(args: &[String]) -> Option<(Look, Setting)> {
+    let setting = setting()?;
+
+    if std::io::stdout().is_terminal() || std::io::stderr().is_terminal() {
         return None;
     }
 
@@ -118,7 +142,7 @@ fn environment_look(args: &[String]) -> Option<Look> {
     // same call.
     let colour = term::piped_stdout_colour_level(args)? > 0;
 
-    Some(Look { colour, unicode: crate::term::unicode_symbols(), grouping: Grouping::detect() })
+    Some((Look { colour, unicode: crate::term::unicode_symbols(), grouping: Grouping::detect() }, setting))
 }
 
 thread_local! {
@@ -253,7 +277,7 @@ pub(super) struct Gates {
 /// legacy task-runner directory or run history. The cache directory need not exist: a run of one task that misses
 /// creates it, as Node does. `None` means "Node answers".
 pub(super) fn gates(args: &[String]) -> Option<Gates> {
-    let look = environment_look(args)?;
+    let (look, setting) = environment_look(args)?;
     let (arch, platform) = node_environment()?;
     let launcher_version = match env::var_os("VIS_NODE_VERSION") {
         Some(_) => Some(launcher_node_version()?),
@@ -268,10 +292,15 @@ pub(super) fn gates(args: &[String]) -> Option<Gates> {
     }
 
     // Windows is answered only without a config: what a config adds has not been compared with Node's there.
-    match read_for_cached_run(&root) {
+    let config = match read_for_cached_run(&root) {
         RunConfig::Declined(reason) => return decline(reason),
         RunConfig::Inert if cfg!(windows) => return decline(reason::RUN_CONFIG_NOT_INERT),
-        RunConfig::Absent | RunConfig::Inert => {}
+        config => config,
+    };
+
+    // Outside CI Node names a missing config in a notice, which no answer here reproduces.
+    if setting == Setting::OutsideCi && config == RunConfig::Absent {
+        return decline(reason::RUN_OUTSIDE_CI_NO_CONFIG);
     }
 
     if [".task-runner", ".task-runner-cache", ".vis/runs"].iter().any(|name| exists(&root.join(name)))

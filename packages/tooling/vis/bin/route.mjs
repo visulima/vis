@@ -269,14 +269,15 @@ const nodeOptionsAreInert = (value) => value === undefined || value.split(NODE_O
 const RUN_NATIVE_FLAG = /^--no-cache$|^--parallel=/;
 
 // Whether `vis run <target>` can pass the binary's native gate (`attempt` in `run/mod.rs`): one plain target, in a CI
-// context off a terminal, with none of the variables above, from a workspace root. The binary re-checks everything and
-// hands to Node, before printing anything, a run it cannot answer: one whose tasks do not all hit, unless its one
-// task misses (it then runs that task, unix only). So off Windows the run may be native without a task cache, and
-// with `--no-cache` and `--parallel=<n>` after the target. Windows is answered for a run of hits alone, with no flag:
-// the binary's output there was compared with the Node CLI's on Windows (`tests/windows_node_parity.rs`), and what it
-// cannot reproduce there (a toolchain pin, a task order the file system decides) it hands back like any other miss.
+// context (or piped outside CI, off Windows) off a terminal, with none of the variables above, from a workspace root.
+// The binary re-checks everything and hands to Node, before printing anything, a run it cannot answer: one whose tasks
+// do not all hit, unless its one task misses (it then runs that task, unix only). So off Windows the run may be native
+// without a task cache, and with `--no-cache` and `--parallel=<n>` after the target. Windows is answered for a run of
+// hits alone, with no flag: the binary's output there was compared with the Node CLI's on Windows
+// (`tests/windows_node_parity.rs`), and what it cannot reproduce there (a toolchain pin, a task order the file system
+// decides) it hands back like any other miss.
 const runMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker, cacheMayExist) => {
-    if (interactive || !inCi(environment) || nodeWarnsAboutColour(environment) || args.length < 2 || args.length > 4 || args[1].startsWith("-")) {
+    if (interactive || nodeWarnsAboutColour(environment) || args.length < 2 || args.length > 4 || args[1].startsWith("-")) {
         return false;
     }
 
@@ -284,8 +285,12 @@ const runMayRunNatively = (platform, environment, args, cwd, interactive, holdsM
         return false;
     }
 
-    // `CI` itself, not just `CONTINUOUS_INTEGRATION`: parts of the Node run read `process.env.CI` directly.
-    if (!environment.CI || environment.CI === "0" || environment.CI === "false") {
+    // Neither `CI` nor `CONTINUOUS_INTEGRATION` set: the piped run outside CI, which the binary answers for a project with a config (it
+    // checks that itself), but not on Windows. Any other value of either is Node's, as in the binary: parts of the Node run read
+    // `process.env.CI` directly, so `CI` itself must be set, not just `CONTINUOUS_INTEGRATION`.
+    const outsideCi = environment.CI === undefined && environment.CONTINUOUS_INTEGRATION === undefined;
+
+    if (outsideCi ? platform === "win32" : !inCi(environment) || !environment.CI || environment.CI === "0" || environment.CI === "false") {
         return false;
     }
 
