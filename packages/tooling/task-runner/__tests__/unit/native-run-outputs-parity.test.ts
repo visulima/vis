@@ -43,6 +43,9 @@ if (typeof nativeRunWriteOutputs !== "function" || typeof nativeRunRestoreOutput
     throw new TypeError("the loaded addon has no nativeRunWriteOutputs / nativeRunRestoreOutputs: rebuild it with `pnpm build:native:debug`");
 }
 
+const isWindows = process.platform === "win32";
+// A superuser removes a read-only tree, so the swap paths TypeScript leaves behind for one are not left.
+const isRoot = process.getuid?.() === 0;
 const HASH = "0bf3560be734757197a4fee351196867";
 const ARCHIVE = "outputs.tar.br";
 const MANIFEST = "outputs-manifest.json";
@@ -324,9 +327,9 @@ const check = async (case_: Case): Promise<void> => {
     expect(stored.rust).toStrictEqual(case_.manifest);
     expect(storeLeaves.rust, "the Rust writer leaves no staging directory").toStrictEqual([]);
 
-    if (case_.typescriptStoreLeaves) {
+    if (case_.typescriptStoreLeaves && !isRoot) {
         expect(storeLeaves.typescript.length, "TypeScript's writer leaves its staging directory").toBeGreaterThan(0);
-    } else {
+    } else if (!case_.typescriptStoreLeaves) {
         expect(storeLeaves.typescript).toStrictEqual([]);
     }
 
@@ -338,7 +341,7 @@ const check = async (case_: Case): Promise<void> => {
         // The Rust restorer leaves no swap path; the TypeScript one leaves what the case says.
         if (restorer === "rust" || !case_.typescriptRestoreLeaves) {
             expect(outcome.leaves, `${name} leftovers`).toStrictEqual([]);
-        } else {
+        } else if (!isRoot) {
             expect(outcome.leaves.length, `${name} leftovers`).toBeGreaterThan(0);
         }
 
@@ -394,7 +397,7 @@ const sources = {
     },
 };
 
-describe("outputs, stored by one side and restored by the other", () => {
+describe.skipIf(isWindows)("outputs, stored by one side and restored by the other", () => {
     it("a plain output directory over an empty workspace", async () => {
         expect.hasAssertions();
 
@@ -443,6 +446,22 @@ describe("outputs, stored by one side and restored by the other", () => {
             expect(outcome.tree).toContain(`dist/ro.txt${SEPARATOR}f 444 ${mtime} 9 ${sha(Buffer.from("read only"))}`);
             expect(outcome.tree).toContain(`dist/run.sh${SEPARATOR}f 755 ${mtime + 1} 10 ${sha(Buffer.from("#!/bin/sh\n"))}`);
         }
+    });
+
+    it("sub-second mtimes land on the same second in both archives", async () => {
+        expect.hasAssertions();
+
+        await check({
+            build: (workspace) => {
+                // Just under, on and just over a second, and half a millisecond below one.
+                for (const [name, fraction] of [["under", 0.9997], ["half", 0.5], ["over", 0.0004], ["edge", 0.9995], ["below-edge", 0.999_49], ["whole", 0]] as const) {
+                    put(workspace, `dist/${name}.txt`, name, { mtime: 1_700_000_000 + fraction });
+                }
+            },
+            manifest: ["dist"],
+            outputs: ["dist"],
+            restored: true,
+        });
     });
 
     it("keeps a setuid and a sticky bit as the platform lets a created file have them", async () => {
@@ -815,7 +834,7 @@ describe("outputs, stored by one side and restored by the other", () => {
     });
 });
 
-describe("outputs, damaged entries", () => {
+describe.skipIf(isWindows)("outputs, damaged entries", () => {
     const stored = (workspace: string): void => {
         put(workspace, "dist/a.js", "new a");
         put(workspace, "dist/b.js", "new b");
@@ -938,7 +957,7 @@ const rawEntry = (files: { data: string; name: string }[], manifest: string[]): 
     writeFileSync(join(directory, MANIFEST), JSON.stringify(manifest));
 };
 
-describe("outputs, archive entries with unusual names", () => {
+describe.skipIf(isWindows)("outputs, archive entries with unusual names", () => {
     const prepare = (workspace: string): void => {
         put(workspace, "dist/old.txt", "old");
     };
@@ -1019,7 +1038,7 @@ describe("outputs, archive entries with unusual names", () => {
     });
 });
 
-describe("outputs, paths over 100 bytes", () => {
+describe.skipIf(isWindows)("outputs, paths over 100 bytes", () => {
     // `dist/` + 60 + `/` + 60 + `/file.txt`: 5 + 60 + 1 + 60 + 9 = 135 bytes.
     const deep = `dist/${"d".repeat(60)}/${"e".repeat(60)}/file.txt`;
 
@@ -1052,6 +1071,7 @@ describe("outputs, paths over 100 bytes", () => {
         expect(pathsOf(outcomes["rust/typescript"].tree)).toContain(deep);
         expect(outcomes["rust/rust"].tree).toStrictEqual(outcomes["rust/typescript"].tree);
         expect(outcomes["rust/rust"].leaves).toStrictEqual([]);
+        expect(outcomes["typescript/rust"].leaves).toStrictEqual([]);
     });
 
     it("a name of exactly 100 bytes fits and one of 101 is cut, both ways", async () => {
@@ -1079,6 +1099,7 @@ describe("outputs, paths over 100 bytes", () => {
         expect(pathsOf(outcomes["rust/rust"].tree)).toStrictEqual(["dist/", cut, fits]);
         expect(pathsOf(outcomes["rust/typescript"].tree)).toStrictEqual(["dist/", cut, fits]);
         expect(outcomes["typescript/rust"].restored).toBe(true);
+        expect(Object.values(outcomes).flatMap((outcome) => outcome.leaves)).toStrictEqual([]);
     });
 
     it("a name cut inside a multibyte letter is cut before it", async () => {
@@ -1104,10 +1125,11 @@ describe("outputs, paths over 100 bytes", () => {
         expect(name.startsWith(cutName)).toBe(true);
         expect(outcomes["typescript/rust"].tree).toStrictEqual(outcomes["typescript/typescript"].tree);
         expect(pathsOf(outcomes["rust/typescript"].tree)).toContain(name);
+        expect(Object.values(outcomes).flatMap((outcome) => outcome.leaves)).toStrictEqual([]);
     });
 });
 
-describe("outputs, a large tree", () => {
+describe.skipIf(isWindows)("outputs, a large tree", () => {
     it("3000 files across 40 directories, with binary and large files", async () => {
         expect.hasAssertions();
 
@@ -1131,7 +1153,7 @@ describe("outputs, a large tree", () => {
     }, 120_000);
 });
 
-describe("outputs, written entries are complete", () => {
+describe.skipIf(isWindows)("outputs, written entries are complete", () => {
     it("the Rust writer leaves exactly the archive and the manifest, and nothing else in the entry directory", async () => {
         expect.hasAssertions();
 

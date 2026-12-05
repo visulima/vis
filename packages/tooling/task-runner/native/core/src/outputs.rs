@@ -620,7 +620,7 @@ fn create_file(path: &Path, _mode: Option<u32>) -> io::Result<File> {
     OpenOptions::new().write(true).create(true).truncate(true).open(path)
 }
 
-/// nanotar's `_sanitizePath`, which the tar reader applies to every name.
+/// The name clean-up the TypeScript tar reader applies to every entry before the traversal check.
 fn sanitize_path(path: &str) -> String {
     let mut normalized = path.replace('\\', "/");
     let bytes = normalized.as_bytes();
@@ -1168,7 +1168,9 @@ mod tests {
     fn an_output_with_nothing_to_extract_fails_and_leaves_the_tree() {
         // A 0-byte file, a directory with no file in it and a symlink all leave the archive with
         // nothing the extraction writes, so the swap finds no source.
-        for output in ["zero", "hollow", "link"] {
+        let outputs: &[&str] = if cfg!(unix) { &["zero", "hollow", "link"] } else { &["zero", "hollow"] };
+
+        for &output in outputs {
             let (workspace, entry) = fixture("only-empty");
 
             put(&workspace, "zero", "");
@@ -1265,6 +1267,24 @@ mod tests {
             assert_eq!(names(workspace.parent().unwrap()), ["entry", "ws"], "{manifest}");
             assert_no_leftovers(workspace.parent().unwrap());
         }
+    }
+
+    #[test]
+    fn an_output_inside_another_output_is_stored_and_its_restore_fails_leaving_the_tree() {
+        // The TypeScript writer stages both concurrently and which of the two survives into its
+        // manifest is a race; this writer keeps both. Moving the outer tree takes the inner
+        // one with it, so the second swap finds no source and the restore fails as a whole.
+        let (workspace, entry) = fixture("nested-outputs");
+
+        put(&workspace, "d/sub/f", "new");
+        assert_eq!(store(&workspace, &entry, &["d", "d/sub"]), Some(paths(&["d", "d/sub"])));
+        put(&workspace, "d/sub/f", "existing");
+
+        let before = tree(&workspace);
+
+        assert!(restore(&workspace, &entry).is_err());
+        assert_eq!(tree(&workspace), before);
+        assert_no_leftovers(workspace.parent().unwrap());
     }
 
     #[test]
