@@ -104,8 +104,8 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
         Err(reason) => delegate_because(&reason, Kind::of(&reason), raw),
     };
 
-    // Only a frozen install leaves the lockfile as it is (pnpm refuses one that is missing or out of date), so only there
-    // is the check after the manager a matter of what the check before it found.
+    // Only a frozen install leaves the lockfile as it is (pnpm refuses one that is missing or out of date); a run that lets
+    // the manager write it needs the check after the install, which only Node reads every registry answer for.
     if check.is_some() && plan.writes_lockfile {
         delegate_because(crate::process::reason::INSTALL_LOCKFILE_CHANGES, Kind::Parity, raw);
     }
