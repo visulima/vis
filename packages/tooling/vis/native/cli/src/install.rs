@@ -11,7 +11,9 @@
 //!   policies before and after the package manager (see `src/security/install-verification.ts`), which asks the
 //!   registry and may refuse the install, so only an offline run, which skips that check, is answered here;
 //! - context: CI, no terminal, a unix platform, and no environment that changes which
-//!   installer Node picks or what its plugins print;
+//!   installer Node picks or what its plugins print; a `packageManager` pin that names the detected manager as
+//!   `name@x.y.z[+algorithm.hex]` is run as Node runs it, through `corepack <manager> ...` where `corepack` is on
+//!   `PATH` (see `pm_detect::start_for`), and any other pin is Node's;
 //! - workspace: the working directory is either where Node finds no monorepo root (it then loads no
 //!   config and runs no plugin), or the root itself (it then prints the security line below);
 //! - config: none, or a plain literal with no key Node must evaluate and no `install` key;
@@ -35,7 +37,7 @@ use serde_json::Value;
 use vis_core::resolve::{resolve_install, InstallOptions};
 
 use crate::pail::{Layout, Level};
-use crate::pm_run::{filter_value, security_notices, setup, ManagerRun, Root};
+use crate::pm_run::{filter_value, security_notices, setup_through_corepack, ManagerRun, Root};
 use crate::typosquat::{self, Scan};
 
 /// The hint Node prints after an install whose output has peer-dependency warnings
@@ -207,7 +209,7 @@ fn has_peer_dependency_warnings(output: &[u8]) -> bool {
 /// The plan for this invocation, or `None` to delegate.
 fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
     let flags = parse(args)?;
-    let setup = setup(args, raw)?;
+    let setup = setup_through_corepack(args, raw, &[])?;
 
     if typosquat_scan(&setup.cwd) != Scan::Clean {
         return None;
@@ -243,10 +245,12 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
 
     notices.extend(resolved.warnings.iter().map(|warning| format!("warning: {warning}")));
 
+    let (bin, args) = setup.command_line(resolved.bin, resolved.args);
+
     Some(Plan {
         manager: ManagerRun {
-            args: resolved.args,
-            bin: resolved.bin,
+            args,
+            bin,
             cwd: setup.cwd.clone(),
             notices,
             root: (setup.root == Root::Here).then_some(setup.cwd),

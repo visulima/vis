@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
+import { corepackStubSource } from "./corepack-stub";
 
 /**
  * `vis add --no-marshall-check` exists twice: the Node handler (`src/commands/add/handler.ts`,
@@ -198,9 +199,24 @@ const both = (setup: Setup, args: string[], extra: Record<string, string> = {}):
 
 const FLAG = "--no-marshall-check";
 
+/** A stub `corepack` that logs its arguments, working directory and environment as the package-manager stubs log theirs. */
+const addCorepack = (setup: Setup): void => {
+    writeFileSync(join(setup.bindir, "corepack"), corepackStubSource("log"));
+    chmodSync(join(setup.bindir, "corepack"), 0o755);
+};
+
+/** The `package.json` of a fixture with a `packageManager` field of the given value. */
+const withPin = (fixture: string, pin: unknown): Record<string, string> => {
+    const base = JSON.parse((FIXTURES[fixture] as (typeof FIXTURES)[string]).files["package.json"] as string) as Record<string, unknown>;
+
+    return { "package.json": JSON.stringify({ ...base, packageManager: pin }) };
+};
+
 /** A case the native side must answer with exactly what Node prints. */
 interface ParityCase {
     args: string[];
+    /** A stub `corepack` is on PATH of both sides: the run goes through it (`used`) or starts the manager itself (`idle`). */
+    corepack?: "idle" | "used";
     /** Environment added to both sides. */
     env?: Record<string, string>;
     /** Files written over the fixture's. */
@@ -220,6 +236,8 @@ interface DelegatedCase {
     files?: Record<string, string>;
     fixture: string;
     label: string;
+    /** Files without an execute bit added to the bin directory. */
+    plain?: string[];
 }
 
 const SHAPES: string[][] = [
@@ -256,8 +274,68 @@ const INSTALLED_VIS: Record<string, string> = {
     "node_modules/@visulima/vis/package.json": JSON.stringify({ exports: { "./config": "./dist/config.js" }, name: "@visulima/vis", type: "module" }),
 };
 
+const INTEGRITY = {
+    sha256: `sha256.${"ab12".repeat(16)}`,
+    sha512: `sha512.${"0f9e".repeat(32)}`,
+};
+
+/**
+ * A `packageManager` pin that names the detected manager: Node starts the manager through `corepack`, with the manager as its first argument, where a
+ * `corepack` is on PATH, and the manager itself where none is. The stub `corepack` logs its arguments, working directory and
+ * whole environment, so the comparison covers what the child is started with. A command the resolver gives another binary
+ * (the global form of pnpm's `add` is npm's) is started as it is, which Node does too.
+ */
+const COREPACK_CASES: ParityCase[] = [
+    ...(
+        [
+            ["pnpm-single", "pnpm@9.0.0"],
+            ["pnpm-single", "pnpm@10.0.0-rc.1"],
+            ["pnpm-root", "pnpm@12.15.0"],
+            ["pnpm-bare", "pnpm@11.28.2"],
+            ["yarn-single", "yarn@1.22.22"],
+            ["yarn-berry-root", "yarn@4.1.0"],
+            ["yarn-single", "yarn@4.1.0"],
+            ["npm-single", "npm@10.9.0"],
+            ["npm-root", "npm@11.0.0"],
+        ] as const
+    ).flatMap(([fixture, pin]) =>
+        [["add", "react", FLAG], ["add", "-D", "react", "-E", "lodash", FLAG], ["add", "react", "-g", FLAG]].map((args): ParityCase => {
+            // The global form of every manager but npm is npm's command, which Node starts without Corepack.
+            return { args, corepack: args.includes("-g") && !pin.startsWith("npm") ? "idle" : "used", files: withPin(fixture, pin), fixture, label: `${pin}: vis ${args.join(" ")}` };
+        }),
+    ),
+    // Every flag shape the native side parses, with a pin.
+    ...SHAPES.map((args): ParityCase => {
+        return { args, corepack: args.includes("-g") ? "idle" : "used", files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: `pnpm@9.0.0, shape: vis ${args.join(" ")}` };
+    }),
+    // A pin with `workspaces` and no lockfile makes the directory a root for npm and yarn too.
+    ...(["npm@10.9.0", "yarn@4.1.0"] as const).map((pin): ParityCase => {
+        return { args: ["add", "react", FLAG], corepack: "used", files: { "package.json": JSON.stringify({ ...PACKAGE, packageManager: pin, workspaces: ["packages/*"] }) }, fixture: "pnpm-bare", label: `${pin} with workspaces and no lockfile` };
+    }),
+    { args: ["add", "react", FLAG], corepack: "used", files: { ...withPin("pnpm-bare", "pnpm@9.0.0"), "pnpm-workspace.yaml": "packages: []\n" }, fixture: "pnpm-bare", label: "a pin and a workspace file without a lockfile" },
+    { args: ["add", "react", FLAG], corepack: "used", files: withPin("pnpm-single", `pnpm@9.0.0+${INTEGRITY.sha512}`), fixture: "pnpm-single", label: "a pin with a sha512 integrity hash" },
+    { args: ["add", "react", FLAG], corepack: "used", files: withPin("yarn-berry-root", `yarn@4.1.0+${INTEGRITY.sha256}`), fixture: "yarn-berry-root", label: "a pin with a sha256 integrity hash" },
+    // The environment goes to Corepack untouched: it reads the `COREPACK_*` variables itself, and vis neither sets nor removes any.
+    ...[
+        { COREPACK_ENABLE_STRICT: "0" },
+        { COREPACK_ENABLE_DOWNLOAD_PROMPT: "1", COREPACK_HOME: "/corepack-home", COREPACK_NPM_REGISTRY: "https://registry.example.test" },
+        { COREPACK_DEFAULT_TO_LATEST: "0", COREPACK_ENABLE_AUTO_PIN: "0", COREPACK_ENABLE_NETWORK: "0", COREPACK_ENABLE_PROJECT_SPEC: "0", COREPACK_INTEGRITY_KEYS: "0" },
+    ].map((env): ParityCase => {
+        return { args: ["add", "react", FLAG], corepack: "used", env, files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: `with ${Object.keys(env).join(", ")}` };
+    }),
+    { args: ["add", "react", FLAG], corepack: "used", env: { STUB_EXIT: "1", STUB_STDERR: "Error: This project is configured to use yarn" }, files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: "a pin, Corepack refuses" },
+    { args: ["add", "react", FLAG], corepack: "used", env: { STUB_EXIT: "130" }, files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: "a pin, exit code 130" },
+    { args: ["add", "react", FLAG], corepack: "used", files: { ...withPin("pnpm-single", "pnpm@9.0.0"), "vis.config.ts": "export default { install: { corepack: false } };\n" }, fixture: "pnpm-single", label: "a pin and install.corepack off in a config Node ignores" },
+    // `corepack` on PATH starts nothing when no pin names a manager.
+    { args: ["add", "react", FLAG], corepack: "idle", fixture: "pnpm-single", label: "no pin, corepack on PATH" },
+    // No `corepack` on PATH: Node starts the pinned manager itself.
+    { args: ["add", "react", FLAG], files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: "a pin, no corepack on PATH" },
+    { args: ["add", "react", FLAG], files: withPin("yarn-berry-root", "yarn@4.1.0"), fixture: "yarn-berry-root", label: "a yarn pin, no corepack on PATH" },
+];
+
 const PARITY_CASES: ParityCase[] = [
     ...Object.keys(FIXTURES).flatMap((fixture) => SHAPES.map((args) => { return { args, fixture }; })),
+    ...COREPACK_CASES,
     // The security notice is printed for each manager's default setup in a root; there is no alias to skip it.
     { args: ["add", "react", FLAG], files: { ".npmrc": "registry=https://registry.example.test/\n" }, fixture: "npm-root", label: "an .npmrc without ignore-scripts" },
     // A config literal in the root that holds no key Node evaluates.
@@ -364,7 +442,28 @@ const DELEGATED_CASES: DelegatedCase[] = [
     { args: ["add", "react", FLAG], files: { "vis.config.ts": DEFINE_CONFIG }, fixture: "pnpm-root", label: "a defineConfig config before @visulima/vis is installed" },
     { args: ["add", "react", FLAG], files: { ".npmrc": "ignore-scripts=true\n" }, fixture: "npm-root", label: "an .npmrc that mentions ignore-scripts" },
     { args: ["add", "react", FLAG], files: { ".yarnrc.yml": "enableScripts: false\n" }, fixture: "yarn-berry-root", label: "a .yarnrc.yml that mentions enableScripts" },
-    { args: ["add", "react", FLAG], files: { "package.json": JSON.stringify({ ...PACKAGE, packageManager: "pnpm@9.0.0" }) }, fixture: "pnpm-single", label: "a packageManager pin" },
+    // A pin Corepack, or the native side, cannot run the way Node does.
+    ...[
+        ["pnpm@^9.0.0", "pnpm-single", "a range"],
+        ["pnpm@9", "pnpm-single", "a major version only"],
+        ["pnpm", "pnpm-single", "no version"],
+        ["pnpm@9.0.0+sha512.XYZ", "pnpm-single", "an integrity suffix that is no hex"],
+        ["pnpm@9.0.0+md5.ab12", "pnpm-single", "an integrity algorithm Corepack does not know"],
+        ["bun@1.1.0", "bun-single", "a manager Corepack does not run"],
+        ["deno@1.0.0", "pnpm-single", "a manager vis does not know"],
+        ["npm@10.0.0", "pnpm-single", "a pin of another manager than the lockfile's"],
+        ["yarn@4.1.0", "npm-single", "a yarn pin beside an npm lockfile"],
+        [9, "pnpm-single", "a pin that is no string"],
+    ].map(([pin, fixture, what]): DelegatedCase => {
+        return { args: ["add", "react", FLAG], bin: ["corepack"], files: withPin(fixture as string, pin), fixture: fixture as string, label: `a pin of ${what} (${String(pin)})` };
+    }),
+    { args: ["add", "react", FLAG], bin: ["corepack"], files: { ...withPin("pnpm-root", "pnpm@9.0.0"), "vis.config.ts": "export default { install: { corepack: false } };\n" }, fixture: "pnpm-root", label: "a pin and install.corepack off" },
+    { args: ["add", "react", FLAG], bin: ["corepack"], files: { ...withPin("pnpm-root", "pnpm@9.0.0"), "vis.config.ts": "export default { install: { corepack: true } };\n" }, fixture: "pnpm-root", label: "a pin and install.corepack true" },
+    { args: ["add", "react", FLAG], bin: ["corepack"], files: { ...withPin("pnpm-root", "pnpm@9.0.0"), "vis.config.ts": 'export default { install: { corepack: "auto" } };\n' }, fixture: "pnpm-root", label: "a pin and install.corepack auto" },
+    { args: ["add", "react", FLAG], bin: ["aube", "corepack"], files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: "a pin and aube on PATH" },
+    { args: ["add", "react", FLAG], bin: ["corepack"], env: { VIS_INSTALLER: "pnpm" }, files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: "a pin and VIS_INSTALLER" },
+    { args: ["add", "react", FLAG], bin: ["corepack"], directory: "packages/app", files: { ...withPin("pnpm-root", "pnpm@9.0.0"), "packages/app/package.json": JSON.stringify({ name: "app" }) }, fixture: "pnpm-root", label: "a pin in an ancestor" },
+    { args: ["add", "react", FLAG], files: withPin("pnpm-single", "pnpm@9.0.0"), fixture: "pnpm-single", label: "a pin, corepack on PATH but the file has no execute bit", plain: ["corepack"] },
     { args: ["add", "react", FLAG], files: { "bun.lock": "{}\n" }, fixture: "pnpm-single", label: "a bun lockfile beside another manager" },
     { args: ["add", "react", FLAG], files: { "pnpm-lock.yaml": "lockfileVersion: 9\n" }, fixture: "npm-single", label: "two lockfile managers" },
     { args: ["add", "react", FLAG], bin: ["aube"], fixture: "pnpm-single", label: "aube on PATH" },
@@ -391,12 +490,19 @@ describe.skipIf(!ready)("vis add: native vs Node", () => {
     it.each(PARITY_CASES.map((parity) => [`${parity.fixture}: ${parity.label ?? `vis ${parity.args.join(" ")}`}`, parity] as const))("%s", (_label: string, parity: ParityCase) => {
         expect.assertions(3);
 
-        const { native, node } = both(project(parity.fixture, parity.files), parity.args, parity.env);
+        const setup = project(parity.fixture, parity.files);
 
-        // The native side answered, with what Node prints, and the comparison is about a manager that ran.
+        if (parity.corepack !== undefined) {
+            addCorepack(setup);
+        }
+
+        const { native, node } = both(setup, parity.args, parity.env);
+
+        // The native side answered, with what Node prints, and the comparison is about a manager that ran: Corepack when the
+        // case expects the run to go through it, the manager itself otherwise.
         expect(native.stdout).not.toContain(marker);
         expect(native).toStrictEqual(node);
-        expect(node.log).toMatch(/^(bun|npm|pnpm|yarn):/m);
+        expect(node.log).toMatch(parity.corepack === "used" ? /^corepack:(npm|pnpm|yarn) /m : /^(bun|npm|pnpm|yarn):/m);
     });
 
     it.each(DELEGATED_CASES.map((delegated) => [`${delegated.fixture}: ${delegated.label}`, delegated] as const))("hands %s to Node", (_label: string, delegated: DelegatedCase) => {
@@ -407,6 +513,10 @@ describe.skipIf(!ready)("vis add: native vs Node", () => {
         for (const name of delegated.bin ?? []) {
             writeFileSync(join(setup.bindir, name), "#!/bin/sh\nexit 0\n");
             chmodSync(join(setup.bindir, name), 0o755);
+        }
+
+        for (const name of delegated.plain ?? []) {
+            writeFileSync(join(setup.bindir, name), "#!/bin/sh\nexit 0\n", { mode: 0o644 });
         }
 
         const native = runNative(setup, delegated.args, delegated.env, delegated.ci ?? true);

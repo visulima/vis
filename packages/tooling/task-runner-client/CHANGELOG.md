@@ -1,3 +1,10 @@
+## @visulima/task-runner-client [1.0.2-next.2](https://github.com/visulima/vis/compare/@visulima/task-runner-client@1.0.2-next.1...@visulima/task-runner-client@1.0.2-next.2) (2026-12-05)
+
+### Bug Fixes
+
+* **task-runner:** keep match-all and shell variables out of the tracked env fingerprint ([5d944f3](https://github.com/visulima/vis/commit/5d944f3f101d8b12b59a40406b2947349890a2da))
+* **task-runner:** track a shell variable named exactly through getEnvs ([4dd1ea7](https://github.com/visulima/vis/commit/4dd1ea75a806158c91d36d9e8d94d834b612ace9))
+
 ## @visulima/task-runner-client [1.0.2-next.1](https://github.com/visulima/vis/compare/@visulima/task-runner-client@1.0.1...@visulima/task-runner-client@1.0.2-next.1) (2026-11-22)
 
 ### Bug Fixes

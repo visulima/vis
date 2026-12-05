@@ -1,3 +1,36 @@
+## @visulima/task-runner [4.0.0-next.5](https://github.com/visulima/vis/compare/@visulima/task-runner@4.0.0-next.4...@visulima/task-runner@4.0.0-next.5) (2026-12-05)
+
+### Features
+
+* **task-runner:** write a local cache entry from Rust in the byte format Cache.put produces ([3df2cfb](https://github.com/visulima/vis/commit/3df2cfb550de5390ce9c819efcfae7cfc972422d))
+* **vis:** print the dry-run plan of vis run as JSON ([3cfd1c0](https://github.com/visulima/vis/commit/3cfd1c0e9521ce70e0c558f657c546a042f1ce5b))
+
+### Bug Fixes
+
+* **task-runner:** honour null and more specific export blocks in import boundaries ([a5d6a09](https://github.com/visulima/vis/commit/a5d6a09abd28d80ad8cfa18a2062f4187d1e145b))
+* **task-runner:** keep match-all and shell variables out of the tracked env fingerprint ([5d944f3](https://github.com/visulima/vis/commit/5d944f3f101d8b12b59a40406b2947349890a2da))
+* **task-runner:** track a shell variable named exactly through getEnvs ([4dd1ea7](https://github.com/visulima/vis/commit/4dd1ea75a806158c91d36d9e8d94d834b612ace9))
+* **vis:** keep the dry-run plan free of side effects and in step with the runner ([df5415e](https://github.com/visulima/vis/commit/df5415e3174f418ae2cb54ae78d7359e18eac0bb))
+* **vis:** keep the lockfile check and always-task reporting on a dry run ([173eb98](https://github.com/visulima/vis/commit/173eb98c6f0154479823de81f2adc3ad1d04c51a))
+* **vis:** make import boundary checks match how packages are imported ([7a2ac6d](https://github.com/visulima/vis/commit/7a2ac6d85042892dd77426584ec40f3dd3028dc6))
+
+### Performance Improvements
+
+* **task-runner:** read script-shell from npm's config files instead of starting npm ([1849dd5](https://github.com/visulima/vis/commit/1849dd57efe624c42e65f5cd5e0096acf05b38aa))
+
+### Documentation
+
+* **task-runner:** describe the config-file lookup of the npm script-shell setting ([f5c3bed](https://github.com/visulima/vis/commit/f5c3bed49a83d2af1c63e23f109d6024fe3a6c0f))
+
+### Code Refactoring
+
+* **task-runner:** require the env argument of mergeEnvPatterns ([a5dba5d](https://github.com/visulima/vis/commit/a5dba5de469c69c16bc500b36f44533bbe824723))
+
+### Tests
+
+* **task-runner:** build the expected text with toWellFormed instead of a self-replacement ([182f711](https://github.com/visulima/vis/commit/182f7116a47b701dba2c8b1951139b5aa5ed09da))
+* **task-runner:** skip posix-only script-shell reader tests on Windows and limit it to npm 10 and 11 ([94d67cc](https://github.com/visulima/vis/commit/94d67ccc6cf283675a63ddcd6223f1040aefe590))
+
 ## @visulima/task-runner [4.0.0-next.4](https://github.com/visulima/vis/compare/@visulima/task-runner@4.0.0-next.3...@visulima/task-runner@4.0.0-next.4) (2026-11-27)
 
 ### Features
