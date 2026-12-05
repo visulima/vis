@@ -80,8 +80,10 @@ export const flushOutput = async (
  *
  * `process.exit()` discards writes that a pipe has not taken yet: stdout and stderr are
  * asynchronous when they are pipes, so a command that printed a lot (a 300 KB task output)
- * and then exits loses the end of its own output, the final status lines. Every command
- * ends through here instead of calling `process.exit` directly.
+ * and then exits loses the end of its own output, the final status lines. The CLI entry
+ * points (`runAndExit`, `visx --version`) and `vis ci ignore` end through here. The sites
+ * that still call `process.exit` write a line or two at most (usage errors, the shim's
+ * refusal, `__emit-config`), or must stop at once (the interrupt handler of the dynamic UI).
  *
  * The exit itself stays explicit because interactive commands can leave handles that keep
  * the event loop alive.

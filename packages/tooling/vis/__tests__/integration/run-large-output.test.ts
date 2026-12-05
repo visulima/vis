@@ -26,14 +26,15 @@ const isComplete = (stdout: string): boolean => stdout.includes("line-29999\n") 
 /**
  * `vis run` of a task with a large output, with stdout a pipe. The CLI used to end with `process.exit()`
  * while writes to the pipe were still pending, which drops the end of the output: the status block and the
- * timing summary. Needs the built CLI (`dist/bin.js`); skipped otherwise.
+ * timing summary. Needs the built CLI (`dist/bin.js`); skipped otherwise, and on Windows, where the
+ * neighbouring `vis run` suites skip too and a pipe is not written the way the race needs.
  */
-describe.skipIf(!existsSync(entry))("vis run with a large output into a pipe", () => {
+describe.skipIf(!existsSync(entry) || process.platform === "win32")("vis run with a large output into a pipe", () => {
     let root: string;
     let home: string;
 
-    const environment = (): Record<string, string> => {
-        return { CI: "1", HOME: home, PATH: process.env["PATH"] ?? "", VIS_NO_UPDATE_CHECK: "1" };
+    const environment = (): NodeJS.ProcessEnv => {
+        return { ...process.env, CI: "1", HOME: home, VIS_NO_UPDATE_CHECK: "1" };
     };
 
     beforeAll(() => {
@@ -77,7 +78,7 @@ describe.skipIf(!existsSync(entry))("vis run with a large output into a pipe", (
 
     // A reader that starts late keeps the pipe full when the command ends, which is what a loaded CI runner does
     // to the race above: without the wait for the pending writes the output stops at the pipe's capacity.
-    it.skipIf(process.platform === "win32")("should deliver the whole output to a reader that starts after the command has finished", { timeout: 60_000 }, () => {
+    it("should deliver the whole output to a reader that starts after the command has finished", { timeout: 60_000 }, () => {
         expect.assertions(2);
 
         const result = spawnSync("sh", ["-c", String.raw`"$0" "$1" run build --no-cache 2>/dev/null | (sleep 3; cat)`, process.execPath, entry], {

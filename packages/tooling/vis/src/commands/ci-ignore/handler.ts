@@ -3,6 +3,7 @@ import type { AffectedOptions, AffectedScope } from "@visulima/task-runner";
 import { getAffectedProjects } from "@visulima/task-runner";
 
 import { buildProjectGraph, discoverWorkspace } from "../../config/workspace";
+import { exitAfterFlush } from "../../util/exit-after-flush";
 import type { IgnoreDecision } from "../ci-ignore-helpers";
 import {
     commitHasForceDeployMessage,
@@ -33,21 +34,21 @@ const execute = async ({ argument, logger, options, visConfig, workspaceRoot }: 
     };
 
     /**
-     * Terminal sink: renders the decision and calls `process.exit`.
-     * Direct `process.exit` is deliberate — Vercel and Netlify read
+     * Terminal sink: renders the decision and exits once it has been written.
+     * Exiting here is deliberate — Vercel and Netlify read
      * the literal exit code, and cerebro's error-handler plugin
      * would clobber thrown errors with a 1 exit code carrying the
      * wrong semantic (error, not "build").
      */
-    const emit = (decision: IgnoreDecision): never => {
+    const emit = (decision: IgnoreDecision): Promise<never> => {
         if (isJson) {
             process.stdout.write(`${JSON.stringify(decision)}\n`);
         } else {
             logger.info(formatDecisionLine(decision));
         }
 
-        // eslint-disable-next-line unicorn/no-process-exit -- Vercel ignore-build-step protocol requires the process to exit with a specific code (0 = build, 1 = skip)
-        process.exit(exitCodeFor(decision, exitZeroOnBuild));
+        // Vercel's ignore-build-step protocol requires the process to exit with a specific code (0 = build, 1 = skip).
+        return exitAfterFlush(exitCodeFor(decision, exitZeroOnBuild));
     };
 
     if (!project) {
