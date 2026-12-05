@@ -15,21 +15,27 @@
 //! 4. the footer, then `.vis/last-summary.json` unless a signal stopped the run, then the timing line;
 //! 5. for a failure, the error the Node CLI ends with on stderr (`Some tasks failed.`) and exit 1.
 //!
-//! SIGINT and SIGTERM are this process's own, as they are the Node run's: each stops the task (the core signals its
-//! process group) and keeps the entry and the summary from being written. SIGINT ends the run the way it ended for
-//! Node, with the success form and exit 0; SIGTERM with the failure form (`exit 143`) and exit 1.
+//! SIGINT and SIGTERM are this process's own while the Node run has a listener for them, and mean what they mean there:
+//!
+//! * while the task runs, each stops it (the core signals its process group): SIGINT then ends the run with the
+//!   success form and exit 0, SIGTERM with the failure form (`exit 143`) and exit 1, as for Node;
+//! * before the task has started, and after it has ended, a signal stops nothing (Node's runner listens only while the
+//!   task runs) but marks the run as aborted (`#aborted` of the orchestrator): one that came before the task ended
+//!   keeps the entry from being written, and any of them keeps the summary from being written;
+//! * once the footer is due (the orchestrator removes its listener before `endCommand`), neither is caught any more,
+//!   and a signal ends the process as it ends Node's.
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::exit;
-use std::time::{Instant, SystemTime};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
 use task_runner_core::concurrent::types::{
     ConcurrentCommandConfig, ConcurrentRunnerOptions, ControlMessage, KillOthers, ProcessEvent, StdinMode,
 };
 use task_runner_core::{hash_file, write_entry, ConcurrentRunner, RunProject, TaskKey};
-use tokio::signal::unix::{signal, Signal, SignalKind};
 use tokio::sync::mpsc;
 
 use crate::process::reason;
@@ -178,8 +184,54 @@ struct Ran {
     output: Vec<u16>,
     /// The exit code of the runner's result: 1 when the command could not be started.
     code: i32,
-    /// Whether SIGINT or SIGTERM stopped the run.
-    aborted: bool,
+}
+
+/// The SIGINTs and SIGTERMs this process has received since [`catch_signals`].
+static INTERRUPTS: AtomicU32 = AtomicU32::new(0);
+static TERMINATIONS: AtomicU32 = AtomicU32::new(0);
+
+/// How often the run looks at the counts while the task runs.
+const SIGNAL_POLL: Duration = Duration::from_millis(10);
+
+extern "C" fn count_signal(signal: libc::c_int) {
+    // An atomic add is safe in a signal handler.
+    if signal == libc::SIGINT {
+        INTERRUPTS.fetch_add(1, Ordering::SeqCst);
+    } else {
+        TERMINATIONS.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// Puts `handler` in place for SIGINT and SIGTERM. False when the system refuses.
+fn set_signal_handler(handler: libc::sighandler_t) -> bool {
+    [libc::SIGINT, libc::SIGTERM].into_iter().all(|signal| {
+        // SAFETY: a zeroed `sigaction` with an empty mask is a valid value; `handler` is `SIG_DFL` or a function that
+        // only touches atomics.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+
+            action.sa_sigaction = handler;
+            action.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&raw mut action.sa_mask);
+
+            libc::sigaction(signal, &raw const action, std::ptr::null_mut()) == 0
+        }
+    })
+}
+
+/// Counts SIGINT and SIGTERM instead of letting them end the process.
+fn catch_signals() -> bool {
+    set_signal_handler(count_signal as extern "C" fn(libc::c_int) as libc::sighandler_t)
+}
+
+/// Gives SIGINT and SIGTERM their default action back.
+fn release_signals() {
+    set_signal_handler(libc::SIG_DFL);
+}
+
+/// The SIGINTs and SIGTERMs received so far.
+fn signal_counts() -> (u32, u32) {
+    (INTERRUPTS.load(Ordering::SeqCst), TERMINATIONS.load(Ordering::SeqCst))
 }
 
 /// One event of the runner: each line of either stream goes into the buffer in the order it arrives.
@@ -192,8 +244,9 @@ fn take(buffer: &mut OutputBuffer, event: ProcessEvent) {
     }
 }
 
-/// Runs `config` to its end, turning SIGINT into an interrupt of the run and SIGTERM into its termination.
-async fn run_task(config: ConcurrentCommandConfig, mut interrupt: Signal, mut terminate: Signal) -> Ran {
+/// Runs `config` to its end. A SIGINT that arrives once the task has started interrupts the run, a SIGTERM terminates
+/// it; one that arrived before is left to the caller, as Node's runner was not listening yet.
+async fn run_task(config: ConcurrentCommandConfig) -> Ran {
     // The options `runConcurrently` gets from the executor: stop the others on a failure; the rest is the default.
     let runner = ConcurrentRunner::new(
         vec![config],
@@ -202,7 +255,10 @@ async fn run_task(config: ConcurrentCommandConfig, mut interrupt: Signal, mut te
     let (events, mut received) = mpsc::unbounded_channel();
     let (control, control_received) = mpsc::unbounded_channel();
     let mut buffer = OutputBuffer::default();
-    let mut aborted = false;
+    // The counts when the task started, once it has; the run is stopped once.
+    let mut started: Option<(u32, u32)> = None;
+    let mut stopped = false;
+    let mut poll = tokio::time::interval(SIGNAL_POLL);
     let run = runner.run(events, control_received);
 
     tokio::pin!(run);
@@ -210,14 +266,21 @@ async fn run_task(config: ConcurrentCommandConfig, mut interrupt: Signal, mut te
     let result = loop {
         tokio::select! {
             result = &mut run => break result,
-            Some(event) = received.recv() => take(&mut buffer, event),
-            Some(()) = interrupt.recv() => {
-                aborted = true;
-                let _ = control.send(ControlMessage::Abort { graceful: true });
+            Some(event) = received.recv() => {
+                if matches!(event, ProcessEvent::Started { .. }) {
+                    started = Some(signal_counts());
+                }
+
+                take(&mut buffer, event);
             }
-            Some(()) = terminate.recv() => {
-                aborted = true;
-                let _ = control.send(ControlMessage::Abort { graceful: false });
+            _ = poll.tick() => {
+                let (Some((interrupts, terminations)), false) = (started, stopped) else { continue };
+                let (now_interrupts, now_terminations) = signal_counts();
+
+                if now_interrupts > interrupts || now_terminations > terminations {
+                    stopped = true;
+                    let _ = control.send(ControlMessage::Abort { graceful: now_interrupts > interrupts });
+                }
             }
         }
     };
@@ -227,7 +290,7 @@ async fn run_task(config: ConcurrentCommandConfig, mut interrupt: Signal, mut te
         take(&mut buffer, event);
     }
 
-    Ran { output: buffer.finish(), code: result.close_events.first().map_or(1, |close| close.exit_code), aborted }
+    Ran { output: buffer.finish(), code: result.close_events.first().map_or(1, |close| close.exit_code) }
 }
 
 /// The inputs of `key` whose content changed since it was computed, by workspace-relative path in key order. A file
@@ -326,17 +389,18 @@ fn print(stream: &mut impl Write, text: &str) {
     let _ = stream.write_all(text.as_bytes()).and_then(|()| stream.flush());
 }
 
-/// Runs the task of `plan` and ends the process the way the Node run ends. Only the runtime and the signal handlers
-/// are set up before the header: a failure there still hands the run to Node, as nothing has been printed.
+/// Runs the task of `plan` and ends the process the way the Node run ends, printing each part where Node prints it.
+/// Only the runtime and the signal handlers are set up before the header: a failure there still hands the run to
+/// Node, as nothing has been printed.
 pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
         super::leave_to_node(raw_args)
     };
-    let Ok((interrupt, terminate)) = runtime.block_on(async {
-        Ok::<_, std::io::Error>((signal(SignalKind::interrupt())?, signal(SignalKind::terminate())?))
-    }) else {
+
+    if !catch_signals() {
+        release_signals();
         super::leave_to_node(raw_args)
-    };
+    }
 
     // The point of no return: from here on the run is this process's.
     let mut stdout = std::io::stdout().lock();
@@ -359,10 +423,12 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
 
     let task_started = SystemTime::now();
     let task_clock = Instant::now();
-    let ran = runtime.block_on(run_task(config, interrupt, terminate));
+    let ran = runtime.block_on(run_task(config));
     let text = lossy(&ran.output);
     let mut warnings = String::new();
     let mut written = None;
+    // The orchestrator decides about the entry right after the task ends; a signal after that only reaches the summary.
+    let aborted_before_entry = signal_counts() != (0, 0);
 
     {
         let task = &mut plan.answer.tasks[0];
@@ -374,7 +440,7 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
         task.ended = SystemTime::now();
         task.milliseconds = task_clock.elapsed().as_millis() as u64;
 
-        if ran.code == 0 && !ran.aborted {
+        if ran.code == 0 && !aborted_before_entry {
             task.self_modified = changed_inputs(&plan.root, &task.key);
 
             if task.self_modified.is_empty() {
@@ -389,18 +455,24 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
     print(&mut stderr, &warnings);
 
     let task = &plan.answer.tasks[0];
-    let mut out = plan.answer.finished(task);
+
+    print(&mut stdout, &plan.answer.finished(task));
 
     if task.status == Status::Failure && !ran.output.is_empty() {
         write_failure_log(&plan, task, &ran.output);
     }
 
+    // The orchestrator's listener goes before the footer: from here a signal ends the process.
+    release_signals();
+
+    let aborted = signal_counts() != (0, 0);
+
     plan.answer.milliseconds = plan.clock.elapsed().as_millis() as u64;
     plan.answer.ended = SystemTime::now();
-    out.push_str(&plan.answer.footer());
+    print(&mut stdout, &plan.answer.footer_block());
 
     // `generateRunSummary` and `writeLastRunSummary`, skipped for a run a signal stopped.
-    if !ran.aborted {
+    if !aborted {
         let written_summary = plan.answer.summary().and_then(|summary| {
             let directory = plan.root.join(".vis");
 
@@ -413,7 +485,7 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
         }
     }
 
-    print(&mut stdout, &out);
+    print(&mut stdout, &plan.answer.timing_line());
 
     if let Some(entry) = written {
         entry.wait_for_cleanup();

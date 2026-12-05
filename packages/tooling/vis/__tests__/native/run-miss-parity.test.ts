@@ -549,7 +549,8 @@ describe.skipIf(!runnable || !readsNpmConfig)("vis run, one task that misses: na
     );
 
     /** Starts `command` in `cwd`, waits for the task's marker file, sends SIGINT and returns what the run ended with. */
-    const interrupt = async (cwd: string, command: string[], env: Record<string, string>, signal: NodeJS.Signals) => {
+    /** Starts `command` in `cwd`, waits for the file `readyFile` the task writes and `delay` ms more, then sends `signal`. */
+    const interrupt = async (cwd: string, command: string[], env: Record<string, string>, signal: NodeJS.Signals, readyFile = "packages/p1/started", delay = 0) => {
         const child = spawn(command[0]!, command.slice(1), { cwd, env });
         let stdout = "";
         let stderr = "";
@@ -563,11 +564,15 @@ describe.skipIf(!runnable || !readsNpmConfig)("vis run, one task that misses: na
 
         const deadline = Date.now() + 20_000;
 
-        while (!existsSync(join(cwd, "packages/p1/started")) && Date.now() < deadline) {
+        while (!existsSync(join(cwd, readyFile)) && Date.now() < deadline) {
             await new Promise((resolve) => {
-                setTimeout(resolve, 20);
+                setTimeout(resolve, 5);
             });
         }
+
+        await new Promise((resolve) => {
+            setTimeout(resolve, delay);
+        });
 
         child.kill(signal);
 
@@ -619,6 +624,28 @@ describe.skipIf(!runnable || !readsNpmConfig)("vis run, one task that misses: na
         expect(native.late).toBe(false);
         expect(node.late).toBe(false);
         expect(entries(nativeRoot)).toStrictEqual([]);
+        expect(existsSync(join(nativeRoot, ".vis", "last-summary.json"))).toBe(false);
+    });
+
+    // The task ends at once, and reading its 20,000 inputs again takes far longer than the 20 ms the signal waits: it
+    // lands after the orchestrator decided to write the entry and before the summary, where Node still listens.
+    it.each([["SIGINT"], ["SIGTERM"]] as const)("writes the entry but no summary when %s arrives after the task ended, like Node", async (signal) => {
+        expect.hasAssertions();
+
+        const files = Object.fromEntries(Array.from({ length: 20_000 }, (_, index) => [`packages/p1/src/many/f${String(index)}.ts`, `export const v${String(index)} = ${String(index)};\n`]));
+        const nodeRoot = workspace('touch "$INIT_CWD/done"', files);
+        const nativeRoot = copy(nodeRoot);
+        const node = await interrupt(nodeRoot, [process.execPath, nodeEntry, "run", "build"], baseEnvironment(), signal, "done", 20);
+        const native = await interrupt(nativeRoot, [binary as string, "run", "build"], nativeEnvironment(paths.stub, paths.declineLog, baseEnvironment()), signal, "done", 20);
+
+        expect(native.stdout).not.toContain(marker);
+        expect(node.status).toBe(0);
+        expect(native.status).toBe(node.status);
+        expect(mask(native.stdout)).toBe(mask(node.stdout));
+        expect(native.stderr).toBe(node.stderr);
+        expect(entries(nativeRoot)).toStrictEqual(entries(nodeRoot));
+        expect(entries(nativeRoot)).toHaveLength(1);
+        expect(existsSync(join(nodeRoot, ".vis", "last-summary.json"))).toBe(false);
         expect(existsSync(join(nativeRoot, ".vis", "last-summary.json"))).toBe(false);
     });
 

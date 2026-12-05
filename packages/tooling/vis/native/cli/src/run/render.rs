@@ -285,6 +285,11 @@ impl Answer {
 
     /// What the renderer prints after the last task (`endCommand`), and the timing line the command prints after it.
     pub(super) fn footer(&self) -> String {
+        format!("{}{}", self.footer_block(), self.timing_line())
+    }
+
+    /// What the renderer prints after the last task (`endCommand`).
+    pub(super) fn footer_block(&self) -> String {
         let look = self.look;
         let description = self.description();
         let took = format_ms(self.milliseconds);
@@ -324,7 +329,14 @@ impl Answer {
             ));
         }
 
-        // `formatTimingSummary`: the counts that are not zero, then the seconds.
+        out
+    }
+
+    /// The timing line the command prints after the footer (`formatTimingSummary`): the counts that are not zero, then
+    /// the seconds, after a blank line.
+    pub(super) fn timing_line(&self) -> String {
+        let count = |status: Status| self.tasks.iter().filter(|task| task.status == status).count();
+        let (cached, succeeded, failed) = (count(Status::Hit), count(Status::Success), count(Status::Failure));
         let mut parts: Vec<String> = [(succeeded, "succeeded"), (cached, "cached"), (failed, "failed")]
             .iter()
             .filter(|(number, _)| *number > 0)
@@ -332,9 +344,8 @@ impl Answer {
             .collect();
 
         parts.push(format!("{}s", seconds_text(self.milliseconds)));
-        out.push_str(&format!("\n  {}\n", parts.join(" \u{b7} ")));
 
-        out
+        format!("\n  {}\n", parts.join(" \u{b7} "))
     }
 
     /// What the static renderer prints for a run whose tasks all hit, off a terminal, in the colour and

@@ -655,7 +655,13 @@ Everything that decides the run is checked before the task starts, because a run
 - the cache directory or `.vis` cannot be written;
 - the conditions of a fully cached run above are not met.
 
-SIGINT and SIGTERM stop the task and keep the entry and the summary from being written, as in Node. After SIGINT the run reports success and exits 0. After SIGTERM it reports the failure (`exit 143`) and exits 1. When the Node launcher started the executable, it passes either signal on.
+SIGINT and SIGTERM act as they do in Node, depending on when they arrive:
+
+- **While the task runs**, either signal stops it, and neither the entry nor the summary is written. After SIGINT the run reports success and exits 0. After SIGTERM it reports the failure (`exit 143`) and exits 1.
+- **Before the task starts, or after it ends**, the task is not stopped and keeps its exit code. A signal before the task ends keeps the entry from being written; any of them keeps the summary from being written.
+- **Once the final summary is printed**, a signal ends the process.
+
+When the Node launcher started the executable, it passes either signal on.
 
 One difference is known. When the output of a failing task holds a JavaScript error with its stack (`TypeError: ...` followed by `at ...` lines), Node prints a source-mapped code frame above the output. The native run prints the output as it is.
 
