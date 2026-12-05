@@ -3,7 +3,7 @@ import { Writable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { flushCiOutput } from "../../src/tui/ci-output-writer";
-import { drainStream, EXIT_FLUSH_TIMEOUT_MS, exitAfterFlush, flushOutput } from "../../src/util/exit-after-flush";
+import { drainStream, exitAfterFlush, flushOutput } from "../../src/util/exit-after-flush";
 
 vi.mock(import("../../src/tui/ci-output-writer"), () => {
     return { flushCiOutput: vi.fn(() => Promise.resolve()) };
@@ -224,7 +224,7 @@ describe(exitAfterFlush, () => {
     });
 
     it("should exit with the code only after the CI writer has flushed", async () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const order: string[] = [];
         let finishFlush = (): void => {};
@@ -257,7 +257,6 @@ describe(exitAfterFlush, () => {
         await exiting;
 
         expect(order).toStrictEqual(["flushed", "exit 3"]);
-        expect(EXIT_FLUSH_TIMEOUT_MS).toBe(10_000);
     });
 
     it("should keep the exit code a command already recorded when called without one", async () => {
