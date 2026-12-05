@@ -56,6 +56,19 @@ pub fn hash_global_inputs(workspace_root: &str, names: &[String], extra: &[Strin
     GlobalInputs { hash: (!combined.is_empty()).then(|| hash_bytes(&combined)), unreadable }
 }
 
+/// `JSON.stringify(canonicaliseOutputs(outputs))` of `task-hasher.ts` for a list of string outputs: the strings
+/// sorted by UTF-16 code unit (the default `Array.prototype.sort`), nothing normalised and nothing removed (a
+/// trailing `/`, a leading `./` and a duplicate each stay and each change the key), as a JSON array with no spaces.
+pub fn canonical_outputs_json(outputs: &[String]) -> String {
+    let mut sorted: Vec<&String> = outputs.iter().collect();
+
+    sorted.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+
+    let items: Vec<String> = sorted.into_iter().map(|output| json_string(output)).collect();
+
+    format!("[{}]", items.join(","))
+}
+
 /// The command hash of a task: [`hash_command`] over the envelope
 /// `{"command":<command>,"outputs":<outputs as a JSON string>,"overrides":<overrides>}`.
 ///
@@ -174,5 +187,35 @@ mod tests {
         }
 
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod canonical_outputs_tests {
+    use super::canonical_outputs_json;
+
+    fn canon(outputs: &[&str]) -> String {
+        canonical_outputs_json(&outputs.iter().map(|output| (*output).to_owned()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn no_outputs_is_an_empty_array() {
+        assert_eq!(canon(&[]), "[]");
+    }
+
+    #[test]
+    fn the_strings_are_sorted_by_utf16_code_unit_and_nothing_else_is_done_to_them() {
+        assert_eq!(canon(&["b/**", "a/**"]), r#"["a/**","b/**"]"#);
+        // A duplicate, a trailing slash and a leading `./` stay as written.
+        assert_eq!(canon(&["d", "d", "./d", "d/"]), r#"["./d","d","d","d/"]"#);
+        // Code unit order, not code point order: U+FF5E (one unit) sorts after U+1F600 (two units, starting D83D).
+        assert_eq!(canon(&["\u{ff5e}", "\u{1f600}"]), "[\"\u{1f600}\",\"\u{ff5e}\"]");
+        // The same two in code point order would put U+FF5E first.
+        assert_eq!(canon(&["[x]", "a", "B"]), r#"["B","[x]","a"]"#);
+    }
+
+    #[test]
+    fn a_string_is_escaped_as_json_stringify_does() {
+        assert_eq!(canon(&["a\"b", "c\\d", "e\nf"]), r#"["a\"b","c\\d","e\nf"]"#);
     }
 }

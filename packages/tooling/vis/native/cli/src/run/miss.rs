@@ -133,7 +133,7 @@ fn is_writable(path: &Path) -> bool {
 
 /// Whether `.vis/last-summary.json` under `root` can be written: `.vis` is a writable directory (or can be made in
 /// the root) and the file is absent or a writable file.
-fn summary_is_writable(root: &Path) -> bool {
+pub(super) fn summary_is_writable(root: &Path) -> bool {
     let directory = root.join(".vis");
 
     if !directory.exists() {
@@ -940,6 +940,7 @@ mod tests {
                     implicit_deps: None,
                     runtime: None,
                 },
+                outputs: Vec::new(),
             },
             graph_index: 0,
             status: Status::Failure,

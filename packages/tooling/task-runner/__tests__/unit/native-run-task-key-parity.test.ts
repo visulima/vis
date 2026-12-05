@@ -280,6 +280,53 @@ describe("native run task keys equal the orchestrator's keys", () => {
         }
     });
 
+    // The outputs a task declares are part of its command hash as the canonical JSON of the list: sorted by UTF-16 code
+    // unit, and not normalised or deduplicated. Each list below is keyed by Node's hasher and by the Rust keyer.
+    it.each([
+        ["one directory", ["packages/a/dist"]],
+        ["a glob", ["packages/a/dist/**"]],
+        ["two entries, not in order", ["packages/a/lib/**", "packages/a/dist/**"]],
+        ["a duplicate entry", ["packages/a/dist", "packages/a/dist"]],
+        ["a trailing slash", ["packages/a/dist/"]],
+        ["a leading ./", ["./packages/a/dist"]],
+        ["an absolute path", ["/abs/packages/a/dist"]],
+        ["a path above the project", ["packages/a/../a/dist/**"]],
+        ["upper and lower case, brackets and punctuation", ["b", "B", "[x]", "a-b", "a_b", "a.b", "~"]],
+        ["names with escapes", ['quote"d', String.raw`back\slash`, "tab\tstop", "new\nline", "\u0001"]],
+        // U+FF21 is one UTF-16 unit above U+D83D, the first unit of an astral character: code unit order, not code point order.
+        ["a name above the astral range in code points", ["\u{FF21}", "\u{1F600}", "\u00E9", "e"]],
+        ["a negative pattern written as a string", ["packages/a/dist/**", "!packages/a/dist/**/*.map"]],
+        ["an empty list", []],
+    ] as [string, string[]][])("a task with declared outputs: %s", async (_name, outputs) => {
+        expect.hasAssertions();
+
+        const specs: ProjectSpec[] = [{ name: "a", outputs, script: "tsc -p ." }, { name: "b", outputs: ["packages/b/dist"], script: "tsc -p ." }];
+        const root = createWorkspace(specs);
+
+        await expectParity(root, specs, false);
+        await expectParity(root, specs, true);
+    });
+
+    it("keys the declared outputs: another list is another key, and the order of the list is not part of it", async () => {
+        expect.hasAssertions();
+
+        const keyOf = async (outputs: string[]): Promise<string | undefined> => {
+            const specs: ProjectSpec[] = [{ name: "a", outputs, script: "tsc -p ." }];
+            const root = createWorkspace(specs);
+            const node = await expectParity(root, specs, false);
+
+            return node.hashes["a:build"];
+        };
+
+        const dist = await keyOf(["packages/a/dist"]);
+
+        await expect(keyOf(["packages/a/lib", "packages/a/dist"])).resolves.toBe(await keyOf(["packages/a/dist", "packages/a/lib"]));
+        await expect(keyOf([])).resolves.not.toBe(dist);
+        await expect(keyOf(["packages/a/dist/"])).resolves.not.toBe(dist);
+        await expect(keyOf(["./packages/a/dist"])).resolves.not.toBe(dist);
+        await expect(keyOf(["packages/a/dist", "packages/a/dist"])).resolves.not.toBe(dist);
+    });
+
     it("answers a second run from the entries of the first", async () => {
         expect.hasAssertions();
 
@@ -480,7 +527,6 @@ describe("native run task keys equal the orchestrator's keys", () => {
 describe("what the native run does not reproduce", () => {
     it.each([
         ["a task that disables the cache", [{ cache: false, name: "a", script: "tsc" }], /disables the cache/],
-        ["a task with declared outputs", [{ name: "a", outputs: ["{projectRoot}/dist"], script: "tsc" }], /declares outputs/],
         ["an empty script", [{ name: "a", script: "" }], /empty script/],
         // eslint-disable-next-line no-template-curly-in-string -- the token is the point
         ["a script with a token to expand", [{ name: "a", script: "eslint ${affected.files}" }], /token/],

@@ -190,6 +190,48 @@ pub(crate) fn task_order(path: &Path) -> Option<Vec<String>> {
     })
 }
 
+/// The outputs a literal `tasks` block declares, by target, for a cached `run`, or `None` when Node must answer.
+///
+/// A cached run reads from a `tasks` entry nothing but `outputs`: the key covers their expanded text and the summary
+/// lists them. So only an entry whose keys are `outputs` and `description` is read, and `outputs` only as a list of
+/// plain strings: a negative (`!x`), an `{ auto: true }` entry, an `@inherit` marker and an empty string are Node's. The
+/// block goes through [`TaskConfig::parse`] first, whose refusals are what Node rejects while it loads the workspace.
+/// An entry that sets a `command` would add a target to every project, and `inputs`, `cache` and `dependsOn` change the
+/// key or the run, so any of those is Node's.
+pub(crate) fn declared_outputs(path: &Path, tasks: &Value) -> Option<crate::vis_config::DeclaredOutputs> {
+    let order = task_order(path)?;
+    let mut graph_keys = Map::new();
+
+    graph_keys.insert("tasks".to_owned(), tasks.clone());
+    TaskConfig::parse(&Value::Object(graph_keys), &order).ok()?;
+
+    let mut declared = crate::vis_config::DeclaredOutputs::new();
+
+    for (target, entry) in tasks.as_object()? {
+        let entry = entry.as_object()?;
+
+        if entry.keys().any(|key| key != "outputs" && key != "description") {
+            return None;
+        }
+
+        let Some(outputs) = entry.get("outputs") else { continue };
+        let outputs: Option<Vec<String>> = outputs
+            .as_array()?
+            .iter()
+            .map(|output| {
+                output
+                    .as_str()
+                    .filter(|text| !text.is_empty() && !text.starts_with('!') && *text != "@inherit")
+                    .map(str::to_owned)
+            })
+            .collect();
+
+        declared.insert(target.clone(), outputs?);
+    }
+
+    Some(declared)
+}
+
 /// The config of the workspace root, read and vetted for `consumer`, or `None` when Node must answer.
 pub(crate) fn read_vetted(root: &Path, consumer: Consumer) -> Option<Vetted> {
     let (path, value) = module_config(root)?;

@@ -4,9 +4,11 @@
 //! Everything else is Node's. The native attempt reads the workspace, then keys each task and looks its key up in
 //! the cache (the tasks side by side, a task's key reading only its own project's files and the global inputs) **before
 //! it prints or writes anything**; the first thing that is not a clean hit
-//! (a miss, a key it cannot reproduce, an entry that holds outputs, an expired entry, a stale install, a
-//! toolchain pin that is not met, ...) hands the whole invocation to the Node CLI untouched. Only when every task hits
-//! does it write `.vis/last-summary.json` and print what the Node static renderer prints for such a run.
+//! (a miss, a key it cannot reproduce, an entry that holds outputs for a task that declares none, an expired entry, a
+//! stale install, a toolchain pin that is not met, ...) hands the whole invocation to the Node CLI untouched. Only when
+//! every task hits does it restore the outputs the entries hold (`restore.rs`, after everything that can still hand the
+//! run over has been settled), write `.vis/last-summary.json` and print what the Node static renderer prints for such a
+//! run.
 //!
 //! What the answer covers:
 //!
@@ -21,7 +23,9 @@
 //! * fewer than 1000 project directories and fewer than 1000 tasks (a bigger one is Node's before its files are read);
 //! * a pnpm workspace of script-only JS projects (`targets::script_targets`), no `vis.config` or a literal one in the
 //!   root that sets only keys that cannot change such a run (`vis_config::INERT_RUN_KEYS`; not on Windows), no
-//!   `dependsOn`, default inputs, no outputs, no `cache: false`;
+//!   `dependsOn`, default inputs, no `cache: false`, and no outputs except the plain strings a `tasks` block of that
+//!   config declares (`vis_config::RunConfig::Outputs`), which only a run of hits takes: the outputs are part of the
+//!   task key, and a hit restores them (`restore.rs`);
 //! * a workspace whose startup preflights print nothing: no toolchain pin, or one that every pinned tool meets
 //!   (`toolchain.rs`), a lockfile that is fresh against `node_modules`, no legacy task-runner directory, no run
 //!   history.
@@ -42,7 +46,7 @@ use std::time::{Duration, Instant, SystemTime};
 use rayon::prelude::*;
 #[cfg(unix)]
 use task_runner_core::CacheEntry;
-use task_runner_core::{lookup_entry, CacheLookup, RunProject, TaskKey, TaskKeyer};
+use task_runner_core::{lookup_entry, lookup_entry_with_outputs, CacheLookup, RunProject, TaskKey, TaskKeyer};
 
 use crate::process::reason;
 
@@ -51,6 +55,7 @@ use crate::graph::project_graph_vetted_with_manifests;
 use crate::targets::{script_targets_below, Targets};
 use crate::text::is_ascii_graphic;
 use crate::toolchain::{self, Versions};
+use crate::vis_config::DeclaredOutputs;
 
 #[cfg(unix)]
 mod child_env;
@@ -63,6 +68,7 @@ mod node_error;
 mod output;
 mod preflight;
 mod render;
+mod restore;
 #[cfg(unix)]
 mod script_shell;
 mod summary_json;
@@ -75,6 +81,7 @@ use preflight::{
     Gates,
 };
 use render::{layout_fits, Look};
+use restore::Restores;
 
 /// Threads the workspace read, the keys and the lookups share. They are made of small file system calls that stop
 /// scaling past a few threads (a 200-project workspace is answered faster on 4 threads than on 10, where the extra
@@ -226,7 +233,14 @@ fn look_up_all(keyer: &TaskKeyer, cache: &Path) -> Option<Vec<Finished>> {
             let key = keyer.key(graph_index).ok()?;
             let lookup_started = SystemTime::now();
             let lookup_clock = Instant::now();
-            let CacheLookup::Hit(entry) = lookup_entry(cache, &key.hash).ok()? else { return None };
+            // An entry that holds outputs is a hit for a task that declares some; for any other it is not Node's
+            // plain replay, and the run is Node's.
+            let found = if keyer.tasks()[graph_index].outputs.is_empty() {
+                lookup_entry(cache, &key.hash)
+            } else {
+                lookup_entry_with_outputs(cache, &key.hash)
+            };
+            let CacheLookup::Hit(entry) = found.ok()? else { return None };
 
             // A stored failure is a hit with exit 0 in Node; that is not reproduced.
             if entry.code != 0 {
@@ -261,8 +275,18 @@ fn sort_times(hits: &mut [Finished]) {
     }
 }
 
-/// One run project for each project of the workspace, `None` when one of them is not a plain script project.
-fn projects(root: &Path, target: &str) -> Option<Vec<RunProject>> {
+/// The declared output `output` of the project `name` in the directory `directory`, as Node expands it
+/// (`{projectRoot}` and `{projectName}`, plain text replacement). `None` when the result still holds a token, which
+/// Node would replace again where it expands the outputs a second time.
+fn expand_output(output: &str, directory: &str, name: &str) -> Option<String> {
+    let expanded = output.replace("{projectRoot}", directory).replace("{projectName}", name);
+
+    (!expanded.contains("{projectRoot}") && !expanded.contains("{projectName}")).then_some(expanded)
+}
+
+/// One run project for each project of the workspace, `None` when one of them is not a plain script project. A project
+/// that has the target carries the outputs `declared` for it, expanded.
+fn projects(root: &Path, target: &str, declared: Option<&DeclaredOutputs>) -> Option<Vec<RunProject>> {
     // A run of `MAX_TASKS` tasks is Node's, so a workspace with that many projects is too, before its manifests are read.
     let Targets::Native(workspace) = script_targets_below(root, MAX_TASKS) else { return None };
     let mut projects = Vec::new();
@@ -272,10 +296,20 @@ fn projects(root: &Path, target: &str) -> Option<Vec<RunProject>> {
             return None;
         }
 
+        let script = project.targets.get(target).cloned();
+        let outputs = match (&script, declared.and_then(|declared| declared.get(target))) {
+            (Some(_), Some(outputs)) => outputs
+                .iter()
+                .map(|output| expand_output(output, &project.directory, &project.name))
+                .collect::<Option<Vec<_>>>()?,
+            _ => Vec::new(),
+        };
+
         projects.push(RunProject {
             name: project.name,
             root: project.directory,
-            script: project.targets.get(target).cloned(),
+            script,
+            outputs,
             ..Default::default()
         });
     }
@@ -360,8 +394,9 @@ fn probe_and_recheck(gates: &Gates, target: &str, projects: &[RunProject], hits:
 
 /// What the native path does with the run.
 enum Decision {
-    /// Every task hit: the whole answer, printed and written at once, and the service registry to make.
-    Hit(Answer, Option<PathBuf>),
+    /// Every task hit: the whole answer, printed and written at once, the service registry to make, and the outputs to
+    /// restore before it is written.
+    Hit(Answer, Option<PathBuf>, Box<Restores>),
     /// Not every task hits, or a flag asks for a run: the tasks that miss run.
     #[cfg(unix)]
     Miss(Box<miss::Plan>),
@@ -383,7 +418,7 @@ fn attempt(args: &[String]) -> Option<Decision> {
 
     size_thread_pool();
 
-    let projects = projects(&gates.root, &target)?;
+    let projects = projects(&gates.root, &target, gates.declared.as_ref())?;
     let keyer = TaskKeyer::new(gates.root.to_str()?, &target, &projects).ok()?;
     let ids: Vec<&str> = keyer.tasks().iter().map(|task| task.id.as_str()).collect();
 
@@ -430,7 +465,13 @@ fn attempt(args: &[String]) -> Option<Decision> {
         node_version: probed.node_version,
     };
 
-    answer.fits().then_some(Decision::Hit(answer, gates.services))
+    if !answer.fits() {
+        return None;
+    }
+
+    let restores = Restores::plan(&gates, keyer.tasks(), &answer.tasks)?;
+
+    Some(Decision::Hit(answer, gates.services, Box::new(restores)))
 }
 
 /// Keys every task and looks its key up, in project order: the entry of a task that hits, `None` for one that misses
@@ -466,6 +507,12 @@ fn plan_run(
     started: SystemTime,
     clock: Instant,
 ) -> Option<Decision> {
+    // A task that runs would store its outputs, and a restore beside a task that runs is not ordered as Node orders it:
+    // only a run of hits answers a config that declares outputs.
+    if gates.declared.is_some() {
+        return decline(reason::RUN_OUTPUTS_NOT_ALL_HITS);
+    }
+
     // Node starts a task whose project others depend on first, and lets no dependent of a failed task run.
     if keyer.tasks().len() > 1 && !projects_are_independent(&gates.root) {
         return decline(reason::RUN_MISS_DEPENDENCIES);
@@ -533,16 +580,23 @@ fn leave_to_node(raw_args: &[OsString]) -> ! {
 /// the whole invocation to
 /// Node.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
-    let (answer, services) = match attempt(args) {
+    let (mut answer, services, restores) = match attempt(args) {
         None => leave_to_node(raw_args),
-        Some(Decision::Hit(answer, services)) => (answer, services),
+        Some(Decision::Hit(answer, services, restores)) => (answer, services, restores),
         #[cfg(unix)]
         Some(Decision::Miss(plan)) => miss::execute(*plan, raw_args),
     };
 
-    // The summary comes first: if it cannot be written, Node reports that (on stderr) and this run
-    // has printed nothing. The service registry Node makes on every run is made before it.
-    if !make_service_registry(services.as_deref()) || write_summary(&answer).is_none() {
+    // The service registry Node makes on every run is made first, then the outputs are restored (the one step with an
+    // effect that cannot be handed back, which `Restores::plan` settled everything for). The summary comes after: if it
+    // cannot be written, Node reports that (on stderr) and this run has printed nothing.
+    if !make_service_registry(services.as_deref()) {
+        leave_to_node(raw_args);
+    }
+
+    restores.run(&mut answer);
+
+    if write_summary(&answer).is_none() {
         leave_to_node(raw_args);
     }
 
@@ -767,6 +821,103 @@ mod tests {
             fs::remove_dir_all(&entry).expect("remove entry");
             assert!(look_up(&root, &cache, &projects).is_none(), "missing entry at {position}");
         }
+    }
+
+    #[test]
+    fn an_output_token_is_replaced_as_node_replaces_it() {
+        assert_eq!(expand_output("{projectRoot}/dist/**", "packages/p1", "p1").as_deref(), Some("packages/p1/dist/**"));
+        assert_eq!(
+            expand_output("packages/{projectName}/dist", "packages/p1", "p1").as_deref(),
+            Some("packages/p1/dist")
+        );
+        assert_eq!(expand_output("{projectRoot}/{projectRoot}/{projectName}", "a", "b").as_deref(), Some("a/a/b"));
+        // Another brace name is a literal name.
+        assert_eq!(expand_output("{workspaceRoot}/x", "a", "b").as_deref(), Some("{workspaceRoot}/x"));
+        // The root is replaced first and the name second, as Node does it; a result that still holds a token is one
+        // Node's second expansion of the outputs would change.
+        assert_eq!(expand_output("{projectRoot}/x", "{projectName}", "b").as_deref(), Some("b/x"));
+        assert_eq!(expand_output("{projectName}/x", "a", "{projectRoot}"), None);
+    }
+
+    /// `cached_workspace` with `outputs` declared by the projects, and an entry for every task that holds an archive and a
+    /// manifest next to its files.
+    fn workspace_with_outputs(name: &str, outputs: &[&[&str]]) -> (PathBuf, PathBuf, Vec<RunProject>) {
+        let (root, cache, mut projects) = cached_workspace(name, outputs.len());
+
+        for (project, declared) in projects.iter_mut().zip(outputs) {
+            project.outputs = declared.iter().map(|text| (*text).to_owned()).collect();
+        }
+
+        let keyer = TaskKeyer::new(root.to_str().expect("utf-8"), "build", &projects).expect("keyer");
+
+        for index in 0..projects.len() {
+            let entry = cache.join(keyer.key(index).expect("key").hash);
+
+            fs::create_dir_all(&entry).expect("entry");
+            fs::write(entry.join(".commit"), "").expect("commit");
+            fs::write(entry.join("code"), "0").expect("code");
+            fs::write(entry.join("terminalOutput"), format!("out {index}\n")).expect("output");
+            fs::write(entry.join("outputs.tar.br"), "").expect("archive");
+            fs::write(entry.join("outputs-manifest.json"), "[]").expect("manifest");
+        }
+
+        (root, cache, projects)
+    }
+
+    #[test]
+    fn a_task_that_declares_outputs_hits_an_entry_that_holds_them_and_one_that_declares_none_does_not() {
+        let (root, cache, projects) =
+            workspace_with_outputs("hit-outputs", &[&["packages/p0/dist/**"], &["packages/p1/dist"]]);
+        let hits = look_up(&root, &cache, &projects).expect("every task hits");
+
+        assert_eq!(
+            hits.iter().map(|hit| hit.key.outputs.clone()).collect::<Vec<_>>(),
+            [vec!["packages/p0/dist/**"], vec!["packages/p1/dist"]]
+        );
+
+        // The same entries under tasks that declare nothing have other keys, and an entry that holds outputs is
+        // only a hit for a task that declares some: Node would restore it, which only a task with outputs may do here.
+        let (root, cache, projects) = workspace_with_outputs("hit-no-outputs", &[&[], &[]]);
+
+        assert!(look_up(&root, &cache, &projects).is_none());
+    }
+
+    #[test]
+    fn the_declared_outputs_are_part_of_the_key_and_listed_in_the_summary_in_the_order_declared() {
+        let (root, cache, projects) =
+            workspace_with_outputs("summary-outputs", &[&["packages/p0/lib", "packages/p0/dist"], &[]]);
+        let mut hits = look_up(&root, &cache, &projects[..1]).expect("the task hits");
+        let now = SystemTime::now();
+
+        sort_times(&mut hits);
+
+        let answer = Answer {
+            look: Look { colour: false, unicode: true, grouping: render::Grouping::Separators },
+            tasks: hits,
+            target: "build".to_owned(),
+            started: now,
+            ended: now,
+            milliseconds: 12,
+            arch: "arm64",
+            platform: "darwin",
+            node_version: "v22.0.0".to_owned(),
+        };
+        let value: serde_json::Value = serde_json::from_str(&answer.summary().expect("a run id")).expect("JSON");
+
+        assert_eq!(value["tasks"][0]["outputs"], serde_json::json!(["packages/p0/lib", "packages/p0/dist"]));
+
+        // Another list, another key; the same list in another order, the same key.
+        let key = |outputs: &[&str]| {
+            let mut projects = projects.clone();
+
+            projects[0].outputs = outputs.iter().map(|text| (*text).to_owned()).collect();
+
+            TaskKeyer::new(root.to_str().expect("utf-8"), "build", &projects).expect("keyer").key(0).expect("key").hash
+        };
+
+        assert_eq!(key(&["packages/p0/dist", "packages/p0/lib"]), key(&["packages/p0/lib", "packages/p0/dist"]));
+        assert_ne!(key(&["packages/p0/dist"]), key(&[]));
+        assert_ne!(key(&["packages/p0/dist"]), key(&["packages/p0/dist/"]));
     }
 
     #[test]

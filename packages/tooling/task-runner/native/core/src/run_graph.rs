@@ -29,8 +29,6 @@ pub enum NotReproducible {
     ScriptNeedsTokenExpansion(String),
     /// The task opts out of the cache; it can never be a hit.
     CacheDisabled(String),
-    /// The task declares outputs, which a cache entry would have to restore.
-    DeclaredOutputs(String),
     /// The task graph has a cycle.
     Cycle,
     /// No file of the project matched, so Node would warn and key on no content.
@@ -62,7 +60,6 @@ impl fmt::Display for NotReproducible {
             Self::EmptyScript(id) => write!(f, "task {id} has an empty script"),
             Self::ScriptNeedsTokenExpansion(id) => write!(f, "the script of task {id} contains a `${{` token"),
             Self::CacheDisabled(id) => write!(f, "task {id} disables the cache"),
-            Self::DeclaredOutputs(id) => write!(f, "task {id} declares outputs"),
             Self::Cycle => f.write_str("the task graph has a cycle"),
             Self::NoInputFiles(id) => write!(f, "task {id} has no input files"),
             Self::NonUtf8Path(path) => write!(f, "path {path:?} is not valid UTF-8"),
@@ -106,7 +103,9 @@ pub struct RunProject {
     pub script: Option<String>,
     /// `Some(false)` when the target opts out of the cache.
     pub cache: Option<bool>,
-    /// Declared outputs of the target; the supported shape has none.
+    /// Declared outputs of the target with `{projectRoot}` and `{projectName}` already replaced, in the order they
+    /// were declared. Plain path or glob strings: a negative or `{ auto: true }` entry is not part of the supported
+    /// shape, and the caller hands such a run over.
     pub outputs: Vec<String>,
     /// Edges to the projects this one depends on, in project-graph order.
     pub dependencies: Vec<ProjectDependency>,
@@ -133,6 +132,8 @@ pub struct RunTask {
     pub root: String,
     /// The script text, which Node runs and hashes.
     pub command: String,
+    /// The declared outputs as [`RunProject::outputs`] holds them; part of the command hash.
+    pub outputs: Vec<String>,
     /// Ids of the tasks this one depends on: one per project-graph edge, in project-graph order. A project reached
     /// by two edges (a `dependencies` and a `devDependencies` entry) is listed twice, as Node lists it.
     pub dependencies: Vec<String>,
@@ -257,10 +258,6 @@ pub fn build_task_graph(
             return Err(NotReproducible::CacheDisabled(id));
         }
 
-        if !project.outputs.is_empty() {
-            return Err(NotReproducible::DeclaredOutputs(id));
-        }
-
         let mut dependencies: Vec<String> = Vec::new();
 
         if depends_on == DependsOn::DependenciesSameTarget {
@@ -281,6 +278,7 @@ pub fn build_task_graph(
             project: project.name.clone(),
             root: project.root.clone(),
             command: script.clone(),
+            outputs: project.outputs.clone(),
             dependencies,
         });
     }
@@ -449,10 +447,6 @@ mod tests {
             Err(NotReproducible::ScriptNeedsTokenExpansion("a:build".into()))
         );
         assert_eq!(build(&|p| p.cache = Some(false)), Err(NotReproducible::CacheDisabled("a:build".into())));
-        assert_eq!(
-            build(&|p| p.outputs = vec!["dist".into()]),
-            Err(NotReproducible::DeclaredOutputs("a:build".into()))
-        );
         assert_eq!(build(&|p| p.script = None), Err(NotReproducible::NoTasks));
 
         for root in ["", ".", "..", "/abs", "a//b", "a/../b", "pkg/[x]", "pkg/{a,b}", "pkg/a*"] {
@@ -461,6 +455,17 @@ mod tests {
                 "root {root:?}"
             );
         }
+    }
+
+    #[test]
+    fn declared_outputs_are_carried_by_the_task_in_the_order_they_were_declared() {
+        let mut only = project("a", Some("tsc"), &[]);
+
+        only.outputs = vec!["packages/a/dist/**".into(), "packages/a/build".into()];
+
+        let graph = build_task_graph("build", &[only], DependsOn::Nothing).unwrap();
+
+        assert_eq!(graph.tasks[0].outputs, ["packages/a/dist/**", "packages/a/build"]);
     }
 
     #[test]

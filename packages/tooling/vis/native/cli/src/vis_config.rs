@@ -219,11 +219,13 @@ const INERT_RUN_KEYS: [(&str, Shape); 21] = [
 ];
 
 /// Whether every key of the literal `config` is one that cannot change an all-hit `run`, with the shape it must have.
-fn is_inert_for_cached_run(config: &Value) -> bool {
-    config.as_object().is_some_and(|keys| {
-        keys.iter().all(|(key, value)| INERT_RUN_KEYS.iter().any(|(name, shape)| key == name && shape.holds(value)))
-    })
+fn is_inert_for_cached_run(config: &Map<String, Value>) -> bool {
+    config.iter().all(|(key, value)| INERT_RUN_KEYS.iter().any(|(name, shape)| key == name && shape.holds(value)))
 }
+
+/// The declared outputs of the targets a config's `tasks` names, by target: the entries as written (tokens not yet
+/// replaced), each a plain string. A target that declares none is not in the map.
+pub(crate) type DeclaredOutputs = std::collections::BTreeMap<String, Vec<String>>;
 
 /// What a cached `vis run` finds when it looks at the workspace root's `vis.config`.
 #[derive(Debug, PartialEq, Eq)]
@@ -232,6 +234,9 @@ pub(crate) enum RunConfig {
     Absent,
     /// A config in the root that Node loads and that sets only keys that cannot change the run.
     Inert,
+    /// The same, with a `tasks` block whose entries say nothing but `outputs` (plain strings) and `description`: the
+    /// outputs it declares, by target.
+    Outputs(DeclaredOutputs),
     /// Anything else, with the reason the run goes to Node.
     Declined(&'static str),
 }
@@ -262,8 +267,19 @@ pub(crate) fn read_for_cached_run(root: &Path) -> RunConfig {
         {
             RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT)
         }
-        Some(_) => match read(root) {
-            ConfigState::Static(value) if is_inert_for_cached_run(&value) => RunConfig::Inert,
+        Some(path) => match read(root) {
+            ConfigState::Static(Value::Object(mut keys)) => {
+                let tasks = keys.remove("tasks");
+
+                match (is_inert_for_cached_run(&keys), tasks) {
+                    (true, None) => RunConfig::Inert,
+                    (true, Some(tasks)) => match crate::config_workspace::declared_outputs(&path, &tasks) {
+                        Some(declared) => RunConfig::Outputs(declared),
+                        None => RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT),
+                    },
+                    (false, _) => RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT),
+                }
+            }
             ConfigState::Static(_) | ConfigState::Absent => RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT),
             ConfigState::Dynamic => RunConfig::Declined(reason::CONFIG_NODE_EVALUATES),
         },
@@ -839,7 +855,7 @@ mod tests {
         }
 
         for (name, source) in [
-            ("a key that changes which tasks run", "export default { tasks: {} };"),
+            ("a task entry that sets a command", "export default { tasks: { build: { command: 'x' } } };"),
             ("an unknown key", "export default { somethingNew: true };"),
             ("a key that is inert next to one that is not", "export default { sponsor: {}, run: {} };"),
             ("an inert key with another shape", "export default { sponsor: true };"),
@@ -858,6 +874,69 @@ mod tests {
             assert_eq!(
                 run_config(&format!("run-dynamic-{}", name.len()), &[("vis.config.ts", source)]),
                 RunConfig::Declined(reason::CONFIG_NODE_EVALUATES),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tasks_block_of_outputs_and_descriptions_is_read_for_a_cached_run() {
+        use crate::process::reason;
+
+        let outputs =
+            |target: &str, list: &[&str]| (target.to_owned(), list.iter().map(|text| (*text).to_owned()).collect());
+
+        for (name, source, expected) in [
+            ("empty", "export default { tasks: {} };", RunConfig::Outputs(DeclaredOutputs::new())),
+            (
+                "one target",
+                "export default { tasks: { build: { outputs: ['{projectRoot}/dist/**', 'a'], description: 'x' } } };",
+                RunConfig::Outputs([outputs("build", &["{projectRoot}/dist/**", "a"])].into()),
+            ),
+            (
+                "description only",
+                "export default { tasks: { build: { description: 'x' }, test: {} } };",
+                RunConfig::Outputs(DeclaredOutputs::new()),
+            ),
+            (
+                "an empty list",
+                "export default { tasks: { build: { outputs: [] } } };",
+                RunConfig::Outputs([outputs("build", &[])].into()),
+            ),
+            (
+                "next to inert keys, in the order the file gives",
+                "export default { sponsor: {}, tasks: { test: { outputs: ['t'] }, build: { outputs: ['b'] } }, lint: {} };",
+                RunConfig::Outputs([outputs("build", &["b"]), outputs("test", &["t"])].into()),
+            ),
+        ] {
+            assert_eq!(run_config(&format!("run-tasks-{name}"), &[("vis.config.ts", source)]), expected, "{name}");
+        }
+
+        for (name, source) in [
+            ("a command", "export default { tasks: { build: { command: 'x' } } };"),
+            ("inputs", "export default { tasks: { build: { inputs: ['a'] } } };"),
+            ("cache", "export default { tasks: { build: { cache: false } } };"),
+            ("dependsOn", "export default { tasks: { build: { dependsOn: ['^build'] } } };"),
+            ("an unknown key", "export default { tasks: { build: { hashMode: 'trace' } } };"),
+            ("a negative", "export default { tasks: { build: { outputs: ['a', '!a/b'] } } };"),
+            ("an auto entry", "export default { tasks: { build: { outputs: [{ auto: true }] } } };"),
+            ("an inherit marker", "export default { tasks: { build: { outputs: ['@inherit', 'a'] } } };"),
+            ("an empty entry", "export default { tasks: { build: { outputs: [''] } } };"),
+            ("a number", "export default { tasks: { build: { outputs: [1] } } };"),
+            ("outputs that are not a list", "export default { tasks: { build: { outputs: 'dist' } } };"),
+            ("a description that is not text", "export default { tasks: { build: { description: 1 } } };"),
+            ("an entry that is not an object", "export default { tasks: { build: null } };"),
+            ("tasks that are not an object", "export default { tasks: [] };"),
+            ("a name Object has", "export default { tasks: { constructor: { outputs: ['a'] } } };"),
+            ("tasks next to a key that is not inert", "export default { tasks: {}, scopedTasks: {} };"),
+            (
+                "a target the loader reads",
+                "export default { tasks: { build: { outputs: ['a'] } }, inferTargets: true };",
+            ),
+        ] {
+            assert_eq!(
+                run_config(&format!("run-tasks-no-{}", name.len()), &[("vis.config.ts", source)]),
+                RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT),
                 "{name}"
             );
         }
