@@ -102,7 +102,7 @@ pub(crate) mod reason {
     /// failed task, which the binary does not reproduce. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_MISS_DEPENDENCIES: &str =
-        "a run of several tasks that misses the cache in a workspace whose projects depend on each other";
+        "a run of several tasks that misses the cache or takes a flag, in a workspace whose projects depend on each other";
     /// Task ids whose start order the binary cannot decide: a locale with a collation of its own, or two ids that
     /// compare equal. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]

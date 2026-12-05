@@ -47,7 +47,7 @@ use task_runner_core::{lookup_entry, CacheLookup, RunProject, TaskKey, TaskKeyer
 use crate::process::reason;
 
 use crate::collation::{collate, root_collation};
-use crate::graph::{project_graph, GraphResult};
+use crate::graph::project_graph_vetted_with_manifests;
 use crate::targets::{script_targets_below, Targets};
 use crate::text::is_ascii_graphic;
 use crate::toolchain::{self, Versions};
@@ -195,9 +195,11 @@ fn print_order_matches_node(ids: &[&str]) -> bool {
     root_collation() && ids.windows(2).all(|pair| collate(pair[0], pair[1]).is_lt())
 }
 
-/// Whether no project of the workspace depends on another (a peer dependency counts, as it does in Node's graph).
+/// Whether no project of the workspace depends on another (a peer dependency counts, as it does in Node's graph). The
+/// gates have read the root's `vis.config` and found none of its keys can change the project set.
 fn projects_are_independent(root: &Path) -> bool {
-    matches!(project_graph(root), GraphResult::Native(graph) if graph.projects.values().all(|project| project.edges.is_empty()))
+    project_graph_vetted_with_manifests(root, &[])
+        .is_some_and(|(graph, _)| graph.projects.values().all(|project| project.edges.is_empty()))
 }
 
 /// Sets the size of the thread pool the parallel parts below run on. The first call wins; a pool that already exists
@@ -362,7 +364,7 @@ enum Decision {
     Hit(Answer, Option<PathBuf>),
     /// Not every task hits, or a flag asks for a run: the tasks that miss run.
     #[cfg(unix)]
-    Miss(miss::Plan),
+    Miss(Box<miss::Plan>),
 }
 
 /// Reads the workspace, keys every task, and looks every key up. `None` means "Node answers".
@@ -400,8 +402,7 @@ fn attempt(args: &[String]) -> Option<Decision> {
     // A run of hits prints its lines in a fixed order (see the module documentation), which is only Node's order for one
     // task or the default three in flight; `--no-cache` skips the lookup altogether.
     let answers_hits = !invocation.no_cache && (ids.len() == 1 || invocation.slots.is_none());
-    let hits =
-        answers_hits.then(|| gates.cache.is_dir().then(|| look_up_all(&keyer, &gates.cache)).flatten()).flatten();
+    let hits = if answers_hits && gates.cache.is_dir() { look_up_all(&keyer, &gates.cache) } else { None };
     let Some(mut hits) = hits else {
         return plan_run(&gates, &invocation, &projects, &keyer, started, clock);
     };
@@ -470,11 +471,22 @@ fn plan_run(
         return decline(reason::RUN_MISS_DEPENDENCIES);
     }
 
+    // What no key decides is settled first: a run it hands to Node then reads no project's files.
+    let prepared = miss::prepare(gates, keyer, invocation.slots)?;
     let tasks = classify_all(keyer, &gates.cache, invocation.no_cache)?;
-    let context =
-        miss::Context { gates, target: invocation.target, projects, tasks, slots: invocation.slots, started, clock };
+    let context = miss::Context {
+        gates,
+        target: invocation.target,
+        projects,
+        keyer,
+        prepared,
+        tasks,
+        no_cache: invocation.no_cache,
+        started,
+        clock,
+    };
 
-    miss::plan(context).map(Decision::Miss)
+    miss::plan(context).map(|plan| Decision::Miss(Box::new(plan)))
 }
 
 #[cfg(not(unix))]
@@ -525,7 +537,7 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
         None => leave_to_node(raw_args),
         Some(Decision::Hit(answer, services)) => (answer, services),
         #[cfg(unix)]
-        Some(Decision::Miss(plan)) => miss::execute(plan, raw_args),
+        Some(Decision::Miss(plan)) => miss::execute(*plan, raw_args),
     };
 
     // The summary comes first: if it cannot be written, Node reports that (on stderr) and this run

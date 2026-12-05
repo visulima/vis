@@ -1,29 +1,38 @@
-//! Native `vis run <target>` for a run of one task that misses the cache (or skips it, `--no-cache`): the task runs
-//! through the same runner the Node CLI starts it with (`task_runner_core::ConcurrentRunner`), and the cache entry,
-//! `.vis/last-summary.json`, `.vis/last-failures/` and the output are what Node writes and prints.
+//! Native `vis run <target>` for a run whose tasks do not all hit the cache (or skip it, `--no-cache`): each task that
+//! misses runs through the same runner the Node CLI starts it with (`task_runner_core::ConcurrentRunner`, one runner
+//! per task as the Node executor makes one), each hit is replayed, and the cache entries, `.vis/last-summary.json`,
+//! `.vis/last-failures/` and the output are what Node writes and prints.
 //!
-//! Starting the task is the point of no return: after that the run cannot go to Node, which would run it a second
-//! time. So [`plan`] settles everything first and names the reason for anything it cannot reproduce, and
-//! [`execute`] holds no hand-over once the header is printed. What it does after the task ends follows the Node run
-//! step by step:
+//! Starting the first task is the point of no return: after that the run cannot go to Node, which would run it a
+//! second time. So [`plan`] settles everything first and names the reason for anything it cannot reproduce, and
+//! [`execute`] holds no hand-over once the header is printed. The tasks start in the order of Node's scheduler for
+//! tasks that depend on nothing (`id.localeCompare`, as many at once as `--parallel` grants); each line is printed when
+//! its task starts or ends, so with more than one slot the order of the lines is the order the tasks happen to end in,
+//! in Node too. What happens after a task ends follows the Node run step by step:
 //!
 //! 1. the output, collected like `OutputRingBuffer` (`output.rs`), and the exit code of the runner's result, which is
 //!    `0` for a task stopped by SIGINT (a user interrupt is not a failure) and `128 + signal` for one a signal ended;
-//! 2. for a task that exited 0 and was not interrupted, the inputs it changed while it ran (each file of its key read
+//! 2. for a task that exited 0 while no signal had come, the inputs it changed while it ran (each file of its key read
 //!    again, `#detectSelfModifiedInputs`), and when there are none, the cache entry (`write_entry`);
-//! 3. the line of the task and its output, then `.vis/last-failures/<id>.json` for a failure with output;
-//! 4. the footer, then `.vis/last-summary.json` unless a signal stopped the run, then the timing line;
-//! 5. for a failure, the error the Node CLI ends with on stderr (`Some tasks failed.`) and exit 1.
+//! 3. the line of the task and its output, then `.vis/last-failures/<id>.json` for a failure with output.
+//!
+//! A failed task stops nothing; the others run to their end. After the last task: the footer (the failed tasks in the
+//! order they ended, and the ones a signal kept from starting), `.vis/last-summary.json` unless a signal came, the
+//! timing line, and for a run with a failure the error the Node CLI ends with on stderr (`Some tasks failed.`) and
+//! exit 1.
+//!
+//! A task that starts after the first batch is keyed and looked up again as it starts, as Node keys a task when it
+//! starts it: a task that ran before it may have changed its files. Its key then decides its entry and its summary.
 //!
 //! SIGINT and SIGTERM are this process's own while the Node run has a listener for them, and mean what they mean there:
 //!
-//! * from the header until the task ends, each stops the task (the core signals its process group) as soon as it has
-//!   started: SIGINT then ends the run with the success form and exit 0, SIGTERM with the failure form (`exit 143`)
-//!   and exit 1, as for Node. A signal that arrives while the task is being started cannot be told apart from one
-//!   just before, so both stop it; Node lets a task that it had not started yet when the signal came run to its end;
-//! * after the task has ended, a signal stops nothing (Node's runner listens only while the task runs) but marks the
-//!   run as aborted (`#aborted` of the orchestrator): one that came before the task ended keeps the entry from being
-//!   written, and any of them keeps the summary from being written;
+//! * from the header until the last task ends, each stops every task that has started (the core signals each task's
+//!   process group) and keeps the ones that have not from starting, which the footer lists as skipped. A task SIGINT
+//!   stopped reports success, one SIGTERM stopped the failure `exit 143`, as for Node. A signal that arrives while a
+//!   task is being started cannot be told apart from one just before, so both stop it; Node lets a task whose start
+//!   line was printed before the signal came, but which it had not started yet, run to its end;
+//! * a signal stops nothing that has ended (Node's runner listens only while a task runs) but marks the run as
+//!   aborted (`#aborted` of the orchestrator): a task that ends after it gets no entry, and the summary is not written;
 //! * once the footer is due (the orchestrator removes its listener before `endCommand`), neither is caught any more,
 //!   and a signal ends the process as it ends Node's. The one exception is a second copy of a signal already received
 //!   within the last half second: a signal sent to the process group reaches this process directly and again through
@@ -39,7 +48,10 @@ use std::time::{Duration, Instant, SystemTime};
 use task_runner_core::concurrent::types::{
     ConcurrentCommandConfig, ConcurrentRunnerOptions, ControlMessage, KillOthers, ProcessEvent, StdinMode,
 };
-use task_runner_core::{hash_file, write_entry, CacheEntry, CacheWriteError, ConcurrentRunner, RunProject, TaskKey};
+use task_runner_core::{
+    hash_file, lookup_entry, write_entry, CacheEntry, CacheLookup, CacheWriteError, ConcurrentRunner, RunProject,
+    TaskKey, TaskKeyer, WrittenEntry,
+};
 use tokio::sync::mpsc;
 
 use crate::collation::{collate, root_collation};
@@ -62,6 +74,9 @@ struct Planned {
     project_root: String,
     directory: PathBuf,
     environment: std::collections::HashMap<String, String>,
+    /// The entry the lookup of the plan found for a task of the first batch to start, `None` for a miss (or under
+    /// `--no-cache`). A later task is looked up again when it starts.
+    entry: Option<CacheEntry>,
 }
 
 /// A run whose tasks do not all hit, settled before anything is printed or started.
@@ -73,9 +88,22 @@ pub(super) struct Plan {
     tasks: Vec<Planned>,
     /// The order Node starts them in: by `id.localeCompare`, the projects depending on nothing.
     start_order: Vec<usize>,
+    /// Tasks in flight at once (`--parallel`, default 3).
+    slots: usize,
+    /// What keys a task again when it starts after the first batch.
+    keyer: TaskKeyer,
+    no_cache: bool,
     clock: Instant,
     /// How long asking the pinned tools and Node took, which Node does before it starts the clock of the run.
     probes: Duration,
+}
+
+/// What [`prepare`] settles before any task is keyed, so a run it hands to Node costs no file of a project.
+pub(super) struct Prepared {
+    /// The tasks in project order, their entries not looked up yet.
+    tasks: Vec<Planned>,
+    start_order: Vec<usize>,
+    slots: usize,
 }
 
 /// What the attempt settled about the run before it decided not every task hits.
@@ -83,9 +111,11 @@ pub(super) struct Context<'a> {
     pub(super) gates: &'a Gates,
     pub(super) target: &'a str,
     pub(super) projects: &'a [RunProject],
+    pub(super) keyer: &'a TaskKeyer,
+    pub(super) prepared: Prepared,
     /// Each task's key and the entry its lookup found, in project order.
     pub(super) tasks: Vec<(TaskKey, Option<CacheEntry>)>,
-    pub(super) slots: Option<usize>,
+    pub(super) no_cache: bool,
     pub(super) started: SystemTime,
     pub(super) clock: Instant,
 }
@@ -130,31 +160,21 @@ fn start_order(ids: &[&str]) -> Option<Vec<usize>> {
     order.windows(2).all(|pair| collate(ids[pair[0]], ids[pair[1]]).is_lt()).then_some(order)
 }
 
-/// Settles the run of the tasks of `context`. `None` sends the run to Node, naming the reason where it is one of the
-/// shapes this path does not answer.
-pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
+/// Settles what the run of the tasks of `keyer` needs that no key decides: the start order, the shell, each task's
+/// script, directory and environment, and that the summary can be written. `None` sends the run to Node, naming the
+/// reason where it is one of the shapes this path does not answer.
+pub(super) fn prepare(gates: &Gates, keyer: &TaskKeyer, slots: Option<usize>) -> Option<Prepared> {
     if !cfg!(unix) {
         return decline(reason::RUN_MISS_PLATFORM);
     }
 
-    let gates = context.gates;
-
-    // Tasks that run side by side, and a hit among the tasks of a run, are not answered yet.
-    if context.tasks.len() > 1 || context.tasks.iter().any(|(_, entry)| entry.is_some()) {
-        return None;
-    }
-
-    let ids: Vec<&str> = context.tasks.iter().map(|(key, _)| key.id.as_str()).collect();
+    let ids: Vec<&str> = keyer.tasks().iter().map(|task| task.id.as_str()).collect();
     let Some(start_order) = start_order(&ids) else {
         return decline(reason::RUN_MISS_ORDER);
     };
 
-    // The notice of a task that changes its own inputs names them, wrapped where the renderer wraps it.
-    if !context
-        .tasks
-        .iter()
-        .all(|(key, _)| fits_one_column(&key.id) && key.details.nodes.iter().all(|node| fits_one_column(&node[0])))
-    {
+    // The notice of a task that changes its own inputs names it, wrapped where the renderer wraps it.
+    if !ids.iter().all(|id| fits_one_column(id)) {
         return decline(reason::RUN_MISS_INPUT_PATHS);
     }
 
@@ -162,29 +182,56 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
         return decline(reason::RUN_MISS_SCRIPT_SHELL);
     }
 
-    let slots = context.slots.unwrap_or(DEFAULT_SLOTS);
-    let mut tasks = Vec::with_capacity(context.tasks.len());
+    let slots = slots.unwrap_or(DEFAULT_SLOTS);
+    let mut tasks = Vec::with_capacity(ids.len());
 
-    for (key, _) in context.tasks {
-        let project =
-            context.projects.iter().find(|project| key.id == format!("{}:{}", project.name, context.target))?;
+    for task in keyer.tasks() {
         // A task that hits now can miss once the tasks before it have run (see `execute`), so every task must be one
         // this path can start.
-        let script = project.script.clone().filter(|script| !script.is_empty())?;
-        let directory = gates.root.join(&project.root);
+        if task.command.is_empty() {
+            return None;
+        }
+
+        let directory = gates.root.join(&task.root);
         let Some(environment) = child_environment(&gates.root, &directory, slots) else {
             return decline(reason::RUN_MISS_ENVIRONMENT);
         };
 
-        tasks.push((Planned { script, project_root: project.root.clone(), directory, environment }, key));
+        tasks.push(Planned {
+            script: task.command.clone(),
+            project_root: task.root.clone(),
+            directory,
+            environment,
+            entry: None,
+        });
     }
 
     if !summary_is_writable(&gates.root) {
         return decline(reason::RUN_MISS_NOT_WRITABLE);
     }
 
+    Some(Prepared { tasks, start_order, slots })
+}
+
+/// Settles the run of the tasks of `context`, now keyed and looked up. `None` sends the run to Node, naming the reason
+/// where it is one of the shapes this path does not answer.
+pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
+    let gates = context.gates;
+    let Prepared { mut tasks, start_order, slots } = context.prepared;
+
+    // The notice of a task that changes its own inputs names them, wrapped where the renderer wraps it.
+    if !context.tasks.iter().all(|(key, _)| key.details.nodes.iter().all(|node| fits_one_column(&node[0]))) {
+        return decline(reason::RUN_MISS_INPUT_PATHS);
+    }
+
+    let mut keys = Vec::with_capacity(tasks.len());
+
+    for (planned, (key, entry)) in tasks.iter_mut().zip(context.tasks) {
+        planned.entry = entry;
+        keys.push(key);
+    }
+
     let now = SystemTime::now();
-    let (tasks, keys): (Vec<Planned>, Vec<TaskKey>) = tasks.into_iter().unzip();
     let finished: Vec<Finished> = keys
         .into_iter()
         .enumerate()
@@ -236,6 +283,9 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
         cache: gates.cache.clone(),
         tasks,
         start_order,
+        slots,
+        keyer: context.keyer.clone(),
+        no_cache: context.no_cache,
         clock: context.clock,
         probes: probed.took,
     })
@@ -454,12 +504,20 @@ fn write_failure_log(root: &Path, planned: &Planned, task: &Finished, output: &[
     }
 }
 
-/// The error the Node CLI ends a failed run with (`reportRunOutcome`), as its error handler prints it.
-fn failure_error(task: &Finished, output: &[u16]) -> String {
-    let tail = lossy(&error_tail(output));
-    let lines: Vec<String> = tail.split('\n').map(|line| format!("    {line}")).collect();
+/// The error the Node CLI ends a failed run with (`reportRunOutcome`), as its error handler prints it: each failed
+/// task with the end of its output, in the order the tasks ended.
+fn failure_error(failures: &[(&Finished, &[u16])]) -> String {
+    let details: Vec<String> = failures
+        .iter()
+        .map(|(task, output)| {
+            let tail = lossy(&error_tail(output));
+            let lines: Vec<String> = tail.split('\n').map(|line| format!("    {line}")).collect();
 
-    format!("Some tasks failed.\n  {} (exit {}):\n{}\n", task.key.id, task.code, lines.join("\n"))
+            format!("  {} (exit {}):\n{}", task.key.id, task.code, lines.join("\n"))
+        })
+        .collect();
+
+    format!("Some tasks failed.\n{}\n", details.join("\n"))
 }
 
 /// The line the Node run prints on stderr for a cache entry it could not write (`onWriteError` of the cache, through
@@ -519,13 +577,178 @@ fn print(stream: &mut impl Write, text: &str) {
     let _ = stream.write_all(text.as_bytes()).and_then(|()| stream.flush());
 }
 
-/// Runs the task of `plan` and ends the process the way the Node run ends, printing each part where Node prints it.
-/// Only the runtime and the signal handlers are set up before the header: a failure there still hands the run to
-/// Node, as nothing has been printed.
-pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
-        super::leave_to_node(raw_args)
+/// A task the runtime thread starts.
+struct Start {
+    index: usize,
+    config: ConcurrentCommandConfig,
+}
+
+/// Starts the thread that runs the tasks, each through a runner of its own as the Node executor starts each task
+/// (`runConcurrently` with one command), and sends back what each did with its index. The thread keeps running the
+/// tasks while this one hashes, writes and prints, as the runner of the Node addon keeps reading a task's pipes while
+/// the Node thread is busy. `None` when the runtime or the thread cannot be made.
+fn start_runner_thread(done: std::sync::mpsc::Sender<(usize, Ran)>) -> Option<mpsc::UnboundedSender<Start>> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+    let (starter, mut starts) = mpsc::unbounded_channel::<Start>();
+
+    std::thread::Builder::new()
+        .name("vis-run-tasks".to_owned())
+        .spawn(move || {
+            runtime.block_on(async move {
+                while let Some(start) = starts.recv().await {
+                    let done = done.clone();
+
+                    tokio::spawn(async move {
+                        let ran = run_task(start.config).await;
+
+                        let _ = done.send((start.index, ran));
+                    });
+                }
+
+                // The tasks run on until the process ends, which is how this thread ends.
+                std::future::pending::<()>().await;
+            });
+        })
+        .ok()?;
+
+    Some(starter)
+}
+
+/// The command a task runs with: its script under `/bin/sh`, in its project directory, with its own environment.
+fn command_of(planned: &mut Planned, id: &str) -> ConcurrentCommandConfig {
+    ConcurrentCommandConfig {
+        command: planned.script.clone(),
+        name: Some(id.to_owned()),
+        cwd: Some(planned.directory.to_string_lossy().into_owned()),
+        env: Some(std::mem::take(&mut planned.environment)),
+        shell: None,
+        stdin: StdinMode::Null,
+        inherit_env: Some(false),
+        pty_size: None,
+    }
+}
+
+/// The run as it goes: what each task found and did, and which ended in what order.
+struct Progress {
+    /// When each task started, by project order index; set as its batch starts it.
+    started: Vec<(SystemTime, Instant)>,
+    /// Whether a task's entry may be written: not when its key, computed again as it started, cannot be reproduced
+    /// or names an entry Node would replay in a way this module does not.
+    storable: Vec<bool>,
+    /// The tasks that ended, in the order they did.
+    ended: Vec<usize>,
+    /// The output of each failed task, in the order they ended.
+    failures: Vec<(usize, Vec<u16>)>,
+    /// The entries written, whose replaced copies are still being removed.
+    written: Vec<WrittenEntry>,
+}
+
+/// Keys the task `index` of `plan` again as it starts and looks the key up, as Node keys a task when it starts it:
+/// the tasks that ran before it may have changed its files. The entry of a hit, `None` for a task that runs. A key
+/// that cannot be reproduced, or an entry Node would replay in a way this module does not (a stored failure, one with
+/// outputs), can no longer send the run to Node: the task runs and its entry is not written.
+fn look_up_again(plan: &mut Plan, index: usize, progress: &mut Progress) -> Option<CacheEntry> {
+    let Ok(key) = plan.keyer.key(index) else {
+        progress.storable[index] = false;
+
+        return None;
     };
+    let found = if plan.no_cache { Ok(CacheLookup::Miss) } else { lookup_entry(&plan.cache, &key.hash) };
+
+    plan.answer.tasks[index].key = key;
+
+    match found {
+        Ok(CacheLookup::Hit(entry)) if entry.code == 0 => Some(entry),
+        Ok(CacheLookup::Miss) => None,
+        Ok(CacheLookup::Hit(_)) | Err(_) => {
+            progress.storable[index] = false;
+
+            None
+        }
+    }
+}
+
+/// Records the hit of task `index` and prints it, as the static renderer prints a task its lookup answered.
+fn finish_hit(plan: &mut Plan, index: usize, entry: CacheEntry, progress: &mut Progress, stdout: &mut impl Write) {
+    let (started, clock) = progress.started[index];
+    let task = &mut plan.answer.tasks[index];
+
+    task.status = Status::Hit;
+    task.code = entry.code;
+    task.terminal_output = entry.terminal_output;
+    task.started = started;
+    task.ended = SystemTime::now();
+    task.milliseconds = clock.elapsed().as_millis() as u64;
+
+    print(stdout, &plan.answer.finished(&plan.answer.tasks[index]));
+    progress.ended.push(index);
+}
+
+/// Records what task `index` did once it ended and follows the Node run's steps for it: the inputs it changed and the
+/// entry (when it exited 0 and no signal has come), the line and the output, the failure log.
+fn finish_run(
+    plan: &mut Plan,
+    index: usize,
+    ran: Ran,
+    progress: &mut Progress,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) {
+    let (started, clock) = progress.started[index];
+    let text = lossy(&ran.output);
+    let mut warnings = String::new();
+    // The orchestrator decides about the entry right after the task ends; a signal after that only reaches the summary.
+    let aborted_before_entry = signal_counts() != (0, 0);
+    let task = &mut plan.answer.tasks[index];
+
+    task.code = i64::from(ran.code);
+    task.status = if ran.code == 0 { Status::Success } else { Status::Failure };
+    task.terminal_output.clone_from(&text);
+    task.started = started;
+    task.ended = SystemTime::now();
+    task.milliseconds = clock.elapsed().as_millis() as u64;
+
+    if ran.code == 0 && !aborted_before_entry && progress.storable[index] {
+        task.self_modified = changed_inputs(&plan.root, &task.key);
+
+        if task.self_modified.is_empty() {
+            match write_entry(&plan.cache, &task.key.hash, 0, &text) {
+                Ok(entry) => progress.written.push(entry),
+                Err(error) => warnings.push_str(&write_warning(&error)),
+            }
+        }
+    }
+
+    print(stderr, &warnings);
+
+    let task = &plan.answer.tasks[index];
+
+    print(stdout, &plan.answer.finished(task));
+
+    if task.status == Status::Failure {
+        if !ran.output.is_empty() {
+            write_failure_log(&plan.root, &plan.tasks[index], task, &ran.output);
+        }
+
+        progress.failures.push((index, ran.output));
+    }
+
+    progress.ended.push(index);
+}
+
+/// Runs the tasks of `plan` and ends the process the way the Node run ends, printing each part where Node prints it.
+///
+/// The tasks start the way Node's scheduler starts tasks that depend on nothing: a batch fills the free slots in the
+/// start order, its `> <id>` lines are printed together, and the next batch starts once a task has ended. A hit is
+/// replayed as it starts (its lookup ends before any task that runs could); a task that runs is handed to the runtime
+/// thread. A failure stops nothing: the other tasks run to their end, as in Node, where each task has a runner of its
+/// own. Once a signal has come no task starts any more, and the ones that did not start are listed as skipped.
+///
+/// Only the runtime, its thread and the signal handlers are set up before the header: a failure there still hands the
+/// run to Node, as nothing has been printed.
+pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
+    let (done_sender, done) = std::sync::mpsc::channel();
+    let Some(starter) = start_runner_thread(done_sender) else { super::leave_to_node(raw_args) };
 
     if !catch_signals() {
         release_signals();
@@ -535,69 +758,96 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
     // The point of no return: from here on the run is this process's.
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
-    // The one task of the run: the first, and only, to start.
-    let index = plan.start_order[0];
-    let id = plan.answer.tasks[index].key.id.clone();
-
-    print(&mut stdout, &format!("{}{}", plan.answer.header(), plan.answer.look.start_line(&id)));
-
-    let config = ConcurrentCommandConfig {
-        command: plan.tasks[index].script.clone(),
-        name: Some(id),
-        cwd: Some(plan.tasks[index].directory.to_string_lossy().into_owned()),
-        env: Some(std::mem::take(&mut plan.tasks[index].environment)),
-        shell: None,
-        stdin: StdinMode::Null,
-        inherit_env: Some(false),
-        pty_size: None,
+    let count = plan.tasks.len();
+    let mut pending: std::collections::VecDeque<usize> = plan.start_order.iter().copied().collect();
+    let mut progress = Progress {
+        started: vec![(SystemTime::now(), Instant::now()); count],
+        storable: vec![true; count],
+        ended: Vec::with_capacity(count),
+        failures: Vec::new(),
+        written: Vec::new(),
     };
+    let mut running = 0;
+    let mut first_batch = true;
+
+    print(&mut stdout, &plan.answer.header());
     raise_open_files_limit();
 
-    let task_started = SystemTime::now();
-    let task_clock = Instant::now();
-    let ran = runtime.block_on(run_task(config));
-    let text = lossy(&ran.output);
-    let mut warnings = String::new();
-    let mut written = None;
-    // The orchestrator decides about the entry right after the task ends; a signal after that only reaches the summary.
-    let aborted_before_entry = signal_counts() != (0, 0);
+    loop {
+        // Node's loop starts no batch once a signal has come (`#aborted`).
+        let free = plan.slots.saturating_sub(running).min(pending.len());
 
-    {
-        let task = &mut plan.answer.tasks[index];
+        if free > 0 && signal_counts() == (0, 0) {
+            let batch: Vec<usize> = pending.drain(..free).collect();
+            let lines: String =
+                batch.iter().map(|&index| plan.answer.look.start_line(&plan.answer.tasks[index].key.id)).collect();
+            let mut hits = Vec::new();
 
-        task.code = i64::from(ran.code);
-        task.status = if ran.code == 0 { Status::Success } else { Status::Failure };
-        task.terminal_output.clone_from(&text);
-        task.started = task_started;
-        task.ended = SystemTime::now();
-        task.milliseconds = task_clock.elapsed().as_millis() as u64;
+            print(&mut stdout, &lines);
 
-        if ran.code == 0 && !aborted_before_entry {
-            task.self_modified = changed_inputs(&plan.root, &task.key);
+            for index in batch {
+                // Node takes a task's start as it begins to process it, one task of the batch after the other.
+                progress.started[index] = (SystemTime::now(), Instant::now());
+                running += 1;
 
-            if task.self_modified.is_empty() {
-                match write_entry(&plan.cache, &task.key.hash, 0, &text) {
-                    Ok(entry) => written = Some(entry),
-                    Err(error) => warnings.push_str(&write_warning(&error)),
+                // The first batch starts right after the plan keyed it, with nothing run in between.
+                let entry = if first_batch {
+                    plan.tasks[index].entry.take()
+                } else {
+                    look_up_again(&mut plan, index, &mut progress)
+                };
+
+                match entry {
+                    Some(entry) => hits.push((index, entry)),
+                    None => {
+                        let config = command_of(&mut plan.tasks[index], &plan.answer.tasks[index].key.id);
+
+                        // The thread only ends with the process.
+                        let _ = starter.send(Start { index, config });
+                    }
                 }
             }
+
+            first_batch = false;
+
+            for (index, entry) in hits {
+                running -= 1;
+                finish_hit(&mut plan, index, entry, &mut progress, &mut stdout);
+            }
+
+            continue;
         }
-    }
 
-    print(&mut stderr, &warnings);
+        if running == 0 {
+            break;
+        }
 
-    let task = &plan.answer.tasks[index];
-
-    print(&mut stdout, &plan.answer.finished(task));
-
-    if task.status == Status::Failure && !ran.output.is_empty() {
-        write_failure_log(&plan.root, &plan.tasks[index], task, &ran.output);
+        match done.recv_timeout(SIGNAL_POLL) {
+            Ok((index, ran)) => {
+                running -= 1;
+                finish_run(&mut plan, index, ran, &mut progress, &mut stdout, &mut stderr);
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            // The runtime thread is gone (it panicked): the tasks it ran cannot be told about any more.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => exit(1),
+        }
     }
 
     // The orchestrator's listener goes before the footer: from here a signal ends the process.
     release_signals();
 
     let aborted = signal_counts() != (0, 0);
+
+    // The tasks in the order they ended, then the ones a signal kept from starting.
+    let mut tasks: Vec<Option<Finished>> = std::mem::take(&mut plan.answer.tasks).into_iter().map(Some).collect();
+
+    for index in progress.ended.iter().copied() {
+        plan.answer.tasks.extend(tasks[index].take());
+    }
+
+    for index in pending {
+        plan.answer.tasks.extend(tasks[index].take().map(|task| Finished { status: Status::Skipped, ..task }));
+    }
 
     plan.answer.milliseconds = plan.clock.elapsed().saturating_sub(plan.probes).as_millis() as u64;
     plan.answer.ended = SystemTime::now();
@@ -618,12 +868,20 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
 
     print(&mut stdout, &plan.answer.timing_line());
 
-    if let Some(entry) = written {
+    for entry in progress.written {
         entry.wait_for_cleanup();
     }
 
-    if task.status == Status::Failure {
-        print(&mut stderr, &failure_error(task, &ran.output));
+    if !progress.failures.is_empty() {
+        let failed: Vec<(&Finished, &[u16])> = progress
+            .failures
+            .iter()
+            .filter_map(|(index, output)| {
+                plan.answer.tasks.iter().find(|task| task.graph_index == *index).map(|task| (task, output.as_slice()))
+            })
+            .collect();
+
+        print(&mut stderr, &failure_error(&failed));
 
         exit(1);
     }
@@ -695,20 +953,28 @@ mod tests {
         let output: Vec<u16> = "out-line\nerr-line\n".encode_utf16().collect();
 
         assert_eq!(
-            failure_error(&finished("p1:build", 3), &output),
+            failure_error(&[(&finished("p1:build", 3), &output)]),
             "Some tasks failed.\n  p1:build (exit 3):\n    out-line\n    err-line\n    \n"
         );
         assert_eq!(
-            failure_error(&finished("p1:build", 143), &[]),
+            failure_error(&[(&finished("p1:build", 143), &[])]),
             "Some tasks failed.\n  p1:build (exit 143):\n    \n"
         );
 
         let long: Vec<u16> = format!("{}\nend", "z".repeat(2100)).encode_utf16().collect();
-        let error = failure_error(&finished("p1:build", 1), &long);
+        let error = failure_error(&[(&finished("p1:build", 1), &long)]);
 
         assert!(error.starts_with(&format!(
             "Some tasks failed.\n  p1:build (exit 1):\n    \u{2026}{}\n    end\n",
             "z".repeat(1996)
         )));
+
+        // Two failures, in the order they ended (`p2` then `p4`), as Node printed them.
+        let (two, four): (Vec<u16>, Vec<u16>) = ("two\n".encode_utf16().collect(), "four\n".encode_utf16().collect());
+
+        assert_eq!(
+            failure_error(&[(&finished("p2:build", 3), &two), (&finished("p4:build", 5), &four)]),
+            "Some tasks failed.\n  p2:build (exit 3):\n    two\n    \n  p4:build (exit 5):\n    four\n    \n"
+        );
     }
 }
