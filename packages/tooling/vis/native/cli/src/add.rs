@@ -11,7 +11,8 @@
 //! - packages: plain `name[@spec]` or `@scope/name[@spec]`, none of them a typosquat of the blocklist;
 //! - context, workspace root and config: the gates of `vis install` (`install::setup`), plus a config without a
 //!   `security` or `install` key, which `requires_node` already covers (the marshalls, the Socket.dev check and every
-//!   other provider are configured there, so none is on);
+//!   other provider are configured there, so none is on); a `packageManager` pin is run through Corepack as for
+//!   `install`;
 //! - the marshall check, unless `--no-marshall-check` skips it: see [`crate::marshall_check`]. A run in which a marshall
 //!   finds something (Node then prints a table and may prompt), or this binary cannot tell, is Node's. Of the
 //!   `MARSHALL_*` variables only the `MARSHALL_DISABLE_*` of the marshalls the check runs are read; any other one
@@ -27,7 +28,7 @@ use std::ffi::OsString;
 use vis_core::resolve::{resolve_add, AddOptions};
 
 use crate::inspect::commit;
-use crate::pm_run::{filter_value, on_path, security_notices, setup_allowing, term_is_plain, ManagerRun, Root};
+use crate::pm_run::{filter_value, on_path, security_notices, setup_through_corepack, term_is_plain, ManagerRun, Root};
 use crate::typosquat;
 
 /// What the flags asked for.
@@ -106,7 +107,7 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
 
     // The `MARSHALL_DISABLE_*` variables of the marshalls the check runs are its own to read; any other `MARSHALL_*`
     // variable changes what Node does before it installs.
-    let setup = setup_allowing(args, raw, &crate::marshall_check::disable_variables())?;
+    let setup = setup_through_corepack(args, raw, &crate::marshall_check::disable_variables())?;
 
     // Its output has only been compared with Node's where no colour is on and `TERM` leaves the terminal unknown.
     if setup.layout.colour || !term_is_plain() {
@@ -148,8 +149,11 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
         args.push("--ignore-scripts".to_owned());
     }
 
+    // Through Corepack the program is `corepack`, which the pin's gate found on `PATH`.
+    let (bin, args) = setup.command_line(resolved.bin, args);
+
     // A manager that is not on `PATH` fails in Node with its own report.
-    if !on_path(&resolved.bin) {
+    if !on_path(&bin) {
         return None;
     }
 
@@ -158,7 +162,7 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
     Some(Plan {
         run: ManagerRun {
             args,
-            bin: resolved.bin,
+            bin,
             cwd: setup.cwd.clone(),
             notices,
             root: (setup.root == Root::Here).then_some(setup.cwd),

@@ -35,11 +35,30 @@ pub(crate) struct Setup {
     pub(crate) version: String,
     pub(crate) root: Root,
     pub(crate) layout: Layout,
+    /// Node starts the manager as `corepack <manager> ...` (see [`Setup::command_line`]).
+    pub(crate) corepack: bool,
 }
 
-/// The gates `install` and `add` share: a unix platform, valid UTF-8 arguments, a CI context, a working
-/// directory that is no root or the only root, a config the native path can read, and a manager Node would
-/// pick the same way. `None` delegates.
+impl Setup {
+    /// The program and arguments Node starts for `bin` and `args` (what the resolver chose), as `applyCorepack` decides:
+    /// `corepack <manager> args` when the run goes through Corepack and the command is the manager's own, the command
+    /// itself otherwise (the resolver names another binary for some forms, such as the global `add` of pnpm, and Node
+    /// starts that one unwrapped).
+    pub(crate) fn command_line(&self, bin: String, mut args: Vec<String>) -> (String, Vec<String>) {
+        if !self.corepack || bin != self.manager {
+            return (bin, args);
+        }
+
+        args.insert(0, bin);
+
+        ("corepack".to_owned(), args)
+    }
+}
+
+/// The gates `info`, `update` and `check` share with the commands below: a unix platform, valid UTF-8 arguments, a CI context, a
+/// working directory that is no root or the only root, a config the native path can read, and a manager Node would
+/// pick the same way, with no `packageManager` pin anywhere (Node runs a pinned manager through Corepack, which these
+/// do not). `None` delegates.
 pub(crate) fn setup(args: &[String], raw: &[OsString]) -> Option<Setup> {
     setup_allowing(args, raw, &[])
 }
@@ -47,6 +66,17 @@ pub(crate) fn setup(args: &[String], raw: &[OsString]) -> Option<Setup> {
 /// [`setup`], with the `MARSHALL_*` variables named in `allowed` left to the command to read (they change nothing
 /// the gates decide).
 pub(crate) fn setup_allowing(args: &[String], raw: &[OsString], allowed: &[String]) -> Option<Setup> {
+    gates(args, raw, allowed, false)
+}
+
+/// [`setup`] for the commands that start the manager as Node does when a pin names it: through Corepack where
+/// `corepack` is on `PATH`, directly where it is not (see [`crate::pm_detect::start_for`]). The `MARSHALL_*` variables
+/// named in `allowed` are left to the command to read (they change nothing the gates decide).
+pub(crate) fn setup_through_corepack(args: &[String], raw: &[OsString], allowed: &[String]) -> Option<Setup> {
+    gates(args, raw, allowed, true)
+}
+
+fn gates(args: &[String], raw: &[OsString], allowed: &[String], corepack: bool) -> Option<Setup> {
     // Windows keeps the Node path: it runs the package manager through a shell there.
     if !cfg!(unix) || raw.iter().any(|argument| argument.to_str().is_none()) {
         return None;
@@ -67,7 +97,7 @@ pub(crate) fn setup_allowing(args: &[String], raw: &[OsString], allowed: &[Strin
         .any(|directory| crate::node_context::ROOT_MARKERS.iter().any(|name| directory.join(name).exists()))
         || ["lerna.json", "turbo.json"].iter().any(|name| cwd.join(name).exists())
         || crate::node_context::any_ancestor_has(&cwd, &crate::node_context::DENO_FILES)
-        || crate::pm_detect::ancestor_pins_package_manager(&cwd)
+        || (!corepack && crate::pm_detect::ancestor_pins_package_manager(&cwd))
     {
         return None;
     }
@@ -88,7 +118,19 @@ pub(crate) fn setup_allowing(args: &[String], raw: &[OsString], allowed: &[Strin
 
     let version = detected.version.filter(|version| !version.is_empty()).unwrap_or_else(|| "latest".to_owned());
 
-    Some(Setup { cwd, manager, version, root, layout })
+    let through_corepack = corepack && {
+        // The manifest of `cwd` is the only one (the markers above it have been ruled out), so it holds the only pin. A
+        // lockfile of another manager than the pin names is left alone: which of the two Node's steps follow is not ported.
+        let pinned = crate::pm_detect::manifest_pin(&cwd) != crate::pm_detect::Pin::Absent;
+
+        if pinned && root_search::lockfile_managers(&cwd).iter().any(|found| found.name() != manager) {
+            return None;
+        }
+
+        crate::pm_detect::start_for(&cwd, &manager)? == crate::pm_detect::Start::Corepack
+    };
+
+    Some(Setup { cwd, manager, version, root, layout, corepack: through_corepack })
 }
 
 /// Whether `TERM` leaves the terminal unknown (unset, `dumb` or `mono`), the only environment in which the output of the
@@ -141,7 +183,24 @@ fn root_here(cwd: &Path) -> Option<Root> {
     // root anywhere (nothing above holds a marker). Node reads `package.json` for a `packageManager`
     // pin then, and the native path leaves an unparsable one alone.
     let [manager] = managers.as_slice() else {
-        return (managers.is_empty() && (!manifest.exists() || read_json(&manifest).is_some())).then_some(Root::None);
+        if !managers.is_empty() || (manifest.exists() && read_json(&manifest).is_none()) {
+            return None;
+        }
+
+        // A `packageManager` pin in this manifest is the marker the search stops at, and names the manager whose
+        // workspace file or key makes this directory the root. (Only a caller that has accepted a pin gets here with
+        // one; the others delegate before.)
+        return match crate::pm_detect::manifest_pin(cwd) {
+            crate::pm_detect::Pin::Exact(name) => {
+                let pinned = [root_search::Manager::Npm, root_search::Manager::Yarn, root_search::Manager::Pnpm]
+                    .into_iter()
+                    .find(|manager| manager.name() == name);
+
+                Some(if root_search::is_workspace_root(cwd, pinned)? { Root::Here } else { Root::None })
+            }
+            crate::pm_detect::Pin::Absent => Some(Root::None),
+            crate::pm_detect::Pin::Other => None,
+        };
     };
 
     Some(if root_search::is_workspace_root(cwd, Some(*manager))? { Root::Here } else { Root::None })
@@ -325,6 +384,30 @@ mod tests {
         assert_eq!(command.get_current_dir(), Some(Path::new("/work")));
         assert_eq!(env_of(&command, "CEREBRO_OUTPUT_LEVEL").as_deref(), Some("32"));
         assert_eq!(env_of(&command, "VIS_MONOREPO_ROOT").as_deref(), Some("/work"));
+    }
+
+    fn setup(manager: &str, corepack: bool) -> Setup {
+        Setup {
+            cwd: PathBuf::from("/work"),
+            manager: manager.to_owned(),
+            version: "latest".to_owned(),
+            root: Root::None,
+            layout: Layout { width: 80, colour: false },
+            corepack,
+        }
+    }
+
+    #[test]
+    fn corepack_wraps_the_managers_own_command_and_nothing_else() {
+        let args = || vec!["install".to_owned(), "--offline".to_owned()];
+
+        assert_eq!(
+            setup("pnpm", true).command_line("pnpm".to_owned(), args()),
+            ("corepack".to_owned(), vec!["pnpm".to_owned(), "install".to_owned(), "--offline".to_owned()])
+        );
+        // The resolver names npm for the global add of pnpm, which Node starts as it is.
+        assert_eq!(setup("pnpm", true).command_line("npm".to_owned(), args()), ("npm".to_owned(), args()));
+        assert_eq!(setup("pnpm", false).command_line("pnpm".to_owned(), args()), ("pnpm".to_owned(), args()));
     }
 
     #[test]

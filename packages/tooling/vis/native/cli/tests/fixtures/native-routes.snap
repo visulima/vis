@@ -679,6 +679,7 @@
 ["add","react","--no-marshall-check","--to","web"] => add
 ["add","react","--no-marshall-check","-D","-D"] => add
 ["add","react","--no-marshall-check","-F","app","lodash"] => add
+["add","react","--no-marshall-check","-g"] => add
 ["add","react","--no-marshall-check","-r"] => add
 ["add","react","--save-types"] => add
 ["add","react","-g","-w","-O","-P","--workspace","--no-marshall-check"] => add

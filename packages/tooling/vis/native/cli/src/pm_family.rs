@@ -16,7 +16,7 @@ use vis_core::resolve::{
 };
 
 use crate::error::{self, WrapperError};
-use crate::pm_detect::{ancestor_pins_package_manager, installer_selected_by_environment};
+use crate::pm_detect::{ancestor_pins_package_manager, corepack_applies, installer_selected_by_environment};
 use crate::pm_run::run_resolved;
 
 /// A token is a "known" flag if it matches one of `bools` (a switch) or `values`
@@ -176,8 +176,11 @@ pub fn run(full_args: &[String], raw_args: &[OsString]) -> ! {
         crate::process::delegate_because(reason, kind, raw_args);
     }
 
+    // Node starts the manager as `corepack <manager> ...` when a pin names one and `corepack` is on `PATH`, with or
+    // without a config, which this path does not do.
     if security_checked_by_node
         || (pinned.is_some() && pin.is_none() && !ignored_by_node)
+        || corepack_applies(&cwd)
         || at_workspace_root
         || (config != crate::vis_config::ConfigState::Absent
             && (installer_selected_by_environment()

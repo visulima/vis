@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
+import { corepackStubSource } from "./corepack-stub";
 
 /**
  * The marshall check of `vis add` exists twice: the Node handler (`src/commands/add/handler.ts`, `runMarshallPipeline`) and the
@@ -216,7 +217,11 @@ const SERVICES_OFF = { MARSHALL_DISABLE_ARCHIVED_REPO: "1", MARSHALL_DISABLE_DOW
 
 interface Case {
     args: string[];
+    /** A stub `corepack` is on PATH of both sides. */
+    corepack?: boolean;
     env?: Record<string, string>;
+    /** Files written over the project's. */
+    files?: Record<string, string>;
     label?: string;
     seed?: boolean;
 }
@@ -242,9 +247,16 @@ describe.skipIf(!ready)("vis add marshall check: native vs Node", () => {
     });
 
     /** Both sides run the same call and must end the same way, caches included; the native side answers. */
-    const expectParity = ({ args, env, seed = true }: Case): Run => {
-        const nodeSide = project("node", seed);
-        const nativeSide = project("native", seed);
+    const expectParity = ({ args, corepack = false, env, files, seed = true }: Case): Run => {
+        const nodeSide = project("node", seed, files);
+        const nativeSide = project("native", seed, files);
+
+        if (corepack) {
+            for (const side of [nodeSide, nativeSide]) {
+                writeFileSync(join(side.bindir, "corepack"), corepackStubSource("log"));
+                chmodSync(join(side.bindir, "corepack"), 0o755);
+            }
+        }
 
         counter += 1;
 
@@ -253,7 +265,7 @@ describe.skipIf(!ready)("vis add marshall check: native vs Node", () => {
 
         expect(native.stdout, `native stderr: ${native.stderr}`).not.toContain(marker);
         expect(native).toStrictEqual(node);
-        expect(node.log).toMatch(/^(bun|npm|pnpm|yarn):/m);
+        expect(node.log).toMatch(corepack ? /^corepack:pnpm add /m : /^(bun|npm|pnpm|yarn):/m);
         expect(homeState(nativeSide.home)).toStrictEqual(homeState(nodeSide.home));
 
         return native;
@@ -289,6 +301,17 @@ describe.skipIf(!ready)("vis add marshall check: native vs Node", () => {
             expect.hasAssertions();
 
             expectParity(parity);
+        });
+
+        // A `packageManager` pin makes Node start the manager through Corepack where one is on PATH, after the same check.
+        it.each([
+            { args: ["add", "calm@1.2.0"], corepack: true, label: "a pinned project with corepack on PATH" },
+            { args: ["add", "-D", "calm@1.1.0", "second@2.1.0", "-E"], corepack: true, label: "two pinned packages with corepack on PATH" },
+            { args: ["add", "calm@1.2.0"], corepack: false, label: "a pinned project without corepack on PATH" },
+        ] satisfies Case[])("answers $label", (parity: Case) => {
+            expect.hasAssertions();
+
+            expectParity({ ...parity, files: { "package.json": JSON.stringify({ name: "app", packageManager: "pnpm@9.0.0", version: "1.0.0" }) } });
         });
 
         it("answers with the services off and caches nothing but the packuments", () => {
