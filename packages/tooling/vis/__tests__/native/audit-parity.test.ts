@@ -139,14 +139,21 @@ interface Case {
     files?: Files;
 
     /**
-     * Compare stderr as a set of lines. Node's own warning about an unreadable extra CA file is written when the TLS
-     * context is first created, which races with the progress line, so two runs of Node itself print the two lines in
-     * either order.
+     * Ignore where Node's own warning about an unreadable extra CA file sits among the other stderr lines. It is written
+     * when the TLS context is first created, which races with the progress line, so two runs of Node itself print the
+     * two in either order. Every other line is compared in order.
      */
     unorderedStderr?: boolean;
 }
 
-const sortedStderr = (outcome: Outcome): Outcome => { return { ...outcome, stderr: outcome.stderr.split("\n").sort().join("\n") }; };
+const CA_WARNING = /^Warning: Ignoring extra certs from /;
+
+/** The outcome with Node's racing CA warning moved behind the other stderr lines, which keep their order. */
+const withCaWarningLast = (outcome: Outcome): Outcome => {
+    const lines = outcome.stderr.split("\n");
+
+    return { ...outcome, stderr: [...lines.filter((line) => !CA_WARNING.test(line)), ...lines.filter((line) => CA_WARNING.test(line))].join("\n") };
+};
 
 /** The binary hands the run to Node before it asks OSV, and the delegated run prints what Node prints. */
 const expectHandOver = ({ args = NATIVE_ARGS, extra = {}, files = withLock(lockV9(BASIC)), unorderedStderr = false }: Case): Result => {
@@ -164,7 +171,7 @@ const expectHandOver = ({ args = NATIVE_ARGS, extra = {}, files = withLock(lockV
 
     const delegated = harness.runNative(args, nativeRoot, { ...extra, VIS_FALLBACK_ENTRY: nodeEntry, VIS_NODE: wrapper });
 
-    const compared = unorderedStderr ? sortedStderr : (outcome: Outcome): Outcome => outcome;
+    const compared = unorderedStderr ? withCaWarningLast : (outcome: Outcome): Outcome => outcome;
 
     expect(compared(outcomeOf(delegated, nativeRoot))).toStrictEqual(compared(outcomeOf(node, nodeRoot)));
 
@@ -240,7 +247,6 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             { HTTPS_PROXY: "http://127.0.0.1:9" },
             { HTTP_PROXY: "http://127.0.0.1:9" },
             { ALL_PROXY: "http://127.0.0.1:9" },
-            { NODE_EXTRA_CA_CERTS: "/nonexistent/ca.pem" },
             { SSL_CERT_FILE: "/nonexistent/ca.pem" },
             { NODE_TLS_REJECT_UNAUTHORIZED: "0" },
             { VIS_AUDIT_BACKEND: "vis" },
@@ -254,7 +260,13 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         ])("hands over a run with %j", (extra) => {
             expect.hasAssertions();
 
-            expectHandOver({ extra, unorderedStderr: "NODE_EXTRA_CA_CERTS" in extra });
+            expectHandOver({ extra });
+        });
+
+        it("hands over a run with an unreadable extra CA file, whose warning Node orders against its progress line by chance", () => {
+            expect.hasAssertions();
+
+            expectHandOver({ extra: { NODE_EXTRA_CA_CERTS: "/nonexistent/ca.pem" }, unorderedStderr: true });
         });
 
         // The Node runtime warns on stderr, with its process id, about `FORCE_COLOR` together with `NO_COLOR`.
