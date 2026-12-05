@@ -1,3 +1,9 @@
+## @visulima/task-runner [4.0.0-next.6](https://github.com/visulima/vis/compare/@visulima/task-runner@4.0.0-next.5...@visulima/task-runner@4.0.0-next.6) (2026-12-05)
+
+### Bug Fixes
+
+* **vis:** print a failed cache or summary write as the Node run prints it ([c839613](https://github.com/visulima/vis/commit/c8396132cfdf70e57f8d89cb78a362e9ddfdd3a9))
+
 ## @visulima/task-runner [4.0.0-next.5](https://github.com/visulima/vis/compare/@visulima/task-runner@4.0.0-next.4...@visulima/task-runner@4.0.0-next.5) (2026-12-05)
 
 ### Features
