@@ -137,10 +137,19 @@ interface Case {
     args?: string[];
     extra?: Record<string, string>;
     files?: Files;
+
+    /**
+     * Compare stderr as a set of lines. Node's own warning about an unreadable extra CA file is written when the TLS
+     * context is first created, which races with the progress line, so two runs of Node itself print the two lines in
+     * either order.
+     */
+    unorderedStderr?: boolean;
 }
 
+const sortedStderr = (outcome: Outcome): Outcome => { return { ...outcome, stderr: outcome.stderr.split("\n").sort().join("\n") }; };
+
 /** The binary hands the run to Node before it asks OSV, and the delegated run prints what Node prints. */
-const expectHandOver = ({ args = NATIVE_ARGS, extra = {}, files = withLock(lockV9(BASIC)) }: Case): Result => {
+const expectHandOver = ({ args = NATIVE_ARGS, extra = {}, files = withLock(lockV9(BASIC)), unorderedStderr = false }: Case): Result => {
     const [nodeRoot, nativeRoot] = harness.pair(files);
     const node = runNode(args, nodeRoot, extra);
     const probeRoot = harness.materialize("native", files);
@@ -155,7 +164,9 @@ const expectHandOver = ({ args = NATIVE_ARGS, extra = {}, files = withLock(lockV
 
     const delegated = harness.runNative(args, nativeRoot, { ...extra, VIS_FALLBACK_ENTRY: nodeEntry, VIS_NODE: wrapper });
 
-    expect(outcomeOf(delegated, nativeRoot)).toStrictEqual(outcomeOf(node, nodeRoot));
+    const compared = unorderedStderr ? sortedStderr : (outcome: Outcome): Outcome => outcome;
+
+    expect(compared(outcomeOf(delegated, nativeRoot))).toStrictEqual(compared(outcomeOf(node, nodeRoot)));
 
     return node;
 };
@@ -243,7 +254,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         ])("hands over a run with %j", (extra) => {
             expect.hasAssertions();
 
-            expectHandOver({ extra });
+            expectHandOver({ extra, unorderedStderr: "NODE_EXTRA_CA_CERTS" in extra });
         });
 
         // The Node runtime warns on stderr, with its process id, about `FORCE_COLOR` together with `NO_COLOR`.

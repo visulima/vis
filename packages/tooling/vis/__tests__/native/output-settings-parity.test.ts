@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
@@ -56,6 +56,13 @@ interface Case {
     /** Files written on top of the second commit of a git repository (the first holds `files`). */
     changed?: Files;
     files: Files;
+
+    /**
+     * Modification times (seconds) of files below the workspace, set after they are written. A command that picks the
+     * newest of several files (`cache why` takes the newest run summary) must not leave the pick to how close together
+     * the files were written.
+     */
+    mtimes?: Record<string, number>;
     /** Whether the run needs a git repository. */
     repository?: boolean;
 }
@@ -75,7 +82,12 @@ const FULL: Record<string, Case> = {
     affected: { args: ["affected", "build", "--sparse-checkout", "--base=HEAD~1", "--head=HEAD"], changed: { "packages/a/src.ts": "x\n" }, files: workspaceFiles(app("a")), repository: true },
     "cache hash": { args: ["cache", "hash", "app:build"], files: tree(join(fixtures, "cache-hash", "recorded")) },
     "cache hash --format json": { args: ["cache", "hash", "app:build", "--format", "json"], files: tree(join(fixtures, "cache-hash", "recorded")) },
-    "cache why": { args: ["cache", "why", "app:build"], files: tree(join(fixtures, "cache-hash", "recorded")) },
+    "cache why": {
+        args: ["cache", "why", "app:build"],
+        files: tree(join(fixtures, "cache-hash", "recorded")),
+        // The two recorded runs get an hour between them: written together, which one is newer is up to the clock.
+        mtimes: { ".vis/runs/empty-key.json": 1_700_000_000, ".vis/runs/older-run.json": 1_700_003_600 },
+    },
     clean: { args: ["clean", "--dry-run"], files: workspaceFiles({ ...app("a"), "node_modules/x/index.js": "x\n", "packages/a/node_modules/y/index.js": "y\n" }) },
     ignore: { args: ["ignore", "--target", "docker"], files: workspaceFiles(app("a")) },
     list: { args: ["list"], files: tree(join(fixtures, "list", "basic")) },
@@ -128,6 +140,10 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
     /** A repository holding `files`, and `changed` on top of a second commit; the dates are fixed so both sides' objects match. */
     const prepare = (root: string, spec: Case): void => {
+        for (const [name, time] of Object.entries(spec.mtimes ?? {})) {
+            utimesSync(join(root, name), time, time);
+        }
+
         if (spec.repository !== true) {
             return;
         }
