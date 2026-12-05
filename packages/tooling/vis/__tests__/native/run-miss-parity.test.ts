@@ -519,6 +519,12 @@ describe.skipIf(!runnable || !readsNpmConfig)("vis run, one task that misses: na
         expectParity("echo configured && exit 2", ["run", "build"], baseEnvironment(), {}, config);
     });
 
+    it("answers a run whose NODE_OPTIONS only sets the heap sizes like Node", () => {
+        expect.hasAssertions();
+
+        expectParity("echo heap=$NODE_OPTIONS", ["run", "build"], baseEnvironment({ NODE_OPTIONS: "--max-old-space-size=4096 --max-semi-space-size=64" }));
+    });
+
     it("gives the task the same signal dispositions as Node", () => {
         expect.hasAssertions();
 
@@ -641,6 +647,9 @@ describe.skipIf(!runnable || !readsNpmConfig)("vis run, one task that misses: na
         ["an input path that is not ASCII", { "packages/p1/src/über.ts": "export {};\n" }, {}, "a task id or input path with characters the binary does not lay out"],
         ["a vis.config the binary cannot read", { "vis.config.ts": "export default { taskRunner: { parallel: 2 } };\n" }, {}, undefined],
         ["a remote cache", {}, { TURBO_API: "https://cache.example" }, undefined],
+        // The Node CLI runs the preload in its own process, so the task inherits what it sets; the binary does not run it.
+        ["a NODE_OPTIONS preload", { "preload.cjs": "process.env.PRELOAD_VAR = \"from-preload\";\n" }, { NODE_OPTIONS: "--require=./preload.cjs" }, "a NODE_OPTIONS setting other than the heap sizes"],
+        ["a NODE_OPTIONS import", {}, { NODE_OPTIONS: "--import=data:text/javascript,0 --max-old-space-size=4096" }, "a NODE_OPTIONS setting other than the heap sizes"],
     ])("hands a run with %s to Node before the task starts", (_name, files, env, reason) => {
         expect.hasAssertions();
 

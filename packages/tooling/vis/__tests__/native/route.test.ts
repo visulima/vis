@@ -1383,6 +1383,17 @@ describe("launcher routing (bin/route.mjs)", () => {
                 },
             );
 
+            it("keeps a run with a NODE_OPTIONS setting other than the heap sizes in Node", () => {
+                expect.assertions(4);
+
+                const run = (options: string) => routesToNative(["run", "build"], "linux", { ...ci, NODE_OPTIONS: options }, "/work/app", false, unixRoot, cache);
+
+                expect(run("--max-old-space-size=4096 --max-semi-space-size=64")).toBe(true);
+                expect(run("--require=./preload.cjs")).toBe(false);
+                expect(run("--import ./preload.mjs")).toBe(false);
+                expect(run("--max-old-space-size=4096\v")).toBe(false);
+            });
+
             it("keeps the flags in Node on Windows", () => {
                 expect.assertions(2);
 

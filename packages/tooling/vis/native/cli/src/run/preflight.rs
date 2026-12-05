@@ -71,6 +71,23 @@ pub(super) fn is_cerebro_variable(name: &str, ignore_case: bool) -> bool {
     }
 }
 
+/// Whether a `NODE_OPTIONS` value changes nothing a run shows or hands its task: unset, or only the heap sizes
+/// (`--max-old-space-size=<n>`, `--max-semi-space-size=<n>`). Every other option is the Node process's own: a preload
+/// (`--require`, `--import`) or a loader runs code that can print or set variables the task then inherits, an
+/// `--env-file` sets variables, an inspector prints, and so on.
+pub(super) fn node_options_are_inert(value: Option<&std::ffi::OsStr>) -> bool {
+    let Some(value) = value else { return true };
+    let Some(text) = value.to_str() else { return false };
+
+    text.split_ascii_whitespace().all(|option| {
+        ["--max-old-space-size=", "--max-semi-space-size="].iter().any(|prefix| {
+            option
+                .strip_prefix(prefix)
+                .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+        })
+    })
+}
+
 /// The part of the context only the process knows: where the output goes, which variables are set,
 /// who started the binary. The workspace is looked at later. `None` means "Node answers".
 fn environment_look(args: &[String]) -> Option<Look> {
@@ -80,6 +97,10 @@ fn environment_look(args: &[String]) -> Option<Look> {
 
     if NODE_ONLY_VARIABLES.iter().any(|name| variable_set(name)) {
         return None;
+    }
+
+    if !node_options_are_inert(env::var_os("NODE_OPTIONS").as_deref()) {
+        return decline(reason::RUN_NODE_OPTIONS);
     }
 
     // Windows names its variables without regard to case, and Node reads `process.env.CEREBRO_*` the same way.

@@ -256,6 +256,14 @@ const taskCacheMayExist = (cwd) => {
     return existsSync(join(cwd, "node_modules", ".cache", "vis"));
 };
 
+// Whether `NODE_OPTIONS` is unset or only sizes the heap (`node_options_are_inert` in `native/cli/src/run/preflight.rs`).
+// Any other option (a preload, a loader, an env file, an inspector) runs in the Node CLI's own process and can print or
+// set variables its tasks inherit, which the binary does not reproduce.
+const NODE_OPTIONS_SEPARATOR = /[\t\n\f\r ]+/;
+const HEAP_SIZE_OPTION = /^--max-(?:old|semi)-space-size=\d+$/;
+
+const nodeOptionsAreInert = (value) => value === undefined || value.split(NODE_OPTIONS_SEPARATOR).every((option) => option === "" || HEAP_SIZE_OPTION.test(option));
+
 // The flags the binary takes after the target of `vis run` (`parse` in `native/cli/src/run/mod.rs`, which checks the
 // value of `--parallel=`): only for a run of one task, and not on Windows.
 const RUN_NATIVE_FLAG = /^--no-cache$|^--parallel=/;
@@ -283,6 +291,7 @@ const runMayRunNatively = (platform, environment, args, cwd, interactive, holdsM
 
     if (
         RUN_NODE_ONLY_VARIABLES.some((key) => environment[key] !== undefined)
+        || !nodeOptionsAreInert(environment.NODE_OPTIONS)
         || ["debug", "test"].includes(environment.NODE_ENV)
         // Windows reads its variables without regard to case, and so does Node's `process.env`.
         || Object.keys(environment).some((key) => (platform === "win32" ? key.toUpperCase() : key).startsWith("CEREBRO_"))

@@ -575,6 +575,36 @@ mod tests {
     }
 
     #[test]
+    fn only_heap_sizes_in_node_options_leave_the_run_native() {
+        use std::ffi::OsStr;
+
+        let inert = |text: &str| preflight::node_options_are_inert(Some(OsStr::new(text)));
+
+        assert!(preflight::node_options_are_inert(None));
+        assert!(inert(""));
+        assert!(inert("--max-old-space-size=4096"));
+        assert!(inert("  --max-old-space-size=4096 --max-semi-space-size=64 "));
+
+        for text in [
+            "--require=./preload.cjs",
+            "--require ./preload.cjs",
+            "-r ./preload.cjs",
+            "--import=./preload.mjs",
+            "--loader=./loader.mjs",
+            "--experimental-loader ./loader.mjs",
+            "--env-file=.env",
+            "--inspect",
+            "--max-old-space-size=",
+            "--max-old-space-size=4g",
+            "--max_old_space_size=4096",
+            "--max-old-space-size=4096 --trace-warnings",
+            "\"--max-old-space-size=4096\"",
+        ] {
+            assert!(!inert(text), "{text}");
+        }
+    }
+
+    #[test]
     fn a_cerebro_variable_is_matched_up_to_case_only_where_the_platform_ignores_case() {
         assert!(is_cerebro_variable("CEREBRO_OUTPUT_LEVEL", false));
         assert!(!is_cerebro_variable("cerebro_output_level", false));
