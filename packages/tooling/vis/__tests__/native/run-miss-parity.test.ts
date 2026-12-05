@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
     chmodSync,
     closeSync,
@@ -76,8 +77,13 @@ const home = mkdtempSync(join(tmpdir(), "vis-run-miss-home-"));
  * An environment built from scratch: CI, the `PATH` that finds `node` and `npm`, and on macOS the text encoding variable
  * the Node runtime would otherwise rewrite (which the binary then leaves to Node).
  */
-const baseEnvironment = (extra: Record<string, string> = {}): Record<string, string> => {
-    const env: Record<string, string> = { CI: "1", HOME: home, PATH: process.env["PATH"] ?? "" };
+const baseEnvironment = (extra: Record<string, string> = {}, ci = true): Record<string, string> => {
+    const env: Record<string, string> = { HOME: home, PATH: process.env["PATH"] ?? "" };
+
+    if (ci) {
+        env["CI"] = "1";
+    }
+
     const encoding = process.env["__CF_USER_TEXT_ENCODING"];
 
     if (encoding !== undefined) {
@@ -323,20 +329,42 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, one task that
     };
 
     /** Runs the same fresh workspace through Node and the binary, and checks that they printed, wrote and ended alike. */
+
+    /**
+     * What a run left under a home of its own: every path, the workspace's bucket (`workspaces/&lt;hash of the root>`)
+     * named by what it is for.
+     */
+    const homeTree = (homeDirectory: string, root: string): string[] => {
+        const bucket = createHash("sha256").update(root).digest("hex").slice(0, 12);
+
+        return readdirSync(homeDirectory, { recursive: true })
+            .map((name) => String(name).replace(bucket, "BUCKET"))
+            .toSorted();
+    };
+
     const expectParity = (
         script: string,
         args: string[] = ["run", "build"],
         env: Record<string, string> = baseEnvironment(),
         start: Start = {},
         files: Record<string, string> = {},
+        // Each side gets a home of its own, and what the two runs leave there is compared.
+        homes = false,
     ) => {
         const nodeRoot = workspace(script, files);
         const nativeRoot = copy(nodeRoot);
-        const node = runNode(nodeRoot, args, env, start);
+        const homeOf = (side: string): string => (homes ? mkdtempSync(join(paths.scratch, `home-${side}-`)) : env["HOME"] ?? home);
+        const nodeHome = homeOf("node");
+        const nativeHome = homeOf("native");
+        const node = runNode(nodeRoot, args, { ...env, HOME: nodeHome }, start);
 
         takeDeclines();
 
-        const native = runNative(nativeRoot, args, env, start);
+        const native = runNative(nativeRoot, args, { ...env, HOME: nativeHome }, start);
+
+        if (homes) {
+            expect(homeTree(nativeHome, nativeRoot)).toStrictEqual(homeTree(nodeHome, nodeRoot));
+        }
 
         expect(takeDeclines()).toBe("");
         expect(native.stdout).not.toContain(marker);
@@ -870,6 +898,97 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, one task that
     };
 
     const RAN = "echo ran > ran";
+
+    describe("piped, outside CI, with a vis.config", () => {
+        const outside = (extra: Record<string, string> = {}): Record<string, string> => baseEnvironment(extra, false);
+        const configs: [string, string][] = [
+            ["an empty config", "export default {};\n"],
+            ["a config of keys that cannot change the run", 'export default { defaultBase: "main", release: {}, sponsor: { enabled: false } };\n'],
+        ];
+
+        it.each(configs)("answers a task that misses like Node under %s, and leaves the same home behind", (_name, config) => {
+            expect.hasAssertions();
+
+            const files = { "vis.config.ts": config };
+
+            for (const [script, args] of [
+                ["echo hello && echo world", ["run", "build"]],
+                ["echo oops >&2", ["run", "build"]],
+                ["echo bad && exit 3", ["run", "build"]],
+                ["echo fresh", ["run", "build", "--no-cache"]],
+            ] as const) {
+                const { native, node } = expectParity(script, [...args], outside(), {}, files, true);
+
+                // Node prints nothing of its own outside CI on a piped stderr: no tip, upgrade, sponsor or MCP notice.
+                expect(node.stderr).toBe(native.stderr);
+                expect(node.stderr === "" || node.stderr.startsWith("Some tasks failed.")).toBe(true);
+            }
+        });
+
+        it.each([
+            ["no vis.config", {}, {}, "a piped run outside CI with no vis.config: Node prints a notice"],
+            ["CI set to 0", { "vis.config.ts": "export default {};\n" }, { CI: "0" }, undefined],
+            ["CI set to nothing", { "vis.config.ts": "export default {};\n" }, { CI: "" }, undefined],
+            ["only CONTINUOUS_INTEGRATION set", { "vis.config.ts": "export default {};\n" }, { CONTINUOUS_INTEGRATION: "1" }, undefined],
+            ["a NODE_OPTIONS preload", { "preload.cjs": "process.env.PRELOAD_VAR = \"x\";\n", "vis.config.ts": "export default {};\n" }, { NODE_OPTIONS: "--require=./preload.cjs" }, "a NODE_OPTIONS setting other than the heap sizes"],
+        ])("hands a miss with %s to Node before the task starts", (_name, files, extra, reason) => {
+            expect.hasAssertions();
+
+            expectHandedOver(workspace(RAN, files), ["run", "build"], outside(extra), reason);
+        });
+
+        it.skipIf(process.platform !== "darwin")("hands a miss on a terminal to Node before the task starts", () => {
+            expect.hasAssertions();
+
+            // `script` gives the binary a terminal on stdout and stderr, the way macOS takes it.
+            const root = workspace(RAN, { "vis.config.ts": "export default {};\n" });
+            const native = spawnSync("script", ["-q", "/dev/null", binary as string, "run", "build"], {
+                cwd: root,
+                encoding: "utf8",
+                env: nativeEnvironment(paths.stub, paths.declineLog, outside()),
+                stdio: ["ignore", "pipe", "pipe"],
+            });
+
+            expect(native.stdout).toContain(marker);
+            expect(existsSync(join(root, "packages/p1/ran"))).toBe(false);
+        });
+
+        it("hands a run to Node while a service is registered for the workspace", () => {
+            expect.hasAssertions();
+
+            const root = workspace(RAN, { "vis.config.ts": "export default {};\n" });
+            const homeDirectory = mkdtempSync(join(paths.scratch, "home-services-"));
+            const registry = join(homeDirectory, ".vis", "workspaces", createHash("sha256").update(root).digest("hex").slice(0, 12), "services");
+
+            mkdirSync(registry, { recursive: true });
+            writeFileSync(join(registry, "db.json"), "{}");
+
+            expectHandedOver(root, ["run", "build"], outside({ HOME: homeDirectory }), "a service registered for the workspace");
+        });
+
+        it("runs the task through the launcher and leaves what Node leaves", () => {
+            expect.hasAssertions();
+
+            const nodeRoot = workspace("echo through-the-launcher", { "vis.config.ts": "export default {};\n" });
+            const nativeRoot = copy(nodeRoot);
+            const homes = { native: mkdtempSync(join(paths.scratch, "home-launcher-native-")), node: mkdtempSync(join(paths.scratch, "home-launcher-node-")) };
+            const launcher = join(packageRoot, "bin", "vis.mjs");
+            const node = capture(process.execPath, [launcher, "run", "build"], { cwd: nodeRoot, env: { ...outside({ HOME: homes.node }), VIS_NATIVE_BIN: join(paths.scratch, "no-binary") } });
+            // A hand-back would run the stub in the launcher's process and print the marker.
+            const native = capture(process.execPath, [launcher, "run", "build"], {
+                cwd: nativeRoot,
+                env: { ...outside({ HOME: homes.native }), VIS_FALLBACK_ENTRY_OVERRIDE: paths.stub, VIS_NATIVE_BIN: binary as string },
+            });
+
+            expect(native.stdout).not.toContain(marker);
+            expect(native.status).toBe(node.status);
+            expect(mask(native.stdout)).toBe(mask(node.stdout));
+            expect(native.stderr).toBe(node.stderr);
+            expect(normaliseSummary(readSummary(nativeRoot))).toBe(normaliseSummary(readSummary(nodeRoot)));
+            expect(entries(nativeRoot)).toStrictEqual(entries(nodeRoot));
+            expect(homeTree(homes.native, nativeRoot)).toStrictEqual(homeTree(homes.node, nodeRoot));
+        });
+    });
 
     it.each([
         ["an npm_config_script_shell variable", {}, { npm_config_script_shell: "/bin/bash" }, "an npm script-shell setting the binary cannot rule out"],
