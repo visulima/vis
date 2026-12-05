@@ -612,16 +612,25 @@ describe.skipIf(!ready)("vis install: native vs Node", () => {
         };
 
         /** Every package the cases use, by registry path. A package that is not here is a 404. */
-        const ANSWERS: Record<string, { body: string; status?: number }> = {
+        /** A body with a lone surrogate escape in a field the policies do not read: `JSON.parse` takes it, this crate's parser does not. */
+        const withLoneSurrogate = (name: string): string => JSON.stringify({ ...packument(name, { "1.0.0": { provenance: true, time: ago(9000) } }), description: "LONE" }).replace('"LONE"', String.raw`"x\ud800y"`);
+
+        const ANSWERS: Record<string, { body: string; headers?: Record<string, string>; status?: number }> = {
             "/@scope%2fclean": { body: JSON.stringify(packument("@scope/clean", { "1.0.0": { provenance: true, time: ago(5000) } })) },
             "/also-broken": { body: "{}", status: 503 },
+            "/bom-old": { body: `\uFEFF${JSON.stringify(packument("bom-old", { "1.0.0": { provenance: true, time: ago(9000) } }))}` },
             "/broken": { body: "{}", status: 500 },
             "/clean": { body: JSON.stringify(packument("clean", { "1.0.0": { provenance: true, time: ago(9000) }, "1.1.0": { provenance: true, time: ago(3000) } })) },
             "/downgraded": { body: JSON.stringify(packument("downgraded", { "1.0.0": { provenance: true, time: ago(9000) }, "2.0.0": { time: ago(2000) } })) },
             "/fresh": { body: JSON.stringify(packument("fresh", { "1.0.0": { time: ago(5) } })) },
             "/not-json": { body: "<html></html>" },
+            "/offset-time": { body: JSON.stringify(packument("offset-time", { "1.0.0": { provenance: true, time: "2020-01-01T00:00:00.000+01:00" } })) },
             "/other": { body: JSON.stringify(packument("other", { "2.0.0": { time: ago(9000) } })) },
+            "/redirect-young": { body: "", headers: { location: "/young-target" }, status: 302 },
+            "/surrogate-old": { body: withLoneSurrogate("surrogate-old") },
+            "/time-without-milliseconds": { body: JSON.stringify(packument("time-without-milliseconds", { "1.0.0": { provenance: true, time: "2020-01-01T00:00:00Z" } })) },
             "/timeless": { body: JSON.stringify(packument("timeless", { "1.0.0": {} })) },
+            "/young-target": { body: JSON.stringify(packument("redirect-young", { "1.0.0": { time: ago(5) } })) },
         };
 
         const STUB = String.raw`
@@ -635,6 +644,7 @@ const server = http.createServer((req, res) => {
     const found = answers[path];
     if (found === undefined) { res.statusCode = 404; res.end("{}"); return; }
     res.statusCode = found.status ?? 200;
+    for (const [name, value] of Object.entries(found.headers ?? {})) res.setHeader(name, value);
     res.setHeader("content-type", "application/json");
     res.end(found.body);
 });
@@ -798,7 +808,12 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
             expect(Object.values(tree(nativeSide.home, ""))).toContain('{"entries":["@scope/clean@1.0.0","clean@1.1.0","other@2.0.0"]}');
         });
 
-        it.each([["install", "--frozen-lockfile"], ["install", "--silent"], ...SHAPES.filter((args) => !args.includes("--offline"))].map((args) => [args]))("answers `vis %j` with the check", (args: string[]) => {
+        /** The flags that let the manager write the lockfile, whose check after the install is Node's. */
+        const writesLockfile = (args: string[]): boolean => (args.includes("--no-frozen-lockfile") && !args.includes("--ci")) || args.includes("--lockfile-only");
+
+        it.each(
+            [["install", "--frozen-lockfile"], ["install", "--silent"], ...SHAPES.filter((args) => !args.includes("--offline") && !writesLockfile(args))].map((args) => [args]),
+        )("answers `vis %j` with the check", (args: string[]) => {
             expect.hasAssertions();
 
             answered(checked(CLEAN), args);
@@ -1065,15 +1080,44 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
             expect(runNode(setup, ["install"]).stderr).toContain("The lockfile is bun.lockb, a binary format vis cannot read");
         });
 
-        it("checks a lockfile the manager created or changed after it ran, and refuses it there with the packages installed", () => {
+        it.each(
+            [...SHAPES.filter((args) => !args.includes("--offline") && writesLockfile(args)), ["install", "--lockfile-only"], ["install", "--no-frozen-lockfile", "--frozen-lockfile"]].map((args) => [args]),
+        )("hands `vis %j`, which lets the manager write the lockfile, to Node before anything runs", (args: string[]) => {
+            expect.hasAssertions();
+
+            const setup = project("pnpm-single", checked(CLEAN));
+            const native = runNative(setup, args);
+
+            // A pair of flags Node rejects is handed over by the flag parser, the others by the lockfile check.
+            expect(native.stdout).toBe(`${marker}\n`);
+            expect(native.stderr).toBe("");
+        });
+
+        /**
+         * Registry answers `fetch` reads and this crate does not read the same way: a redirect (to a version published minutes
+         * ago), a byte-order mark, a lone surrogate escape, and publish times in forms `Date.parse` takes besides the one
+         * registries write.
+         */
+        const UNREAD = ["redirect-young@1.0.0", "bom-old@1.0.0", "surrogate-old@1.0.0", "time-without-milliseconds@1.0.0", "offset-time@1.0.0"];
+
+        it.each(UNREAD.map((entry) => [entry]))("hands an install whose lockfile holds %s to Node: before the manager, and with any flag that writes the lockfile", (entry: string) => {
+            expect.hasAssertions();
+
+            for (const args of [["install"], ["install", "--frozen-lockfile"], ["install", "--ci"], ["install", "--no-frozen-lockfile"], ["install", "--lockfile-only"]]) {
+                declined(checked(["clean@1.1.0", entry]), args);
+            }
+        });
+
+        it("checks a lockfile the manager created or changed in a frozen install after it ran, and refuses it there with the packages installed", () => {
             expect.hasAssertions();
 
             const changed = join(scratch, "changed-lock.yaml");
 
             writeFileSync(changed, lockfile(["clean@1.1.0", "fresh@1.0.0"]));
 
-            // A changed lockfile with a young entry: the run fails after the manager, and no peer hint follows.
-            const rejected = answered(checked(["clean@1.1.0"]), ["install", "--no-frozen-lockfile"], { env: { STUB_LOCKFILE: changed, STUB_STDERR: PEER_WARNING } });
+            // pnpm does not write the lockfile of a frozen install; a stub that does stands for one that would. A young entry:
+            // the run fails after the manager, and no peer hint follows.
+            const rejected = answered(checked(["clean@1.1.0"]), ["install"], { env: { STUB_LOCKFILE: changed, STUB_STDERR: PEER_WARNING } });
 
             expect(rejected.native.status).toBe(1);
             expect(flat(rejected.native.stderr)).toContain("(1 of 1 entries checked). The packages are already in node_modules.");
@@ -1087,20 +1131,41 @@ server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address()
             // A changed lockfile that passes: the pass line follows the manager's output.
             writeFileSync(changed, lockfile(["clean@1.1.0", "other@2.0.0"]));
 
-            const passed = answered(checked(["clean@1.1.0"]), ["install", "--no-frozen-lockfile"], { env: { STUB_LOCKFILE: changed, STUB_STDERR: PEER_WARNING } });
+            const passed = answered(checked(["clean@1.1.0"]), ["install", "--frozen-lockfile"], { env: { STUB_LOCKFILE: changed, STUB_STDERR: PEER_WARNING } });
 
-            expect(passed.native.stdout).toMatch(/pnpm:install --ignore-scripts\n[^\n]*SUCCESS[^\n]*\n\nLockfile passes supply-chain policies \(1 new entry checked\)\.\n[^\n]*INFO/);
+            expect(passed.native.stdout).toMatch(/pnpm:install --frozen-lockfile --ignore-scripts\n[^\n]*SUCCESS[^\n]*\n\nLockfile passes supply-chain policies \(1 new entry checked\)\.\n[^\n]*INFO/);
             expect(passed.native.status).toBe(0);
 
-            // A registry that fails after the install: the warnings, and the manager's exit code.
-            writeFileSync(changed, lockfile(["clean@1.1.0", "broken@1.0.0", "also-broken@1.0.0"]));
-            answered(checked(["clean@1.1.0"]), ["install", "--no-frozen-lockfile"], { env: { STUB_LOCKFILE: changed } });
+            // One package refused while one policy runs: the warning Node prints, and the manager's exit code.
+            writeFileSync(changed, lockfile(["clean@1.1.0", "broken@1.0.0"]));
+            answered(checked(["clean@1.1.0"]), ["install"], { env: { MARSHALL_DISABLE_PROVENANCE: "1", STUB_LOCKFILE: changed } });
 
             // A manager that fails runs no check after it.
             writeFileSync(changed, lockfile(["fresh@1.0.0"]));
 
             expect(answered(checked(["clean@1.1.0"]), ["install"], { env: { STUB_EXIT: "2", STUB_LOCKFILE: changed } }).native.status).toBe(2);
         });
+
+        it.each([...UNREAD, "broken@1.0.0 also-broken@1.0.0", "broken@1.0.0"].map((entries) => [entries]))(
+            "rejects a lockfile changed in a frozen install to hold %s, which it cannot check as Node does, where Node may pass it",
+            (entries: string) => {
+                expect.hasAssertions();
+
+                const changed = join(scratch, `changed-${entries.replaceAll(/\W/g, "-")}.yaml`);
+
+                writeFileSync(changed, lockfile(["clean@1.1.0", ...entries.split(" ")]));
+
+                const { native, node } = sides(checked(["clean@1.1.0"]), ["install"], { env: { STUB_LOCKFILE: changed } });
+
+                // Never a skip: the binary refuses what it cannot read, with the packages installed.
+                expect(native.stdout).not.toContain(marker);
+                expect(native.status).toBe(1);
+                expect(flat(native.stderr)).toContain("Lockfile could not be checked against supply-chain policies after the install:");
+                expect(flat(native.stderr)).toContain("The packages are already in node_modules.");
+                // Node follows the redirect to a version published minutes ago and refuses it too.
+                expect(node.status).toBe(entries.startsWith("redirect-young") ? 1 : 0);
+            },
+        );
 
         it.each([["pnpm@9.0.0"], ["pnpm@10.0.0-rc.1"]])("checks before Corepack starts a pinned %s", (pin: string) => {
             expect.hasAssertions();

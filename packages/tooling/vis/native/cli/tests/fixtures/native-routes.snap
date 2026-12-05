@@ -1943,6 +1943,7 @@
 ["install","--"] => install
 ["install","--","--help"] => install
 ["install","--ci"] => install
+["install","--ci","--no-frozen-lockfile"] => install
 ["install","--color"] => install
 ["install","--filter"] => install
 ["install","--filter","app","-r","--offline"] => install
@@ -1953,8 +1954,11 @@
 ["install","--frozen-lockfile","-D","--silent","--offline"] => install
 ["install","--help"] => surface
 ["install","--lockfile-only"] => install
+["install","--lockfile-only","--frozen-lockfile"] => install
 ["install","--no-color"] => install
 ["install","--no-color","-h"] => surface
+["install","--no-frozen-lockfile"] => install
+["install","--no-frozen-lockfile","--offline"] => install
 ["install","--no-frozen-lockfile","--run-scripts"] => install
 ["install","--no-frozen-lockfile","--run-scripts","--offline"] => install
 ["install","--no-typosquat-check"] => install

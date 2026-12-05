@@ -8,19 +8,22 @@
 //! writes the same file under the same key, asks the registry through the packument cache `getPackument` shares (see
 //! [`crate::inspect`]), and prints what the handler prints:
 //!
-//! - one warning per policy that could not run (a registry that answered with an error status), and then nothing is put on
-//!   record;
+//! - one warning per policy that could not run (one package the registry refused with an error status, while one policy
+//!   runs), and then nothing is put on record;
 //! - the rejection (`✗ ...`, one line per blocked version, the settings that change each policy), exit 1;
 //! - otherwise, without `--silent`, the pass line with the number of entries asked about.
 //!
 //! The binary answers for a pnpm lockfile only (the one lockfile this crate reads as `@visulima/package` does, see
 //! [`crate::pnpm_lock`]), with the config Node merges when it has no `security` key (a `security` key keeps the whole run in
-//! Node). Everything the check before the manager cannot reproduce exactly is a hand-off, decided before anything is printed
-//! or written ([`prepare`] and [`before`]): a proxy, CA or Node option in the environment, a registry credential or an
-//! `.npmrc` that refers to the environment, pnpm's own release-age exclusions, a ledger this crate does not parse as
-//! `JSON.parse` does, a lockfile or packument it does not read exactly, a request that fails without a status, and a refusal
-//! by status of more than one package, or while both policies run. The check after the manager cannot hand over (the install has happened); what it cannot
-//! reproduce there is reported as a policy that could not run (see [`after`]).
+//! Node), and only for a frozen install: a run whose flags let the manager write the lockfile is Node's (see
+//! `crate::install`), because the check after the manager can no longer hand over. Everything the check before the manager
+//! cannot reproduce exactly is a hand-off, decided before anything is printed or written ([`prepare`] and [`before`]): a
+//! proxy, CA or Node option in the environment, a registry credential or an `.npmrc` that refers to the environment, pnpm's
+//! own release-age exclusions, a ledger this crate does not parse as `JSON.parse` does, a lockfile or packument it does not
+//! read exactly (a redirect, a byte-order mark, a body `JSON.parse` takes and this crate does not, a publish time in a form
+//! other than the one registries write), a request that fails without a status, and a refusal by status of more than one
+//! package, or while both policies run. pnpm does not change the lockfile of a frozen install, so the check after the
+//! manager is a safety net: what it cannot read exactly rejects the lockfile (see [`after`]).
 
 use std::collections::HashSet;
 use std::env;
@@ -236,25 +239,29 @@ pub(crate) fn before(check: &Check, layout: Layout, silent: bool) -> Result<Repo
     })
 }
 
-/// The check after the manager, when it changed the lockfile. It cannot hand over: what it cannot reproduce is reported
-/// as a policy that could not run, with the reason this crate has, and nothing is put on record.
+/// The check after the manager, when it changed the lockfile of a frozen install (pnpm refuses to, so this is a safety
+/// net). It cannot hand over: an answer this crate does not read exactly as Node does rejects the lockfile (exit 1), which
+/// is stricter than Node, which reads more answers and fails open only when a request throws. Nothing goes on record then.
 pub(crate) fn after(check: &Check, layout: Layout, silent: bool) -> Report {
     match run(check, When::After, layout, silent) {
         Ok(report) => report,
         Err(failure) => {
-            let mut report = Report::default();
+            let mut report = Report { rejected: true, ..Report::default() };
             let reason = match failure {
                 Failure::Registry { name, error, cache, .. } => {
                     report.cache = cache;
 
-                    registry_message(&name, &error)
+                    format!("the registry request for {name} failed: {error}")
                 }
                 Failure::Other(reason) => reason,
             };
+            let message = format!(
+                "\u{2717} Lockfile could not be checked against supply-chain policies after the install: {reason}. The packages are already in node_modules.\n  Run `vis security verify-lockfile` to see the same check on its own."
+            );
 
-            for policy in check.policies() {
-                report.stderr.push_str(&warning(layout, policy, &reason));
-            }
+            report.stderr = layout
+                .block_fitting_with_dash(Level::Error, &message)
+                .unwrap_or_else(|| layout.block(Level::Error, &message));
 
             report
         }
@@ -268,18 +275,6 @@ impl Check {
             .into_iter()
             .filter_map(|(on, name)| on.then_some(name))
             .collect()
-    }
-}
-
-/// What Node's `fetch` makes of a failed request in `getPackument`: the error it throws, whose message the warning carries.
-/// A status is `Registry returned <status> for <name>`; a connection that cannot be made `fetch failed`; a request that
-/// runs out of time is aborted. The rest have no exact counterpart, and keep the client's text.
-fn registry_message(name: &str, error: &HttpError) -> String {
-    match error {
-        HttpError::Status { code, .. } => format!("Registry returned {code} for {name}"),
-        HttpError::Dns { .. } | HttpError::Connect(_) | HttpError::Tls(_) => "fetch failed".to_owned(),
-        HttpError::Timeout(_) => "This operation was aborted".to_owned(),
-        other => format!("the registry request for {name} failed: {other}"),
     }
 }
 
@@ -298,7 +293,12 @@ fn run(check: &Check, when: When, layout: Layout, silent: bool) -> Result<Report
     let Ok(bytes) = fs::read(check.root.join("pnpm-lock.yaml")) else { return Ok(Report::default()) };
     let locked =
         pnpm_lock::parse(&bytes).ok_or_else(|| "pnpm-lock.yaml is not text this crate reads exactly".to_owned())?;
-    let verified = read_ledger(&check.ledger)?;
+    // After the manager a ledger that no longer parses (another run writing it meanwhile) counts as empty, as Node reads
+    // it: every entry is checked, none skipped.
+    let verified = match when {
+        When::Before => read_ledger(&check.ledger)?,
+        When::After => read_ledger(&check.ledger).unwrap_or_default(),
+    };
     let pending: Vec<Package<'_>> = locked
         .iter()
         .filter(|entry| !verified.contains(&format!("{}@{}", entry.name, entry.version)))
@@ -317,13 +317,14 @@ fn run(check: &Check, when: When, layout: Layout, silent: bool) -> Result<Report
     let verdict = match security_verify_online::verify_with(&registry, &pending, policies, WORKERS, true) {
         Ok(verdict) => verdict,
         // A status is an answer Node reads the same way: each policy fails with it, nothing goes on record, and the install
-        // goes on. Before the manager this is answered only for one package and one policy: with several packages Node
-        // names the one whose request ends first, and with both policies it asks again for the second, which may get
-        // another answer (a 429 or a 503 that has cleared). Any other failure is Node's to meet.
-        Err(Failure::Registry { name, error: error @ HttpError::Status { .. }, several, cache })
-            if when == When::After || (!several && check.policies().len() == 1) =>
+        // goes on. That is reproduced only for one package and one policy: with several packages Node names the one whose
+        // request ends first, and with both policies it asks again for the second, which may get another answer (a 429 or
+        // a 503 that has cleared). Any other failure is Node's to meet before the manager, and a rejection after it.
+        Err(Failure::Registry { name, error: HttpError::Status { code, .. }, several, cache })
+            if !several && check.policies().len() == 1 =>
         {
-            let reason = registry_message(&name, &error);
+            // The error `getPackument` throws for a status other than 200 and 404.
+            let reason = format!("Registry returned {code} for {name}");
 
             for policy in check.policies() {
                 report.stderr.push_str(&warning(layout, policy, &reason));
@@ -498,16 +499,6 @@ mod tests {
         unsafe { env::remove_var("VIS_INSTALL_CHECK_TRUTHY_TEST") };
 
         assert_eq!(truthy("VIS_INSTALL_CHECK_TRUTHY_TEST"), Some(false));
-    }
-
-    #[test]
-    fn a_registry_failure_reads_like_the_error_fetch_throws() {
-        assert_eq!(
-            registry_message("p", &HttpError::Status { code: 500, body: String::new() }),
-            "Registry returned 500 for p"
-        );
-        assert_eq!(registry_message("p", &HttpError::Connect("refused".to_owned())), "fetch failed");
-        assert_eq!(registry_message("p", &HttpError::Timeout("global".to_owned())), "This operation was aborted");
     }
 
     #[test]

@@ -304,7 +304,7 @@ describe("launcher routing (bin/route.mjs)", () => {
     describe("`vis install` flag shapes (plan in install.rs)", () => {
         const ci = { CI: "1" };
 
-        it.each([[["install"]], [["i"]], [["install", "-D", "--silent"]], [["install", "-F", "app", "--filter=lib"]], [["install", "--no-frozen-lockfile", "--lockfile-only"]], [["install", "--ci"]], [["i", "--ci", "--silent"]]])(
+        it.each([[["install"]], [["i"]], [["install", "-D", "--silent"]], [["install", "-F", "app", "--filter=lib"]], [["install", "--no-frozen-lockfile", "--lockfile-only", "--offline"]], [["install", "--ci"]], [["i", "--ci", "--silent"]], [["install", "--ci", "--no-frozen-lockfile"]]])(
             "routes `vis %j` in CI",
             (args: string[]) => {
                 expect.assertions(1);
@@ -319,6 +319,9 @@ describe("launcher routing (bin/route.mjs)", () => {
             [["install", "--force", "--force"]],
             [["install", "-D", "--prod"]],
             [["install", "--frozen-lockfile", "--no-frozen-lockfile"]],
+            [["install", "--no-frozen-lockfile"]],
+            [["install", "--lockfile-only"]],
+            [["install", "--no-frozen-lockfile", "--lockfile-only"]],
             [["install", "-F"]],
             [["install", "--filter", "-D"]],
             [["install", "--filter="]],

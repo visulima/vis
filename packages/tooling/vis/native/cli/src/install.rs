@@ -11,7 +11,9 @@
 //! - the lockfile check: without `--offline` Node checks the lockfile against the release-age and trust policies
 //!   before and after the package manager (see `src/security/install-verification.ts`), which asks the registry and
 //!   may refuse the install. [`crate::install_check`] runs the same check for a pnpm lockfile and names what it hands
-//!   over; `MARSHALL_DISABLE_MIN_RELEASE_AGE` and `MARSHALL_DISABLE_PROVENANCE` each turn one of its policies off;
+//!   over; `MARSHALL_DISABLE_MIN_RELEASE_AGE` and `MARSHALL_DISABLE_PROVENANCE` each turn one of its policies off. With
+//!   the check on, only a frozen install is answered: `--no-frozen-lockfile` (without `--ci`) and `--lockfile-only` let
+//!   the manager write the lockfile, which Node checks again after the install, and that check is Node's;
 //! - `--ci`: the check, then `node_modules` removed, then a frozen install (with `--immutable-cache` for yarn berry);
 //! - context: CI, no terminal, a unix platform, and no environment that changes which
 //!   installer Node picks or what its plugins print; a `packageManager` pin that names the detected manager as
@@ -82,6 +84,8 @@ struct Plan {
     /// Lines for stderr after it, before the manager starts: the resolver's warnings.
     warnings: Vec<String>,
     ci: bool,
+    /// The flags let the manager write the lockfile: `--no-frozen-lockfile` without `--ci`, or `--lockfile-only`.
+    writes_lockfile: bool,
     offline: bool,
     silent: bool,
     layout: Layout,
@@ -99,6 +103,12 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
         Ok(check) => check,
         Err(reason) => delegate_because(&reason, Kind::of(&reason), raw),
     };
+
+    // Only a frozen install leaves the lockfile as it is (pnpm refuses one that is missing or out of date), so only there
+    // is the check after the manager a matter of what the check before it found.
+    if check.is_some() && plan.writes_lockfile {
+        delegate_because(crate::process::reason::INSTALL_LOCKFILE_CHANGES, Kind::Parity, raw);
+    }
     let lockfile = install_check::fingerprint(&cwd);
     let before = match (&check, lockfile) {
         (Some(check), Some(_)) => match install_check::before(check, plan.layout, plan.silent) {
@@ -373,6 +383,7 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
         notices,
         warnings,
         ci: flags.ci,
+        writes_lockfile: (flags.no_frozen_lockfile && !flags.ci) || flags.lockfile_only,
         offline: flags.offline,
         silent: flags.silent,
         layout: setup.layout,
