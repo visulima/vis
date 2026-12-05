@@ -1,5 +1,5 @@
 {
-    "$comment": "Scenarios of run-commands.sh. `route` is the name the routing table (`bin/route.mjs`) knows the command by; `family` picks the fixture state (base: untouched workspace; warm: task cache filled by a Node run; runs: one recorded run in .vis/runs; check: a workspace whose root depends on 20 packages a stand-in registry answers, with the result cache of `check` removed before every run); `scales` runs the scenario for every --sizes value, otherwise only for the default size; `stubs` puts stand-in package managers on PATH (so no network and no real install runs); `handoff` gives the bare binary the environment the launcher sets (a binary started without it hands `run` to Node); `mode` is a late-miss or cold run; `compare` is how output is compared with Node (exact; sorted lines where the order of interleaved lines may differ; exit: only the exit code, where the output differs from Node's and the difference is not isolated); `expect` is a substring the Node reference output must contain, so a fixture that makes the command print an error cannot pass as a measurement; `label` tells the run scenarios apart; `comparatorFixture` plain is a non-workspace project (some comparators cannot find a bin in a workspace root); `comparators` are real tools run in a separate copy of the fixture, with the real PATH; `floor` is the stand-in package manager run directly (the spawn cost the command cannot go below).",
+    "$comment": "Scenarios of run-commands.sh. `route` is the name the routing table (`bin/route.mjs`) knows the command by; `family` picks the fixture state (base: untouched workspace; warm: task cache filled by a Node run; runs: one recorded run in .vis/runs; check: a workspace whose root depends on 20 packages a stand-in registry answers, with the result cache of `check` removed before every run; flat: the packages of base with no dependency between them); `scales` runs the scenario for every --sizes value, otherwise only for the default size; `stubs` puts stand-in package managers on PATH (so no network and no real install runs); `handoff` gives the bare binary the environment the launcher sets (a binary started without it hands `run` to Node); `mode` is a late-miss, cold or miss run (miss: the task cache and `.vis` removed before every run, which the binary answers itself); `compare` is how output is compared with Node (exact; sorted lines where the order of interleaved lines may differ; exit: only the exit code, where the output differs from Node's and the difference is not isolated); `expect` is a substring the Node reference output must contain, so a fixture that makes the command print an error cannot pass as a measurement; `label` tells the run scenarios apart; `comparatorFixture` plain is a non-workspace project (some comparators cannot find a bin in a workspace root); `comparators` are real tools run in a separate copy of the fixture, with the real PATH; `floor` is the stand-in package manager run directly (the spawn cost the command cannot go below).",
     "cases": [
         {
             "id": "version",
@@ -332,6 +332,21 @@
             "mode": "cold",
             "compare": "sorted",
             "label": "cold, empty cache",
+            "expect": "Successfully ran target build"
+        },
+        {
+            "id": "run-miss",
+            "args": [
+                "run",
+                "build"
+            ],
+            "route": "run",
+            "family": "flat",
+            "scales": true,
+            "handoff": true,
+            "mode": "miss",
+            "compare": "sorted",
+            "label": "every task a miss, independent packages",
             "expect": "Successfully ran target build"
         },
         {

@@ -307,8 +307,8 @@ pub(super) struct Gates {
 
 /// The checks `vis run` makes before it reads the workspace: the environment, a root that is the working directory with
 /// no Deno file at or above it and a config that cannot change the run (or none, in CI), a fresh lockfile, and no
-/// legacy task-runner directory or run history. The cache directory need not exist: a run of one task that misses
-/// creates it, as Node does. `None` means "Node answers".
+/// legacy task-runner directory or run history. The cache directory need not exist: a run of tasks that miss creates
+/// it, as Node does. `None` means "Node answers".
 pub(super) fn gates(args: &[String]) -> Option<Gates> {
     let (look, setting) = environment_look(args)?;
     let (arch, platform) = node_environment()?;

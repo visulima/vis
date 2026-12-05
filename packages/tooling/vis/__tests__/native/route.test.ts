@@ -1305,7 +1305,7 @@ describe("launcher routing (bin/route.mjs)", () => {
         });
     });
 
-    describe("`vis run <target>` (answered when every task hits, on Windows too, and for one task that misses elsewhere)", () => {
+    describe("`vis run <target>` (answered when every task hits, on Windows too, and for tasks that miss elsewhere)", () => {
         const ci = { CI: "1" };
         const root = String.raw`C:\work\app`;
         const holdsMarker = (directory: string) => directory === root;
@@ -1362,7 +1362,7 @@ describe("launcher routing (bin/route.mjs)", () => {
             expect(routesToNative(args, "linux", { ...ci, cerebro_output_level: "1" }, "/work/app", false, (directory: string) => directory === "/work/app", cache)).toBe(true);
         });
 
-        describe("off Windows, where a run of one task that misses is native too", () => {
+        describe("off Windows, where a run of tasks that miss is native too", () => {
             const unixRoot = (directory: string) => directory === "/work/app";
 
             it.each([[["run", "build"]], [["run", "build", "--no-cache"]], [["run", "build", "--parallel=2"]], [["run", "build", "--parallel=4", "--no-cache"]]])(
