@@ -35,7 +35,7 @@ use std::time::{Duration, Instant, SystemTime};
 use task_runner_core::concurrent::types::{
     ConcurrentCommandConfig, ConcurrentRunnerOptions, ControlMessage, KillOthers, ProcessEvent, StdinMode,
 };
-use task_runner_core::{hash_file, write_entry, ConcurrentRunner, RunProject, TaskKey};
+use task_runner_core::{hash_file, write_entry, CacheWriteError, ConcurrentRunner, RunProject, TaskKey};
 use tokio::sync::mpsc;
 
 use crate::process::reason;
@@ -346,10 +346,24 @@ fn failure_error(task: &Finished, output: &[u16]) -> String {
     format!("Some tasks failed.\n  {} (exit {}):\n{}\n", task.key.id, task.code, lines.join("\n"))
 }
 
-/// `logger.warn` of a cache write that failed, as pail prints it where the layout is known.
-fn write_warning(message: &str) -> String {
-    crate::pail::Layout::detect(&[])
-        .map_or_else(|| format!("{message}\n"), |layout| layout.block(crate::pail::Level::Warning, message))
+/// The line the Node run prints on stderr for a cache entry it could not write (`onWriteError` of the cache, through
+/// `onDiagnostic`): the message of the file system error, as one plain line in every environment.
+fn write_warning(error: &CacheWriteError) -> String {
+    match error {
+        CacheWriteError::Io { operation, path, from, source } => {
+            format!("cache write failed: {}\n", super::node_error::message(source, operation, path, from.as_deref()))
+        }
+        CacheWriteError::InvalidHash(_) => format!("{error}\n"),
+    }
+}
+
+/// `writeLastRunSummary`: `.vis` is made, then `last-summary.json` written; the message names the call that failed.
+fn write_summary(root: &Path, summary: &str) -> Result<(), String> {
+    let directory = root.join(".vis");
+    let file = directory.join("last-summary.json");
+
+    fs::create_dir_all(&directory).map_err(|error| super::node_error::message(&error, "mkdir", &directory, None))?;
+    fs::write(&file, summary).map_err(|error| super::node_error::message(&error, "write", &file, None))
 }
 
 /// Raises the soft limit of open files the way the Node runtime does at startup (`PlatformInit` in `src/node.cc`), so
@@ -446,7 +460,7 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
             if task.self_modified.is_empty() {
                 match write_entry(&plan.cache, &task.key.hash, 0, &text) {
                     Ok(entry) => written = Some(entry),
-                    Err(error) => warnings.push_str(&write_warning(&error.to_string())),
+                    Err(error) => warnings.push_str(&write_warning(&error)),
                 }
             }
         }
@@ -473,15 +487,14 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
 
     // `generateRunSummary` and `writeLastRunSummary`, skipped for a run a signal stopped.
     if !aborted {
-        let written_summary = plan.answer.summary().and_then(|summary| {
-            let directory = plan.root.join(".vis");
+        let written_summary = plan
+            .answer
+            .summary()
+            .ok_or_else(|| "no run id could be made".to_owned())
+            .and_then(|summary| write_summary(&plan.root, &summary));
 
-            fs::create_dir_all(&directory).ok()?;
-            fs::write(directory.join("last-summary.json"), summary).ok()
-        });
-
-        if written_summary.is_none() {
-            print(&mut stderr, "[task-runner] Failed to persist run summary: the summary could not be written\n");
+        if let Err(reason) = written_summary {
+            print(&mut stderr, &format!("[task-runner] Failed to persist run summary: {reason}\n"));
         }
     }
 

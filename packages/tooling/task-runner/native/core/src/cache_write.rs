@@ -29,18 +29,15 @@ pub enum CacheWriteError {
     /// `hash` is not 32 lowercase hex characters, what the task hasher produces. It names a
     /// directory, so nothing else is accepted.
     InvalidHash(String),
-    Io {
-        operation: &'static str,
-        path: PathBuf,
-        source: io::Error,
-    },
+    /// The file system call that failed (`mkdir`, `write` or `rename`), on `path`; a `rename` moved `from` there.
+    Io { operation: &'static str, path: PathBuf, from: Option<PathBuf>, source: io::Error },
 }
 
 impl fmt::Display for CacheWriteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidHash(hash) => write!(f, "cache write failed: {hash:?} is not a task hash"),
-            Self::Io { operation, path, source } => {
+            Self::Io { operation, path, source, .. } => {
                 write!(f, "cache write failed: {source} ({operation} {})", path.display())
             }
         }
@@ -152,7 +149,12 @@ fn stage_and_swap(
             let _ = rename(&trash, entry);
         }
 
-        return Err(CacheWriteError::Io { operation: "rename", path: entry.to_path_buf(), source });
+        return Err(CacheWriteError::Io {
+            operation: "rename",
+            path: entry.to_path_buf(),
+            from: Some(temporary.to_path_buf()),
+            source,
+        });
     }
 
     if !had_existing {
@@ -172,7 +174,7 @@ fn write(path: &Path, content: &[u8]) -> Result<(), CacheWriteError> {
 }
 
 fn io_error<'a>(operation: &'static str, path: &'a Path) -> impl FnOnce(io::Error) -> CacheWriteError + 'a {
-    move |source| CacheWriteError::Io { operation, path: path.to_path_buf(), source }
+    move |source| CacheWriteError::Io { operation, path: path.to_path_buf(), from: None, source }
 }
 
 /// A random-looking version 4 UUID, `randomUUID()` of the TypeScript side: the suffix of the

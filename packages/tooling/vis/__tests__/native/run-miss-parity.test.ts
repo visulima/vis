@@ -383,6 +383,38 @@ describe.skipIf(!runnable || !readsNpmConfig)("vis run, one task that misses: na
         expect(log).toContain(String.raw`"terminalOutput": "[...output truncated, showing last 256KB...]\n\ude00\nbbb`);
     });
 
+    it.skipIf(process.getuid?.() === 0)("warns like Node when the entry or the summary cannot be written after the task", () => {
+        expect.hasAssertions();
+
+        // The task takes the write permission away; each side's root and the random name of the temporary entry
+        // differ, so both are masked.
+        const stderrOf = (root: string, text: string): string => text.replaceAll(root, "ROOT").replaceAll(/(\.tmp-[\da-f]{32})-[\da-f-]{36}/g, "$1-UUID");
+        const compare = (script: string, directory: string, files: Record<string, string>): string => {
+            const nodeRoot = workspace(script, files);
+            const nativeRoot = copy(nodeRoot);
+            const node = runNode(nodeRoot, ["run", "build"]);
+            const native = runNative(nativeRoot, ["run", "build"]);
+
+            for (const root of [nodeRoot, nativeRoot]) {
+                chmodSync(join(root, directory), 0o755);
+            }
+
+            expect(native.stdout).not.toContain(marker);
+            expect(native.status).toBe(node.status);
+            expect(mask(native.stdout)).toBe(mask(node.stdout));
+            expect(stderrOf(nativeRoot, native.stderr)).toBe(stderrOf(nodeRoot, node.stderr));
+
+            return stderrOf(nativeRoot, native.stderr);
+        };
+
+        expect(compare('chmod 555 "$INIT_CWD/node_modules/.cache/vis"; echo hi', "node_modules/.cache/vis", { "node_modules/.cache/vis/.keep": "" })).toMatch(
+            /^cache write failed: EACCES: permission denied, mkdir 'ROOT\/node_modules\/\.cache\/vis\/\.tmp-[\da-f]{32}-UUID'\n$/,
+        );
+        expect(compare('chmod 555 "$INIT_CWD/.vis"; echo hi', ".vis", { ".vis/.keep": "" })).toBe(
+            "[task-runner] Failed to persist run summary: EACCES: permission denied, open 'ROOT/.vis/last-summary.json'\n",
+        );
+    });
+
     it("prints a task that exits with another code, its log and its error like Node", () => {
         expect.hasAssertions();
 
