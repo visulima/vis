@@ -4,9 +4,11 @@
 //! Everything else is Node's. The native attempt reads the workspace, then keys each task and looks its key up in
 //! the cache (the tasks side by side, a task's key reading only its own project's files and the global inputs) **before
 //! it prints or writes anything**; the first thing that is not a clean hit
-//! (a miss, a key it cannot reproduce, an entry that holds outputs, an expired entry, a stale install, a
-//! toolchain pin that is not met, ...) hands the whole invocation to the Node CLI untouched. Only when every task hits
-//! does it write `.vis/last-summary.json` and print what the Node static renderer prints for such a run.
+//! (a miss, a key it cannot reproduce, an entry that holds outputs for a task that declares none, an expired entry, a
+//! stale install, a toolchain pin that is not met, ...) hands the whole invocation to the Node CLI untouched. Only when
+//! every task hits does it restore the outputs the entries hold (`restore.rs`, after everything that can still hand the
+//! run over has been settled), write `.vis/last-summary.json` and print what the Node static renderer prints for such a
+//! run.
 //!
 //! What the answer covers:
 //!
@@ -21,7 +23,9 @@
 //! * fewer than 1000 project directories and fewer than 1000 tasks (a bigger one is Node's before its files are read);
 //! * a pnpm workspace of script-only JS projects (`targets::script_targets`), no `vis.config` or a literal one in the
 //!   root that sets only keys that cannot change such a run (`vis_config::INERT_RUN_KEYS`; not on Windows), no
-//!   `dependsOn`, default inputs, no outputs, no `cache: false`;
+//!   `dependsOn`, default inputs, no `cache: false`, and no outputs except the plain strings a `tasks` block of that
+//!   config declares (`vis_config::RunConfig::Outputs`), which only a run of hits takes: the outputs are part of the
+//!   task key, and a hit restores them (`restore.rs`);
 //! * a workspace whose startup preflights print nothing: no toolchain pin, or one that every pinned tool meets
 //!   (`toolchain.rs`), a lockfile that is fresh against `node_modules`, no legacy task-runner directory, no run
 //!   history.
