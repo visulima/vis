@@ -44,6 +44,7 @@ if (typeof nativeRunWriteOutputs !== "function" || typeof nativeRunRestoreOutput
     throw new TypeError("the loaded addon has no nativeRunWriteOutputs / nativeRunRestoreOutputs: rebuild it with `pnpm build:native:debug`");
 }
 
+const nodeMajor = Number.parseInt(process.versions.node, 10);
 const isWindows = process.platform === "win32";
 // A superuser removes a read-only tree, so the swap paths TypeScript leaves behind for one are not left.
 const isRoot = process.getuid?.() === 0;
@@ -525,12 +526,12 @@ describe.skipIf(isWindows)("outputs, stored by one side and restored by the othe
             ["end", 0.999_999_5, 999_999_500],
         ] as const;
         const nanosecondsOf = (path: string): bigint => statSync(path, { bigint: true }).mtimeNs;
-        // `mtimeMs` as libuv builds it, then what each writer makes of it.
+        // `mtimeMs` as Node builds it, then what each writer makes of it.
         const millisecondsOf = (nanoseconds: bigint): number => Number(nanoseconds / 1_000_000_000n) * 1000 + Number(nanoseconds % 1_000_000_000n) / 1e6;
         const rounded = (nanoseconds: bigint): number => Math.trunc(Math.round(millisecondsOf(nanoseconds)) / 1000);
         const floored = (nanoseconds: bigint): number => Math.trunc(Math.floor(millisecondsOf(nanoseconds)) / 1000);
         const stored = new Map<string, bigint>();
-        const typescriptCopies = (nanoseconds: bigint): number[] => (process.platform === "darwin" ? [floored(nanoseconds), rounded(nanoseconds)] : [rounded(nanoseconds)]);
+        const typescriptCopies = (nanoseconds: bigint): number[] => (nodeMajor >= 26 ? [floored(nanoseconds), rounded(nanoseconds)] : [rounded(nanoseconds)]);
 
         const { entries, outcomes } = await run({
             build: (workspace) => {
@@ -565,9 +566,9 @@ describe.skipIf(isWindows)("outputs, stored by one side and restored by the othe
         const model = (convert: (nanoseconds: bigint) => number): Record<string, number> =>
             Object.fromEntries([...stored].map(([name, nanoseconds]) => [name, convert(nanoseconds)]));
 
-        // Rust follows the rounding everywhere. TypeScript's copy is rounded on Linux. On macOS its `cp`
-        // sometimes clones the directory (keeping the nanoseconds) and sometimes copies it (rounding), and
-        // which one happens varies from run to run (the first run after a build tends to round), so either is taken there.
+        // Rust follows the rounding of Node 22 and 24, on macOS and Linux alike. On Node 26 the staged copy
+        // keeps the nanoseconds (and on macOS it was seen to do either from one run to the next), so both
+        // answers are taken there.
         const typescriptSeconds = secondsIn(entries.typescript as string);
 
         expect(secondsIn(entries.rust as string)).toStrictEqual(model(rounded));

@@ -43,12 +43,14 @@
 //!   on any of these, so the field is read here the way `parseInt(field, 8)` does (also a
 //!   base-256 negative), only when `preserve_mtime` is on, and the writer produces the same text
 //!   for a negative value.
-//! - **The seconds in a header** are those of the staged copy its writer archives: the original's
-//!   time rounded to the nearest millisecond (its asynchronous `cp` goes through a `Date`), then
-//!   divided by 1000 and truncated toward zero. A time within half a millisecond below a second
-//!   is therefore stored as the next second, which is what `header_seconds` reproduces. On macOS
-//!   a copied directory keeps its nanoseconds, so there a file inside an output directory is
-//!   stored one second lower for such a time.
+//! - **The seconds in a header** are those of the staged copy its writer archives. On Node 22 and
+//!   24 (macOS and Linux alike) that copy has the original's time rounded to the nearest
+//!   millisecond, because the asynchronous `cp` sets it through a `Date`; the writer then divides
+//!   by 1000 and truncates toward zero, so a time within half a millisecond below a second is
+//!   stored as the next second. `header_seconds` reproduces that. On Node 26 the copy keeps the
+//!   nanoseconds (and on macOS it was seen to do either from one run to the next), so for such a
+//!   time the TypeScript archive can hold the second below. The difference is one second, on
+//!   files whose time is within half a millisecond of a second boundary.
 //! - **Overlapping outputs.** Its writer copies the outputs concurrently, so for `dist` and
 //!   `dist/types/a.d.ts` which of the two reaches the manifest is a race, and its restore of a
 //!   manifest that holds both fails (the inner path is gone once `dist` has moved). Here a path
@@ -300,15 +302,15 @@ fn collect(path: &Path, parts: Vec<String>, file_type: fs::FileType, files: &mut
     }
 }
 
-/// The seconds the TypeScript writer records for a modification time. It archives a staged copy
-/// of the file, and its asynchronous `cp` with `preserveTimestamps` gives the copy the time of
-/// the original through a `Date`, which holds whole milliseconds: `Math.round(mtimeMs)` with
-/// `mtimeMs` computed as libuv does (`sec * 1000 + nsec / 1e6` in a double, so a time within half
-/// a millisecond below a second is the next second). Its tar writer then divides the copy's
-/// milliseconds by 1000 and truncates toward zero.
+/// The seconds the TypeScript writer records for a modification time on Node 22 and 24. It
+/// archives a staged copy of the file, and its asynchronous `cp` with `preserveTimestamps` gives
+/// the copy the time of the original through a `Date`, which holds whole milliseconds:
+/// `Math.round(mtimeMs)`, with `mtimeMs` computed as Node's `stat` does (`sec * 1000 + nsec / 1e6`
+/// in a double, so a time within half a millisecond below a second is the next second). Its tar
+/// writer then divides the copy's milliseconds by 1000 and truncates toward zero.
 ///
-/// On macOS a directory is copied by cloning it, which keeps the nanoseconds, so a file inside
-/// an output directory is not rounded there and its seconds can be one lower than this.
+/// Node 26 was seen to keep the nanoseconds of the copy, which gives the second below for such a
+/// time; the module documentation says so.
 fn header_seconds(modified: SystemTime) -> i64 {
     let (seconds, nanos) = match modified.duration_since(UNIX_EPOCH) {
         Ok(after) => (i64::try_from(after.as_secs()).unwrap_or(i64::MAX), after.subsec_nanos()),
