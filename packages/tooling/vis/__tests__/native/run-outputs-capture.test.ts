@@ -273,6 +273,9 @@ const readsNpmConfig = ((): boolean => {
 /** The reason the binary gives for a static `vis.config` with a `tasks` entry. */
 const CONFIG_REASON = "a vis.config with a setting that can change a cached run";
 
+// In CI the reasons are asserted anyway, so a runner where the binary hands every run over for the npm reason fails.
+const inCi = Boolean(process.env["CI"]);
+
 describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and that the binary hands it over", { timeout: 120_000 }, () => {
     const paths = { declineLog: "", scratch: "", stub: "" };
     let counter = 0;
@@ -369,7 +372,7 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
 
         expect(declines).not.toBe("");
 
-        if (readsNpmConfig) {
+        if (readsNpmConfig || inCi) {
             expect(declines).toContain(reason);
         }
     };
@@ -534,6 +537,18 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             expect(keyOf(["./packages/p1/dist"])).not.toBe(keyOf(["packages/p1/dist"]));
             expect(keyOf(["{projectRoot}/dist/"])).not.toBe(keyOf(["{projectRoot}/dist"]));
             expect(keyOf([])).not.toBe(keyOf(["{projectRoot}/dist"]));
+        });
+
+        it("matches {workspaceRoot} and a brace with one alternative as literal names, not as a token or a choice", () => {
+            expect.hasAssertions();
+
+            const root = single('mkdir -p "$INIT_CWD/{workspaceRoot}/dist" dist && echo w > "$INIT_CWD/{workspaceRoot}/dist/w.js" && echo a > "dist/{a}.js"', {
+                outputs: ["{workspaceRoot}/dist/**", "{projectRoot}/dist/{a}.js"],
+            });
+            const [result] = runNodeTimes(root, 1);
+
+            expect(result?.task?.outputs).toStrictEqual(["{workspaceRoot}/dist/**", "packages/p1/dist/{a}.js"]);
+            expect(entries(root)[0]?.manifest).toStrictEqual(["packages/p1/dist/{a}.js", "{workspaceRoot}/dist/w.js"]);
         });
 
         it("keys an absolute output path as it is written, so the key differs between two checkouts, and stores it relative to the workspace", () => {
@@ -860,7 +875,8 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             expect(known).toContainEqual(manifest);
         });
 
-        it.skipIf(globSurvivesLinks)("fails the store with `cache write failed` when fs.glob meets a link on this Node version", () => {
+        // Seen on 22.14.0 and 23.11.1 only; the versions between them and 22.23 were not checked.
+        it.runIf(["22.14.0", "23.11.1"].includes(process.versions.node))("fails the store with `cache write failed` when fs.glob meets a link on this Node version", () => {
             expect.hasAssertions();
 
             const root = single(SCRIPT, { outputs: ["{projectRoot}/dist/**/*.js"] });
