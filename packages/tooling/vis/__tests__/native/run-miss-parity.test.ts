@@ -596,6 +596,33 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, one task that
         expectParity("echo heap=$NODE_OPTIONS", ["run", "build"], baseEnvironment({ NODE_OPTIONS: "--max-old-space-size=4096 --max-semi-space-size=64" }));
     });
 
+    it("leaves the time it takes to ask a pinned tool out of the run's duration, like Node", () => {
+        expect.hasAssertions();
+
+        // A pinned package manager that takes 300 ms to answer `--version`.
+        const tools = join(paths.scratch, "slow-tools");
+
+        mkdirSync(tools, { recursive: true });
+        writeFileSync(join(tools, "pnpm"), "#!/bin/sh\nsleep 0.3\necho 9.0.0\n");
+        chmodSync(join(tools, "pnpm"), 0o755);
+
+        const { nativeRoot, nodeRoot } = expectParity(
+            "true",
+            ["run", "build"],
+            baseEnvironment({ PATH: `${tools}:${process.env["PATH"] ?? ""}` }),
+            {},
+            { "package.json": JSON.stringify({ name: "root", packageManager: "pnpm@9.0.0", private: true }) },
+        );
+        const summary = (root: string) => JSON.parse(readSummary(root)) as { duration: number; endTime: string; startTime: string };
+
+        for (const root of [nodeRoot, nativeRoot]) {
+            const { duration, endTime, startTime } = summary(root);
+
+            expect(duration).toBeLessThan(300);
+            expect(Date.parse(endTime) - Date.parse(startTime)).toBeLessThan(300);
+        }
+    });
+
     it("gives the task the same signal dispositions as Node", () => {
         expect.hasAssertions();
 

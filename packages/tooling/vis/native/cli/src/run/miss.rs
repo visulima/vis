@@ -63,6 +63,8 @@ pub(super) struct Plan {
     directory: PathBuf,
     environment: std::collections::HashMap<String, String>,
     clock: Instant,
+    /// How long asking the pinned tools and Node took, which Node does before it starts the clock of the run.
+    probes: Duration,
 }
 
 /// What the attempt settled about the run before it decided the one task misses.
@@ -163,7 +165,8 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
             look: gates.look,
             tasks: vec![task],
             target: context.target.to_owned(),
-            started: context.started,
+            // Node's run starts after its startup checks.
+            started: context.started + probed.took,
             ended: now,
             milliseconds: 0,
             arch: gates.arch,
@@ -177,6 +180,7 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
         directory,
         environment,
         clock: context.clock,
+        probes: probed.took,
     })
 }
 
@@ -489,7 +493,7 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
 
     let aborted = signal_counts() != (0, 0);
 
-    plan.answer.milliseconds = plan.clock.elapsed().as_millis() as u64;
+    plan.answer.milliseconds = plan.clock.elapsed().saturating_sub(plan.probes).as_millis() as u64;
     plan.answer.ended = SystemTime::now();
     print(&mut stdout, &plan.answer.footer_block());
 
