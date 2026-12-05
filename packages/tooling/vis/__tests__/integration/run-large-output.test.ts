@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -78,18 +78,32 @@ describe.skipIf(!existsSync(entry) || process.platform === "win32")("vis run wit
 
     // A reader that starts late keeps the pipe full when the command ends, which is what a loaded CI runner does
     // to the race above: without the wait for the pending writes the output stops at the pipe's capacity.
-    it("should deliver the whole output to a reader that starts after the command has finished", { timeout: 60_000 }, () => {
+    it("should deliver the whole output to a reader that starts after the command has finished", { timeout: 60_000 }, async () => {
         expect.assertions(2);
 
-        const result = spawnSync("sh", ["-c", String.raw`"$0" "$1" run build --no-cache 2>/dev/null | (sleep 3; cat)`, process.execPath, entry], {
-            cwd: root,
-            encoding: "utf8",
-            env: environment(),
-            timeout: 50_000,
+        const child = spawn(process.execPath, [entry, "run", "build", "--no-cache"], { cwd: root, env: environment(), stdio: ["ignore", "pipe", "ignore"] });
+        const chunks: Buffer[] = [];
+        const closed = new Promise<void>((resolve) => {
+            child.on("close", () => {
+                resolve();
+            });
         });
 
+        // Nothing reads the pipe for three seconds, so the command ends with its output still waiting in it.
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 3000);
+        });
+
+        child.stdout.on("data", (chunk: Buffer) => {
+            chunks.push(chunk);
+        });
+
+        await closed;
+
+        const stdout = Buffer.concat(chunks).toString("utf8");
+
         // The task output is cut to its last 256 KB; a pipe holds 64 KB of it.
-        expect(result.stdout.length).toBeGreaterThan(256_000);
-        expect(isComplete(result.stdout)).toBe(true);
+        expect(stdout.length).toBeGreaterThan(256_000);
+        expect(isComplete(stdout)).toBe(true);
     });
 });
