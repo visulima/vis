@@ -288,22 +288,11 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, one task that
 
     let captures = 0;
 
-    /**
-     * Runs `command` with stdout and stderr in files. Into a pipe, the Node CLI loses the end of a large output on
-     * Linux: it ends with `process.exit` while its writes to the pipe are still pending. Writes to a file are
-     * synchronous, so each side's output is complete and the comparison is of what each prints.
-     */
+    /** Runs `command` with stdout and stderr in pipes. */
     const capture = (command: string, argv: string[], options: { cwd: string; env: Record<string, string> }): { status: number | null; stderr: string; stdout: string } => {
-        captures += 1;
+        const { status, stderr, stdout } = spawnSync(command, argv, { ...options, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
-        const files = { stderr: join(paths.scratch, `stderr-${String(captures)}`), stdout: join(paths.scratch, `stdout-${String(captures)}`) };
-        const descriptors = { stderr: openSync(files.stderr, "w"), stdout: openSync(files.stdout, "w") };
-        const { status } = spawnSync(command, argv, { ...options, stdio: ["ignore", descriptors.stdout, descriptors.stderr] });
-
-        closeSync(descriptors.stdout);
-        closeSync(descriptors.stderr);
-
-        return { status, stderr: readFileSync(files.stderr, "utf8"), stdout: readFileSync(files.stdout, "utf8") };
+        return { status, stderr, stdout };
     };
 
     /** The Node CLI; for a case that starts the binary on its own, with the environment the binary would hand it. */
