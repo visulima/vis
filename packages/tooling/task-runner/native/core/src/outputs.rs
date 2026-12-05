@@ -1006,7 +1006,8 @@ mod tests {
         fs::write(entry.join(ARCHIVE_FILE), bytes).unwrap();
         fs::remove_dir_all(workspace.join("dist")).unwrap();
 
-        // The TypeScript reader ignores them too.
+        // The TypeScript reader's answer to this depends on timing (its stream sometimes aborts on
+        // the extra bytes), so it is not pinned against it.
         restore(&workspace, &entry).unwrap();
 
         assert_eq!(fs::read_to_string(workspace.join("dist/a")).unwrap(), "a");
