@@ -69,7 +69,12 @@ const runBinary = (binary, options) => {
             process.on(signal, listener);
         }
 
-        child.on("error", (error) => settle({ error }));
+        // An `error` after the spawn (a `kill` the system refused) leaves the binary running: wait for its `close`.
+        child.on("error", (error) => {
+            if (child.pid === undefined) {
+                settle({ error });
+            }
+        });
         child.on("close", (status, signal) => settle({ signal, status }));
     });
 };
