@@ -22,6 +22,7 @@ import {
     readFileSync,
     readlinkSync,
     rmSync,
+    statSync,
     symlinkSync,
     truncateSync,
     utimesSync,
@@ -103,7 +104,8 @@ const put = (workspace: string, relative: string, content: Buffer | string = rel
         chmodSync(path, options.mode);
     }
 
-    utimesSync(path, mtime, mtime);
+    // A Date: a negative number would mean "now" to `utimes`.
+    utimesSync(path, new Date(mtime * 1000), new Date(mtime * 1000));
 };
 
 const sha = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex").slice(0, 12);
@@ -441,20 +443,146 @@ describe.skipIf(isWindows)("outputs, stored by one side and restored by the othe
         }
     });
 
-    it("sub-second mtimes land on the same second in both archives", async () => {
+    it("keeps mtimes from before 1970 and far in the future, as TypeScript stores them", async () => {
         expect.hasAssertions();
+
+        // `utimes` may be clamped by the file system (ext4 starts in December 1901), so a fixture
+        // the file system did not keep is left out rather than tested against a different time.
+        const kept: string[] = [];
 
         await check({
             build: (workspace) => {
-                // Just under, on and just over a second, and half a millisecond below one.
-                for (const [name, fraction] of [["under", 0.9997], ["half", 0.5], ["over", 0.0004], ["edge", 0.9995], ["below-edge", 0.999_49], ["whole", 0]] as const) {
-                    put(workspace, `dist/${name}.txt`, name, { mtime: 1_700_000_000 + fraction });
+                for (const [name, seconds] of [
+                    ["1960", -302_400_000],
+                    ["1965", -140_000_000],
+                    // Within about four years before the epoch the padded text reads as 0 (TypeScript's own reader does).
+                    ["1969", -86_400],
+                    ["1970-edge", -1.5],
+                    ["1990", 631_152_000],
+                    ["2039", 2_200_000_000],
+                    ["2200", 7_258_118_400],
+                ] as const) {
+                    const path = join(workspace, `dist/${name}.txt`);
+
+                    put(workspace, `dist/${name}.txt`, name, { mtime: seconds });
+
+                    if (statSync(path).mtimeMs === seconds * 1000) {
+                        kept.push(name);
+                    } else {
+                        rmSync(path);
+                    }
                 }
             },
             manifest: ["dist"],
             outputs: ["dist"],
             restored: true,
         });
+
+        // The ones that decide it are there on any file system this suite runs on.
+        expect(kept).toStrictEqual(expect.arrayContaining(["1960", "1965", "1969", "1970-edge", "1990", "2039"]));
+    });
+
+    it("a time before 1970 is stored as the text TypeScript writes, in both directions", async () => {
+        expect.hasAssertions();
+
+        const { entries, outcomes } = await run({
+            build: (workspace) => {
+                put(workspace, "dist/1960.txt", "x", { mtime: -302_400_000 });
+                put(workspace, "dist/1969.txt", "x", { mtime: -86_400 });
+            },
+            manifest: ["dist"],
+            outputs: ["dist"],
+            restored: true,
+        });
+        const fieldsOf = (directory: string): string[] => {
+            const tar = brotliDecompressSync(readFileSync(join(directory, ARCHIVE)));
+
+            return [0, 1024].map((offset) => tar.subarray(offset + 136, offset + 148).toString("latin1").split("\0")[0] as string);
+        };
+
+        expect(fieldsOf(entries.typescript as string)).toStrictEqual(["-2201441000", "0000-250600"]);
+        expect(fieldsOf(entries.rust as string)).toStrictEqual(["-2201441000", "0000-250600"]);
+
+        // TypeScript restores its own, and Rust's, with the first at 1960 and the second at the epoch.
+        for (const outcome of [outcomes["typescript/typescript"], outcomes["rust/typescript"], outcomes["typescript/rust"], outcomes["rust/rust"]]) {
+            expect(outcome.restored).toBe(true);
+            expect(outcome.tree.filter((line) => line.startsWith("dist/19")).map((line) => line.split(" ")[2])).toStrictEqual(["-302400000", "0"]);
+        }
+    });
+
+    it("sub-second mtimes are stored as the second of the millisecond they round to", async () => {
+        expect.hasAssertions();
+
+        const second = 1_700_000_000;
+        // What the file system must keep for a fixture to count, in nanoseconds past the second.
+        const fixtures = [
+            ["whole", 0, 0],
+            ["tiny", 0.0004, 400_000],
+            ["half", 0.5, 500_000_000],
+            ["below-half-ms", 0.999_49, 999_490_000],
+            ["half-ms", 0.9995, 999_500_000],
+            ["near-end", 0.9997, 999_700_000],
+            ["end", 0.999_999_5, 999_999_500],
+        ] as const;
+        const nanosecondsOf = (path: string): bigint => statSync(path, { bigint: true }).mtimeNs;
+        // `mtimeMs` as libuv builds it, then what each writer makes of it.
+        const millisecondsOf = (nanoseconds: bigint): number => Number(nanoseconds / 1_000_000_000n) * 1000 + Number(nanoseconds % 1_000_000_000n) / 1e6;
+        const rounded = (nanoseconds: bigint): number => Math.trunc(Math.round(millisecondsOf(nanoseconds)) / 1000);
+        const floored = (nanoseconds: bigint): number => Math.trunc(Math.floor(millisecondsOf(nanoseconds)) / 1000);
+        const stored = new Map<string, bigint>();
+        const typescriptCopies = (nanoseconds: bigint): number[] => (process.platform === "darwin" ? [floored(nanoseconds), rounded(nanoseconds)] : [rounded(nanoseconds)]);
+
+        const { entries, outcomes } = await run({
+            build: (workspace) => {
+                for (const [name, fraction, nanoseconds] of fixtures) {
+                    const path = join(workspace, `dist/${name}.txt`);
+
+                    put(workspace, `dist/${name}.txt`, name);
+                    utimesSync(path, second + fraction, second + fraction);
+
+                    // A double near 1.7e9 holds about 240 ns, so the fraction is only as exact as that.
+                    const kept = nanosecondsOf(path);
+
+                    expect(kept - BigInt(second) * 1_000_000_000n - BigInt(nanoseconds), `${name} kept by the file system`).toBeLessThan(1000n);
+                    expect(kept - BigInt(second) * 1_000_000_000n - BigInt(nanoseconds), `${name} kept by the file system`).toBeGreaterThan(-1000n);
+
+                    stored.set(name, kept);
+                }
+            },
+            manifest: ["dist"],
+            outputs: ["dist"],
+            restored: true,
+        });
+        const secondsIn = (directory: string): Record<string, number> =>
+            Object.fromEntries(archiveEntries(directory).map((entry) => [entry.name.replaceAll(/^dist\/|\.txt$/g, ""), entry.mtime]));
+
+        // The three that cross the boundary do: this is what fails when a writer floors instead.
+        expect(rounded(stored.get("half-ms") as bigint)).toBe(second + 1);
+        expect(rounded(stored.get("near-end") as bigint)).toBe(second + 1);
+        expect(rounded(stored.get("end") as bigint)).toBe(second + 1);
+        expect(rounded(stored.get("below-half-ms") as bigint)).toBe(second);
+
+        const model = (convert: (nanoseconds: bigint) => number): Record<string, number> =>
+            Object.fromEntries([...stored].map(([name, nanoseconds]) => [name, convert(nanoseconds)]));
+
+        // Rust follows the rounding everywhere. TypeScript's copy is rounded on Linux. On macOS its `cp`
+        // sometimes clones the directory (keeping the nanoseconds) and sometimes copies it (rounding), and
+        // which one happens varies from run to run (the first run after a build tends to round), so either is taken there.
+        const typescriptSeconds = secondsIn(entries.typescript as string);
+
+        expect(secondsIn(entries.rust as string)).toStrictEqual(model(rounded));
+
+        for (const [name, nanoseconds] of stored) {
+            expect(typescriptCopies(nanoseconds), name).toContain(typescriptSeconds[name]);
+        }
+
+        // Whatever an archive holds, both restorers give a file that second.
+        expect(outcomes["typescript/rust"].tree).toStrictEqual(outcomes["typescript/typescript"].tree);
+        expect(outcomes["rust/rust"].tree).toStrictEqual(outcomes["rust/typescript"].tree);
+
+        for (const [name, seconds] of Object.entries(model(rounded))) {
+            expect(outcomes["rust/typescript"].tree.some((line) => line.startsWith(`dist/${name}.txt${SEPARATOR}f `) && line.split(" ")[2] === String(seconds)), name).toBe(true);
+        }
     });
 
     it("keeps a setuid and a sticky bit as the platform lets a created file have them", async () => {
@@ -827,15 +955,17 @@ describe.skipIf(isWindows)("outputs, stored by one side and restored by the othe
     });
 });
 
+/** What the target holds before a restore: an old output, a stale file in it and a sibling that must stay. */
+const existingTree = (workspace: string): void => {
+    put(workspace, "dist/a.js", "existing");
+    put(workspace, "dist/stale.js", "stale");
+    put(workspace, "keep/me.txt", "kept");
+};
+
 describe.skipIf(isWindows)("outputs, damaged entries", () => {
     const stored = (workspace: string): void => {
         put(workspace, "dist/a.js", "new a");
         put(workspace, "dist/b.js", "new b");
-    };
-    const prepare = (workspace: string): void => {
-        put(workspace, "dist/a.js", "existing");
-        put(workspace, "dist/stale.js", "stale");
-        put(workspace, "keep/me.txt", "kept");
     };
 
     it.each([
@@ -851,7 +981,7 @@ describe.skipIf(isWindows)("outputs, damaged entries", () => {
             manifest: ["dist"],
             mutate,
             outputs: ["dist"],
-            prepare,
+            prepare: existingTree,
             restored: false,
             untouched: true,
         });
@@ -865,7 +995,7 @@ describe.skipIf(isWindows)("outputs, damaged entries", () => {
             manifest: ["dist"],
             mutate: (directory) => { rmSync(join(directory, MANIFEST)); },
             outputs: ["dist"],
-            prepare,
+            prepare: existingTree,
             restored: false,
             untouched: true,
         });
@@ -879,7 +1009,7 @@ describe.skipIf(isWindows)("outputs, damaged entries", () => {
             manifest: ["dist"],
             mutate: (directory) => { writeFileSync(join(directory, MANIFEST), ""); },
             outputs: ["dist"],
-            prepare,
+            prepare: existingTree,
             restored: false,
             untouched: true,
         });
@@ -893,7 +1023,6 @@ describe.skipIf(isWindows)("outputs, damaged entries", () => {
         ["a path above the workspace", ["../escape"]],
         ["an absolute path", ["/etc"]],
         ["a path that is not in the archive", ["dist/missing.js"]],
-        ["the same path twice", ["dist", "dist"]],
         ["nothing", "not json"],
         ["an object", { dist: 1 }],
         ["a string", "dist"],
@@ -907,7 +1036,7 @@ describe.skipIf(isWindows)("outputs, damaged entries", () => {
             manifest: ["dist"],
             mutate: (directory) => { writeFileSync(join(directory, MANIFEST), typeof manifest === "string" && manifest === "not json" ? manifest : JSON.stringify(manifest)); },
             outputs: ["dist"],
-            prepare,
+            prepare: existingTree,
             restored: false,
             untouched: true,
         });
@@ -921,7 +1050,7 @@ describe.skipIf(isWindows)("outputs, damaged entries", () => {
             manifest: ["dist"],
             mutate: (directory) => { writeFileSync(join(directory, MANIFEST), "[]"); },
             outputs: ["dist"],
-            prepare,
+            prepare: existingTree,
             restored: true,
             untouched: true,
         });
@@ -936,9 +1065,127 @@ describe.skipIf(isWindows)("outputs, damaged entries", () => {
             mutate: (directory) => { writeFileSync(join(directory, MANIFEST), JSON.stringify(["dist/"])); },
             outputs: ["dist"],
             paths: ["dist/", "dist/a.js", "dist/b.js", "keep/", "keep/me.txt"],
-            prepare,
+            prepare: existingTree,
             restored: true,
         });
+    });
+});
+
+describe.skipIf(isWindows)("outputs, overlapping paths", () => {
+    const build = (workspace: string): void => {
+        put(workspace, "dist/a.js", "a");
+        put(workspace, "dist/types/a.d.ts", "types");
+    };
+    const restoredTree = ["dist/", "dist/a.js", "dist/types/", "dist/types/a.d.ts", "keep/", "keep/me.txt"];
+
+    it("stores an output and one inside it as the outer one, and whatever TypeScript stored for them restores with Rust", async () => {
+        expect.hasAssertions();
+
+        // TypeScript copies the two at once, so which of them reaches its manifest is a race.
+        const { entries, outcomes, stored } = await run({
+            build,
+            manifest: ["dist"],
+            outputs: ["dist", "dist/types/a.d.ts"],
+            prepare: existingTree,
+            restored: true,
+        });
+
+        expect(stored.rust).toStrictEqual(["dist"]);
+        expect(archiveEntries(entries.rust as string).map((entry) => entry.name)).toStrictEqual(["dist/a.js", "dist/types/a.d.ts"]);
+
+        for (const name of ["rust/typescript", "rust/rust"] as const) {
+            expect(outcomes[name].restored, name).toBe(true);
+            expect(pathsOf(outcomes[name].tree), name).toStrictEqual(restoredTree);
+            expect(outcomes[name].leaves, name).toStrictEqual([]);
+        }
+
+        // Rust restores the entry TypeScript wrote, whichever paths made it into the manifest.
+        expect(outcomes["typescript/rust"].restored).toBe(true);
+        expect(outcomes["typescript/rust"].leaves).toStrictEqual([]);
+    });
+
+    it.each([
+        ["an output and one inside it", ["dist", "dist/types/a.d.ts"], false],
+        ["the inner one first", ["dist/types/a.d.ts", "dist"], false],
+        ["the same path twice", ["dist", "dist"], false],
+        ["one path in two spellings", ["dist", "./dist/"], undefined],
+        ["three levels", ["dist", "dist/types", "dist/types/a.d.ts"], false],
+    ])("a manifest that holds %s restores with Rust as the outermost path", async (_name, manifest, typescriptRestores) => {
+        expect.hasAssertions();
+
+        const { outcomes } = await run({
+            build,
+            manifest: ["dist"],
+            mutate: (directory) => { writeFileSync(join(directory, MANIFEST), JSON.stringify(manifest)); },
+            outputs: ["dist"],
+            prepare: existingTree,
+            restored: true,
+        });
+
+        for (const name of ["typescript/rust", "rust/rust"] as const) {
+            expect(outcomes[name].restored, name).toBe(true);
+            expect(pathsOf(outcomes[name].tree), name).toStrictEqual(restoredTree);
+            expect(outcomes[name].leaves, name).toStrictEqual([]);
+        }
+
+        expect(outcomes["typescript/rust"].tree).toStrictEqual(outcomes["rust/rust"].tree);
+
+        // TypeScript moves `dist` aside before it gets to the path inside, which is then not there.
+        expect(outcomes["typescript/typescript"].restored).toBe(typescriptRestores ?? outcomes["typescript/typescript"].restored);
+    });
+
+    it("an unsafe path in an overlapping manifest still fails the restore with the tree untouched", async () => {
+        expect.hasAssertions();
+
+        const { outcomes, untouched } = await run({
+            build,
+            manifest: ["dist"],
+            mutate: (directory) => { writeFileSync(join(directory, MANIFEST), JSON.stringify(["dist", "dist/../../escape"])); },
+            outputs: ["dist"],
+            prepare: existingTree,
+            restored: false,
+        });
+
+        for (const name of ["typescript/rust", "rust/rust"] as const) {
+            expect(outcomes[name].restored, name).toBe(false);
+            expect(outcomes[name].tree, name).toStrictEqual(untouched);
+        }
+    });
+});
+
+describe.skipIf(isWindows)("outputs, a restore that fails after the first path is installed", () => {
+    // `link` leads into `a`, so moving `a` aside (the backup of the first path) takes the place the second path was
+    // prepared in with it: its install then finds nothing to move, after `a` itself is already in place.
+    const build = (workspace: string): void => {
+        put(workspace, "a/sub/f.txt", "new");
+        put(workspace, "a/other.txt", "new other");
+        symlinkSync("a", join(workspace, "link"));
+    };
+    const prepare = (workspace: string): void => {
+        put(workspace, "a/old.txt", "old");
+        put(workspace, "a/sub/f.txt", "old sub");
+        symlinkSync("a", join(workspace, "link"));
+    };
+
+    it("puts the first path's old tree back byte for byte", async () => {
+        expect.hasAssertions();
+
+        const { outcomes, untouched } = await run({
+            build,
+            manifest: ["a", "link/sub"],
+            outputs: ["a", "link/sub"],
+            prepare,
+            restored: false,
+        });
+
+        for (const name of ["typescript/typescript", "typescript/rust", "rust/typescript", "rust/rust"] as const) {
+            expect(outcomes[name].restored, name).toBe(false);
+            expect(outcomes[name].tree, name).toStrictEqual(untouched);
+            expect(outcomes[name].leaves, name).toStrictEqual([]);
+        }
+
+        // Not vacuous: the old files are what is there.
+        expect(untouched.some((line) => line.startsWith(`a/old.txt${SEPARATOR}`))).toBe(true);
     });
 });
 
