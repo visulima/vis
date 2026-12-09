@@ -70,6 +70,21 @@ describe("lockfile preflight — content comparison", () => {
         expect(result.failure).toBe("stale-install");
     });
 
+    it("passes once a no-op `pnpm install` has refreshed the workspace state file", () => {
+        expect.assertions(2);
+
+        // A rebase re-stamps an unchanged lockfile. `pnpm install` then prints
+        // "Lockfile is up to date" and leaves `.modules.yaml` and the copy alone,
+        // so only the workspace state file shows the suggested command ran.
+        seed({ copy: "lockfileVersion: '9.0'\nimporters:\n  .: {}\n" });
+        writeFileSync(join(scratch, "node_modules/.pnpm-workspace-state-v1.json"), "{}\n");
+
+        const result = checkLockfileFreshness(scratch, { inCi: true });
+
+        expect(result.failure).toBeUndefined();
+        expect(result.detail?.marker).toBe("node_modules/.pnpm-workspace-state-v1.json");
+    });
+
     it("falls back to mtime when the manager writes no copy at all", () => {
         expect.assertions(2);
 

@@ -215,7 +215,11 @@ pub(super) fn lockfile_is_fresh(root: &Path) -> bool {
 
     let lockfile = root.join("pnpm-lock.yaml");
     let copy = root.join("node_modules/.pnpm/lock.yaml");
-    let markers = [root.join("node_modules/.modules.yaml"), copy.clone()];
+    let markers = [
+        root.join("node_modules/.modules.yaml"),
+        copy.clone(),
+        root.join("node_modules/.pnpm-workspace-state-v1.json"),
+    ];
     let freshest =
         markers.iter().filter(|marker| marker.exists()).filter_map(|marker| modified_ms(marker)).reduce(f64::max);
 
