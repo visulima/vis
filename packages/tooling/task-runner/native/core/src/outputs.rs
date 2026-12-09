@@ -896,21 +896,18 @@ fn copy_tree(from: &Path, to: &Path, preserve_mtime: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Removes a file, link or directory tree, best effort. A directory that is not writable is
-/// made writable first, which a plain removal (`rm -rf` in `restoreOutputsCompressed`) does not.
+/// Removes a file, link or directory tree, best effort. What a plain removal (`rm -rf` in
+/// `restoreOutputsCompressed`) cannot delete is made writable first: a directory that is not
+/// writable, or on Windows a read-only file on a filesystem such as FAT32, which has no deletion
+/// that ignores the attribute.
 fn remove_tree(path: &Path) {
     let Ok(metadata) = fs::symlink_metadata(path) else { return };
+    let remove = || if metadata.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
 
-    if !metadata.is_dir() {
-        let _ = fs::remove_file(path);
-
-        return;
-    }
-
-    if fs::remove_dir_all(path).is_err() {
+    if remove().is_err() {
         make_writable(path);
 
-        let _ = fs::remove_dir_all(path);
+        let _ = remove();
     }
 }
 
@@ -933,8 +930,31 @@ fn make_writable(path: &Path) {
     }
 }
 
+/// Clears the read-only attribute of every file in the tree, without following links or junctions.
 #[cfg(not(unix))]
-fn make_writable(_: &Path) {}
+fn make_writable(path: &Path) {
+    let Ok(metadata) = fs::symlink_metadata(path) else { return };
+
+    if metadata.is_symlink() {
+        return;
+    }
+
+    if metadata.is_dir() {
+        if let Ok(children) = fs::read_dir(path) {
+            for child in children.flatten() {
+                make_writable(&child.path());
+            }
+        }
+    } else if metadata.permissions().readonly() {
+        let mut permissions = metadata.permissions();
+
+        // Windows has no world-writable bit: this only clears FILE_ATTRIBUTE_READONLY.
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+
+        let _ = fs::set_permissions(path, permissions);
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -1701,6 +1721,30 @@ mod tests {
         assert_eq!(fs::read_to_string(workspace.join("dist/a")).unwrap(), "new");
         assert!(!workspace.join("dist/sub/old").exists());
         assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[test]
+    fn remove_tree_removes_read_only_files() {
+        let scratch = Scratch::new("remove-read-only");
+        let tree = scratch.0.join("tree");
+        let single = scratch.0.join("single");
+
+        fs::create_dir_all(tree.join("sub")).unwrap();
+
+        for file in [tree.join("sub/a"), single.clone()] {
+            fs::write(&file, "x").unwrap();
+
+            let mut permissions = fs::metadata(&file).unwrap().permissions();
+
+            permissions.set_readonly(true);
+            fs::set_permissions(&file, permissions).unwrap();
+        }
+
+        remove_tree(&tree);
+        remove_tree(&single);
+
+        assert!(!tree.exists());
+        assert!(!single.exists());
     }
 
     #[cfg(unix)]
