@@ -225,11 +225,11 @@ const resolveScanMode = async (flags: SecretsFlags, args: string[], root: string
 
 const runScan = async (mode: ScanMode, flags: SecretsFlags, scanOptions: ScanOptions, root: string): Promise<ScanOutcome> => {
     if (mode.kind === "stdin") {
-        const { allowWarnings, findings } = isPathExcluded(mode.filename, scanOptions, root)
-            ? { allowWarnings: [], findings: [] }
+        const { allowWarnings, findings, suppressed } = isPathExcluded(mode.filename, scanOptions, root)
+            ? { allowWarnings: [], findings: [], suppressed: [] }
             : await scanStringDetailed(mode.content, mode.filename, scanOptions);
 
-        return { allowWarnings, findings, skipped: [], skippedUnit: "file", suppressed: [], unusedIgnores: [] };
+        return { allowWarnings, findings, skipped: [], skippedUnit: "file", suppressed, unusedIgnores: [] };
     }
 
     if (mode.kind === "history") {
@@ -297,8 +297,9 @@ const execute = async (toolbox: Toolbox<Console, SecretsOptions>): Promise<void>
     assertDryRunFlags(flags);
     assertFixFlags(flags, scanOptions, args.length);
 
-    // Fix mode needs the real secret to find its span; its output never prints one.
-    if (flags.fix) {
+    // Fix mode needs the real secret to find its span, and a baseline stores the
+    // fingerprint of the real value; none of these modes prints a finding.
+    if (flags.fix || flags.init || flags.updateBaseline) {
         scanOptions.redact = false;
     }
 

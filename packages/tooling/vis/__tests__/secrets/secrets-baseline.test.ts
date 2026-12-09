@@ -178,6 +178,20 @@ describe("secrets-baseline", () => {
             expect(diff.fresh).toStrictEqual([]);
         });
 
+        it("matches only the real value of a masked entry, not another value with the same mask", () => {
+            expect.assertions(3);
+
+            const baselinePath = join(tmpDir, "baseline.json");
+
+            writeBaseline([real()], baselinePath, tmpDir, { replace: true });
+
+            const lookalike = { ...real(), endLine: 9, match: "TOKEN=TESTTOKEN_zzzzzzzzzz0123456789", secret: "TESTTOKEN_zzzzzzzzzz0123456789", startLine: 9 };
+
+            expect(maskFinding(lookalike).secret).toBe(maskFinding(real()).secret);
+            expect(diffBaseline([lookalike], baselinePath, tmpDir).fresh).toHaveLength(1);
+            expect(diffBaseline([{ ...real(), endLine: 9, startLine: 9 }], baselinePath, tmpDir).surviving).toHaveLength(1);
+        });
+
         it.skipIf(process.platform === "win32")("tightens an existing baseline to owner-only on every write", () => {
             expect.assertions(2);
 

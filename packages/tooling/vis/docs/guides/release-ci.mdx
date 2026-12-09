@@ -9,7 +9,7 @@ This page walks you through wiring `vis release` into CI. Pair it with the [rele
 
 > 💡 **Don't write workflows by hand.** Run `vis release init --workflows` once. It writes the right files for your provider — `.github/workflows/vis-release{,-check,-snapshot}.yml` on GitHub or `.gitlab-ci.yml` on GitLab — and prints a follow-up checklist (`vis release ci setup`) for the secrets / OIDC trust pieces vis can't configure for you.
 >
-> On GitHub the generated release workflow builds in a separate `build` job with no write or publish permissions, then hands the result to the `release` job as an artifact. The `release` job restores every tracked file from the commit after downloading it, so the build can only add files, not change the configuration the release runs. It installs with lifecycle scripts disabled, so no dependency script runs next to `id-token: write` or the push token, and every action is pinned to a commit SHA. The examples below keep a single job to stay short.
+> On GitHub the generated release workflow builds in a separate `build` job with no write or publish permissions, then hands only its `dist/` output to the `release` job, as a tar so file modes survive. The `release` job unpacks it only after checking that every entry is a regular file or directory under a `dist/` directory, so the build cannot change the configuration the release runs (`vis.config.ts` included). Change the pathspec in both jobs if your build writes elsewhere. The `release` job installs with lifecycle scripts disabled, so no dependency script runs next to `id-token: write` or the push token, and every action is pinned to a commit SHA. The examples below keep a single job to stay short.
 
 ## Pick your setup
 

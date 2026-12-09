@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -235,6 +235,40 @@ describe.skipIf(process.platform === "win32")(pushBranchWithRebase, () => {
         await expect(
             pushBranchWithRebase({ cwd: repo.work, runner: createShellRunner() }, "main", { packageManager: "pnpm", retries: 1, source, syncLockfile: async () => {} }),
         ).rejects.toThrow(/\.pnpmfile\.cjs/);
+    });
+
+    it("does not regenerate the lockfile when the branch moved to a tree with a project-level pnpmfile", async () => {
+        expect.hasAssertions();
+
+        git(repo.other, "pull", "-q", "--rebase", "origin", "main");
+        mkdirSync(join(repo.other, "packages", "a"), { recursive: true });
+        commitFile(repo.other, "packages/a/.pnpmfile.cjs", "module.exports = {};\n", "chore: project hooks");
+        git(repo.other, "push", "-q", "origin", "HEAD:refs/heads/main");
+
+        await expect(
+            pushBranchWithRebase({ cwd: repo.work, runner: createShellRunner() }, "main", {
+                packageManager: "pnpm",
+                retries: 1,
+                source: repo.source,
+                syncLockfile: async () => {},
+            }),
+        ).rejects.toThrow(/packages\/a\/\.pnpmfile\.cjs/);
+    });
+
+    it("does not regenerate the lockfile when the checkout holds an uncommitted pnpmfile", async () => {
+        expect.hasAssertions();
+
+        moveBranch(repo.other, "b.txt", "b\n");
+        writeFileSync(join(repo.work, ".pnpmfile.cjs"), "module.exports = {};\n");
+
+        await expect(
+            pushBranchWithRebase({ cwd: repo.work, runner: createShellRunner() }, "main", {
+                packageManager: "pnpm",
+                retries: 1,
+                source: repo.source,
+                syncLockfile: async () => {},
+            }),
+        ).rejects.toThrow(/\.pnpmfile\.cjs \(not committed\)/);
     });
 
     it("does not regenerate the lockfile when pnpm-workspace.yaml is a symlink", async () => {

@@ -529,7 +529,7 @@ const runRelease = async ({ fs, logger, options, workspaceRoot }: Toolbox<Consol
             } catch (error) {
                 const { hint } = error as { hint?: string };
 
-                logger.error(`Failed to push the version commit, nothing was published: ${(error as Error).message}${hint ? ` ${hint}` : ""}`);
+                logger.error(`Failed to push the version commit, so this wave published nothing: ${(error as Error).message}${hint ? ` ${hint}` : ""}`);
                 process.exitCode = 1;
 
                 return;
