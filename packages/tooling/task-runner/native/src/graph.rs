@@ -1,4 +1,3 @@
-use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use task_runner_core as core;
 
@@ -48,13 +47,6 @@ pub fn find_cycle(graph: NativeTaskGraph) -> CycleResult {
 #[napi(catch_unwind)]
 pub fn find_all_cycles(graph: NativeTaskGraph) -> Vec<Vec<String>> {
     core::find_all_cycles(&graph.into())
-}
-
-/// Performs a topological sort of the task graph.
-/// Returns task IDs in topological order (dependencies first).
-#[napi(catch_unwind)]
-pub fn topological_sort(graph: NativeTaskGraph) -> Result<Vec<String>> {
-    core::topological_sort(&graph.into()).map_err(|e| Error::new(Status::GenericFailure, e.to_string()))
 }
 
 /// Makes the graph acyclic by removing back edges.

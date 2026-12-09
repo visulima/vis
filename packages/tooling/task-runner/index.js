@@ -716,10 +716,22 @@ if (!nativeBinding) {
   throw new Error(`Failed to load native binding`)
 }
 
-const { ConcurrentRun, cachePut, cacheRestoreOutputs, classifyChangedFiles, collectFiles, computeTaskHash, expandAffected, extractImportSpecifiers, findAllCycles, findBackEdges, findCycle, getDependentTasks, getMainWorktreeRoot, getTransitiveDeps, hashCommand, hashEnvVar, hashFile, hashFileContents, hashFilesBatch, hashFilesInDirectory, hashGlobalInputs, hashString, hashStrings, hashTaskCommand, isLinkedWorktree, listFiles, nativeConfiguredTaskGraph, nativeRunLookupEntry, nativeRunRestoreOutputs, nativeRunTaskKeys, nativeRunWriteEntry, nativeRunWriteOutputs, parsePnpmLockfile, parseYarnLockfile, resetWorktreeCache, resolveTaskGraph, runConcurrent, runConcurrentBatch, startConcurrent, statFiles, taskWalkOrder, topologicalSort, trackWithSeccomp } = nativeBinding
+const { ConcurrentRun, cacheGet, cachePrune, cachePut, cacheReadTaskIndex, cacheRestoreOutputs, cacheWriteTaskIndex, casContainsBlob, casDigestFile, casFetchBlob, casPutBlobFromBytes, casPutBlobFromFile, casReadText, casTouch, casWriteAtomic, classifyChangedFiles, collectFiles, computeTaskHash, expandAffected, extractImportSpecifiers, findAllCycles, findBackEdges, findCycle, getDependentTasks, getMainWorktreeRoot, getTransitiveDeps, hashCommand, hashEnvVar, hashFile, hashFileContents, hashFilesInDirectory, hashGlobalInputs, hashString, hashStrings, hashTaskCommand, isLinkedWorktree, listFiles, nativeConfiguredTaskGraph, nativeRunLookupEntry, nativeRunRestoreOutputs, nativeRunTaskKeys, nativeRunWriteEntry, nativeRunWriteOutputs, parsePnpmLockfile, parseYarnLockfile, resetWorktreeCache, resolveTaskGraph, startConcurrent, statFiles, taskWalkOrder, trackWithSeccomp } = nativeBinding
 export { ConcurrentRun }
+export { cacheGet }
+export { cachePrune }
 export { cachePut }
+export { cacheReadTaskIndex }
 export { cacheRestoreOutputs }
+export { cacheWriteTaskIndex }
+export { casContainsBlob }
+export { casDigestFile }
+export { casFetchBlob }
+export { casPutBlobFromBytes }
+export { casPutBlobFromFile }
+export { casReadText }
+export { casTouch }
+export { casWriteAtomic }
 export { classifyChangedFiles }
 export { collectFiles }
 export { computeTaskHash }
@@ -735,7 +747,6 @@ export { hashCommand }
 export { hashEnvVar }
 export { hashFile }
 export { hashFileContents }
-export { hashFilesBatch }
 export { hashFilesInDirectory }
 export { hashGlobalInputs }
 export { hashString }
@@ -753,11 +764,8 @@ export { parsePnpmLockfile }
 export { parseYarnLockfile }
 export { resetWorktreeCache }
 export { resolveTaskGraph }
-export { runConcurrent }
-export { runConcurrentBatch }
 export { startConcurrent }
 export { statFiles }
 export { taskWalkOrder }
-export { topologicalSort }
 export { trackWithSeccomp }
 export const __napiBindingTarget = __napiLoadedBindingTarget

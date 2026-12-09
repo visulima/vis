@@ -1,5 +1,5 @@
-//! The local cache's write and restore paths for `Cache.put` and `Cache.restoreOutputs` (`src/cache.ts`), on the
-//! blocking pool so the event loop stays free while an entry is archived or extracted.
+//! The local cache for `Cache` (`src/cache.ts`): writing, reading and restoring an entry, the task-id index and the
+//! eviction of old entries, on the blocking pool so the event loop stays free.
 
 use std::path::{Path, PathBuf};
 
@@ -59,4 +59,55 @@ pub async fn cache_restore_outputs(
     })
     .await
     .map_err(blocking_error)
+}
+
+/// What `Cache.get` reads from an entry directory.
+#[napi(object, object_from_js = false)]
+pub struct StoredEntry {
+    pub code: i64,
+    pub terminal_output: String,
+    /// The text of `fingerprint.json`, unparsed; absent when the entry has none.
+    pub fingerprint: Option<String>,
+}
+
+/// The entry in `entryDir`, or `null` when it is incomplete (no `.commit`, no `code`, or a `code` that is not a
+/// number).
+#[napi]
+pub async fn cache_get(entry_dir: String) -> Result<Option<StoredEntry>> {
+    tokio::task::spawn_blocking(move || {
+        core::read_entry(Path::new(&entry_dir)).map(|entry| StoredEntry {
+            code: entry.code,
+            terminal_output: entry.terminal_output,
+            fingerprint: entry.fingerprint,
+        })
+    })
+    .await
+    .map_err(blocking_error)
+}
+
+/// The hash the task index of `cacheDir` holds for `taskId`, or `null`.
+#[napi]
+pub async fn cache_read_task_index(cache_dir: String, task_id: String) -> Result<Option<String>> {
+    tokio::task::spawn_blocking(move || core::read_task_index(Path::new(&cache_dir), &task_id))
+        .await
+        .map_err(blocking_error)
+}
+
+/// Maps `taskId` to `hash` in the task index of `cacheDir`, under the cross-process index lock. Rejects when the
+/// index cannot be written or the lock is not acquired within 10 s.
+#[napi]
+pub async fn cache_write_task_index(cache_dir: String, task_id: String, hash: String) -> Result<()> {
+    tokio::task::spawn_blocking(move || core::write_task_index(Path::new(&cache_dir), &task_id, &hash))
+        .await
+        .map_err(blocking_error)?
+        .map_err(|error| Error::new(Status::GenericFailure, error.to_string()))
+}
+
+/// Removes the entries of `cacheDir` older than `maxAgeMs` at `nowMs`, then the oldest until the rest fit in
+/// `maxSize` bytes when it is given. Never rejects.
+#[napi]
+pub async fn cache_prune(cache_dir: String, now_ms: f64, max_age_ms: f64, max_size: Option<f64>) -> Result<()> {
+    tokio::task::spawn_blocking(move || core::prune_entries(Path::new(&cache_dir), now_ms, max_age_ms, max_size))
+        .await
+        .map_err(blocking_error)
 }

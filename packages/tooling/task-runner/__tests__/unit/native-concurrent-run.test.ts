@@ -4,74 +4,43 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 import { runConcurrently } from "../../src/concurrent";
-import type { NativeProcessEvent, NativeProcessEventBatch } from "../../src/native-binding";
+import type { NativeProcessEventBatch } from "../../src/native-binding";
 import { loadNativeBindings } from "../../src/native-binding";
 
 const native = loadNativeBindings()!;
 const addonEntry = fileURLToPath(new URL("../../index.js", import.meta.url));
 
 describe("native concurrent runner (napi surface)", () => {
-    describe("event callbacks", () => {
-        it("hands the event itself to the runConcurrent callback as its first argument", async () => {
-            expect.assertions(3);
-
-            const calls: unknown[][] = [];
-
-            await native.runConcurrent([{ command: "echo hi" }], {}, (...args: unknown[]) => {
-                calls.push(args);
-            });
-
-            const kinds = calls.map(([event]) => (event as NativeProcessEvent | null)?.kind);
-
-            expect(kinds).toContain("started");
-            expect(kinds).toContain("stdout");
-            expect(kinds).toContain("close");
-        });
-
-        it("hands the event itself to the runConcurrentBatch lifecycle callback", async () => {
-            expect.assertions(2);
-
-            const calls: unknown[][] = [];
-
-            await native.runConcurrentBatch([{ command: "true" }], {}, (...args: unknown[]) => {
-                calls.push(args);
-            });
-
-            const started = calls.map(([event]) => event as NativeProcessEvent | null).find((event) => event?.kind === "started");
-
-            expect(started).toBeDefined();
-            expect(started?.pid).toBeTypeOf("number");
-        });
-    });
-
     describe("option values", () => {
         it.each([
             ["killSignal", { killSignal: "SIGBOGUS" }, "SIGBOGUS"],
             ["successCondition", { successCondition: "sometimes" }, "sometimes"],
             ["killOthers", { killOthers: ["maybe"] }, "maybe"],
-        ])("rejects an unknown %s and names the value", async (_name, options, value) => {
+        ])("rejects an unknown %s and names the value", (_name, options, value) => {
             expect.assertions(1);
 
-            await expect(native.runConcurrentBatch([{ command: "true" }], options, null)).rejects.toThrow(value);
+            expect(() => native.startConcurrent([{ command: "true" }], options, null)).toThrow(value);
         });
 
-        it("rejects an unknown stdin mode and names the value", async () => {
+        it("rejects an unknown stdin mode and names the value", () => {
             expect.assertions(1);
 
-            await expect(native.runConcurrentBatch([{ command: "true", stdin: "telepathy" }], {}, null)).rejects.toThrow("telepathy");
+            expect(() => native.startConcurrent([{ command: "true", stdin: "telepathy" }], {}, null)).toThrow("telepathy");
         });
 
         it("accepts a command name in mixed case for the success condition", async () => {
             expect.assertions(1);
 
-            const result = await native.runConcurrentBatch(
-                [
-                    { command: "true", name: "MyApp" },
-                    { command: "exit 3", name: "other" },
-                ],
-                { successCondition: "command-MyApp" },
-                null,
-            );
+            const result = await native
+                .startConcurrent(
+                    [
+                        { command: "true", name: "MyApp" },
+                        { command: "exit 3", name: "other" },
+                    ],
+                    { successCondition: "command-MyApp" },
+                    null,
+                )
+                .done();
 
             expect(result.success).toBe(true);
         });
@@ -83,7 +52,7 @@ describe("native concurrent runner (napi surface)", () => {
 
             const script = `
                 const addon = await import(${JSON.stringify(addonEntry)});
-                await addon.runConcurrentBatch([{ command: "true" }], {}, null);
+                await addon.startConcurrent([{ command: "true" }], {}, null).done();
                 process.kill(process.pid, "SIGHUP");
                 setTimeout(() => { console.log("survived"); process.exit(0); }, 1500);
             `;

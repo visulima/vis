@@ -30,10 +30,6 @@ fn is_output(event: &CoreProcessEvent) -> bool {
 /// The callback of `startConcurrent`. `CalleeHandled = false`: JS receives the batch itself.
 type BatchCallback = ThreadsafeFunction<ProcessEventBatch, (), ProcessEventBatch, Status, false>;
 
-/// A JS event callback. It is declared with `CalleeHandled = false`, so JS receives
-/// the event itself as its first argument rather than the Node-style `(error, event)`.
-type EventCallback = ThreadsafeFunction<ProcessEvent, (), ProcessEvent, Status, false>;
-
 /// Parse the JS-side configuration once; an unknown option value is an error.
 fn new_runner(commands: Vec<ConcurrentCommandConfig>, options: ConcurrentRunnerOptions) -> Result<ConcurrentRunner> {
     let commands = commands.into_iter().map(TryInto::try_into).collect::<Result<Vec<_>>>()?;
@@ -47,44 +43,6 @@ struct Launched {
     result: watch::Receiver<Option<ConcurrentRunResult>>,
 }
 
-/// Start `runner` on the async runtime and forward its events to `on_event`.
-///
-/// With `with_output` false only the low-frequency lifecycle events ("started", "close",
-/// "error") are forwarded, never per-line stdout/stderr, so callers can track child PIDs
-/// for cleanup without paying for streaming every output line through NAPI.
-///
-/// The callback lives in the forwarding task and is dropped when the run ends, so it never
-/// keeps Node alive after the result is available.
-fn launch(runner: ConcurrentRunner, on_event: Option<EventCallback>, with_output: bool) -> Launched {
-    let (event_tx, mut event_rx) = mpsc::unbounded_channel::<CoreProcessEvent>();
-    let (control, control_rx) = mpsc::unbounded_channel();
-    let (result_tx, result) = watch::channel(None);
-
-    // Drain events on a background task so the runner's unbounded channel never backs up,
-    // even without a callback: the runner sends every event, stdout and stderr included.
-    let forwarder = spawn(async move {
-        while let Some(event) = event_rx.recv().await {
-            let Some(callback) = on_event.as_ref() else {
-                continue;
-            };
-
-            if with_output || !is_output(&event) {
-                callback.call(event.into(), ThreadsafeFunctionCallMode::NonBlocking);
-            }
-        }
-    });
-
-    spawn(async move {
-        let outcome = runner.run(event_tx, control_rx).await;
-
-        // `run` has dropped its event sender, so the forwarder ends once the queue is empty.
-        let _ = forwarder.await;
-        let _ = result_tx.send(Some(outcome.into()));
-    });
-
-    Launched { control, result }
-}
-
 /// Wait for the result of a launched run. May be called any number of times.
 async fn wait_for_result(mut result: watch::Receiver<Option<ConcurrentRunResult>>) -> Result<ConcurrentRunResult> {
     let ready = result
@@ -93,45 +51,6 @@ async fn wait_for_result(mut result: watch::Receiver<Option<ConcurrentRunResult>
         .map_err(|_| Error::new(Status::GenericFailure, "the concurrent run ended without a result"))?;
 
     Ok(ready.clone().expect("wait_for only returns once the result is set"))
-}
-
-/// Run commands concurrently with real-time event streaming.
-///
-/// Each stdout/stderr line and process lifecycle event is sent to the
-/// `on_event` callback as it occurs. The function resolves with the
-/// final result after all processes have completed.
-///
-/// Commands originate from package.json scripts (trusted input).
-#[napi]
-pub async fn run_concurrent(
-    commands: Vec<ConcurrentCommandConfig>,
-    options: ConcurrentRunnerOptions,
-    #[napi(ts_arg_type = "(event: ProcessEvent) => void")] on_event: EventCallback,
-) -> Result<ConcurrentRunResult> {
-    let launched = launch(new_runner(commands, options)?, Some(on_event), true);
-
-    wait_for_result(launched.result).await
-}
-
-/// Run commands concurrently without per-line event streaming.
-///
-/// Collects all output internally and returns the final result. The
-/// optional `on_lifecycle` callback receives only low-frequency
-/// lifecycle events ("started", "close", "error") — never per-line
-/// stdout/stderr — so callers can track child PIDs for SIGINT cleanup
-/// without paying the throughput cost (and platform flakiness) of
-/// streaming every output line back through NAPI.
-///
-/// Commands originate from package.json scripts (trusted input).
-#[napi]
-pub async fn run_concurrent_batch(
-    commands: Vec<ConcurrentCommandConfig>,
-    options: ConcurrentRunnerOptions,
-    #[napi(ts_arg_type = "((event: ProcessEvent) => void) | undefined | null")] on_lifecycle: Option<EventCallback>,
-) -> Result<ConcurrentRunResult> {
-    let launched = launch(new_runner(commands, options)?, on_lifecycle, false);
-
-    wait_for_result(launched.result).await
 }
 
 /// Queue one batch for JavaScript. The batch's credits (see `event_channel`) come back when

@@ -20,7 +20,7 @@ describe("native-binding", () => {
             expectTypeOf(result).toBeObject();
             expectTypeOf(result!.hashCommand).toBeFunction();
             expectTypeOf(result!.hashFile).toBeFunction();
-            expectTypeOf(result!.runConcurrent).toBeFunction();
+            expectTypeOf(result!.startConcurrent).toBeFunction();
         });
 
         it("should cache the result after the first attempt", async () => {

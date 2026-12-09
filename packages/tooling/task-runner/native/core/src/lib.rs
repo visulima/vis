@@ -5,7 +5,9 @@
 
 mod affected;
 mod cache_entry;
+mod cache_store;
 mod cache_write;
+mod cas;
 pub mod concurrent;
 mod error;
 mod file_batch;
@@ -24,7 +26,9 @@ mod worktree;
 
 pub use affected::{classify_changed_files, expand_affected, Expansion, FileOwner, Scope};
 pub use cache_entry::{lookup_entry, lookup_entry_with_outputs, CacheEntry, CacheLookup};
+pub use cache_store::{prune_entries, read_entry, read_task_index, write_task_index, StoredEntry, TaskIndexError};
 pub use cache_write::{put_entry, write_entry, CacheWriteError, EntryContents, WrittenEntry};
+pub use cas::{contains_blob, digest_file, fetch_blob, put_blob, touch, write_atomic, BlobSource, CasError};
 pub use concurrent::runner::ConcurrentRunner;
 pub use error::Error;
 pub use file_batch::{hash_files, list_files, stat_files, FileStat, Listing};

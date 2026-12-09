@@ -190,6 +190,10 @@ interface NativeImportSpecifier {
 }
 
 interface NativeBindings {
+    /** `Cache.get`: the entry in `entryDirectory`, `null` when it is incomplete; `fingerprint` is the unparsed text. */
+    cacheGet: (entryDirectory: string) => Promise<{ code: number; fingerprint?: string; terminalOutput: string } | null>;
+    /** `Cache.removeOldEntries`: evicts by age at `nowMs`, then the oldest until the rest fit in `maxSize`. */
+    cachePrune: (cacheDirectory: string, nowMs: number, maxAgeMs: number, maxSize?: number) => Promise<void>;
     /** `Cache.put`: resolves `null` once the entry is written, or why it was not. */
     cachePut: (
         cacheDirectory: string,
@@ -200,8 +204,21 @@ interface NativeBindings {
         workspaceRoot: string,
         outputPaths: string[],
     ) => Promise<string | null>;
+    /** The hash `.task-index.json` holds for `taskId`, or `null`. */
+    cacheReadTaskIndex: (cacheDirectory: string, taskId: string) => Promise<string | null>;
     /** `Cache.restoreOutputs`: whether the entry's outputs are in place (or it has none). */
     cacheRestoreOutputs: (workspaceRoot: string, entryDirectory: string, preserveMtime?: boolean, preservePerms?: boolean) => Promise<boolean>;
+    /** Maps `taskId` to `hash` in `.task-index.json` under the cross-process index lock. */
+    cacheWriteTaskIndex: (cacheDirectory: string, taskId: string, hash: string) => Promise<void>;
+    // The v2 CAS and action cache; paths come from `cas/paths.ts`.
+    casContainsBlob: (blobPath: string, sizeBytes: number) => Promise<boolean>;
+    casDigestFile: (path: string) => Promise<{ hash: string; sizeBytes: number } | null>;
+    casFetchBlob: (blobPath: string, destination: string) => Promise<boolean>;
+    casPutBlobFromBytes: (blobPath: string, tmpDirectory: string, sizeBytes: number, bytes: Buffer) => Promise<void>;
+    casPutBlobFromFile: (blobPath: string, tmpDirectory: string, sizeBytes: number, sourcePath: string) => Promise<void>;
+    casReadText: (path: string) => Promise<string | null>;
+    casTouch: (path: string) => Promise<void>;
+    casWriteAtomic: (path: string, tmpDirectory: string, content: string) => Promise<void>;
     /** `findProjectForFile` for each changed file, `fileOwners` first. */
     classifyChangedFiles: (files: string[], rootNames: string[], roots: string[], ownerFiles: string[], owners: string[][]) => NativeFileOwner[];
     collectFiles: (directory: string) => string[];
@@ -228,8 +245,7 @@ interface NativeBindings {
     /** The content hash of each file, `null` for one that cannot be read, in the order of `paths`. */
     hashFileContents: (paths: string[]) => Promise<(string | null)[]>;
 
-    hashFilesBatch: (filePaths: string[], workspaceRoot: string) => NativeFileHash[];
-    hashFilesInDirectory: (directory: string, workspaceRoot: string) => NativeFileHash[];
+    hashFilesInDirectory: (directory: string, workspaceRoot: string) => Promise<NativeFileHash[]>;
     hashGlobalInputs: (workspaceRoot: string, names: string[], extra: string[]) => string | null | undefined;
     hashString: (input: string) => string;
     hashStrings: (inputs: string[]) => string;
@@ -252,16 +268,6 @@ interface NativeBindings {
     resetWorktreeCache: () => void;
     resolveTaskGraph: (input: NativeResolveInput) => NativeResolvedGraph;
     // Concurrent process runner
-    runConcurrent: (
-        commands: NativeConcurrentCommandConfig[],
-        options: NativeConcurrentRunnerOptions,
-        onEvent: (event: NativeProcessEvent) => void,
-    ) => Promise<NativeConcurrentRunResult>;
-    runConcurrentBatch: (
-        commands: NativeConcurrentCommandConfig[],
-        options: NativeConcurrentRunnerOptions,
-        onLifecycle?: ((event: NativeProcessEvent) => void) | null,
-    ) => Promise<NativeConcurrentRunResult>;
     startConcurrent: (
         commands: NativeConcurrentCommandConfig[],
         options: NativeConcurrentRunnerOptions,
@@ -271,7 +277,6 @@ interface NativeBindings {
     statFiles: (paths: string[]) => Promise<({ isFile: boolean; mtimeMs: number; size: number } | null)[]>;
     /** `walkTaskGraph`'s order; the dependency map comes as its keys and their lists, in entry order. */
     taskWalkOrder: (taskIds: string[], dependencyIds: string[], dependencyLists: string[][]) => string[];
-    topologicalSort: (graph: NativeTaskGraph) => string[];
 
     /**
      * Windows-only: spawn the directly-exec'd `argv` suspended, inject

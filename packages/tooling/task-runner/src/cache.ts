@@ -1,5 +1,5 @@
 import { createWriteStream } from "node:fs";
-import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 
 import { formatBytes, parseBytes } from "@visulima/humanizer";
@@ -109,46 +109,6 @@ const assertSafeNamespace = (namespace: string): void => {
     if (namespace === "." || namespace === "..") {
         throw new Error(`cacheNamespace: "${namespace}" would escape the cache subtree.`);
     }
-};
-
-/**
- * Removes a cache entry directory.
- */
-const removeEntry = async (entryPath: string): Promise<void> => {
-    try {
-        await rm(entryPath, { force: true, recursive: true });
-    } catch {
-        // Ignore removal errors
-    }
-};
-
-/**
- * Calculates the total size of a directory in bytes.
- */
-const getDirectorySize = async (directoryPath: string): Promise<number> => {
-    let totalSize = 0;
-
-    try {
-        const entries = await readdir(directoryPath, { withFileTypes: true });
-
-        for (const entry of entries) {
-            const fullPath = join(directoryPath, entry.name);
-
-            if (entry.isDirectory()) {
-                // eslint-disable-next-line no-await-in-loop
-                totalSize += await getDirectorySize(fullPath);
-            } else if (entry.isFile()) {
-                // eslint-disable-next-line no-await-in-loop
-                const fileStat = await stat(fullPath);
-
-                totalSize += fileStat.size;
-            }
-        }
-    } catch {
-        // Ignore errors
-    }
-
-    return totalSize;
 };
 
 /**
@@ -409,41 +369,24 @@ class Cache {
             return undefined;
         }
 
-        const cacheEntryDirectory = join(this.#cacheDirectory, hash);
+        // Complete only with a readable `.commit` (the atomic write puts it last) and a numeric `code`.
+        const entry = await (loadNativeBindings() as NativeBindings).cacheGet(join(this.#cacheDirectory, hash));
 
-        try {
-            // Reading .commit first verifies the entry is complete (atomic write guarantee)
-            await readFile(join(cacheEntryDirectory, ".commit"));
-
-            const codeString = await readFile(join(cacheEntryDirectory, "code"), "utf8");
-            const code = Number.parseInt(codeString.trim(), 10);
-
-            if (Number.isNaN(code)) {
-                return undefined;
-            }
-
-            let terminalOutput = "";
-
-            try {
-                terminalOutput = await readFile(join(cacheEntryDirectory, "terminalOutput"), "utf8");
-            } catch {
-                // Terminal output may not exist
-            }
-
-            let fingerprint: TaskFingerprint | undefined;
-
-            try {
-                const fingerprintContent = await readFile(join(cacheEntryDirectory, "fingerprint.json"), "utf8");
-
-                fingerprint = JSON.parse(fingerprintContent) as TaskFingerprint;
-            } catch {
-                // Fingerprint may not exist (non-auto-fingerprinted entry)
-            }
-
-            return { code, fingerprint, hash, terminalOutput };
-        } catch {
+        if (entry === null) {
             return undefined;
         }
+
+        let fingerprint: TaskFingerprint | undefined;
+
+        if (entry.fingerprint !== undefined) {
+            try {
+                fingerprint = JSON.parse(entry.fingerprint) as TaskFingerprint;
+            } catch {
+                // A fingerprint that does not parse is no fingerprint.
+            }
+        }
+
+        return { code: entry.code, fingerprint, hash, terminalOutput: entry.terminalOutput };
     }
 
     /**
@@ -529,27 +472,16 @@ class Cache {
             return undefined;
         }
 
-        const indexFile = join(this.#cacheDirectory, ".task-index.json");
+        const hash = await (loadNativeBindings() as NativeBindings).cacheReadTaskIndex(this.#cacheDirectory, taskId);
 
-        try {
-            const indexContent = await readFile(indexFile, "utf8");
-            const index = JSON.parse(indexContent) as Record<string, string>;
-            const hash = index[taskId];
-
-            if (!hash) {
-                return undefined;
-            }
-
-            return this.get(hash);
-        } catch {
-            return undefined;
-        }
+        return hash === null ? undefined : this.get(hash);
     }
 
     /**
      * Stores the mapping from task ID to cache hash.
      * Uses a write queue to serialize concurrent writes and prevent lost updates.
-     * Each write is atomic (temp file + rename).
+     * Each write is atomic (temp file + rename) and holds the cross-process
+     * `.task-index.lock` (`write_task_index` in `native/core/src/cache_store.rs`).
      */
     public async setTaskIndex(taskId: string, hash: string): Promise<void> {
         if (this.#disabled) {
@@ -565,110 +497,13 @@ class Cache {
         // disk-write failures (ENOSPC, EACCES, EROFS) silently
         // reported success to the caller and the auto-fingerprint
         // path missed cache forever for that task id.
-        const writePromise = this.#indexWriteQueue.then(() => this.#writeTaskIndex(taskId, hash));
+        const writePromise = this.#indexWriteQueue.then(() => (loadNativeBindings() as NativeBindings).cacheWriteTaskIndex(this.#cacheDirectory, taskId, hash));
 
         this.#indexWriteQueue = writePromise.catch(() => {});
 
         // Await rather than return the promise so this async method has a
         // single (void) return shape; rejection still reaches the caller.
         await writePromise;
-    }
-
-    async #writeTaskIndex(taskId: string, hash: string): Promise<void> {
-        const indexFile = join(this.#cacheDirectory, ".task-index.json");
-        const temporaryFile = join(this.#cacheDirectory, `.task-index-${uniqueId()}.tmp`);
-
-        await mkdir(this.#cacheDirectory, { recursive: true });
-
-        // Cross-process lock around the read-modify-write. The in-
-        // process queue only serializes within one Node — two parallel
-        // `vis run` invocations on the same cache directory used to
-        // interleave their RMW cycles, with the second `rename`
-        // overwriting the first process's task→hash mappings. Lock
-        // file is taken via `O_CREAT | O_EXCL`; stale locks (>30 s
-        // old) are reclaimed so an abandoned process doesn't wedge
-        // the cache permanently.
-        await this.#withTaskIndexLock(async () => {
-            let index: Record<string, string> = {};
-
-            try {
-                const indexContent = await readFile(indexFile, "utf8");
-
-                index = JSON.parse(indexContent) as Record<string, string>;
-            } catch {
-                // Index doesn't exist yet
-            }
-
-            index[taskId] = hash;
-
-            await writeFile(temporaryFile, JSON.stringify(index));
-
-            try {
-                await rename(temporaryFile, indexFile);
-            } catch {
-                // Fallback: direct write if rename fails (cross-device)
-                await writeFile(indexFile, JSON.stringify(index));
-                await rm(temporaryFile, { force: true });
-            }
-        });
-    }
-
-    /**
-     * Acquires an exclusive cross-process lock on the task-index
-     * file via `O_CREAT | O_EXCL`. Spins with a short delay until
-     * the lock is obtained or until the existing lock is judged
-     * stale (>30 s old) and reclaimed. A timeout aborts after ~10 s
-     * so a buggy peer can't wedge the cache forever.
-     */
-    async #withTaskIndexLock<T>(function_: () => Promise<T>): Promise<T> {
-        const lockPath = join(this.#cacheDirectory, ".task-index.lock");
-        const STALE_LOCK_MS = 30_000;
-        const ACQUIRE_TIMEOUT_MS = 10_000;
-        const start = Date.now();
-
-        while (true) {
-            let handle: Awaited<ReturnType<typeof open>> | undefined;
-
-            try {
-                // eslint-disable-next-line no-await-in-loop
-                handle = await open(lockPath, "wx");
-            } catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-                    throw error;
-                }
-
-                // eslint-disable-next-line no-await-in-loop
-                const existing = await stat(lockPath).catch(() => undefined);
-
-                if (existing && Date.now() - existing.mtimeMs > STALE_LOCK_MS) {
-                    // eslint-disable-next-line no-await-in-loop
-                    await rm(lockPath, { force: true }).catch(() => {});
-
-                    continue;
-                }
-
-                if (Date.now() - start > ACQUIRE_TIMEOUT_MS) {
-                    throw new Error(`Timed out waiting for task-index lock at ${lockPath}`, { cause: error });
-                }
-
-                // eslint-disable-next-line no-await-in-loop
-                await new Promise((r) => {
-                    setTimeout(r, 50);
-                });
-
-                continue;
-            }
-
-            try {
-                // eslint-disable-next-line no-await-in-loop -- sequential by design: the locked function must complete while the lock is held
-                return await function_();
-            } finally {
-                // eslint-disable-next-line no-await-in-loop -- sequential by design: ordered lock teardown (close handle before removing the lock file)
-                await handle.close().catch(() => {});
-                // eslint-disable-next-line no-await-in-loop -- sequential by design: ordered lock teardown (remove lock file after closing the handle)
-                await rm(lockPath, { force: true }).catch(() => {});
-            }
-        }
     }
 
     /**
@@ -679,7 +514,8 @@ class Cache {
      * layout. The v2 CAS subtree (rooted at {@link V2_ROOT}) is skipped
      * here — it manages its own lifetime via blob-level touch + reference
      * accounting (see `cas/store.ts`) and is deliberately excluded from
-     * both age and size accounting below. Consequently a cache dominated
+     * both age and size accounting (`prune_entries` in
+     * `native/core/src/cache_store.rs`). Consequently a cache dominated
      * by v2 blobs reports a small measured size and may exceed
      * `maxCacheSize`; size-based eviction is not driven from the CAS GC.
      */
@@ -689,79 +525,7 @@ class Cache {
             return;
         }
 
-        try {
-            const entries = await readdir(this.#cacheDirectory);
-            const now = Date.now();
-
-            // Collect entry metadata for age and size eviction
-            const entryInfos: { mtimeMs: number; name: string; path: string; size: number }[] = [];
-
-            for (const entry of entries) {
-                // Skip index files and temp dirs
-                if (entry.startsWith(".")) {
-                    continue;
-                }
-
-                // Carve out the v2 CAS root. The CAS / AC / index
-                // subtree manages its own lifetime via blob-level
-                // touch + reference accounting; reaping it as a single
-                // legacy-style entry would wipe out every cached
-                // action on the first quiet-run-then-GC cycle.
-                if (entry === V2_ROOT) {
-                    continue;
-                }
-
-                const entryPath = join(this.#cacheDirectory, entry);
-
-                try {
-                    // eslint-disable-next-line no-await-in-loop
-                    const entryStat = await stat(entryPath);
-
-                    if (now - entryStat.mtimeMs > this.#maxCacheAge) {
-                        // Remove expired entries immediately
-                        // eslint-disable-next-line no-await-in-loop
-                        await removeEntry(entryPath);
-                    } else {
-                        // eslint-disable-next-line no-await-in-loop
-                        const size = await getDirectorySize(entryPath);
-
-                        entryInfos.push({
-                            mtimeMs: entryStat.mtimeMs,
-                            name: entry,
-                            path: entryPath,
-                            size,
-                        });
-                    }
-                } catch {
-                    // Entry may have been removed already
-                }
-            }
-
-            // Enforce max cache size by evicting oldest entries first
-            if (this.#maxCacheSize !== undefined) {
-                // Sort by modification time (oldest first)
-                const sortedEntries = entryInfos.toSorted((a, b) => a.mtimeMs - b.mtimeMs);
-
-                let totalSize = 0;
-
-                for (const info of sortedEntries) {
-                    totalSize += info.size;
-                }
-
-                // Evict oldest entries until under the limit
-                for (const info of sortedEntries) {
-                    if (totalSize <= this.#maxCacheSize) {
-                        break;
-                    }
-
-                    // eslint-disable-next-line no-await-in-loop
-                    await removeEntry(info.path);
-                    totalSize -= info.size;
-                }
-            }
-        } catch {
-            // Cache directory may not exist yet
-        }
+        await (loadNativeBindings() as NativeBindings).cachePrune(this.#cacheDirectory, Date.now(), this.#maxCacheAge, this.#maxCacheSize);
     }
 
     /**

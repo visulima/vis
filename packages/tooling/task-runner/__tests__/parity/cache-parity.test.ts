@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -92,6 +92,125 @@ describe("cache parity with the TypeScript Cache", () => {
 
         expect(entries[1]).toStrictEqual(entries[0]);
         expect(entries[1]).toStrictEqual([".commit=", "code=1", "terminalOutput=again"]);
+    });
+
+    it("reads every shape of entry as the TypeScript Cache reads it", async () => {
+        expect.hasAssertions();
+
+        const { cacheDirectory, root } = workspace();
+        const shapes: Record<string, Record<string, Buffer | string> | undefined> = {
+            badCode: { ".commit": "", code: "abc", terminalOutput: "x" },
+            badFingerprint: { ".commit": "", code: "0", "fingerprint.json": "{ nope", terminalOutput: "x" },
+            bom: { ".commit": "", code: "\uFEFF 7 \n", terminalOutput: "\uFEFFhead" },
+            complete: { ".commit": "", code: "0", "fingerprint.json": JSON.stringify(FINGERPRINT), terminalOutput: "out ✓\n" },
+            emptyCode: { ".commit": "", code: "" },
+            invalidUtf8: { ".commit": "", code: "1", terminalOutput: Buffer.from([0x61, 0xff, 0xc3, 0x28, 0xe2, 0x82, 0x62]) },
+            negative: { ".commit": "", code: "-12abc" },
+            noCommit: { code: "0", terminalOutput: "x" },
+            noOutput: { ".commit": "", code: " 3\n" },
+        };
+
+        for (const [name, files] of Object.entries(shapes)) {
+            mkdirSync(join(cacheDirectory, name), { recursive: true });
+
+            for (const [file, content] of Object.entries(files ?? {})) {
+                writeFileSync(join(cacheDirectory, name, file), content);
+            }
+        }
+
+        mkdirSync(join(cacheDirectory, "commitIsADirectory", ".commit"), { recursive: true });
+        writeFileSync(join(cacheDirectory, "commitIsADirectory", "code"), "0");
+
+        const legacyCache = new LegacyCache({ cacheDirectory, workspaceRoot: root });
+        const nativeCache = new Cache({ cacheDirectory, workspaceRoot: root });
+
+        for (const name of [...Object.keys(shapes), "commitIsADirectory", "missing"]) {
+            // eslint-disable-next-line no-await-in-loop -- one entry at a time keeps the failure readable
+            const [expected, actual] = await Promise.all([legacyCache.get(name), nativeCache.get(name)]);
+
+            expect(actual, name).toStrictEqual(expected);
+        }
+    });
+
+    it("keeps the task index as the TypeScript Cache keeps it", async () => {
+        expect.hasAssertions();
+
+        const indexes: string[] = [];
+        const lookups: unknown[][] = [];
+        const ids = ["b:build", "10", "a:test", "2", "01", "-1", "4294967295", "4294967294", "__proto__", "ü ✓", "b:build"];
+
+        for (const kind of ["TypeScript", "native"] as const) {
+            const { cacheDirectory, root } = workspace();
+
+            mkdirSync(cacheDirectory, { recursive: true });
+            // A duplicate key keeps its first position and its last value.
+            writeFileSync(join(cacheDirectory, ".task-index.json"), '{"z":"old","3":"three","z":"new","nested":{"b":1,"a":2},"n":1.5}');
+
+            const store = kind === "native" ? new Cache({ cacheDirectory, workspaceRoot: root }) : new LegacyCache({ cacheDirectory, workspaceRoot: root });
+
+            // Concurrent writers go through the queue and the lock.
+            // eslint-disable-next-line no-await-in-loop -- one store at a time
+            await Promise.all(ids.map((id, index) => store.setTaskIndex(id, `${String(index).padStart(2, "0")}${"ab".repeat(15)}`)));
+            // eslint-disable-next-line no-await-in-loop -- one store at a time
+            await store.put(`10${"ab".repeat(15)}`, "the out", [], 4);
+
+            indexes.push(readFileSync(join(cacheDirectory, ".task-index.json"), "utf8"));
+            // eslint-disable-next-line no-await-in-loop -- one store at a time
+            lookups.push(await Promise.all(["4294967294", "missing", "z", "nested", "toString"].map((id) => store.getByTaskId(id))));
+
+            expect(readdirSync(cacheDirectory).filter((name) => name.startsWith(".task-index-") || name.endsWith(".lock"))).toStrictEqual([]);
+        }
+
+        expect(indexes[1]).toStrictEqual(indexes[0]);
+        expect(lookups[1]).toStrictEqual(lookups[0]);
+    });
+
+    it.each([
+        ["age only", undefined],
+        ["age and size", "3KB"],
+        ["size that keeps nothing", "1B"],
+    ])("evicts the same entries as the TypeScript Cache (%s)", async (_name, maxCacheSize) => {
+        expect.hasAssertions();
+
+        const now = Date.now();
+        const day = 24 * 60 * 60 * 1000;
+
+        const build = (cacheDirectory: string): void => {
+            const entry = (name: string, ageMs: number, sizes: number[]): void => {
+                const directory = join(cacheDirectory, name);
+
+                mkdirSync(join(directory, "nested"), { recursive: true });
+
+                for (const [index, size] of sizes.entries()) {
+                    writeFileSync(join(directory, index % 2 === 0 ? "nested" : "", `f${index}`), Buffer.alloc(size));
+                }
+
+                utimesSync(directory, new Date(now - ageMs), new Date(now - ageMs));
+            };
+
+            entry("expired", 8 * day, [100]);
+            entry("oldest", 6 * day, [1000, 200]);
+            entry("tie-b", 5 * day, [700]);
+            entry("tie-a", 5 * day, [700]);
+            entry("newest", 1000, [1500]);
+            entry(".hidden", 30 * day, [10]);
+            entry("v2", 30 * day, [10]);
+            symlinkSync(join(cacheDirectory, "newest"), join(cacheDirectory, "link"));
+            writeFileSync(join(cacheDirectory, "loose-file"), Buffer.alloc(50));
+            utimesSync(join(cacheDirectory, "loose-file"), new Date(now - 2000), new Date(now - 2000));
+            symlinkSync(join(cacheDirectory, "gone"), join(cacheDirectory, "dangling"));
+        };
+
+        const legacyDirectory = workspace().cacheDirectory;
+        const nativeDirectory = workspace().cacheDirectory;
+
+        build(legacyDirectory);
+        build(nativeDirectory);
+
+        await new LegacyCache({ cacheDirectory: legacyDirectory, maxCacheSize, workspaceRoot: legacyDirectory }).removeOldEntries();
+        await new Cache({ cacheDirectory: nativeDirectory, maxCacheSize, workspaceRoot: nativeDirectory }).removeOldEntries();
+
+        expect(readdirSync(nativeDirectory).toSorted()).toStrictEqual(readdirSync(legacyDirectory).toSorted());
     });
 
     it("reports a failed write through onWriteError and leaves no temporary directory", async () => {

@@ -122,16 +122,18 @@ pub fn stat_files(paths: &[String]) -> Vec<Option<FileStat>> {
         .par_iter()
         .map(|path| {
             let metadata = fs::metadata(path).ok()?;
-            let mtime_ms = metadata.modified().ok().map_or(0.0, |modified| match modified.duration_since(UNIX_EPOCH) {
-                Ok(since) => since.as_secs() as f64 * 1e3 + f64::from(since.subsec_nanos()) / 1e6,
-                Err(before) => {
-                    -(before.duration().as_secs() as f64 * 1e3 + f64::from(before.duration().subsec_nanos()) / 1e6)
-                }
-            });
 
-            Some(FileStat { is_file: metadata.is_file(), mtime_ms, size: metadata.len() as f64 })
+            Some(FileStat { is_file: metadata.is_file(), mtime_ms: mtime_ms(&metadata), size: metadata.len() as f64 })
         })
         .collect()
+}
+
+/// `mtimeMs` as Node computes it from the modification time.
+pub(crate) fn mtime_ms(metadata: &fs::Metadata) -> f64 {
+    metadata.modified().ok().map_or(0.0, |modified| match modified.duration_since(UNIX_EPOCH) {
+        Ok(since) => since.as_secs() as f64 * 1e3 + f64::from(since.subsec_nanos()) / 1e6,
+        Err(before) => -(before.duration().as_secs() as f64 * 1e3 + f64::from(before.duration().subsec_nanos()) / 1e6),
+    })
 }
 
 #[cfg(test)]

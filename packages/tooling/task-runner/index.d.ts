@@ -7,6 +7,18 @@
 export declare function collectFiles(dir: string): Array<string>;
 
 /**
+ * The entry in `entryDir`, or `null` when it is incomplete (no `.commit`, no `code`, or a `code` that is not a
+ * number).
+ */
+export declare function cacheGet(entryDir: string): Promise<StoredEntry | null>;
+
+/**
+ * Removes the entries of `cacheDir` older than `maxAgeMs` at `nowMs`, then the oldest until the rest fit in
+ * `maxSize` bytes when it is given. Never rejects.
+ */
+export declare function cachePrune(cacheDir: string, nowMs: number, maxAgeMs: number, maxSize?: number | undefined | null): Promise<void>;
+
+/**
  * Stores a task under `<cacheDir>/<hash>/`: exit code, terminal output, the fingerprint JSON when given, and the
  * resolved `outputPaths` of `workspaceRoot` archived, staged in a temporary directory and swapped into place.
  * Resolves `null` once written, or the reason it was not (without a `cache write failed:` prefix). A replaced entry
@@ -14,11 +26,53 @@ export declare function collectFiles(dir: string): Array<string>;
  */
 export declare function cachePut(cacheDir: string, hash: string, code: number, terminalOutput: string, fingerprint: string | undefined | null, workspaceRoot: string, outputPaths: Array<string>): Promise<string | null>;
 
+/** The hash the task index of `cacheDir` holds for `taskId`, or `null`. */
+export declare function cacheReadTaskIndex(cacheDir: string, taskId: string): Promise<string | null>;
+
 /**
  * Restores the outputs the entry in `entryDir` holds into `workspaceRoot`: `true` once they are in place or when the
  * entry has none, `false` (and the workspace as it was) when the entry or a swap step failed.
  */
 export declare function cacheRestoreOutputs(workspaceRoot: string, entryDir: string, preserveMtime?: boolean | undefined | null, preservePerms?: boolean | undefined | null): Promise<boolean>;
+
+/**
+ * Maps `taskId` to `hash` in the task index of `cacheDir`, under the cross-process index lock. Rejects when the
+ * index cannot be written or the lock is not acquired within 10 s.
+ */
+export declare function cacheWriteTaskIndex(cacheDir: string, taskId: string, hash: string): Promise<void>;
+
+/** Whether `blobPath` is a file of `sizeBytes` bytes. */
+export declare function casContainsBlob(blobPath: string, sizeBytes: number): Promise<boolean>;
+
+/** The sha256 of a file's contents and its size, or `null` when it cannot be read. */
+export declare function casDigestFile(path: string): Promise<CasFileDigest | null>;
+
+/** Copies `blobPath` to `destination` and touches the blob: `false` when the blob is not in the store. */
+export declare function casFetchBlob(blobPath: string, destination: string): Promise<boolean>;
+
+/** A sha256 digest, as REAPI spells it. */
+export interface CasFileDigest {
+    hash: string;
+    sizeBytes: number;
+}
+
+/** `casPutBlobFromFile` for bytes in memory. */
+export declare function casPutBlobFromBytes(blobPath: string, tmpDirectory: string, sizeBytes: number, bytes: Buffer): Promise<void>;
+
+/**
+ * Stores the file at `sourcePath` as `blobPath`, staged in `tmpDirectory` and renamed into place; a blob already
+ * there is touched instead.
+ */
+export declare function casPutBlobFromFile(blobPath: string, tmpDirectory: string, sizeBytes: number, sourcePath: string): Promise<void>;
+
+/** The text of `path` decoded as UTF-8 (invalid bytes replaced), or `null` when it cannot be read. */
+export declare function casReadText(path: string): Promise<string | null>;
+
+/** Sets the access and modification times of `path` to now. */
+export declare function casTouch(path: string): Promise<void>;
+
+/** Writes `content` to `path` through a staging file in `tmpDirectory` and a rename. */
+export declare function casWriteAtomic(path: string, tmpDirectory: string, content: string): Promise<void>;
 
 /**
  * `findProjectForFile` for every changed file, `fileOwners` first. `roots` are `[name, root]` pairs and
@@ -237,18 +291,13 @@ export declare function hashFile(filePath: string): string;
 export declare function hashFileContents(paths: Array<string>): Promise<Array<string | undefined | null>>;
 
 /**
- * Computes xxh3-128 hashes for multiple files in parallel.
- * Takes absolute file paths, returns relative_path + hash pairs.
- */
-export declare function hashFilesBatch(filePaths: Array<string>, workspaceRoot: string): Array<FileHash>;
-
-/**
  * Collects all files in a directory and computes xxh3-128 hashes for each,
  * using parallel processing via rayon for maximum throughput.
  *
- * Returns a list of { path, hash } objects where path is relative to workspace_root.
+ * Returns a list of { path, hash } objects where path is relative to workspace_root. Runs on the blocking pool, so
+ * the event loop stays free during the walk.
  */
-export declare function hashFilesInDirectory(dir: string, workspaceRoot: string): Array<FileHash>;
+export declare function hashFilesInDirectory(dir: string, workspaceRoot: string): Promise<Array<FileHash>>;
 
 /**
  * Hashes the global input files `names` below `workspace_root` (a missing or unreadable file is skipped), then the
@@ -631,39 +680,6 @@ export declare function resetWorktreeCache(): void;
 export declare function resolveTaskGraph(input: NativeResolveInput): NativeResolvedGraph;
 
 /**
- * Run commands concurrently with real-time event streaming.
- *
- * Each stdout/stderr line and process lifecycle event is sent to the
- * `on_event` callback as it occurs. The function resolves with the
- * final result after all processes have completed.
- *
- * Commands originate from package.json scripts (trusted input).
- */
-export declare function runConcurrent(
-    commands: Array<ConcurrentCommandConfig>,
-    options: ConcurrentRunnerOptions,
-    onEvent: (event: ProcessEvent) => void,
-): Promise<ConcurrentRunResult>;
-
-/**
- * Run commands concurrently without per-line event streaming.
- *
- * Collects all output internally and returns the final result. The
- * optional `on_lifecycle` callback receives only low-frequency
- * lifecycle events ("started", "close", "error") — never per-line
- * stdout/stderr — so callers can track child PIDs for SIGINT cleanup
- * without paying the throughput cost (and platform flakiness) of
- * streaming every output line back through NAPI.
- *
- * Commands originate from package.json scripts (trusted input).
- */
-export declare function runConcurrentBatch(
-    commands: Array<ConcurrentCommandConfig>,
-    options: ConcurrentRunnerOptions,
-    onLifecycle?: ((event: ProcessEvent) => void) | undefined | null,
-): Promise<ConcurrentRunResult>;
-
-/**
  * Mirrors the TypeScript `FileAccess` shape in
  * `src/file-access-tracker.ts`. JS sees `kind` as the string union
  * `"read" | "write" | "stat" | "readdir" | "missing"`.
@@ -727,17 +743,19 @@ export declare function startConcurrent(
 /** The stat of each path (links followed), or `null` for one that cannot be stat'ed, in the order of `paths`. */
 export declare function statFiles(paths: Array<string>): Promise<Array<NativeFileStat | undefined | null>>;
 
+/** What `Cache.get` reads from an entry directory. */
+export interface StoredEntry {
+    code: number;
+    terminalOutput: string;
+    /** The text of `fingerprint.json`, unparsed; absent when the entry has none. */
+    fingerprint?: string;
+}
+
 /**
  * `walkTaskGraph`'s order: dependencies before dependents. The graph's dependency map comes as its keys
  * (`dependency_ids`) and their lists (`dependency_lists`), in entry order.
  */
 export declare function taskWalkOrder(taskIds: Array<string>, dependencyIds: Array<string>, dependencyLists: Array<Array<string>>): Array<string>;
-
-/**
- * Performs a topological sort of the task graph.
- * Returns task IDs in topological order (dependencies first).
- */
-export declare function topologicalSort(graph: NativeTaskGraph): Array<string>;
 
 /**
  * `on_started` is a top-level parameter (not inside the options

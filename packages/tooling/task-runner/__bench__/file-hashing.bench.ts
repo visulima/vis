@@ -61,7 +61,7 @@ describe("file hashing - small project (50 files × 1KB)", () => {
             return; // Skip if native not available
         }
 
-        native.hashFilesInDirectory(srcDir, fixtureDir);
+        await native.hashFilesInDirectory(srcDir, fixtureDir);
     });
 
     bench("incremental hasher (warm cache)", async () => {
@@ -113,7 +113,7 @@ describe("file hashing - medium project (500 files × 4KB)", () => {
             return;
         }
 
-        native.hashFilesInDirectory(srcDir, fixtureDir);
+        await native.hashFilesInDirectory(srcDir, fixtureDir);
     });
 
     bench("incremental hasher (warm cache)", async () => {
@@ -163,7 +163,7 @@ describe("file hashing - large project (2000 files × 8KB)", () => {
             return;
         }
 
-        native.hashFilesInDirectory(srcDir, fixtureDir);
+        await native.hashFilesInDirectory(srcDir, fixtureDir);
     });
 
     bench("incremental hasher (warm cache)", async () => {

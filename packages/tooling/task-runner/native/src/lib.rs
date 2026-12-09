@@ -1,4 +1,5 @@
 mod cache;
+mod cas;
 mod concurrent;
 mod file_batch;
 mod file_hasher;
@@ -29,6 +30,7 @@ mod macos;
 mod windows;
 
 pub use cache::*;
+pub use cas::*;
 pub use concurrent::*;
 pub use file_batch::*;
 pub use file_hasher::*;
