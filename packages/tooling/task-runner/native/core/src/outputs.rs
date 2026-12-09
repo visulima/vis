@@ -765,7 +765,25 @@ fn create_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
     options.open(path)
 }
 
-#[cfg(not(unix))]
+/// A mode without the owner's write bit makes a read-only file, as Node's `writeFile` with that mode does on Windows.
+#[cfg(windows)]
+fn create_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
+
+    let mut options = OpenOptions::new();
+
+    options.write(true).create(true).truncate(true);
+
+    if mode.is_some_and(|mode| mode & 0o200 == 0) {
+        options.attributes(FILE_ATTRIBUTE_READONLY);
+    }
+
+    options.open(path)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn create_file(path: &Path, _mode: Option<u32>) -> io::Result<File> {
     OpenOptions::new().write(true).create(true).truncate(true).open(path)
 }
