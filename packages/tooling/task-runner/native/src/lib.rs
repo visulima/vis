@@ -1,4 +1,5 @@
 mod concurrent;
+mod file_batch;
 mod file_hasher;
 mod graph;
 mod native_run;
@@ -26,6 +27,7 @@ mod macos;
 mod windows;
 
 pub use concurrent::*;
+pub use file_batch::*;
 pub use file_hasher::*;
 pub use graph::*;
 pub use native_run::*;

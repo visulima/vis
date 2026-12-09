@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 
 // eslint-disable-next-line import/no-extraneous-dependencies -- bundled inline by packem from workspace devDependency
-import { createXxh3Hasher, xxh3Hash } from "@shared/xxh3";
+import { createXxh3Hasher } from "@shared/xxh3";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "@visulima/path";
 
+import type { NativeBindings } from "./native-binding";
+import { loadNativeBindings } from "./native-binding";
 import type { Task, TaskResult } from "./types";
 
 /**
@@ -13,13 +15,22 @@ import type { Task, TaskResult } from "./types";
  * Returns undefined if the file cannot be read.
  */
 const hashFile = async (filePath: string): Promise<string | undefined> => {
-    try {
-        const content = await readFile(filePath);
+    const [hash] = await (loadNativeBindings() as NativeBindings).hashFileContents([filePath]);
 
-        return xxh3Hash(content);
-    } catch {
-        return undefined;
+    return hash ?? undefined;
+};
+
+/**
+ * Hashes the content of each file in parallel; an entry is undefined when its file cannot be read.
+ */
+const hashFiles = async (filePaths: string[]): Promise<(string | undefined)[]> => {
+    if (filePaths.length === 0) {
+        return [];
     }
+
+    const hashes = await (loadNativeBindings() as NativeBindings).hashFileContents(filePaths);
+
+    return hashes.map((hash) => hash ?? undefined);
 };
 
 /**
@@ -56,79 +67,18 @@ const sortObjectKeys = (object: Record<string, unknown>): Record<string, unknown
 
 /**
  * Recursively collects all file paths in a directory,
- * skipping directories in the ignored set.
+ * skipping entries whose name is in the ignored set (directories, files and links alike).
  *
  * Follows symlinks (files and directories) and lists their files under the spelling of the link, the way the
- * native walk does (`native/core/src/file_hasher.rs`). A directory is not entered again while it is one of its own
- * ancestors, which ends a symlink cycle. Only the ancestors of the current branch are tracked, not every directory
- * seen so far: two links to one directory are both listed, whichever of them the concurrent walk reaches first.
+ * native task-hasher walk does (`native/core/src/file_hasher.rs`). A directory is not entered again while it is one
+ * of its own ancestors, which ends a symlink cycle; a dangling link is left out. The walk is
+ * `list_files` in `native/core/src/file_batch.rs`; paths are spelled as `join(directory, …)` spells them.
  */
-const collectFiles = async (directory: string, ignoredDirectories: Set<string>, ancestorRealPaths: ReadonlySet<string> = new Set()): Promise<string[]> => {
-    const results: string[] = [];
+const collectFiles = async (directory: string, ignoredDirectories: Set<string>): Promise<string[]> => {
+    const spelling = join(directory).replace(/(.)\/$/, "$1");
+    const listing = await (loadNativeBindings() as NativeBindings).listFiles(directory, spelling, [...ignoredDirectories]);
 
-    try {
-        const directoryStat = await stat(directory);
-
-        if (directoryStat.isFile()) {
-            return [directory];
-        }
-
-        // Resolve real path to detect symlink cycles
-        const resolvedPath = await realpath(directory);
-
-        if (ancestorRealPaths.has(resolvedPath)) {
-            return [];
-        }
-
-        const ancestors = new Set(ancestorRealPaths).add(resolvedPath);
-
-        const entries = await readdir(directory, { withFileTypes: true });
-
-        const promises = entries.map(async (entry) => {
-            if (ignoredDirectories.has(entry.name)) {
-                return [];
-            }
-
-            const fullPath = join(directory, entry.name);
-
-            if (entry.isDirectory()) {
-                return collectFiles(fullPath, ignoredDirectories, ancestors);
-            }
-
-            if (entry.isFile()) {
-                return [fullPath];
-            }
-
-            // Follow symlinks with cycle detection
-            if (entry.isSymbolicLink()) {
-                try {
-                    const linkStat = await stat(fullPath);
-
-                    if (linkStat.isFile()) {
-                        return [fullPath];
-                    }
-
-                    if (linkStat.isDirectory()) {
-                        return collectFiles(fullPath, ignoredDirectories, ancestors);
-                    }
-                } catch {
-                    // Broken symlink
-                }
-            }
-
-            return [];
-        });
-
-        const nested = await Promise.all(promises);
-
-        for (const files of nested) {
-            results.push(...files);
-        }
-    } catch {
-        // Directory doesn't exist or can't be read
-    }
-
-    return results;
+    return listing.rootIsFile ? [directory] : listing.files;
 };
 
 /**
@@ -272,5 +222,5 @@ const createWorkspaceContainment = (workspaceRoot: string): WorkspaceContainment
  */
 const uniqueId = (): string => randomUUID();
 
-export { collectFiles, createFailureResult, createWorkspaceContainment, hashFile, hashStrings, readPackageDeps, resolveTaskCwd, sortObjectKeys, uniqueId };
+export { collectFiles, createFailureResult, createWorkspaceContainment, hashFile, hashFiles, hashStrings, readPackageDeps, resolveTaskCwd, sortObjectKeys, uniqueId };
 export type { WorkspaceContainment };

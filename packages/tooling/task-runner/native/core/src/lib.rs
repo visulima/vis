@@ -7,6 +7,7 @@ mod cache_entry;
 mod cache_write;
 pub mod concurrent;
 mod error;
+mod file_batch;
 mod file_hasher;
 mod graph;
 pub mod js;
@@ -23,6 +24,7 @@ pub use cache_entry::{lookup_entry, lookup_entry_with_outputs, CacheEntry, Cache
 pub use cache_write::{write_entry, CacheWriteError, WrittenEntry};
 pub use concurrent::runner::ConcurrentRunner;
 pub use error::Error;
+pub use file_batch::{hash_files, list_files, stat_files, FileStat, Listing};
 pub use file_hasher::{
     collect_files, hash_bytes, hash_file, hash_files_batch, hash_files_in_directory, hash_string, hash_strings,
     FileHash,

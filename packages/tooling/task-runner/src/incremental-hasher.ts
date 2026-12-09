@@ -1,10 +1,10 @@
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 
-// eslint-disable-next-line import/no-extraneous-dependencies -- bundled inline by packem from workspace devDependency
-import { xxh3Hash } from "@shared/xxh3";
 import { dirname, join, relative } from "@visulima/path";
 
-import { collectFiles, uniqueId } from "./utils";
+import type { NativeBindings } from "./native-binding";
+import { loadNativeBindings } from "./native-binding";
+import { collectFiles, hashFiles, uniqueId } from "./utils";
 
 /**
  * Incremental file hasher that only re-hashes files that have changed
@@ -127,74 +127,61 @@ class IncrementalFileHasher {
     public async hashDirectory(directoryPath: string): Promise<Record<string, string>> {
         await this.load();
 
-        const result: Record<string, string> = {};
+        const native = loadNativeBindings() as NativeBindings;
         const filePaths = await collectFiles(directoryPath, this.#ignoredDirs);
+        const stats = filePaths.length > 0 ? await native.statFiles(filePaths) : [];
+        const hashes = new Map<string, string | undefined>();
+        const staleStats = new Map<string, { mtimeMs: number; size: number }>();
 
-        // Process files in parallel batches for optimal throughput
-        const BATCH_SIZE = 64;
-        const batches: string[][] = [];
+        filePaths.forEach((filePath, index) => {
+            const fileStat = stats[index];
 
-        for (let i = 0; i < filePaths.length; i += BATCH_SIZE) {
-            batches.push(filePaths.slice(i, i + BATCH_SIZE));
-        }
+            if (!fileStat?.isFile) {
+                // Gone, or not a file any more: forget it.
+                this.#snapshot.delete(filePath);
 
-        for (const batch of batches) {
-            // eslint-disable-next-line no-await-in-loop
-            const batchResults = await Promise.all(
-                batch.map(async (filePath) => {
-                    const hash = await this.#hashFileIncremental(filePath);
-                    const relativePath = relative(this.#workspaceRoot, filePath);
-
-                    return { hash, relativePath };
-                }),
-            );
-
-            for (const { hash, relativePath } of batchResults) {
-                if (hash) {
-                    result[relativePath] = hash;
-                }
-            }
-        }
-
-        return result;
-    }
-
-    /**
-     * Hashes a single file incrementally.
-     * Returns the cached hash if mtime + size haven't changed.
-     */
-    async #hashFileIncremental(filePath: string): Promise<string | undefined> {
-        try {
-            const fileStat = await stat(filePath);
-
-            if (!fileStat.isFile()) {
-                return undefined;
+                return;
             }
 
             const cached = this.#snapshot.get(filePath);
 
             // Fast path: mtime and size match → reuse cached hash
             if (cached?.mtimeMs === fileStat.mtimeMs && cached.size === fileStat.size) {
-                return cached.hash;
+                hashes.set(filePath, cached.hash);
+            } else {
+                staleStats.set(filePath, fileStat);
+            }
+        });
+
+        // Slow path: re-read and re-hash the changed files, in parallel natively.
+        const stale = [...staleStats.keys()];
+        const fresh = await hashFiles(stale);
+
+        stale.forEach((filePath, index) => {
+            const hash = fresh[index];
+            const fileStat = staleStats.get(filePath);
+
+            if (hash === undefined || !fileStat) {
+                this.#snapshot.delete(filePath);
+
+                return;
             }
 
-            // Slow path: re-read and re-hash the file
-            const content = await readFile(filePath);
-            const hash = xxh3Hash(content);
+            this.#snapshot.set(filePath, { hash, mtimeMs: fileStat.mtimeMs, size: fileStat.size });
+            hashes.set(filePath, hash);
+        });
 
-            this.#snapshot.set(filePath, {
-                hash,
-                mtimeMs: fileStat.mtimeMs,
-                size: fileStat.size,
-            });
+        const result: Record<string, string> = {};
 
-            return hash;
-        } catch {
-            // File doesn't exist or can't be read — remove from snapshot
-            this.#snapshot.delete(filePath);
+        for (const filePath of filePaths) {
+            const hash = hashes.get(filePath);
 
-            return undefined;
+            if (hash) {
+                result[relative(this.#workspaceRoot, filePath)] = hash;
+            }
         }
+
+        return result;
     }
 
     /**

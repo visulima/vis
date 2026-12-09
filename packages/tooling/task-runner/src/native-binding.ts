@@ -191,6 +191,8 @@ interface NativeBindings {
     hashEnvVar: (name: string, value: string) => string;
     // File hashing
     hashFile: (filePath: string) => string;
+    /** The content hash of each file, `null` for one that cannot be read, in the order of `paths`. */
+    hashFileContents: (paths: string[]) => Promise<(string | null)[]>;
 
     hashFilesBatch: (filePaths: string[], workspaceRoot: string) => NativeFileHash[];
     hashFilesInDirectory: (directory: string, workspaceRoot: string) => NativeFileHash[];
@@ -206,6 +208,8 @@ interface NativeBindings {
         overridesJson: string,
     ) => string;
     isLinkedWorktree: (workspaceRoot: string) => boolean;
+    /** The files below `root` by the rules of `collectFiles`, spelled from `spelling`. */
+    listFiles: (root: string, spelling: string, ignored: string[]) => Promise<{ files: string[]; rootIsFile: boolean }>;
 
     resetWorktreeCache: () => void;
     resolveTaskGraph: (input: NativeResolveInput) => NativeResolvedGraph;
@@ -225,6 +229,8 @@ interface NativeBindings {
         options: NativeConcurrentRunnerOptions,
         onBatch?: ((batch: NativeProcessEventBatch) => void) | null,
     ) => NativeConcurrentRun;
+    /** The stat of each path (links followed), `null` for one that cannot be stat'ed, in the order of `paths`. */
+    statFiles: (paths: string[]) => Promise<({ isFile: boolean; mtimeMs: number; size: number } | null)[]>;
     /** `walkTaskGraph`'s order; the dependency map comes as its keys and their lists, in entry order. */
     taskWalkOrder: (taskIds: string[], dependencyIds: string[], dependencyLists: string[][]) => string[];
     topologicalSort: (graph: NativeTaskGraph) => string[];

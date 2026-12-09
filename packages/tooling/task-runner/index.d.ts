@@ -201,6 +201,9 @@ export declare function hashEnvVar(name: string, value: string): string;
  */
 export declare function hashFile(filePath: string): string;
 
+/** The xxh3-128 content hash of each file, or `null` for one that cannot be read, in the order of `paths`. */
+export declare function hashFileContents(paths: Array<string>): Promise<Array<string | undefined | null>>;
+
 /**
  * Computes xxh3-128 hashes for multiple files in parallel.
  * Takes absolute file paths, returns relative_path + hash pairs.
@@ -252,6 +255,12 @@ export declare function hashTaskCommand(
  * checkouts (where `.git` is a directory) and for non-git directories.
  */
 export declare function isLinkedWorktree(workspaceRoot: string): boolean;
+
+/**
+ * The files below `root` by the rules of the JavaScript walker: `ignored` names are skipped whatever the entry is,
+ * dangling links are left out, symlinks are followed and a cycle ends. Listed paths start with `spelling`.
+ */
+export declare function listFiles(root: string, spelling: string, ignored: Array<string>): Promise<NativeListing>;
 
 /** A workspace project: its scripts in file order and the edges of the project graph from it. */
 export interface NativeConfigProject {
@@ -309,6 +318,18 @@ export interface NativeDependsOnRule {
     target: string;
     selectors?: Array<string>;
     forward?: boolean;
+}
+
+export interface NativeFileStat {
+    isFile: boolean;
+    mtimeMs: number;
+    size: number;
+}
+
+export interface NativeListing {
+    /** The root is a file: `files` is empty and the caller lists the root in its own spelling. */
+    rootIsFile: boolean;
+    files: Array<string>;
 }
 
 export interface NativeProjectEdge {
@@ -638,6 +659,9 @@ export declare function startConcurrent(
     options: ConcurrentRunnerOptions,
     onBatch?: ((batch: ProcessEventBatch) => void) | undefined | null,
 ): ConcurrentRun;
+
+/** The stat of each path (links followed), or `null` for one that cannot be stat'ed, in the order of `paths`. */
+export declare function statFiles(paths: Array<string>): Promise<Array<NativeFileStat | undefined | null>>;
 
 /**
  * `walkTaskGraph`'s order: dependencies before dependents. The graph's dependency map comes as its keys
