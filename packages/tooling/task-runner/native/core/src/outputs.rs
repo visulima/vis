@@ -878,8 +878,16 @@ fn copy_tree(from: &Path, to: &Path, preserve_mtime: bool) -> io::Result<()> {
 
     if preserve_mtime {
         if let Ok(modified) = metadata.modified() {
-            // A read-only handle is enough to set the times, except on Windows.
-            let handle = OpenOptions::new().write(cfg!(windows)).read(true).open(to)?;
+            // A read-only handle is enough to set the times, except on Windows, where FILE_WRITE_ATTRIBUTES is, also
+            // on a file the copy made read-only.
+            #[cfg(windows)]
+            let handle = {
+                use std::os::windows::fs::OpenOptionsExt;
+
+                OpenOptions::new().access_mode(0x100).open(to)?
+            };
+            #[cfg(not(windows))]
+            let handle = OpenOptions::new().read(true).open(to)?;
 
             handle.set_times(FileTimes::new().set_accessed(modified).set_modified(modified))?;
         }
