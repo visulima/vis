@@ -513,6 +513,7 @@ const runRelease = async ({ fs, logger, options, workspaceRoot }: Toolbox<Consol
             try {
                 const rebases = await pushBranchWithRebase({ cwd, runner }, currentBranch, {
                     author: ctx.config.gitUser,
+                    packageManager: ctx.pm.id,
                     retries: sourceTags && source !== undefined ? (pushRetries ?? 3) : 0,
                     source: source ?? "HEAD",
                     // Same as the version step: regenerate, then verify (throws,

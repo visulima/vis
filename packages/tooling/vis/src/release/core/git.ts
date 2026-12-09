@@ -839,6 +839,12 @@ const isNonFastForward = (stdout: string, refspec: string): boolean =>
 export interface PushBranchWithRebaseOptions {
     /** Committer identity for the rebased commits (CI runners have none configured). */
     author?: { email: string; name: string };
+
+    /**
+     * The package manager `syncLockfile` runs. A rebase onto a branch where its
+     * lockfile regeneration would load repository code is refused.
+     */
+    packageManager?: "bun" | "npm" | "pnpm" | "yarn";
     remote?: string;
     /** How many times to rebase onto the moved branch and push again. */
     retries: number;
@@ -848,64 +854,132 @@ export interface PushBranchWithRebaseOptions {
     syncLockfile?: () => Promise<void>;
 }
 
-/** Default pnpmfile names; pnpm loads one at the workspace root unless told otherwise. */
-const PNPMFILE_RE = /^\.pnpmfile\.[cm]?js$/u;
+/** Root pnpmfile names; pnpm loads one at the workspace root unless told otherwise. */
+const PNPMFILE_NAMES = [".pnpmfile.cjs", ".pnpmfile.mjs", ".pnpmfile.js"];
 
-/** pnpm settings that point `pnpm install` at code in the repository. */
-const PNPM_CODE_SETTINGS = ["pnpmfile", "globalPnpmfile", "configDependencies"] as const;
+/** pnpm settings that make `pnpm install` load code from the repository or a config dependency. */
+const PNPM_CODE_SETTINGS = ["pnpmfile", "globalPnpmfile", "configDependencies"];
 
-const NPMRC_PNPMFILE_RE = /^\s*(?:global-)?pnpmfile\s*=\s*(.*)$/u;
+const NPMRC_PNPMFILE_RE = /^\s*(?:global-)?pnpmfile\s*=/mu;
 
-/** The pnpm settings above at `rev`, and the pnpmfile paths they name. */
-const pnpmCodeSettings = async (ctx: GitContext, rev: string): Promise<{ paths: string[]; settings: string }> => {
-    const read = async (path: string): Promise<string> => {
-        const shown = await run(ctx, ["show", `${rev}:./${path}`]);
+/**
+ * Why `pnpm install` at `rev` could run code from the repository, empty when
+ * it cannot. `--ignore-scripts` stops neither a pnpmfile nor a config
+ * dependency, and either can load any other file, so this asks whether pnpm
+ * loads repository code at all rather than which of those files changed.
+ * A configuration that cannot be read is treated as one that can.
+ */
+const pnpmRepositoryCode = async (ctx: GitContext, rev: string): Promise<string[]> => {
+    const listed = await run(ctx, ["ls-tree", "-z", rev, "--", ...PNPMFILE_NAMES, "pnpm-workspace.yaml", ".npmrc"]);
 
-        return shown.exitCode === 0 ? shown.stdout : "";
-    };
-    const workspaceText = await read("pnpm-workspace.yaml");
-    const npmrcText = await read(".npmrc");
-    const npmrc = npmrcText
-        .split("\n")
-        .map((line) => NPMRC_PNPMFILE_RE.exec(line)?.[1]?.trim())
-        .filter((value): value is string => value !== undefined && value !== "");
-    let workspace: unknown;
+    if (listed.exitCode !== 0) {
+        return [`git ls-tree ${rev} failed: ${listed.stderr || listed.stdout}`];
+    }
+
+    const reasons: string[] = [];
+
+    for (const entry of listed.stdout.split("\0").filter(Boolean)) {
+        // `<mode> <type> <object>\t<path>`
+        const [meta = "", path = ""] = entry.split("\t");
+        const [mode, , object = ""] = meta.split(" ");
+
+        if (PNPMFILE_NAMES.includes(path)) {
+            reasons.push(path);
+
+            continue;
+        }
+
+        if (mode === "120000") {
+            reasons.push(`${path} is a symlink`);
+
+            continue;
+        }
+
+        const blob = await run(ctx, ["cat-file", "blob", object]);
+
+        if (blob.exitCode !== 0) {
+            reasons.push(`${path} could not be read`);
+        } else if (path === ".npmrc") {
+            if (NPMRC_PNPMFILE_RE.test(blob.stdout)) {
+                reasons.push("a pnpmfile setting in .npmrc");
+            }
+        } else {
+            try {
+                const { parse } = await import("yaml");
+                const workspace = parse(blob.stdout) as unknown;
+                const record = typeof workspace === "object" && workspace !== null ? (workspace as Record<string, unknown>) : {};
+
+                reasons.push(...PNPM_CODE_SETTINGS.filter((key) => record[key] !== undefined).map((key) => `${key} in pnpm-workspace.yaml`));
+            } catch {
+                reasons.push("pnpm-workspace.yaml could not be parsed");
+            }
+        }
+    }
+
+    return reasons;
+};
+
+/** Yarn settings that run repository code: the vendored yarn release and plugins. */
+const YARN_CODE_SETTINGS = ["yarnPath", "plugins"];
+
+/**
+ * Why `yarn install --mode update-lockfile` at `rev` could run code from the
+ * repository, empty when it cannot. Yarn loads `.yarnrc.yml` before anything
+ * else, and its `yarnPath` and `plugins` are repository files it executes.
+ */
+const yarnRepositoryCode = async (ctx: GitContext, rev: string): Promise<string[]> => {
+    const listed = await run(ctx, ["ls-tree", "-z", rev, "--", ".yarnrc.yml"]);
+
+    if (listed.exitCode !== 0) {
+        return [`git ls-tree ${rev} failed: ${listed.stderr || listed.stdout}`];
+    }
+
+    const [meta] = listed.stdout.split("\0").filter(Boolean).map((entry) => entry.split("\t")[0] ?? "");
+
+    if (meta === undefined) {
+        return [];
+    }
+
+    const [mode, , object = ""] = meta.split(" ");
+
+    if (mode === "120000") {
+        return [".yarnrc.yml is a symlink"];
+    }
+
+    const blob = await run(ctx, ["cat-file", "blob", object]);
+
+    if (blob.exitCode !== 0) {
+        return [".yarnrc.yml could not be read"];
+    }
 
     try {
         const { parse } = await import("yaml");
+        const yarnrc = parse(blob.stdout) as unknown;
+        const record = typeof yarnrc === "object" && yarnrc !== null ? (yarnrc as Record<string, unknown>) : {};
 
-        workspace = parse(workspaceText);
+        return YARN_CODE_SETTINGS.filter((key) => record[key] !== undefined).map((key) => `${key} in .yarnrc.yml`);
     } catch {
-        // Unparseable here means unparseable for pnpm too; any edit to it counts.
-        return { paths: npmrc, settings: JSON.stringify([workspaceText, npmrc]) };
+        return [".yarnrc.yml could not be parsed"];
     }
-
-    const record = typeof workspace === "object" && workspace !== null ? (workspace as Record<string, unknown>) : {};
-    const values = PNPM_CODE_SETTINGS.map((key) => record[key]);
-    const paths = [record["pnpmfile"], record["globalPnpmfile"]].flat().filter((value): value is string => typeof value === "string");
-
-    return { paths: [...paths, ...npmrc], settings: JSON.stringify([values, npmrc]) };
 };
 
 /**
- * What the commits between `from` and `to` changed that makes `pnpm install`
- * run repository code: a pnpmfile, or the settings naming one or a config
- * dependency. `--ignore-scripts` stops neither.
+ * Why regenerating the lockfile with `packageManager` at `rev` could run code
+ * from the repository. npm and bun regenerate with `--ignore-scripts` and load
+ * no plugins or hooks, so only pnpm and yarn can.
  */
-const pnpmCodeChanges = async (ctx: GitContext, from: string, to: string): Promise<string[]> => {
-    const [before, after] = await Promise.all([pnpmCodeSettings(ctx, from), pnpmCodeSettings(ctx, to)]);
-    const configured = new Set([...before.paths, ...after.paths].map((path) => path.replace(/^\.\//u, "")));
-    const diff = await run(ctx, ["diff", "--name-only", "--relative", from, to]);
-    const changed = diff.stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((path) => path !== "" && (PNPMFILE_RE.test(basename(path)) || configured.has(path)));
-
-    if (before.settings !== after.settings) {
-        changed.push("the pnpmfile or configDependencies settings");
+const repositoryCode = async (ctx: GitContext, rev: string, packageManager: NonNullable<PushBranchWithRebaseOptions["packageManager"]>): Promise<string[]> => {
+    switch (packageManager) {
+        case "pnpm": {
+            return pnpmRepositoryCode(ctx, rev);
+        }
+        case "yarn": {
+            return yarnRepositoryCode(ctx, rev);
+        }
+        default: {
+            return [];
+        }
     }
-
-    return changed;
 };
 
 /**
@@ -924,6 +998,21 @@ const rebaseOntoRemote = async (ctx: GitContext, branch: string, options: PushBr
 
     if (fetch.exitCode !== 0) {
         throw new VisReleaseError({ code: "GIT_OPERATION_FAILED", message: `git fetch ${remote} ${branch} failed: ${fetch.stderr || fetch.stdout}` });
+    }
+
+    // The lockfile is regenerated on commits this release never planned, in the
+    // process that holds the publish credentials. Checked before the rebase so a
+    // refusal leaves the checkout as it was.
+    if (options.syncLockfile && options.packageManager) {
+        const reasons = await repositoryCode(ctx, tracking, options.packageManager);
+
+        if (reasons.length > 0) {
+            throw new VisReleaseError({
+                code: "GIT_OPERATION_FAILED",
+                hint: `This wave published nothing. Re-run the release from a fresh checkout of ${branch}; it then plans from the moved branch.`,
+                message: `${remote}/${branch} moved, and ${options.packageManager} install there can run repository code (${reasons.join(", ")}); not regenerating the lockfile next to the release credentials.`,
+            });
+        }
     }
 
     let step = await ctx.runner.run("git", ["rebase", "--onto", tracking, options.source], { cwd: ctx.cwd, env, silent: true });
@@ -956,18 +1045,6 @@ const rebaseOntoRemote = async (ctx: GitContext, branch: string, options: PushBr
 
     if (!options.syncLockfile) {
         return;
-    }
-
-    // The lockfile is regenerated on commits this release never planned, in the
-    // process that holds the publish credentials.
-    const codeChanges = await pnpmCodeChanges(ctx, options.source, tracking);
-
-    if (codeChanges.length > 0) {
-        throw new VisReleaseError({
-            code: "GIT_OPERATION_FAILED",
-            hint: "Nothing was published. Re-run the release; it plans from the moved branch.",
-            message: `${remote}/${branch} moved with changes to code pnpm runs during install (${codeChanges.join(", ")}); not regenerating the lockfile on them next to the release credentials.`,
-        });
     }
 
     await options.syncLockfile();
