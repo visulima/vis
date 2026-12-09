@@ -14,7 +14,7 @@ Module layout in `src/`:
 
 - `backends/` — remote-cache backends: `http.ts` (Turbo-compatible), `reapi.ts` (Bazel REAPI gRPC), `factory.ts` (selection by `CacheMode`), `hash-bridge.ts` (maps task-hashes <-> action-digests), `types.ts` (the `RemoteCacheBackend` contract).
 - `cas/` — content-addressable store primitives (v2 layout): `digest.ts`, `paths.ts`, `store.ts`. Constants `V2_ROOT`/`V2_CAS`/`V2_AC`/`V2_INDEX`/`V2_TMP` live in `paths.ts`.
-- `cache.ts` — local cache façade (`Cache`, `DEFAULT_CACHE_DIRECTORY_NAME`, size helpers).
+- `cache.ts` — local cache façade (`Cache`, `DEFAULT_CACHE_DIRECTORY_NAME`, size helpers). `put` resolves the outputs (globs, negatives, `{ auto: true }`) and hands the staged write and swap to `cache_put`; `restoreOutputs` is `cache_restore_outputs`. Both are `native/core` (`cache_write.rs`, `outputs.rs`), the code the native `vis run` writes and restores entries with, so there is one implementation of the entry format.
 - `concurrent.ts` / `concurrent-native.ts` — process orchestration. The native runner owns every concurrent run; there is no JavaScript spawner: a new capability goes into the Rust runner.
 - `command-parser/` — `npm:build` shortcuts, `npm run watch-*` wildcard expansion, `{1}` argument placeholders.
 - `flow-controllers/` — restart-with-backoff, stdin routing, timing summaries, teardown commands.

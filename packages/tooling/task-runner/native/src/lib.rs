@@ -1,3 +1,4 @@
+mod cache;
 mod concurrent;
 mod file_batch;
 mod file_hasher;
@@ -27,6 +28,7 @@ mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 
+pub use cache::*;
 pub use concurrent::*;
 pub use file_batch::*;
 pub use file_hasher::*;

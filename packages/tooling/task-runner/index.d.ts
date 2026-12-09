@@ -7,6 +7,20 @@
 export declare function collectFiles(dir: string): Array<string>;
 
 /**
+ * Stores a task under `<cacheDir>/<hash>/`: exit code, terminal output, the fingerprint JSON when given, and the
+ * resolved `outputPaths` of `workspaceRoot` archived, staged in a temporary directory and swapped into place.
+ * Resolves `null` once written, or the reason it was not (without a `cache write failed:` prefix). A replaced entry
+ * is removed in the background.
+ */
+export declare function cachePut(cacheDir: string, hash: string, code: number, terminalOutput: string, fingerprint: string | undefined | null, workspaceRoot: string, outputPaths: Array<string>): Promise<string | null>;
+
+/**
+ * Restores the outputs the entry in `entryDir` holds into `workspaceRoot`: `true` once they are in place or when the
+ * entry has none, `false` (and the workspace as it was) when the entry or a swap step failed.
+ */
+export declare function cacheRestoreOutputs(workspaceRoot: string, entryDir: string, preserveMtime?: boolean | undefined | null, preservePerms?: boolean | undefined | null): Promise<boolean>;
+
+/**
  * `findProjectForFile` for every changed file, `fileOwners` first. `roots` are `[name, root]` pairs and
  * `owners` `[file, projects]` pairs, in the order of their objects.
  */

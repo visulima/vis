@@ -1,17 +1,18 @@
 import { createWriteStream } from "node:fs";
-import { cp, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 
 import { formatBytes, parseBytes } from "@visulima/humanizer";
 import { dirname, join, relative, resolve } from "@visulima/path";
 
 import type { ExtractOptions } from "./archive";
-import { createTarBrotli, extractTarBrotli } from "./archive";
 import type { ActionResult, BlobSource, CasDigest } from "./backends/types";
 import { readActionEntry, readTaskHashIndex, writeActionEntry, writeTaskHashIndex } from "./cas/action-cache";
 import { V2_ROOT } from "./cas/paths";
 import { containsBlob, fetchBlobToFile, putBlobFromFile } from "./cas/store";
 import type { TaskFingerprint } from "./fingerprint";
+import type { NativeBindings } from "./native-binding";
+import { loadNativeBindings } from "./native-binding";
 import { resolveOutputs } from "./output-resolver";
 import type { OutputSpec } from "./types";
 import { uniqueId } from "./utils";
@@ -469,69 +470,31 @@ class Cache {
             return;
         }
 
-        const cacheEntryDirectory = join(this.#cacheDirectory, hash);
-        const temporaryDirectory = join(this.#cacheDirectory, `.tmp-${hash}-${uniqueId()}`);
-
+        // Staged in a temporary directory with the `.commit` marker last, then swapped into place: the existing entry
+        // is renamed aside first and put back if the second rename fails, so a concurrent reader never sees a
+        // missing or partial entry. The replaced entry is removed in the background; a leftover `.trash-*` is reaped
+        // by `removeOldEntries`. Globs, negative globs and `{ auto: true }` are resolved here; the archive
+        // (`outputs.tar.br` and `outputs-manifest.json`) is `write_outputs` in `native/core/src/outputs.rs`.
         try {
-            await mkdir(temporaryDirectory, { recursive: true });
+            const outputPaths = outputs.length > 0 ? await resolveOutputs(this.#workspaceRoot, outputs, autoWrites) : [];
+            const failure = await (loadNativeBindings() as NativeBindings).cachePut(
+                this.#cacheDirectory,
+                hash,
+                code,
+                terminalOutput,
+                fingerprint ? JSON.stringify(fingerprint) : undefined,
+                this.#workspaceRoot,
+                outputPaths,
+            );
 
-            // Write data files in parallel, then .commit marker last
-            const writes: Promise<void>[] = [
-                writeFile(join(temporaryDirectory, "code"), String(code)),
-                writeFile(join(temporaryDirectory, "terminalOutput"), terminalOutput),
-                this.#archiveOutputs(temporaryDirectory, outputs, autoWrites),
-            ];
-
-            if (fingerprint) {
-                writes.push(writeFile(join(temporaryDirectory, "fingerprint.json"), JSON.stringify(fingerprint)));
-            }
-
-            await Promise.all(writes);
-            await writeFile(join(temporaryDirectory, ".commit"), "");
-
-            // Atomic-ish swap: rename existing entry out of the way
-            // first (atomic POSIX op), then rename the new staging dir
-            // into place (atomic), then rm the trash in the background.
-            // Previously a `removeEntry → rename` opened a window where
-            // concurrent readers saw a missing entry (false cache
-            // miss); worse, a failure between the two left the prior
-            // committed entry destroyed.
-            const trashDirectory = `${cacheEntryDirectory}.trash-${uniqueId()}`;
-            let hadExisting = false;
-
-            try {
-                await rename(cacheEntryDirectory, trashDirectory);
-                hadExisting = true;
-            } catch {
-                // Destination didn't exist — fine, just proceed.
-            }
-
-            try {
-                await rename(temporaryDirectory, cacheEntryDirectory);
-            } catch (error) {
-                // The new entry rename failed; try to put the old one
-                // back so we don't leave the cache key absent.
-                if (hadExisting) {
-                    await rename(trashDirectory, cacheEntryDirectory).catch(() => {});
-                }
-
-                throw error;
-            }
-
-            if (hadExisting) {
-                // Best-effort cleanup; a leftover .trash-* dir gets
-                // reaped by `removeOldEntries`.
-                removeEntry(trashDirectory).catch(() => {});
+            if (failure !== null) {
+                throw new Error(failure);
             }
         } catch (error) {
-            // Clean up temp dir on failure
-            await removeEntry(temporaryDirectory);
-
             // Best-effort caching stays non-throwing, but surface the
             // failure so a full disk / read-only cache mount / permission
             // problem is diagnosable instead of silently re-running every
-            // task forever. Same failure mode the setTaskIndex fix
-            // addressed; put() had it too.
+            // task forever.
             this.#onWriteError?.(hash, error);
         }
     }
@@ -541,22 +504,19 @@ class Cache {
      * archive. Returns `true` either when the archive was extracted
      * successfully OR when the entry simply has no outputs to restore.
      *
-     * The restore flow stages into a temp directory, then swaps each
-     * top-level entry into place (see {@link restoreOutputsCompressed})
-     * so a mid-restore failure never destroys the user's working tree.
-     * The `outputs` parameter is no longer consulted at restore time —
-     * the archive is authoritative, and top-level entries in the
-     * extracted staging become the set of swap roots. Still accepted
-     * for backward compat.
+     * The archive is extracted into a staging directory inside the entry, then each path of
+     * `outputs-manifest.json` (the exact output paths, not the archive's shared top directory) is
+     * swapped into place with the existing tree moved aside and every step undone on a failure,
+     * so a mid-restore failure never destroys the user's working tree. That is
+     * `restore_outputs` in `native/core/src/outputs.rs`. The `outputs` parameter is not
+     * consulted: the manifest is authoritative. Still accepted for backward compat.
      */
     public async restoreOutputs(hash: string, _outputs?: OutputSpec[], options?: ExtractOptions): Promise<boolean> {
         if (this.#disabled) {
             return false;
         }
 
-        const cacheEntryDirectory = join(this.#cacheDirectory, hash);
-
-        return restoreOutputsCompressed(cacheEntryDirectory, this.#workspaceRoot, options);
+        return (loadNativeBindings() as NativeBindings).cacheRestoreOutputs(this.#workspaceRoot, join(this.#cacheDirectory, hash), options?.preserveMtime, options?.preservePerms);
     }
 
     /**
@@ -827,399 +787,7 @@ class Cache {
             // Cache directory may not exist
         }
     }
-
-    /**
-     * Archives task output files into the cache as a single
-     * brotli-compressed tarball (`outputs.tar.br`). See
-     * {@link archiveOutputsCompressed} for the staging + compression
-     * flow.
-     */
-    async #archiveOutputs(cacheEntryDirectory: string, outputs: OutputSpec[], autoWrites?: ReadonlyArray<string>): Promise<void> {
-        await archiveOutputsCompressed(this.#workspaceRoot, cacheEntryDirectory, outputs, autoWrites);
-    }
 }
-
-const OUTPUTS_ARCHIVE_FILENAME = "outputs.tar.br";
-
-/**
- * Sidecar to {@link OUTPUTS_ARCHIVE_FILENAME}: a JSON array of the exact
- * workspace-relative output leaf paths captured in the archive. Restore swaps
- * at these paths so a nested output (`packages/x/dist`) is replaced on its own
- * instead of via its shared parent directory.
- */
-const OUTPUTS_MANIFEST_FILENAME = "outputs-manifest.json";
-
-/**
- * Resolves `outputs` through `resolveOutputs()` — expanding globs,
- * filtering negatives, materialising `{ auto: true }` — then stages
- * each concrete file under `stagingDirectory` preserving its
- * workspace-relative path, and writes
- * `cacheEntryDirectory/outputs.tar.br`. Staging is cleaned up on exit.
- *
- * `resolveOutputs` already skips missing files, so the per-file `cp`
- * failure catch only covers the narrow race where a path vanishes
- * between resolve and stage (tasks cleaning up temp files during
- * teardown).
- */
-const archiveOutputsCompressed = async (
-    workspaceRoot: string,
-    cacheEntryDirectory: string,
-    outputs: OutputSpec[],
-    autoWrites?: ReadonlyArray<string>,
-): Promise<void> => {
-    if (outputs.length === 0) {
-        return;
-    }
-
-    const resolvedPaths = await resolveOutputs(workspaceRoot, outputs, autoWrites);
-
-    if (resolvedPaths.length === 0) {
-        return;
-    }
-
-    const stagingDirectory = join(cacheEntryDirectory, `.outputs-stage-${uniqueId()}`);
-    const finalPath = join(cacheEntryDirectory, OUTPUTS_ARCHIVE_FILENAME);
-
-    try {
-        await mkdir(stagingDirectory, { recursive: true });
-
-        // Parallel stage with a bounded pool — tasks can emit
-        // thousands of files and per-file sequential cp dominates
-        // archive time. FD exhaustion risk is capped at the pool
-        // size; paths are unique (deduped upstream) so there's no
-        // ordering constraint between copies.
-        const stagedFlags = await runBounded(STAGE_CONCURRENCY, resolvedPaths, async (relativePath): Promise<boolean> => {
-            const absoluteOutput = resolve(workspaceRoot, relativePath);
-            const stagedOutput = join(stagingDirectory, relativePath);
-
-            try {
-                await mkdir(dirname(stagedOutput), { recursive: true });
-                // preserveTimestamps so collectEntries below captures
-                // the original file mtime, not the cp time. Without
-                // this the tar header records "now" and a later
-                // restore would faithfully replay an mtime stamped at
-                // archive time — defeating the whole point.
-                await cp(absoluteOutput, stagedOutput, { preserveTimestamps: true, recursive: true });
-
-                return true;
-            } catch {
-                // Path vanished between resolve and stage (rare).
-                return false;
-            }
-        });
-
-        const stagedRelativePaths = resolvedPaths.filter((_, index) => stagedFlags[index]);
-
-        if (stagedRelativePaths.length === 0) {
-            return;
-        }
-
-        await createTarBrotli(stagingDirectory, finalPath);
-
-        // Persist the exact output leaf paths alongside the archive so
-        // restore swaps at this granularity. The archive itself preserves
-        // each output's full workspace-relative path, so its top-level
-        // directory is a shared parent — for nested monorepo outputs like
-        // `packages/x/dist` that parent is `packages`, and renaming it aside
-        // on restore would take every sibling package (src and all) with it.
-        await writeFile(join(cacheEntryDirectory, OUTPUTS_MANIFEST_FILENAME), JSON.stringify(stagedRelativePaths));
-    } finally {
-        await rm(stagingDirectory, { force: true, recursive: true }).catch(() => {});
-    }
-};
-
-/** Concurrency cap for per-file archive staging + restore swap. */
-const STAGE_CONCURRENCY = 16;
-
-/**
- * Runs `fn` across `items` with at most `limit` in flight. Results
- * come back in input order, matching `Promise.all` semantics.
- */
-const runBounded = async <T, R>(limit: number, items: ReadonlyArray<T>, fn: (item: T, index: number) => Promise<R>): Promise<R[]> => {
-    const results: R[] = Array.from({ length: items.length });
-    let cursor = 0;
-    let aborted = false;
-    let firstError: unknown;
-
-    const worker = async (): Promise<void> => {
-        while (cursor < items.length) {
-            // On the first failure, stop every worker from claiming NEW
-            // items. Rejecting straight through `Promise.all` used to leave
-            // siblings still mutating the shared state array while the
-            // caller's catch rolled back, racing the restore rollback
-            // against live filesystem renames. Workers finish their
-            // in-flight item and quiesce; the error is propagated only
-            // after all have settled.
-            if (aborted) {
-                return;
-            }
-
-            const index = cursor;
-
-            cursor += 1;
-
-            try {
-                // eslint-disable-next-line no-await-in-loop -- worker is the serialisation unit; parallelism comes from multiple workers.
-                results[index] = await fn(items[index] as T, index);
-            } catch (error) {
-                if (!aborted) {
-                    aborted = true;
-                    firstError = error;
-                }
-
-                return;
-            }
-        }
-    };
-
-    const workers = Array.from({ length: Math.min(limit, items.length) }, () => worker());
-
-    await Promise.all(workers);
-
-    if (aborted) {
-        throw firstError;
-    }
-
-    return results;
-};
-
-/**
- * Restores outputs from the compressed `outputs.tar.br` archive.
- * Returns `true` when the restore succeeded OR when the entry has no
- * archive (which is valid for tasks that declare no outputs). Returns
- * `false` only on actual extraction/copy failure.
- *
- * Uses a backup-and-rollback flow so a mid-restore failure never
- * destroys the user's existing output tree:
- *  1. decompress + extract to a staging dir
- *  2. read the swap roots from the sidecar manifest
- *     ({@link OUTPUTS_MANIFEST_FILENAME}) — the exact output leaf paths
- *     captured at store time (e.g. `packages/x/dist`), NOT the archive's
- *     top-level directory. The archive preserves full workspace-relative
- *     paths, so its top-level entry is a shared parent; swapping that
- *     wholesale would rename sibling trees aside and wipe them. An entry
- *     with no manifest is treated as a miss (the task re-runs).
- *  3. for each root, move the existing tree aside to
- *     `&lt;path>.pre-restore-&lt;uid>` (atomic rename) before copying the
- *     staged version into place.
- *  4. on any failure during step 3, undo every rename so the user
- *     ends up exactly where they started
- *  5. on success, rm the backups
- *
- * Note: only the manifest's paths are touched. Outputs filtered out via
- * negative globs never enter the archive or the manifest, so they're left
- * on disk — matching the user's "exclude from cache, keep on disk" intent.
- */
-const restoreOutputsCompressed = async (cacheEntryDirectory: string, workspaceRoot: string, options?: ExtractOptions): Promise<boolean> => {
-    const archivePath = join(cacheEntryDirectory, OUTPUTS_ARCHIVE_FILENAME);
-
-    try {
-        await stat(archivePath);
-    } catch {
-        // No archive — entry has no saved outputs. That's a valid
-        // state (task declared no outputs, or outputs were empty at
-        // cache time). Treat as a successful no-op.
-        return true;
-    }
-
-    const stagingDirectory = join(cacheEntryDirectory, `.restore-${uniqueId()}`);
-    const preserveMtime = options?.preserveMtime ?? true;
-
-    /**
-     * Rename-and-pivot swap. Each output goes through three atomic
-     * phases:
-     *
-     *   1. Pre-position. Move the freshly-extracted staging subtree
-     *      to a sibling-of-destination path (`&lt;dst>.restoring-&lt;uid>`)
-     *      so the install rename in phase 3 is intra-directory and
-     *      cannot fail with EXDEV. If staging is on a different
-     *      filesystem the rename throws EXDEV and we fall back to
-     *      `cp -r` for pre-positioning only — never for the install.
-     *
-     *   2. Backup. `rename(&lt;dst>, &lt;dst>.old-&lt;uid>)` for every output
-     *      that has an existing tree on disk. Single atomic POSIX op
-     *      per entry. If any backup fails, every prior backup is
-     *      renamed back atomically and the function returns `false`
-     *      with the workspace exactly as it was on entry.
-     *
-     *   3. Install. `rename(&lt;dst>.restoring-&lt;uid>, &lt;dst>)` for every
-     *      output. Atomic intra-directory rename. If any install
-     *      fails, every prior install is renamed to a trash sibling
-     *      and every backup is renamed back. The user sees either
-     *      the full new tree or the full old tree — never a mix.
-     *
-     * Cleanup (rm of backups, rm of leftover restoring/trash paths)
-     * is best-effort and runs in the background; failures there
-     * leak disk space, not correctness.
-     *
-     * Compared to the prior `rename → cp → rm-then-rename rollback`
-     * shape, the only `rm` on the load-bearing path is for backup
-     * cleanup AFTER success. A rollback path never has to `rm` a
-     * partially-copied tree, so a Windows file lock or EBUSY on
-     * any single file can no longer leave the workspace in a
-     * mixed "Frankenstein" state.
-     */
-    type EntryState = {
-        absoluteOutput: string;
-        backupCreated: boolean;
-        backupPath: string;
-        entry: string;
-        installed: boolean;
-        prePositioned: string;
-    };
-
-    const states: EntryState[] = [];
-
-    try {
-        await mkdir(stagingDirectory, { recursive: true });
-        await extractTarBrotli(archivePath, stagingDirectory, options);
-
-        // Swap roots are the exact output leaf paths recorded in the
-        // manifest at store time — NOT the archive's top-level directory.
-        // The archive preserves each output's full workspace-relative path,
-        // so its top-level entry is a shared parent (`packages` for a
-        // `packages/x/dist` output); swapping that wholesale would rename
-        // every sibling package aside and then drop the backup, wiping them.
-        let outputPaths: string[];
-
-        try {
-            outputPaths = JSON.parse(await readFile(join(cacheEntryDirectory, OUTPUTS_MANIFEST_FILENAME), "utf8")) as string[];
-        } catch {
-            // Legacy/partial entry with no manifest: the exact leaves are
-            // unknown, and the old top-level fallback is the unsafe path
-            // above. Treat as a miss so the task re-runs and re-caches with
-            // a manifest rather than risk swapping a parent tree.
-            return false;
-        }
-
-        const swapId = uniqueId();
-
-        for (const entry of [...outputPaths].sort()) {
-            const absoluteOutput = resolve(workspaceRoot, entry);
-
-            // Defence-in-depth: never swap the workspace root itself (or an
-            // empty/`.` entry that resolves to it), whatever a malformed
-            // manifest holds.
-            if (entry.length === 0 || absoluteOutput === resolve(workspaceRoot)) {
-                return false;
-            }
-
-            states.push({
-                absoluteOutput,
-                backupCreated: false,
-                backupPath: `${absoluteOutput}.old-${swapId}`,
-                entry,
-                installed: false,
-                prePositioned: `${absoluteOutput}.restoring-${swapId}`,
-            });
-        }
-
-        // Phase 1: pre-position. Move the staged subtree to a sibling
-        // of the destination so phase 3 is a same-directory rename.
-        // EXDEV (cross-filesystem) falls back to `cp -r` because we
-        // can't atomic-rename across mounts; the install rename
-        // itself stays atomic in either case.
-        await runBounded(STAGE_CONCURRENCY, states, async (state) => {
-            const stagedOutput = join(stagingDirectory, state.entry);
-
-            await mkdir(dirname(state.absoluteOutput), { recursive: true });
-            // Defensive: stale leftover from an aborted prior run.
-            // rename refuses to overwrite a non-empty dir, so clear it.
-            await rm(state.prePositioned, { force: true, recursive: true }).catch(() => {});
-
-            try {
-                await rename(stagedOutput, state.prePositioned);
-            } catch (error) {
-                if ((error as NodeJS.ErrnoException).code === "EXDEV") {
-                    await cp(stagedOutput, state.prePositioned, { preserveTimestamps: preserveMtime, recursive: true });
-                } else {
-                    throw error;
-                }
-            }
-        });
-
-        // Phase 2: backup. Atomic rename(dst → dst.old) for every
-        // entry that has an existing tree. Fail-fast: any per-entry
-        // failure aborts the whole phase, the catch below rolls back.
-        await runBounded(STAGE_CONCURRENCY, states, async (state) => {
-            try {
-                await stat(state.absoluteOutput);
-            } catch {
-                // No existing tree — phase 3 installs into empty.
-                return;
-            }
-
-            await rename(state.absoluteOutput, state.backupPath);
-            state.backupCreated = true;
-        });
-
-        // Phase 3: install. Atomic rename(staged → dst). Same fail-
-        // fast semantics; the catch rolls back to the pre-call state.
-        await runBounded(STAGE_CONCURRENCY, states, async (state) => {
-            await rename(state.prePositioned, state.absoluteOutput);
-            state.installed = true;
-        });
-
-        // Success. Drop the backups in the background; a failure to
-        // rm a backup leaks disk but doesn't affect correctness.
-        await Promise.all(states.filter((s) => s.backupCreated).map(({ backupPath }) => rm(backupPath, { force: true, recursive: true }).catch(() => {})));
-
-        return true;
-    } catch {
-        // Roll back everything we did, in reverse order, using only
-        // atomic renames. No `rm` of a partially-copied tree is
-        // required, so a single locked file cannot wedge the
-        // rollback into a mixed state.
-        for (const state of states) {
-            if (state.installed) {
-                // rename the just-installed tree out of the way, then
-                // restore the backup. Trash gets cleaned in the
-                // finally block.
-                const trash = `${state.absoluteOutput}.failed-${uniqueId()}`;
-
-                // eslint-disable-next-line no-await-in-loop
-                await rename(state.absoluteOutput, trash).catch(() => {});
-
-                if (state.backupCreated) {
-                    // eslint-disable-next-line no-await-in-loop
-                    await rename(state.backupPath, state.absoluteOutput).catch(() => {});
-                }
-
-                state.installed = false;
-
-                // eslint-disable-next-line no-await-in-loop
-                await rm(trash, { force: true, recursive: true }).catch(() => {});
-            } else if (state.backupCreated) {
-                // eslint-disable-next-line no-await-in-loop
-                await rename(state.backupPath, state.absoluteOutput).catch(() => {});
-            }
-        }
-
-        return false;
-    } finally {
-        // Sweep up everything that didn't make it into the live
-        // workspace: the staging dir, any pre-positioned subtrees we
-        // didn't install, and any orphan backups from a partial
-        // rollback. Best-effort — these are all out-of-band paths
-        // that an operator can also clean by hand if needed.
-        await rm(stagingDirectory, { force: true, recursive: true }).catch(() => {});
-
-        for (const state of states) {
-            // eslint-disable-next-line no-await-in-loop -- sequential by design: best-effort ordered cleanup of per-state out-of-band paths
-            await rm(state.prePositioned, { force: true, recursive: true }).catch(() => {});
-
-            if (state.backupCreated && !state.installed) {
-                // Backup is still on disk because rollback failed to
-                // restore it; leave it for the operator to investigate
-                // rather than silently deleting their old output tree.
-                continue;
-            }
-
-            // eslint-disable-next-line no-await-in-loop -- sequential by design: best-effort ordered cleanup of per-state backup paths
-            await rm(state.backupPath, { force: true, recursive: true }).catch(() => {});
-        }
-    }
-};
 
 export type { CachedResult, CacheOptions };
 export { Cache, DEFAULT_CACHE_DIRECTORY_NAME, formatCacheSize, parseCacheSize };

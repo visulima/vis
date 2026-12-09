@@ -190,6 +190,18 @@ interface NativeImportSpecifier {
 }
 
 interface NativeBindings {
+    /** `Cache.put`: resolves `null` once the entry is written, or why it was not. */
+    cachePut: (
+        cacheDirectory: string,
+        hash: string,
+        code: number,
+        terminalOutput: string,
+        fingerprint: string | undefined,
+        workspaceRoot: string,
+        outputPaths: string[],
+    ) => Promise<string | null>;
+    /** `Cache.restoreOutputs`: whether the entry's outputs are in place (or it has none). */
+    cacheRestoreOutputs: (workspaceRoot: string, entryDirectory: string, preserveMtime?: boolean, preservePerms?: boolean) => Promise<boolean>;
     /** `findProjectForFile` for each changed file, `fileOwners` first. */
     classifyChangedFiles: (files: string[], rootNames: string[], roots: string[], ownerFiles: string[], owners: string[][]) => NativeFileOwner[];
     collectFiles: (directory: string) => string[];

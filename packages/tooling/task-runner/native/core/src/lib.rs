@@ -24,7 +24,7 @@ mod worktree;
 
 pub use affected::{classify_changed_files, expand_affected, Expansion, FileOwner, Scope};
 pub use cache_entry::{lookup_entry, lookup_entry_with_outputs, CacheEntry, CacheLookup};
-pub use cache_write::{write_entry, CacheWriteError, WrittenEntry};
+pub use cache_write::{put_entry, write_entry, CacheWriteError, EntryContents, WrittenEntry};
 pub use concurrent::runner::ConcurrentRunner;
 pub use error::Error;
 pub use file_batch::{hash_files, list_files, stat_files, FileStat, Listing};

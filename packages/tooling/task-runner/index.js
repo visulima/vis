@@ -716,8 +716,10 @@ if (!nativeBinding) {
   throw new Error(`Failed to load native binding`)
 }
 
-const { ConcurrentRun, classifyChangedFiles, collectFiles, computeTaskHash, expandAffected, extractImportSpecifiers, findAllCycles, findBackEdges, findCycle, getDependentTasks, getMainWorktreeRoot, getTransitiveDeps, hashCommand, hashEnvVar, hashFile, hashFileContents, hashFilesBatch, hashFilesInDirectory, hashGlobalInputs, hashString, hashStrings, hashTaskCommand, isLinkedWorktree, listFiles, nativeConfiguredTaskGraph, nativeRunLookupEntry, nativeRunRestoreOutputs, nativeRunTaskKeys, nativeRunWriteEntry, nativeRunWriteOutputs, parsePnpmLockfile, parseYarnLockfile, resetWorktreeCache, resolveTaskGraph, runConcurrent, runConcurrentBatch, startConcurrent, statFiles, taskWalkOrder, topologicalSort, trackWithSeccomp } = nativeBinding
+const { ConcurrentRun, cachePut, cacheRestoreOutputs, classifyChangedFiles, collectFiles, computeTaskHash, expandAffected, extractImportSpecifiers, findAllCycles, findBackEdges, findCycle, getDependentTasks, getMainWorktreeRoot, getTransitiveDeps, hashCommand, hashEnvVar, hashFile, hashFileContents, hashFilesBatch, hashFilesInDirectory, hashGlobalInputs, hashString, hashStrings, hashTaskCommand, isLinkedWorktree, listFiles, nativeConfiguredTaskGraph, nativeRunLookupEntry, nativeRunRestoreOutputs, nativeRunTaskKeys, nativeRunWriteEntry, nativeRunWriteOutputs, parsePnpmLockfile, parseYarnLockfile, resetWorktreeCache, resolveTaskGraph, runConcurrent, runConcurrentBatch, startConcurrent, statFiles, taskWalkOrder, topologicalSort, trackWithSeccomp } = nativeBinding
 export { ConcurrentRun }
+export { cachePut }
+export { cacheRestoreOutputs }
 export { classifyChangedFiles }
 export { collectFiles }
 export { computeTaskHash }
