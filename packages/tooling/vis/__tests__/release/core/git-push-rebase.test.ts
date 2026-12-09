@@ -192,4 +192,63 @@ describe.skipIf(process.platform === "win32")(pushBranchWithRebase, () => {
 
         expect(git(repo.remote, "log", "-1", "--format=%cn <%ce>", "main")).toBe("Release Bot <bot@example.com>");
     });
+
+    it.each([
+        [".pnpmfile.cjs", "module.exports = {};\n"],
+        ["pnpm-workspace.yaml", "configDependencies:\n    hooks: 1.0.0+sha512-abc\n"],
+        ["pnpm-workspace.yaml", "pnpmfile: config/hooks.cjs\n"],
+        [".npmrc", "pnpmfile=config/hooks.cjs\n"],
+    ])("does not regenerate the lockfile when the branch moved with a change to %s that pnpm runs", async (file, content) => {
+        expect.hasAssertions();
+
+        const concurrent = moveBranch(repo.other, file, content);
+        let synced = false;
+
+        await expect(
+            pushBranchWithRebase({ cwd: repo.work, runner: createShellRunner() }, "main", {
+                retries: 1,
+                source: repo.source,
+                syncLockfile: async () => {
+                    synced = true;
+                },
+            }),
+        ).rejects.toThrow(/changes to code pnpm runs during install/);
+        expect(synced).toBe(false);
+        expect(git(repo.remote, "rev-parse", "main")).toBe(concurrent);
+    });
+
+    it("does not regenerate the lockfile when the branch moved a configured pnpmfile", async () => {
+        expect.hasAssertions();
+
+        git(repo.work, "reset", "-q", "--hard", repo.source);
+        git(repo.work, "pull", "-q", "--rebase", "origin", "main");
+        commitFile(repo.work, "pnpm-workspace.yaml", "pnpmfile: hooks.cjs\n", "chore: pnpmfile");
+        const source = commitFile(repo.work, "hooks.cjs", "module.exports = {};\n", "chore: hooks");
+
+        git(repo.work, "push", "-q", "origin", "HEAD:refs/heads/main");
+        commitFile(repo.work, "version.txt", "1.1.0\n", "release(main): a@1.1.0 [skip ci]");
+        moveBranch(repo.other, "hooks.cjs", "module.exports = { hooks: {} };\n");
+
+        await expect(
+            pushBranchWithRebase({ cwd: repo.work, runner: createShellRunner() }, "main", { retries: 1, source, syncLockfile: async () => {} }),
+        ).rejects.toThrow(/hooks\.cjs/);
+    });
+
+    it("regenerates the lockfile when the branch moved with other pnpm settings", async () => {
+        expect.hasAssertions();
+
+        moveBranch(repo.other, "pnpm-workspace.yaml", "catalog:\n    yaml: ^2.0.0\n");
+        let synced = false;
+
+        await pushBranchWithRebase({ cwd: repo.work, runner: createShellRunner() }, "main", {
+            retries: 1,
+            source: repo.source,
+            syncLockfile: async () => {
+                synced = true;
+            },
+        });
+
+        expect(synced).toBe(true);
+        expect(git(repo.remote, "log", "-1", "--format=%s", "main")).toBe("release(main): a@1.1.0 [skip ci]");
+    });
 });

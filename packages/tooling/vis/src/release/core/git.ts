@@ -848,6 +848,66 @@ export interface PushBranchWithRebaseOptions {
     syncLockfile?: () => Promise<void>;
 }
 
+/** Default pnpmfile names; pnpm loads one at the workspace root unless told otherwise. */
+const PNPMFILE_RE = /^\.pnpmfile\.[cm]?js$/u;
+
+/** pnpm settings that point `pnpm install` at code in the repository. */
+const PNPM_CODE_SETTINGS = ["pnpmfile", "globalPnpmfile", "configDependencies"] as const;
+
+const NPMRC_PNPMFILE_RE = /^\s*(?:global-)?pnpmfile\s*=\s*(.*)$/u;
+
+/** The pnpm settings above at `rev`, and the pnpmfile paths they name. */
+const pnpmCodeSettings = async (ctx: GitContext, rev: string): Promise<{ paths: string[]; settings: string }> => {
+    const read = async (path: string): Promise<string> => {
+        const shown = await run(ctx, ["show", `${rev}:./${path}`]);
+
+        return shown.exitCode === 0 ? shown.stdout : "";
+    };
+    const workspaceText = await read("pnpm-workspace.yaml");
+    const npmrcText = await read(".npmrc");
+    const npmrc = npmrcText
+        .split("\n")
+        .map((line) => NPMRC_PNPMFILE_RE.exec(line)?.[1]?.trim())
+        .filter((value): value is string => value !== undefined && value !== "");
+    let workspace: unknown;
+
+    try {
+        const { parse } = await import("yaml");
+
+        workspace = parse(workspaceText);
+    } catch {
+        // Unparseable here means unparseable for pnpm too; any edit to it counts.
+        return { paths: npmrc, settings: JSON.stringify([workspaceText, npmrc]) };
+    }
+
+    const record = typeof workspace === "object" && workspace !== null ? (workspace as Record<string, unknown>) : {};
+    const values = PNPM_CODE_SETTINGS.map((key) => record[key]);
+    const paths = [record["pnpmfile"], record["globalPnpmfile"]].flat().filter((value): value is string => typeof value === "string");
+
+    return { paths: [...paths, ...npmrc], settings: JSON.stringify([values, npmrc]) };
+};
+
+/**
+ * What the commits between `from` and `to` changed that makes `pnpm install`
+ * run repository code: a pnpmfile, or the settings naming one or a config
+ * dependency. `--ignore-scripts` stops neither.
+ */
+const pnpmCodeChanges = async (ctx: GitContext, from: string, to: string): Promise<string[]> => {
+    const [before, after] = await Promise.all([pnpmCodeSettings(ctx, from), pnpmCodeSettings(ctx, to)]);
+    const configured = new Set([...before.paths, ...after.paths].map((path) => path.replace(/^\.\//u, "")));
+    const diff = await run(ctx, ["diff", "--name-only", "--relative", from, to]);
+    const changed = diff.stdout
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((path) => path !== "" && (PNPMFILE_RE.test(basename(path)) || configured.has(path)));
+
+    if (before.settings !== after.settings) {
+        changed.push("the pnpmfile or configDependencies settings");
+    }
+
+    return changed;
+};
+
 /**
  * Rebase the commits above `source` onto the freshly fetched `branch`. A
  * conflict confined to lockfiles takes the branch's side (the caller
@@ -896,6 +956,18 @@ const rebaseOntoRemote = async (ctx: GitContext, branch: string, options: PushBr
 
     if (!options.syncLockfile) {
         return;
+    }
+
+    // The lockfile is regenerated on commits this release never planned, in the
+    // process that holds the publish credentials.
+    const codeChanges = await pnpmCodeChanges(ctx, options.source, tracking);
+
+    if (codeChanges.length > 0) {
+        throw new VisReleaseError({
+            code: "GIT_OPERATION_FAILED",
+            hint: "Nothing was published. Re-run the release; it plans from the moved branch.",
+            message: `${remote}/${branch} moved with changes to code pnpm runs during install (${codeChanges.join(", ")}); not regenerating the lockfile on them next to the release credentials.`,
+        });
     }
 
     await options.syncLockfile();
