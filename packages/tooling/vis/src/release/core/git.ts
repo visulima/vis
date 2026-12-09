@@ -854,7 +854,24 @@ export interface PushBranchWithRebaseOptions {
     syncLockfile?: () => Promise<void>;
 }
 
-/** Root pnpmfile names; pnpm loads one at the workspace root unless told otherwise. */
+/**
+ * Untracked or ignored files in the checkout matching `pathspecs`. They survive the
+ * rebase, so the package manager reads them as much as any committed file.
+ */
+const uncommittedFiles = async (ctx: GitContext, pathspecs: string[]): Promise<string[]> => {
+    const listed = await run(ctx, ["ls-files", "-z", "--others", "--", ...pathspecs, ":(glob,exclude)**/node_modules/**"]);
+
+    if (listed.exitCode !== 0) {
+        return [`git ls-files failed: ${listed.stderr || listed.stdout}`];
+    }
+
+    return listed.stdout
+        .split("\0")
+        .filter(Boolean)
+        .map((path) => `${path} (not committed)`);
+};
+
+/** pnpmfile names; pnpm loads one from each lockfile directory unless told otherwise. */
 const PNPMFILE_NAMES = [".pnpmfile.cjs", ".pnpmfile.mjs", ".pnpmfile.js"];
 
 /** pnpm settings that make `pnpm install` load code from the repository or a config dependency. */
@@ -883,20 +900,27 @@ const yamlKeysSet = async (text: string, keys: string[], path: string): Promise<
  * A configuration that cannot be read is treated as one that can.
  */
 const pnpmRepositoryCode = async (ctx: GitContext, rev: string): Promise<string[]> => {
-    const listed = await run(ctx, ["ls-tree", "-z", rev, "--", ...PNPMFILE_NAMES, "pnpm-workspace.yaml", ".npmrc"]);
+    // Every project, not only the root: with `sharedWorkspaceLockfile: false` each
+    // project's own pnpmfile and .npmrc are read.
+    const listed = await run(ctx, ["ls-tree", "-r", "-z", rev]);
 
     if (listed.exitCode !== 0) {
         return [`git ls-tree ${rev} failed: ${listed.stderr || listed.stdout}`];
     }
 
-    const reasons: string[] = [];
+    const reasons = await uncommittedFiles(ctx, [...[...PNPMFILE_NAMES, ".npmrc"].map((name) => `:(glob)**/${name}`), "pnpm-workspace.yaml"]);
 
     for (const entry of listed.stdout.split("\0").filter(Boolean)) {
         // `<mode> <type> <object>\t<path>`
         const [meta = "", path = ""] = entry.split("\t");
         const [mode, , object = ""] = meta.split(" ");
+        const name = basename(path);
 
-        if (PNPMFILE_NAMES.includes(path)) {
+        if (!PNPMFILE_NAMES.includes(name) && name !== ".npmrc" && path !== "pnpm-workspace.yaml") {
+            continue;
+        }
+
+        if (PNPMFILE_NAMES.includes(name)) {
             reasons.push(path);
 
             continue;
@@ -937,6 +961,12 @@ const yarnRepositoryCode = async (ctx: GitContext, rev: string): Promise<string[
 
     if (listed.exitCode !== 0) {
         return [`git ls-tree ${rev} failed: ${listed.stderr || listed.stdout}`];
+    }
+
+    const uncommitted = await uncommittedFiles(ctx, [".yarnrc.yml"]);
+
+    if (uncommitted.length > 0) {
+        return uncommitted;
     }
 
     const [meta] = listed.stdout.split("\0").filter(Boolean).map((entry) => entry.split("\t")[0] ?? "");

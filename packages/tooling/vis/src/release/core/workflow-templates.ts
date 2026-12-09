@@ -97,14 +97,15 @@ jobs:
 ${githubPmSetup(options.packageManager)}            - run: ${CI_PACKAGE_MANAGER_COMMANDS[options.packageManager].install}
             - run: ${buildCmd(options.packageManager)}
 
-            # Narrow \`path\` to your build output (for example packages/*/dist) to keep the artifact small.
-            # Hidden files (.npmrc, .pnpmfile.cjs, …) stay out on purpose, and executable bits are not kept.
+            # Hand over only the build output, as a tar so file modes survive. If your build
+            # writes somewhere other than dist/, change the pathspec here and the matching
+            # pattern in the release job; anything else (vis.config.ts included) stays out.
+            - run: git ls-files -z --cached --others -- ':(glob)**/dist/**' ':(glob,exclude)**/node_modules/**' | tar -czf build.tgz --null --no-recursion -T -
+
             - uses: ${usesPinned(GITHUB_ACTIONS.uploadArtifact)}
               with:
                   name: build
-                  path: |
-                      .
-                      !**/node_modules/**
+                  path: build.tgz
                   retention-days: 7
 
     release:
@@ -130,10 +131,23 @@ ${githubPmSetup(options.packageManager)}            # No lifecycle scripts next 
             - uses: ${usesPinned(GITHUB_ACTIONS.downloadArtifact)}
               with:
                   name: build
+                  path: \${{ runner.temp }}/build
 
-            # Keep only what the build added: every tracked file (vis.config.ts and the
-            # rest of the configuration this job runs) comes back from the commit.
-            - run: git checkout -- .
+            # Unpack only regular files and directories under a dist/ directory; any other
+            # entry (a path outside the outputs, a link, ..) stops the release.
+            - run: |
+                  tar -tvzf "$ARCHIVE" | awk '{ print substr($1, 1, 1) }' | grep -qv '^[-d]$' && { echo "::error::build archive holds a link or special file"; exit 1; }
+                  tar -tzf "$ARCHIVE" | while IFS= read -r entry; do
+                      case "/$entry" in
+                          */../* | */.. | //*) echo "::error::unexpected path in build archive: $entry"; exit 1 ;;
+                          */node_modules/*) echo "::error::unexpected path in build archive: $entry"; exit 1 ;;
+                          */dist/*) ;;
+                          *) echo "::error::unexpected path in build archive: $entry"; exit 1 ;;
+                      esac
+                  done
+                  tar -xzf "$ARCHIVE" --no-same-owner
+              env:
+                  ARCHIVE: \${{ runner.temp }}/build/build.tgz
 
             - run: ${CI_PACKAGE_MANAGER_COMMANDS[options.packageManager].exec} vis release ci release
               env:
