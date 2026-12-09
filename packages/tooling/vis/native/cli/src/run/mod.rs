@@ -63,7 +63,6 @@ mod duration;
 #[cfg(unix)]
 mod miss;
 #[cfg(unix)]
-mod node_error;
 #[cfg(unix)]
 mod output;
 mod preflight;

@@ -41,7 +41,9 @@ impl CacheWriteError {
     pub fn detail(&self) -> String {
         match self {
             Self::InvalidHash(hash) => format!("{hash:?} is not a task hash"),
-            Self::Io { operation, path, source, .. } => format!("{source} ({operation} {})", path.display()),
+            Self::Io { operation, path, from, source } => {
+                crate::node_error::message(source, operation, path, from.as_deref())
+            }
             Self::Outputs(error) => error.to_string(),
         }
     }
@@ -149,8 +151,9 @@ pub struct EntryContents<'a> {
 ///
 /// `hash` is not checked: `Cache.put` takes any key its caller chose and joins it to the cache directory.
 pub fn put_entry(cache_dir: &Path, hash: &str, contents: &EntryContents<'_>) -> Result<WrittenEntry, CacheWriteError> {
-    // Any key the TypeScript cache accepts, as long as it names one entry directly inside the cache directory.
-    if matches!(hash, "" | "." | "..") || hash.contains(['/', '\\', '\0', ':']) {
+    // Any key the TypeScript cache accepts, as long as it names one entry directly inside the cache directory. A colon
+    // names a drive or a stream on Windows only.
+    if matches!(hash, "" | "." | "..") || hash.contains(['/', '\\', '\0']) || (cfg!(windows) && hash.contains(':')) {
         return Err(CacheWriteError::InvalidHash(hash.to_owned()));
     }
 
@@ -451,7 +454,10 @@ mod tests {
         .err()
         .unwrap();
 
-        assert_eq!(error.to_string(), format!("cache write failed: disk full (rename {})", dir.join(HASH).display()));
+        let message = error.to_string();
+
+        assert!(message.starts_with("cache write failed: disk full, rename '"), "{message}");
+        assert!(message.ends_with(&format!("' -> '{}'", dir.join(HASH).display())), "{message}");
         assert_eq!(names(&dir), Vec::<String>::new());
         assert_eq!(lookup_entry(&dir, HASH), Ok(CacheLookup::Miss));
     }
@@ -526,10 +532,13 @@ mod tests {
         let dir = cache("put-keys");
         let contents = EntryContents { code: 0, terminal_output: "x", fingerprint: None, outputs: None };
 
-        for bad in ["", ".", "..", "../x", "/abs", "a\\b", "c:x", "a\0"] {
+        for bad in ["", ".", "..", "../x", "/abs", "a\\b", "a\0"] {
             assert!(matches!(put_entry(&dir, bad, &contents), Err(CacheWriteError::InvalidHash(_))), "{bad:?}");
         }
 
+        assert_eq!(put_entry(&dir, "c:x", &contents).is_err(), cfg!(windows));
+
+        put_entry(&dir, "any-key", &contents).unwrap();
         put_entry(&dir, "any-key", &contents).unwrap();
         assert!(dir.join("any-key").is_dir());
     }

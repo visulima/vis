@@ -523,12 +523,7 @@ fn failure_error(failures: &[(&Finished, &[u16])]) -> String {
 /// The line the Node run prints on stderr for a cache entry it could not write (`onWriteError` of the cache, through
 /// `onDiagnostic`): the message of the file system error, as one plain line in every environment.
 fn write_warning(error: &CacheWriteError) -> String {
-    match error {
-        CacheWriteError::Io { operation, path, from, source } => {
-            format!("cache write failed: {}\n", super::node_error::message(source, operation, path, from.as_deref()))
-        }
-        CacheWriteError::InvalidHash(_) | CacheWriteError::Outputs(_) => format!("{error}\n"),
-    }
+    format!("{error}\n")
 }
 
 /// `writeLastRunSummary`: `.vis` is made, then `last-summary.json` written; the message names the call that failed.
@@ -536,8 +531,9 @@ fn write_summary(root: &Path, summary: &str) -> Result<(), String> {
     let directory = root.join(".vis");
     let file = directory.join("last-summary.json");
 
-    fs::create_dir_all(&directory).map_err(|error| super::node_error::message(&error, "mkdir", &directory, None))?;
-    fs::write(&file, summary).map_err(|error| super::node_error::message(&error, "write", &file, None))
+    fs::create_dir_all(&directory)
+        .map_err(|error| task_runner_core::node_error::message(&error, "mkdir", &directory, None))?;
+    fs::write(&file, summary).map_err(|error| task_runner_core::node_error::message(&error, "write", &file, None))
 }
 
 /// Raises the soft limit of open files the way the Node runtime does at startup (`PlatformInit` in `src/node.cc`), so

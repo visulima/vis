@@ -66,19 +66,20 @@ fn walk(directory: &Path, spelling: &str, ignored: &[String], ancestors: &mut Ve
     let Ok(entries) = fs::read_dir(directory) else {
         return;
     };
-    // Owned names, paths and types only: a `DirEntry` keeps its directory open on Unix, and holding one per level
-    // while recursing would run a deep tree into the open-file limit.
-    let mut entries: Vec<(std::ffi::OsString, PathBuf, Option<fs::FileType>)> =
-        entries.flatten().map(|entry| (entry.file_name(), entry.path(), entry.file_type().ok())).collect();
+    // Owned names and types only: a `DirEntry` keeps its directory open on Unix, and holding one per level while
+    // recursing would run a deep tree into the open-file limit.
+    let mut entries: Vec<(std::ffi::OsString, Option<fs::FileType>)> =
+        entries.flatten().map(|entry| (entry.file_name(), entry.file_type().ok())).collect();
 
     // Node's `readdir` returns names sorted by byte (libuv's `scandir` with `alphasort`, in the C locale).
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     ancestors.push(real);
 
-    for (name, path, file_type) in entries {
-        let name = name.to_string_lossy().into_owned();
+    for (name, file_type) in entries {
+        let path = || directory.join(&name);
+        let name = name.to_string_lossy();
 
-        if ignored.contains(&name) {
+        if ignored.iter().any(|ignored| *ignored == name) {
             continue;
         }
 
@@ -88,10 +89,12 @@ fn walk(directory: &Path, spelling: &str, ignored: &[String], ancestors: &mut Ve
         let child = child_spelling(spelling, &name);
 
         if file_type.is_dir() {
-            walk(&path, &child, ignored, ancestors, files);
+            walk(&path(), &child, ignored, ancestors, files);
         } else if file_type.is_file() {
             files.push(child);
         } else if file_type.is_symlink() {
+            let path = path();
+
             match fs::metadata(&path) {
                 Ok(target) if target.is_file() => files.push(child),
                 Ok(target) if target.is_dir() => walk(&path, &child, ignored, ancestors, files),

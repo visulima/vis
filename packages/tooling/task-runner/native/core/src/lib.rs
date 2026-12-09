@@ -15,6 +15,7 @@ mod file_hasher;
 mod graph;
 pub mod js;
 mod key_parts;
+pub mod node_error;
 mod outputs;
 mod run_graph;
 mod run_key;

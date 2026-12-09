@@ -2345,6 +2345,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "brotli",
+ "libc",
  "memchr",
  "nix 0.31.3",
  "portable-pty",

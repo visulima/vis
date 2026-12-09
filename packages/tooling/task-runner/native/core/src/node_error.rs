@@ -1,4 +1,4 @@
-//! The message of a Node file system error, which the Node run prints for a cache entry or a summary it could not
+//! The message of a Node file system error, as the Node run prints it for a cache entry or a summary it could not
 //! write: `<CODE>: <libuv message>, <syscall> '<path>'` (`rename '<from>' -> '<to>'` for a rename).
 //!
 //! An error number this table does not name keeps the system's own text (`<message>, <syscall> '<path>'`), which is
@@ -8,6 +8,7 @@ use std::io;
 use std::path::Path;
 
 /// libuv's name and message (`uv_err_name`, `uv_strerror`) of an error number.
+#[cfg(unix)]
 fn libuv_text(errno: i32) -> Option<(&'static str, &'static str)> {
     let text = match errno {
         libc::EACCES => ("EACCES", "permission denied"),
@@ -34,17 +35,29 @@ fn libuv_text(errno: i32) -> Option<(&'static str, &'static str)> {
     Some(text)
 }
 
+/// The system's own text is kept on Windows, where libuv maps the error numbers differently.
+#[cfg(not(unix))]
+fn libuv_text(_errno: i32) -> Option<(&'static str, &'static str)> {
+    None
+}
+
 /// What `fs.writeFile` reports for an error of `std::fs::write`, which does not say whether opening or writing
 /// failed: the errors only a write can give have no path (`write`), every other one comes from the open.
 fn write_call(errno: Option<i32>, path: &Path) -> String {
-    match errno {
-        Some(libc::ENOSPC | libc::EIO | libc::EFBIG) => "write".to_owned(),
-        _ => format!("open '{}'", path.display()),
+    #[cfg(unix)]
+    let write_only = matches!(errno, Some(libc::ENOSPC | libc::EIO | libc::EFBIG));
+    #[cfg(not(unix))]
+    let write_only = errno.is_none() && false;
+
+    if write_only {
+        "write".to_owned()
+    } else {
+        format!("open '{}'", path.display())
     }
 }
 
 /// The message of `error`, raised by `operation` (`mkdir`, `write`, `rename`) on `path`; a rename moved `from` there.
-pub(super) fn message(error: &io::Error, operation: &str, path: &Path, from: Option<&Path>) -> String {
+pub fn message(error: &io::Error, operation: &str, path: &Path, from: Option<&Path>) -> String {
     let errno = error.raw_os_error();
     let call = match (operation, from) {
         ("write", _) => write_call(errno, path),
@@ -58,7 +71,7 @@ pub(super) fn message(error: &io::Error, operation: &str, path: &Path, from: Opt
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

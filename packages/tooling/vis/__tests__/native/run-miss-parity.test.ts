@@ -217,6 +217,12 @@ const failureLogs = (root: string): Record<string, string> => {
     );
 };
 
+/**
+ * The inputs of the task a signal reaches after it ended: enough that reading them again after the task outlasts the
+ * 20 ms the signal waits, now that Node reads them in native batches too.
+ */
+const MANY_INPUTS = 100_000;
+
 const runnable = Boolean(binary) && process.platform !== "win32" && existsSync(nodeEntry);
 
 /**
@@ -801,12 +807,12 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, tasks that mi
         expect(existsSync(join(root, ".vis", "last-summary.json"))).toBe(false);
     });
 
-    // The task ends at once, and reading its 20,000 inputs again takes far longer than the 20 ms the signal waits: it
+    // The task ends at once, and reading its inputs again takes far longer than the 20 ms the signal waits: it
     // lands after the orchestrator decided to write the entry and before the summary, where Node still listens.
-    it.each([["SIGINT"], ["SIGTERM"]] as const)("writes the entry but no summary when %s arrives after the task ended, like Node", async (signal) => {
+    it.each([["SIGINT"], ["SIGTERM"]] as const)("writes the entry but no summary when %s arrives after the task ended, like Node", { timeout: 300_000 }, async (signal) => {
         expect.hasAssertions();
 
-        const files = Object.fromEntries(Array.from({ length: 20_000 }, (_, index) => [`packages/p1/src/many/f${String(index)}.ts`, `export const v${String(index)} = ${String(index)};\n`]));
+        const files = Object.fromEntries(Array.from({ length: MANY_INPUTS }, (_, index) => [`packages/p1/src/many/f${String(index)}.ts`, `export const v${String(index)} = ${String(index)};\n`]));
         const nodeRoot = workspace('touch "$INIT_CWD/done"', files);
         const nativeRoot = copy(nodeRoot);
         const node = await interrupt(nodeRoot, [process.execPath, nodeEntry, "run", "build"], baseEnvironment(), signal, "done", 20);
@@ -865,10 +871,10 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, tasks that mi
 
     // The launcher passes on what it receives, so a signal sent to the group reaches the binary twice: directly and
     // through the launcher. Neither copy may end the run where the one signal does not end Node's.
-    it.each([["SIGINT"], ["SIGTERM"]] as const)("ends a run like Node when %s reaches the whole process group after the task ended", async (signal) => {
+    it.each([["SIGINT"], ["SIGTERM"]] as const)("ends a run like Node when %s reaches the whole process group after the task ended", { timeout: 300_000 }, async (signal) => {
         expect.hasAssertions();
 
-        const files = Object.fromEntries(Array.from({ length: 20_000 }, (_, index) => [`packages/p1/src/many/f${String(index)}.ts`, `export const v${String(index)} = ${String(index)};\n`]));
+        const files = Object.fromEntries(Array.from({ length: MANY_INPUTS }, (_, index) => [`packages/p1/src/many/f${String(index)}.ts`, `export const v${String(index)} = ${String(index)};\n`]));
         const nodeRoot = workspace('touch "$INIT_CWD/done"', files);
         const nativeRoot = copy(nodeRoot);
         const node = await signalGroup(nodeRoot, { ...baseEnvironment(), VIS_NATIVE_BIN: join(paths.scratch, "no-binary") }, signal, 20);
