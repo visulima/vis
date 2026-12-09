@@ -766,7 +766,7 @@ fn create_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
 }
 
 /// A mode without the owner's write bit makes a read-only file, as Node's `writeFile` with that mode does on Windows.
-#[cfg(windows)]
+#[cfg(not(unix))]
 fn create_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
 
@@ -782,12 +782,6 @@ fn create_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
 
     options.open(path)
 }
-
-#[cfg(not(any(unix, windows)))]
-fn create_file(path: &Path, _mode: Option<u32>) -> io::Result<File> {
-    OpenOptions::new().write(true).create(true).truncate(true).open(path)
-}
-
 /// The name clean-up the TypeScript tar reader applies to every entry before the traversal check.
 fn sanitize_path(path: &str) -> String {
     let mut normalized = path.replace('\\', "/");
