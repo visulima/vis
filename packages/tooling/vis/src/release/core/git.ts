@@ -862,6 +862,19 @@ const PNPM_CODE_SETTINGS = ["pnpmfile", "globalPnpmfile", "configDependencies"];
 
 const NPMRC_PNPMFILE_RE = /^\s*(?:global-)?pnpmfile\s*=/mu;
 
+/** Which of `keys` the YAML file `path` sets, or why it cannot be told. */
+const yamlKeysSet = async (text: string, keys: string[], path: string): Promise<string[]> => {
+    try {
+        const { parse } = await import("yaml");
+        const parsed = parse(text) as unknown;
+        const record = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+
+        return keys.filter((key) => record[key] !== undefined).map((key) => `${key} in ${path}`);
+    } catch {
+        return [`${path} could not be parsed`];
+    }
+};
+
 /**
  * Why `pnpm install` at `rev` could run code from the repository, empty when
  * it cannot. `--ignore-scripts` stops neither a pnpmfile nor a config
@@ -904,15 +917,7 @@ const pnpmRepositoryCode = async (ctx: GitContext, rev: string): Promise<string[
                 reasons.push("a pnpmfile setting in .npmrc");
             }
         } else {
-            try {
-                const { parse } = await import("yaml");
-                const workspace = parse(blob.stdout) as unknown;
-                const record = typeof workspace === "object" && workspace !== null ? (workspace as Record<string, unknown>) : {};
-
-                reasons.push(...PNPM_CODE_SETTINGS.filter((key) => record[key] !== undefined).map((key) => `${key} in pnpm-workspace.yaml`));
-            } catch {
-                reasons.push("pnpm-workspace.yaml could not be parsed");
-            }
+            reasons.push(...(await yamlKeysSet(blob.stdout, PNPM_CODE_SETTINGS, path)));
         }
     }
 
@@ -952,15 +957,7 @@ const yarnRepositoryCode = async (ctx: GitContext, rev: string): Promise<string[
         return [".yarnrc.yml could not be read"];
     }
 
-    try {
-        const { parse } = await import("yaml");
-        const yarnrc = parse(blob.stdout) as unknown;
-        const record = typeof yarnrc === "object" && yarnrc !== null ? (yarnrc as Record<string, unknown>) : {};
-
-        return YARN_CODE_SETTINGS.filter((key) => record[key] !== undefined).map((key) => `${key} in .yarnrc.yml`);
-    } catch {
-        return [".yarnrc.yml could not be parsed"];
-    }
+    return yamlKeysSet(blob.stdout, YARN_CODE_SETTINGS, ".yarnrc.yml");
 };
 
 /**
