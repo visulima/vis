@@ -66,23 +66,25 @@ fn walk(directory: &Path, spelling: &str, ignored: &[String], ancestors: &mut Ve
     let Ok(entries) = fs::read_dir(directory) else {
         return;
     };
-    // Node's `readdir` returns names sorted by byte (libuv's `scandir` with `alphasort`, in the C locale).
-    let mut entries: Vec<fs::DirEntry> = entries.flatten().collect();
+    // Owned names, paths and types only: a `DirEntry` keeps its directory open on Unix, and holding one per level
+    // while recursing would run a deep tree into the open-file limit.
+    let mut entries: Vec<(std::ffi::OsString, PathBuf, Option<fs::FileType>)> =
+        entries.flatten().map(|entry| (entry.file_name(), entry.path(), entry.file_type().ok())).collect();
 
-    entries.sort_by_key(fs::DirEntry::file_name);
+    // Node's `readdir` returns names sorted by byte (libuv's `scandir` with `alphasort`, in the C locale).
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
     ancestors.push(real);
 
-    for entry in entries {
-        let name = entry.file_name().to_string_lossy().into_owned();
+    for (name, path, file_type) in entries {
+        let name = name.to_string_lossy().into_owned();
 
         if ignored.contains(&name) {
             continue;
         }
 
-        let Ok(file_type) = entry.file_type() else {
+        let Some(file_type) = file_type else {
             continue;
         };
-        let path = entry.path();
         let child = child_spelling(spelling, &name);
 
         if file_type.is_dir() {

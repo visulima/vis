@@ -527,7 +527,7 @@ fn write_warning(error: &CacheWriteError) -> String {
         CacheWriteError::Io { operation, path, from, source } => {
             format!("cache write failed: {}\n", super::node_error::message(source, operation, path, from.as_deref()))
         }
-        CacheWriteError::InvalidHash(_) => format!("{error}\n"),
+        CacheWriteError::InvalidHash(_) | CacheWriteError::Outputs(_) => format!("{error}\n"),
     }
 }
 

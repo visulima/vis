@@ -149,6 +149,11 @@ pub struct EntryContents<'a> {
 ///
 /// `hash` is not checked: `Cache.put` takes any key its caller chose and joins it to the cache directory.
 pub fn put_entry(cache_dir: &Path, hash: &str, contents: &EntryContents<'_>) -> Result<WrittenEntry, CacheWriteError> {
+    // Any key the TypeScript cache accepts, as long as it names one entry directly inside the cache directory.
+    if matches!(hash, "" | "." | "..") || hash.contains(['/', '\\', '\0', ':']) {
+        return Err(CacheWriteError::InvalidHash(hash.to_owned()));
+    }
+
     let entry = cache_dir.join(hash);
     let temporary = cache_dir.join(format!(".tmp-{hash}-{}", unique_id()));
 
@@ -514,6 +519,19 @@ mod tests {
 
         // Not even the cache directory was created.
         assert_eq!(names(&own), Vec::<String>::new());
+    }
+
+    #[test]
+    fn put_entry_keeps_keys_inside_the_cache_directory() {
+        let dir = cache("put-keys");
+        let contents = EntryContents { code: 0, terminal_output: "x", fingerprint: None, outputs: None };
+
+        for bad in ["", ".", "..", "../x", "/abs", "a\\b", "c:x", "a\0"] {
+            assert!(matches!(put_entry(&dir, bad, &contents), Err(CacheWriteError::InvalidHash(_))), "{bad:?}");
+        }
+
+        put_entry(&dir, "any-key", &contents).unwrap();
+        assert!(dir.join("any-key").is_dir());
     }
 
     #[test]

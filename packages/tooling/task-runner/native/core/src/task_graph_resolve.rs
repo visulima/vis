@@ -379,7 +379,9 @@ fn break_soft_only_cycles(
 /// a task waiting on one of those is never visited, and a map key that is no task is visited once its count reaches
 /// zero, as in the TypeScript.
 pub fn walk_order(task_ids: &[String], dependencies: &[(String, Vec<String>)]) -> Vec<String> {
-    let mut remaining: HashMap<&str, usize> = HashMap::default();
+    // Signed, as the TypeScript counted: a map key that is no task reaches zero once and then goes below it, so it is
+    // queued once however many of its dependencies finish.
+    let mut remaining: HashMap<&str, isize> = HashMap::default();
 
     for id in task_ids {
         remaining.insert(id, 0);
@@ -387,7 +389,7 @@ pub fn walk_order(task_ids: &[String], dependencies: &[(String, Vec<String>)]) -
 
     for (id, deps) in dependencies {
         if let Some(count) = remaining.get_mut(id.as_str()) {
-            *count = deps.len();
+            *count = deps.len() as isize;
         }
     }
 
@@ -408,7 +410,7 @@ pub fn walk_order(task_ids: &[String], dependencies: &[(String, Vec<String>)]) -
         for &dependent in dependents.get(id).map(Vec::as_slice).unwrap_or_default() {
             let count = remaining.entry(dependent).or_insert(1);
 
-            *count = count.saturating_sub(1);
+            *count -= 1;
 
             if *count == 0 {
                 queue.push_back(dependent);

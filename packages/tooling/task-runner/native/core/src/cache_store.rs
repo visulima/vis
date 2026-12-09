@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
+use rustc_hash::FxHashMap as HashMap;
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 
 use crate::cache_write::unique_id;
@@ -210,11 +211,15 @@ impl<'de> Deserialize<'de> for JsValue {
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<JsValue, A::Error> {
                 let mut members: Vec<(String, JsValue)> = Vec::new();
+                let mut positions: HashMap<String, usize> = HashMap::default();
 
                 while let Some((key, value)) = map.next_entry::<String, JsValue>()? {
-                    match members.iter_mut().find(|(existing, _)| *existing == key) {
-                        Some((_, slot)) => *slot = value,
-                        None => members.push((key, value)),
+                    match positions.get(&key) {
+                        Some(&position) => members[position].1 = value,
+                        None => {
+                            positions.insert(key.clone(), members.len());
+                            members.push((key, value));
+                        }
                     }
                 }
 
@@ -307,7 +312,8 @@ pub fn prune_entries(cache_dir: &Path, now_ms: f64, max_age_ms: f64, max_size: O
 fn remove_entry(path: &Path) {
     let _ = match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(path),
-        Ok(_) => fs::remove_file(path),
+        // A link to a directory is removed as a directory on Windows.
+        Ok(_) => fs::remove_file(path).or_else(|_| fs::remove_dir(path)),
         Err(_) => return,
     };
 }
@@ -401,6 +407,20 @@ mod tests {
         assert_eq!(read_task_index(&dir, "t").as_deref(), Some("h"));
     }
 
+    fn set_directory_mtime(path: &Path, time: SystemTime) {
+        #[cfg(windows)]
+        let directory = {
+            use std::os::windows::fs::OpenOptionsExt;
+
+            // FILE_FLAG_BACKUP_SEMANTICS opens a directory; FILE_WRITE_ATTRIBUTES sets its times.
+            fs::OpenOptions::new().access_mode(0x100).custom_flags(0x0200_0000).open(path).unwrap()
+        };
+        #[cfg(not(windows))]
+        let directory = fs::File::open(path).unwrap();
+
+        directory.set_modified(time).unwrap();
+    }
+
     #[test]
     fn prunes_by_age_then_by_size_oldest_first() {
         let dir = scratch("prune");
@@ -415,7 +435,7 @@ mod tests {
 
             let time = SystemTime::now() - Duration::from_secs(age_secs);
 
-            fs::File::open(&entry).unwrap().set_modified(time).unwrap();
+            set_directory_mtime(&entry, time);
         }
 
         let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64() * 1e3;

@@ -354,6 +354,27 @@ interface NativeSeccompTrackingResult {
 
 let nativeBindings: NativeBindings | undefined;
 let loadAttempted = false;
+
+/** The exports every load needs: the long-standing ones and those the cache, CAS and task graph moved onto. */
+const REQUIRED_EXPORTS = [
+    "hashCommand",
+    "hashTaskCommand",
+    "hashGlobalInputs",
+    "hashFile",
+    "startConcurrent",
+    "resolveTaskGraph",
+    "hashFileContents",
+    "statFiles",
+    "cacheGet",
+    "cachePut",
+    "cachePrune",
+    "cacheRestoreOutputs",
+    "cacheReadTaskIndex",
+    "cacheWriteTaskIndex",
+    "casDigestFile",
+    "casPutBlobFromFile",
+    "casWriteAtomic",
+] as const satisfies ReadonlyArray<keyof NativeBindings>;
 let loadError: Error | undefined;
 
 /**
@@ -403,18 +424,15 @@ const loadNativeBindings = (): NativeBindings | undefined => {
     try {
         const loaded = loadNativeRootBinding(import.meta.url) as NativeBindings;
 
-        // Validate that the loaded binding has the expected API surface.
-        // A stale .node binary may load successfully but be missing functions.
-        if (
-            typeof loaded.hashCommand === "function"
-            && typeof loaded.hashTaskCommand === "function"
-            && typeof loaded.hashGlobalInputs === "function"
-            && typeof loaded.hashFile === "function"
-            && typeof loaded.startConcurrent === "function"
-        ) {
+        // A stale .node binary may load successfully but be missing functions; name them instead of failing on first use.
+        const missing = REQUIRED_EXPORTS.filter((name) => typeof loaded[name] !== "function");
+
+        if (missing.length === 0) {
             nativeBindings = loaded;
         } else {
-            loadError = buildLoadError(new Error("native addon loaded but is missing expected exports (stale or version-mismatched binary)"));
+            loadError = buildLoadError(
+                new Error(`native addon loaded but is missing expected exports (stale or version-mismatched binary): ${missing.join(", ")}`),
+            );
         }
     } catch (error) {
         loadError = buildLoadError(error);

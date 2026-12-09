@@ -71,8 +71,9 @@ pub fn touch(path: &Path) -> io::Result<()> {
         // FILE_WRITE_ATTRIBUTES: enough to set the times, also on a read-only file.
         fs::OpenOptions::new().access_mode(0x100).open(path)?
     };
+    // Either access is enough to set the times; a blob may be readable only or writable only.
     #[cfg(not(windows))]
-    let file = File::open(path)?;
+    let file = File::open(path).or_else(|_| fs::OpenOptions::new().write(true).open(path))?;
 
     file.set_times(times)
 }

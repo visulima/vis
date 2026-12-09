@@ -51,7 +51,7 @@ const tree = (directory: string): string[] =>
     readdirSync(directory, { recursive: true })
         .map(String)
         .filter((path) => statSync(join(directory, path)).isFile())
-        .map((path) => `${path}=${readFileSync(join(directory, path)).toString("base64")}`)
+        .map((path) => `${path.replaceAll("\\", "/")}=${readFileSync(join(directory, path)).toString("base64")}`)
         .toSorted();
 
 const native = { containsBlob, digestFile, fetchBlobToFile, putBlobFromBytes, putBlobFromFile, readActionEntry, readTaskHashIndex, touchBlob, verifyBlob, writeActionEntry, writeTaskHashIndex };
