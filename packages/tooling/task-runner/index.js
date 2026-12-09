@@ -716,7 +716,7 @@ if (!nativeBinding) {
   throw new Error(`Failed to load native binding`)
 }
 
-const { ConcurrentRun, collectFiles, computeTaskHash, findAllCycles, findBackEdges, findCycle, getDependentTasks, getMainWorktreeRoot, getTransitiveDeps, hashCommand, hashEnvVar, hashFile, hashFilesBatch, hashFilesInDirectory, hashGlobalInputs, hashString, hashStrings, hashTaskCommand, isLinkedWorktree, nativeConfiguredTaskGraph, nativeRunLookupEntry, nativeRunRestoreOutputs, nativeRunTaskKeys, nativeRunWriteEntry, nativeRunWriteOutputs, resetWorktreeCache, runConcurrent, runConcurrentBatch, startConcurrent, topologicalSort, trackWithSeccomp } = nativeBinding
+const { ConcurrentRun, collectFiles, computeTaskHash, findAllCycles, findBackEdges, findCycle, getDependentTasks, getMainWorktreeRoot, getTransitiveDeps, hashCommand, hashEnvVar, hashFile, hashFilesBatch, hashFilesInDirectory, hashGlobalInputs, hashString, hashStrings, hashTaskCommand, isLinkedWorktree, nativeConfiguredTaskGraph, nativeRunLookupEntry, nativeRunRestoreOutputs, nativeRunTaskKeys, nativeRunWriteEntry, nativeRunWriteOutputs, resetWorktreeCache, resolveTaskGraph, runConcurrent, runConcurrentBatch, startConcurrent, taskWalkOrder, topologicalSort, trackWithSeccomp } = nativeBinding
 export { ConcurrentRun }
 export { collectFiles }
 export { computeTaskHash }
@@ -743,9 +743,11 @@ export { nativeRunTaskKeys }
 export { nativeRunWriteEntry }
 export { nativeRunWriteOutputs }
 export { resetWorktreeCache }
+export { resolveTaskGraph }
 export { runConcurrent }
 export { runConcurrentBatch }
 export { startConcurrent }
+export { taskWalkOrder }
 export { topologicalSort }
 export { trackWithSeccomp }
 export const __napiBindingTarget = __napiLoadedBindingTarget

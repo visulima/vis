@@ -302,6 +302,59 @@ export interface NativeConfiguredTaskGraph {
     refusal?: string;
 }
 
+/** One `dependsOn` entry, normalised by the caller. */
+export interface NativeDependsOnRule {
+    /** `"same"`, `"dependencies"` or `"projects"`. */
+    kind: string;
+    target: string;
+    selectors?: Array<string>;
+    forward?: boolean;
+}
+
+export interface NativeProjectEdge {
+    target: string;
+    /** The project-graph edge type: `"static"`, `"devDependency"`, `"peerDependency"`, … */
+    type: string;
+}
+
+export interface NativeProjectEdges {
+    project: string;
+    dependencies: Array<NativeProjectEdge>;
+}
+
+export interface NativeProjectFacts {
+    name: string;
+    exists: boolean;
+    own: boolean;
+    targets: Array<NativeTargetFacts>;
+}
+
+export interface NativeResolvedGraph {
+    tasks: Array<NativeResolvedTask>;
+    roots: Array<string>;
+    brokenCycles: Array<Array<string>>;
+    unmatchedSelectors: Array<string>;
+}
+
+export interface NativeResolvedTask {
+    id: string;
+    project: string;
+    target: string;
+    /** Set when the task is a seed: its index in the seeds. */
+    seed?: number;
+    /** Set when the task was reached as a dependency: the task that first declared it. */
+    parent?: string;
+    forward: boolean;
+    dependencies: Array<string>;
+}
+
+export interface NativeResolveInput {
+    seeds: Array<NativeSeed>;
+    projectOrder: Array<string>;
+    projects: Array<NativeProjectFacts>;
+    edges: Array<NativeProjectEdges>;
+}
+
 /** The answer of a cache lookup: `status` is `hit`, `miss` or `not-reproducible`. */
 export interface NativeRunCacheLookup {
     status: string;
@@ -398,6 +451,18 @@ export interface NativeRunStoredOutputs {
  */
 export declare function nativeRunWriteOutputs(workspaceRoot: string, entryDir: string, paths: Array<string>): NativeRunStoredOutputs;
 
+export interface NativeSeed {
+    id: string;
+    project: string;
+    target: string;
+}
+
+export interface NativeTargetFacts {
+    name: string;
+    has: boolean;
+    dependsOn: Array<NativeDependsOnRule>;
+}
+
 /** Represents a task graph for native graph operations. */
 export interface NativeTaskGraph {
     /** All task IDs in the graph. */
@@ -473,6 +538,12 @@ export interface PtySize {
  * should never call this since worktree topology does not change at runtime.
  */
 export declare function resetWorktreeCache(): void;
+
+/**
+ * The dependency resolution of `createTaskGraph`: the tasks reached from the seeds, their edges, the broken
+ * dev-only cycles and the unmatched `dependsOn.projects` selectors.
+ */
+export declare function resolveTaskGraph(input: NativeResolveInput): NativeResolvedGraph;
 
 /**
  * Run commands concurrently with real-time event streaming.
@@ -567,6 +638,12 @@ export declare function startConcurrent(
     options: ConcurrentRunnerOptions,
     onBatch?: ((batch: ProcessEventBatch) => void) | undefined | null,
 ): ConcurrentRun;
+
+/**
+ * `walkTaskGraph`'s order: dependencies before dependents. The graph's dependency map comes as its keys
+ * (`dependency_ids`) and their lists (`dependency_lists`), in entry order.
+ */
+export declare function taskWalkOrder(taskIds: Array<string>, dependencyIds: Array<string>, dependencyLists: Array<Array<string>>): Array<string>;
 
 /**
  * Performs a topological sort of the task graph.

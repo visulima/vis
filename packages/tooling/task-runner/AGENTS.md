@@ -6,7 +6,7 @@ This file provides guidance to AI coding agents when working with code in this d
 
 ## Overview
 
-`@visulima/task-runner` is the engine behind `@visulima/vis`: a monorepo task runner with two caching modes (Nx-style explicit inputs or Vite Task-style auto-fingerprinting), dependency-aware scheduling, affected detection, Turborepo-compatible HTTP remote cache, and a Bazel REAPI gRPC backend. Heavy paths (file hashing, concurrent process management, graph operations) run in Rust via NAPI; everything else is TypeScript (file hashing and graph operations keep a pure-JS fallback; the concurrent runner does not).
+`@visulima/task-runner` is the engine behind `@visulima/vis`: a monorepo task runner with two caching modes (Nx-style explicit inputs or Vite Task-style auto-fingerprinting), dependency-aware scheduling, affected detection, Turborepo-compatible HTTP remote cache, and a Bazel REAPI gRPC backend. Heavy paths (file hashing, concurrent process management, task-graph resolution and graph queries) run in Rust via NAPI; everything else is TypeScript. The addon is required: `loadNativeBindings` throws when it cannot load, and there is no pure-JS fallback.
 
 ## Architecture
 
@@ -20,8 +20,8 @@ Module layout in `src/`:
 - `flow-controllers/` — restart-with-backoff, stdin routing, timing summaries, teardown commands.
 - `framework-inference.ts` — Next/Vite/CRA/Gatsby/Nuxt env-var auto-injection.
 - `affected.ts` — git-diff-based change detection + dependency expansion.
-- `task-graph*.ts`, `task-orchestrator.ts`, `task-scheduler.ts`, `task-hasher.ts` — scheduling and hashing.
-- `native-binding.ts` — single chokepoint for talking to the Rust addon. When the native `.node` isn't loadable, the call sites for hashing and graph operations degrade to the JS implementation; the concurrent runner throws instead. New native methods for hashing or graph work follow the pattern optional native call -> JS fallback -> identical observable behaviour; a runner capability has no JS twin.
+- `task-graph*.ts`, `task-orchestrator.ts`, `task-scheduler.ts`, `task-hasher.ts` — scheduling and hashing. `createTaskGraph` looks up what JavaScript semantics decide (a target through the `targets` prototype, `dependsOn` falling back to the `tasks` default) and builds the task objects; the walk, the edges and the dev-only cycle breaking are `resolve_task_graph` in `native/core/src/task_graph_resolve.rs`. `__tests__/parity/task-graph-parity.test.ts` compares both against the former TypeScript implementation (`__tests__/parity/fixtures/legacy-task-graph.ts`).
+- `native-binding.ts` — single chokepoint for talking to the Rust addon. Every call site requires it; a port from TypeScript keeps the observable behaviour identical and gets a parity test against the former implementation.
 
 ## Local development
 

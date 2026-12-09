@@ -35,12 +35,57 @@ interface NativeTaskHashDetails {
 
 interface NativeTaskGraph {
     edges: string[][];
-    task_ids: string[];
+    taskIds: string[];
 }
 
 interface NativeCycleResult {
     cycle: string[];
-    has_cycle: boolean;
+    hasCycle: boolean;
+}
+
+/** One `dependsOn` entry as the native resolver reads it. */
+interface NativeDependsOnRule {
+    forward?: boolean;
+    kind: "dependencies" | "projects" | "same";
+    selectors?: string[];
+    target: string;
+}
+
+interface NativeTargetFacts {
+    dependsOn: NativeDependsOnRule[];
+    has: boolean;
+    name: string;
+}
+
+interface NativeProjectFacts {
+    exists: boolean;
+    name: string;
+    own: boolean;
+    targets: NativeTargetFacts[];
+}
+
+interface NativeResolveInput {
+    edges: { dependencies: { target: string; type: string }[]; project: string }[];
+    projectOrder: string[];
+    projects: NativeProjectFacts[];
+    seeds: { id: string; project: string; target: string }[];
+}
+
+interface NativeResolvedTask {
+    dependencies: string[];
+    forward: boolean;
+    id: string;
+    parent?: string | null;
+    project: string;
+    seed?: number | null;
+    target: string;
+}
+
+interface NativeResolvedGraph {
+    brokenCycles: string[][];
+    roots: string[];
+    tasks: NativeResolvedTask[];
+    unmatchedSelectors: string[];
 }
 
 interface NativeConcurrentCommandConfig {
@@ -163,6 +208,7 @@ interface NativeBindings {
     isLinkedWorktree: (workspaceRoot: string) => boolean;
 
     resetWorktreeCache: () => void;
+    resolveTaskGraph: (input: NativeResolveInput) => NativeResolvedGraph;
     // Concurrent process runner
     runConcurrent: (
         commands: NativeConcurrentCommandConfig[],
@@ -179,6 +225,8 @@ interface NativeBindings {
         options: NativeConcurrentRunnerOptions,
         onBatch?: ((batch: NativeProcessEventBatch) => void) | null,
     ) => NativeConcurrentRun;
+    /** `walkTaskGraph`'s order; the dependency map comes as its keys and their lists, in entry order. */
+    taskWalkOrder: (taskIds: string[], dependencyIds: string[], dependencyLists: string[][]) => string[];
     topologicalSort: (graph: NativeTaskGraph) => string[];
 
     /**
@@ -351,12 +399,15 @@ export type {
     NativeConcurrentRunnerOptions,
     NativeConcurrentRunResult,
     NativeCycleResult,
+    NativeDependsOnRule,
     NativeFileHash,
     NativeProcessEvent,
     NativeProcessEventBatch,
+    NativeProjectFacts,
     NativeSeccompFileAccess,
     NativeSeccompSpawnOptions,
     NativeSeccompTrackingResult,
+    NativeTargetFacts,
     NativeTaskGraph,
     NativeTaskHashDetails,
 };

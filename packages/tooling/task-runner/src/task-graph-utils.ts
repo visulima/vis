@@ -1,107 +1,38 @@
+import type { NativeBindings, NativeTaskGraph } from "./native-binding";
+import { loadNativeBindings } from "./native-binding";
 import type { TaskGraph } from "./types";
 
-/**
- * Finds a single cycle in the task graph, if one exists.
- * Returns the cycle as an array of task IDs, or null if no cycle exists.
- */
+const native = (): NativeBindings => loadNativeBindings() as NativeBindings;
 
-export const findCycle = (taskGraph: TaskGraph): string[] | undefined => {
-    const visited = new Set<string>();
-    const inStack = new Set<string>();
-    const parent = new Map<string, string>();
+/** The graph as the native graph functions take it: the tasks, and every entry of the dependency map as edges. */
+const toNativeGraph = (taskGraph: TaskGraph, keepEdge?: (to: string) => boolean): NativeTaskGraph => {
+    const edges: string[][] = [];
 
-    for (const taskId of Object.keys(taskGraph.tasks)) {
-        if (visited.has(taskId)) {
-            continue;
-        }
-
-        const stack = [taskId];
-
-        while (stack.length > 0) {
-            const current = stack.at(-1) as string;
-
-            if (!visited.has(current)) {
-                visited.add(current);
-                inStack.add(current);
-            }
-
-            const deps = taskGraph.dependencies[current] ?? [];
-            let foundUnvisited = false;
-
-            for (const dep of deps) {
-                if (inStack.has(dep)) {
-                    // Found a cycle - reconstruct it
-                    const cycle: string[] = [dep];
-                    let node = current;
-
-                    while (node !== dep) {
-                        cycle.push(node);
-                        node = parent.get(node) ?? dep;
-                    }
-
-                    cycle.push(dep);
-                    cycle.reverse();
-
-                    return cycle;
-                }
-
-                if (!visited.has(dep)) {
-                    parent.set(dep, current);
-                    stack.push(dep);
-                    foundUnvisited = true;
-                    break;
-                }
-            }
-
-            if (!foundUnvisited) {
-                stack.pop();
-                inStack.delete(current);
+    for (const [taskId, deps] of Object.entries(taskGraph.dependencies)) {
+        for (const dep of deps) {
+            if (!keepEdge || keepEdge(dep)) {
+                edges.push([taskId, dep]);
             }
         }
     }
 
-    return undefined;
+    return { edges, taskIds: Object.keys(taskGraph.tasks) };
+};
+
+/**
+ * Finds a single cycle in the task graph, if one exists.
+ * Returns the cycle as a closed path of task IDs (`[a, …, a]`), or undefined if no cycle exists.
+ */
+export const findCycle = (taskGraph: TaskGraph): string[] | undefined => {
+    const result = native().findCycle(toNativeGraph(taskGraph));
+
+    return result.hasCycle ? result.cycle : undefined;
 };
 
 /**
  * Finds all cycles in the task graph.
  */
-export const findCycles = (taskGraph: TaskGraph): string[][] => {
-    const cycles: string[][] = [];
-    const visited = new Set<string>();
-    const inStack = new Set<string>();
-    const stack: string[] = [];
-
-    const dfs = (taskId: string): void => {
-        visited.add(taskId);
-        inStack.add(taskId);
-        stack.push(taskId);
-
-        const deps = taskGraph.dependencies[taskId] ?? [];
-
-        for (const dep of deps) {
-            if (inStack.has(dep)) {
-                const cycleStart = stack.indexOf(dep);
-                const cycle = [...stack.slice(cycleStart), dep];
-
-                cycles.push(cycle);
-            } else if (!visited.has(dep)) {
-                dfs(dep);
-            }
-        }
-
-        stack.pop();
-        inStack.delete(taskId);
-    };
-
-    for (const taskId of Object.keys(taskGraph.tasks)) {
-        if (!visited.has(taskId)) {
-            dfs(taskId);
-        }
-    }
-
-    return cycles;
-};
+export const findCycles = (taskGraph: TaskGraph): string[][] => native().findAllCycles(toNativeGraph(taskGraph));
 
 /**
  * Walks the task graph in topological order (dependencies before dependents),
@@ -110,57 +41,16 @@ export const findCycles = (taskGraph: TaskGraph): string[][] => {
  * Note: If the graph contains cycles, tasks involved in cycles will not be visited.
  * Use `findCycle` to detect cycles before walking if complete traversal is required.
  */
-
 export const walkTaskGraph = (taskGraph: TaskGraph, callback: (taskId: string) => void): void => {
-    // Build a reverse map: for each task, count how many dependencies it has
-    const dependencyCount = new Map<string, number>();
+    const entries = Object.entries(taskGraph.dependencies);
+    const order = native().taskWalkOrder(
+        Object.keys(taskGraph.tasks),
+        entries.map(([taskId]) => taskId),
+        entries.map(([, deps]) => deps),
+    );
 
-    for (const taskId of Object.keys(taskGraph.tasks)) {
-        dependencyCount.set(taskId, (taskGraph.dependencies[taskId] ?? []).length);
-    }
-
-    // Build reverse dependency map: dep → tasks that depend on dep
-    const dependents = new Map<string, string[]>();
-
-    for (const [taskId, deps] of Object.entries(taskGraph.dependencies)) {
-        for (const dep of deps) {
-            let list = dependents.get(dep);
-
-            if (!list) {
-                list = [];
-                dependents.set(dep, list);
-            }
-
-            list.push(taskId);
-        }
-    }
-
-    // Start with tasks that have no dependencies (leaf tasks)
-    const queue: string[] = [];
-
-    for (const [taskId, count] of dependencyCount) {
-        if (count === 0) {
-            queue.push(taskId);
-        }
-    }
-
-    while (queue.length > 0) {
-        const taskId = queue.shift() as string;
-
+    for (const taskId of order) {
         callback(taskId);
-
-        // Decrement dependency count for tasks that depend on this one
-        const taskDependents = dependents.get(taskId) ?? [];
-
-        for (const dependent of taskDependents) {
-            const newCount = (dependencyCount.get(dependent) ?? 1) - 1;
-
-            dependencyCount.set(dependent, newCount);
-
-            if (newCount === 0) {
-                queue.push(dependent);
-            }
-        }
     }
 };
 
@@ -200,37 +90,11 @@ export const getLeafTasks = (taskGraph: TaskGraph): string[] =>
  * Returns a new task graph without the cycle-forming edges.
  */
 export const makeAcyclic = (taskGraph: TaskGraph): TaskGraph => {
-    const visited = new Set<string>();
-    const inStack = new Set<string>();
-    const edgesToRemove: { from: string; to: string }[] = [];
-
-    const dfs = (taskId: string): void => {
-        visited.add(taskId);
-        inStack.add(taskId);
-
-        const deps = taskGraph.dependencies[taskId] ?? [];
-
-        for (const dep of deps) {
-            if (inStack.has(dep)) {
-                edgesToRemove.push({ from: taskId, to: dep });
-            } else if (!visited.has(dep)) {
-                dfs(dep);
-            }
-        }
-
-        inStack.delete(taskId);
-    };
-
-    for (const taskId of Object.keys(taskGraph.tasks)) {
-        if (!visited.has(taskId)) {
-            dfs(taskId);
-        }
-    }
-
+    const edgesToRemove = native().findBackEdges(toNativeGraph(taskGraph));
     const newDependencies: Record<string, string[]> = {};
 
     for (const [taskId, deps] of Object.entries(taskGraph.dependencies)) {
-        newDependencies[taskId] = deps.filter((dep) => !edgesToRemove.some((edge) => edge.from === taskId && edge.to === dep));
+        newDependencies[taskId] = deps.filter((dep) => !edgesToRemove.some(([from, to]) => from === taskId && to === dep));
     }
 
     const allDeps = new Set<string>();
@@ -254,65 +118,18 @@ export const makeAcyclic = (taskGraph: TaskGraph): TaskGraph => {
  * Gets all tasks that depend on the given task (directly or transitively).
  */
 export const getDependentTasks = (taskGraph: TaskGraph, taskId: string): string[] => {
-    const reversed = reverseTaskGraph(taskGraph);
-    const result: string[] = [];
-    const visited = new Set<string>();
-    const queue = [taskId];
-
-    while (queue.length > 0) {
-        const current = queue.shift() as string;
-
-        if (visited.has(current)) {
-            continue;
-        }
-
-        visited.add(current);
-
-        if (current !== taskId) {
-            result.push(current);
-        }
-
-        const deps = reversed.dependencies[current] ?? [];
-
-        for (const dep of deps) {
-            if (!visited.has(dep)) {
-                queue.push(dep);
-            }
-        }
+    // Only an edge into a task can be walked backwards, as in `reverseTaskGraph`.
+    if (!Object.hasOwn(taskGraph.tasks, taskId)) {
+        return [];
     }
 
-    return result;
+    return native().getDependentTasks(
+        toNativeGraph(taskGraph, (to) => Object.hasOwn(taskGraph.tasks, to)),
+        taskId,
+    );
 };
 
 /**
  * Gets all tasks that the given task depends on (directly or transitively).
  */
-export const getTransitiveDependencies = (taskGraph: TaskGraph, taskId: string): string[] => {
-    const result: string[] = [];
-    const visited = new Set<string>();
-    const queue = [taskId];
-
-    while (queue.length > 0) {
-        const current = queue.shift() as string;
-
-        if (visited.has(current)) {
-            continue;
-        }
-
-        visited.add(current);
-
-        if (current !== taskId) {
-            result.push(current);
-        }
-
-        const deps = taskGraph.dependencies[current] ?? [];
-
-        for (const dep of deps) {
-            if (!visited.has(dep)) {
-                queue.push(dep);
-            }
-        }
-    }
-
-    return result;
-};
+export const getTransitiveDependencies = (taskGraph: TaskGraph, taskId: string): string[] => native().getTransitiveDeps(toNativeGraph(taskGraph), taskId);
