@@ -319,3 +319,27 @@ describe("workspace root project", () => {
         expect(Object.keys(workspace.projects).toSorted()).toStrictEqual(["a", "workspace-root"]);
     });
 });
+
+describe("pnpm-workspace.yaml `packages` key", () => {
+    let scratch: string;
+
+    beforeEach(() => {
+        scratch = mkdtempSync(join(realpathSync(tmpdir()), "vis-quoted-key-"));
+    });
+
+    afterEach(() => {
+        rmSync(scratch, { force: true, recursive: true });
+    });
+
+    it.each([`"packages":`, `'packages':`])("should read the patterns under a quoted %s key", (key) => {
+        expect.assertions(1);
+
+        writeFileSync(join(scratch, "pnpm-workspace.yaml"), `${key}\n    - "apps/*"\n`);
+        writeFileSync(join(scratch, "package.json"), JSON.stringify({ name: "fixture-root", private: true }, undefined, 2));
+        writePackage(scratch, "apps/web", { name: "web" });
+
+        const { workspace } = discoverWorkspace(scratch, {});
+
+        expect(Object.keys(workspace.projects)).toStrictEqual(["web"]);
+    });
+});
