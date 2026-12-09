@@ -195,13 +195,15 @@ describe.skipIf(process.platform === "win32")(pushBranchWithRebase, () => {
 
     it.each([
         [".pnpmfile.cjs", "module.exports = {};\n"],
+        [".pnpmfile.mjs", "export default {};\n"],
         ["pnpm-workspace.yaml", "configDependencies:\n    hooks: 1.0.0+sha512-abc\n"],
         ["pnpm-workspace.yaml", "pnpmfile: config/hooks.cjs\n"],
-        [".npmrc", "pnpmfile=config/hooks.cjs\n"],
-    ])("does not regenerate the lockfile when the branch moved with a change to %s that pnpm runs", async (file, content) => {
+        [".npmrc", '"pnpmfile"=config/hooks.cjs\n'],
+    ])("does not run pnpm on a moved branch that adds %s", async (file, content) => {
         expect.hasAssertions();
 
         const concurrent = moveBranch(repo.other, file, content);
+        const planned = git(repo.work, "rev-parse", "HEAD");
         let synced = false;
 
         await expect(
@@ -211,30 +213,31 @@ describe.skipIf(process.platform === "win32")(pushBranchWithRebase, () => {
                 syncLockfile: async () => {
                     synced = true;
                 },
+                syncWithPnpm: true,
             }),
-        ).rejects.toThrow(/changes to code pnpm runs during install/);
+        ).rejects.toThrow(/pnpm install can load repository code/);
         expect(synced).toBe(false);
         expect(git(repo.remote, "rev-parse", "main")).toBe(concurrent);
+        expect(git(repo.work, "rev-parse", "HEAD")).toBe(planned);
     });
 
-    it("does not regenerate the lockfile when the branch moved a configured pnpmfile", async () => {
+    it("does not run pnpm on a moved branch when the source already has a pnpmfile", async () => {
         expect.hasAssertions();
 
         git(repo.work, "reset", "-q", "--hard", repo.source);
-        git(repo.work, "pull", "-q", "--rebase", "origin", "main");
-        commitFile(repo.work, "pnpm-workspace.yaml", "pnpmfile: hooks.cjs\n", "chore: pnpmfile");
-        const source = commitFile(repo.work, "hooks.cjs", "module.exports = {};\n", "chore: hooks");
+        const source = commitFile(repo.work, ".pnpmfile.cjs", "module.exports = require('./hooks');\n", "chore: pnpmfile");
 
         git(repo.work, "push", "-q", "origin", "HEAD:refs/heads/main");
         commitFile(repo.work, "version.txt", "1.1.0\n", "release(main): a@1.1.0 [skip ci]");
-        moveBranch(repo.other, "hooks.cjs", "module.exports = { hooks: {} };\n");
+        // The hook itself is unchanged; what it loads is not.
+        moveBranch(repo.other, "hooks.js", "module.exports = {};\n");
 
         await expect(
-            pushBranchWithRebase({ cwd: repo.work, runner: createShellRunner() }, "main", { retries: 1, source, syncLockfile: async () => {} }),
-        ).rejects.toThrow(/hooks\.cjs/);
+            pushBranchWithRebase({ cwd: repo.work, runner: createShellRunner() }, "main", { retries: 1, source, syncLockfile: async () => {}, syncWithPnpm: true }),
+        ).rejects.toThrow(/\.pnpmfile\.cjs/);
     });
 
-    it("regenerates the lockfile when the branch moved with other pnpm settings", async () => {
+    it("runs pnpm on a moved branch that only changes other settings", async () => {
         expect.hasAssertions();
 
         moveBranch(repo.other, "pnpm-workspace.yaml", "catalog:\n    yaml: ^2.0.0\n");
@@ -246,9 +249,27 @@ describe.skipIf(process.platform === "win32")(pushBranchWithRebase, () => {
             syncLockfile: async () => {
                 synced = true;
             },
+            syncWithPnpm: true,
         });
 
         expect(synced).toBe(true);
         expect(git(repo.remote, "log", "-1", "--format=%s", "main")).toBe("release(main): a@1.1.0 [skip ci]");
+    });
+
+    it("syncs a lockfile another package manager writes despite pnpm files", async () => {
+        expect.hasAssertions();
+
+        moveBranch(repo.other, ".pnpmfile.cjs", "module.exports = {};\n");
+        let synced = false;
+
+        await pushBranchWithRebase({ cwd: repo.work, runner: createShellRunner() }, "main", {
+            retries: 1,
+            source: repo.source,
+            syncLockfile: async () => {
+                synced = true;
+            },
+        });
+
+        expect(synced).toBe(true);
     });
 });
