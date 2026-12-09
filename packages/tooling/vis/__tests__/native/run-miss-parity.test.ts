@@ -218,10 +218,10 @@ const failureLogs = (root: string): Record<string, string> => {
 };
 
 /**
- * The inputs of the task a signal reaches after it ended: enough that reading them again after the task outlasts the
- * 20 ms the signal waits, now that Node reads them in native batches too.
+ * The inputs of the task a signal reaches after it ended: enough that the binary's reading them again after the task
+ * outlasts the 20 ms the signal waits. Node is held by VIS_TEST_HOLD_BEFORE_SUMMARY_MS instead.
  */
-const MANY_INPUTS = 100_000;
+const MANY_INPUTS = 20_000;
 
 const runnable = Boolean(binary) && process.platform !== "win32" && existsSync(nodeEntry);
 
@@ -807,16 +807,17 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, tasks that mi
         expect(existsSync(join(root, ".vis", "last-summary.json"))).toBe(false);
     });
 
-    // The task ends at once, and reading its inputs again takes far longer than the 20 ms the signal waits: it
-    // lands after the orchestrator decided to write the entry and before the summary, where Node still listens.
-    it.each([["SIGINT"], ["SIGTERM"]] as const)("writes the entry but no summary when %s arrives after the task ended, like Node", { timeout: 300_000 }, async (signal) => {
+    // The task ends at once and the signal follows 20 ms later: after the orchestrator decided to write the entry, and
+    // before the summary, where VIS_TEST_HOLD_BEFORE_SUMMARY_MS keeps Node listening however fast it re-reads the inputs.
+    it.each([["SIGINT"], ["SIGTERM"]] as const)("writes the entry but no summary when %s arrives after the task ended, like Node", async (signal) => {
         expect.hasAssertions();
 
         const files = Object.fromEntries(Array.from({ length: MANY_INPUTS }, (_, index) => [`packages/p1/src/many/f${String(index)}.ts`, `export const v${String(index)} = ${String(index)};\n`]));
         const nodeRoot = workspace('touch "$INIT_CWD/done"', files);
         const nativeRoot = copy(nodeRoot);
-        const node = await interrupt(nodeRoot, [process.execPath, nodeEntry, "run", "build"], baseEnvironment(), signal, "done", 20);
-        const native = await interrupt(nativeRoot, [binary as string, "run", "build"], nativeEnvironment(paths.stub, paths.declineLog, baseEnvironment()), signal, "done", 20);
+        const hold = { VIS_TEST_HOLD_BEFORE_SUMMARY_MS: "2000" };
+        const node = await interrupt(nodeRoot, [process.execPath, nodeEntry, "run", "build"], baseEnvironment(hold), signal, "done", 20);
+        const native = await interrupt(nativeRoot, [binary as string, "run", "build"], nativeEnvironment(paths.stub, paths.declineLog, baseEnvironment(hold)), signal, "done", 20);
 
         expect(native.stdout).not.toContain(marker);
         expect(node.status).toBe(0);
@@ -871,14 +872,15 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, tasks that mi
 
     // The launcher passes on what it receives, so a signal sent to the group reaches the binary twice: directly and
     // through the launcher. Neither copy may end the run where the one signal does not end Node's.
-    it.each([["SIGINT"], ["SIGTERM"]] as const)("ends a run like Node when %s reaches the whole process group after the task ended", { timeout: 300_000 }, async (signal) => {
+    it.each([["SIGINT"], ["SIGTERM"]] as const)("ends a run like Node when %s reaches the whole process group after the task ended", async (signal) => {
         expect.hasAssertions();
 
         const files = Object.fromEntries(Array.from({ length: MANY_INPUTS }, (_, index) => [`packages/p1/src/many/f${String(index)}.ts`, `export const v${String(index)} = ${String(index)};\n`]));
         const nodeRoot = workspace('touch "$INIT_CWD/done"', files);
         const nativeRoot = copy(nodeRoot);
-        const node = await signalGroup(nodeRoot, { ...baseEnvironment(), VIS_NATIVE_BIN: join(paths.scratch, "no-binary") }, signal, 20);
-        const native = await signalGroup(nativeRoot, { ...baseEnvironment(), VIS_FALLBACK_ENTRY_OVERRIDE: paths.stub, VIS_NATIVE_BIN: binary as string }, signal, 20);
+        const hold = { VIS_TEST_HOLD_BEFORE_SUMMARY_MS: "2000" };
+        const node = await signalGroup(nodeRoot, { ...baseEnvironment(hold), VIS_NATIVE_BIN: join(paths.scratch, "no-binary") }, signal, 20);
+        const native = await signalGroup(nativeRoot, { ...baseEnvironment(hold), VIS_FALLBACK_ENTRY_OVERRIDE: paths.stub, VIS_NATIVE_BIN: binary as string }, signal, 20);
 
         expect(native.stdout).not.toContain(marker);
         expect(node.status).toBe(0);

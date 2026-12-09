@@ -373,6 +373,16 @@ class TaskOrchestrator {
                     await this.#runAlwaysTasks();
                 }
             }
+
+            // Test-only: holds a finished run while it still listens for SIGINT and SIGTERM, so the vis parity tests
+            // can land a signal between the cache write and the summary.
+            const hold = Number(process.env.VIS_TEST_HOLD_BEFORE_SUMMARY_MS);
+
+            if (hold > 0) {
+                await new Promise((resolve) => {
+                    setTimeout(resolve, hold);
+                });
+            }
         } finally {
             process.removeListener("SIGINT", signalHandler);
             process.removeListener("SIGTERM", signalHandler);
