@@ -3,6 +3,7 @@
 //! `task-runner-native` addon (the workspace root) wraps these for Node, and the `vis`
 //! CLI can link them directly.
 
+mod affected;
 mod cache_entry;
 mod cache_write;
 pub mod concurrent;
@@ -18,8 +19,10 @@ mod run_key;
 mod task_config;
 mod task_graph_resolve;
 mod task_hasher;
+mod text_scan;
 mod worktree;
 
+pub use affected::{classify_changed_files, expand_affected, Expansion, FileOwner, Scope};
 pub use cache_entry::{lookup_entry, lookup_entry_with_outputs, CacheEntry, CacheLookup};
 pub use cache_write::{write_entry, CacheWriteError, WrittenEntry};
 pub use concurrent::runner::ConcurrentRunner;
@@ -52,4 +55,7 @@ pub use task_graph_resolve::{
     ResolveInput, ResolvedGraph, ResolvedTask, Seed, TargetFacts,
 };
 pub use task_hasher::{compute_task_hash, hash_command, hash_env_var, TaskHashDetails};
+pub use text_scan::{
+    extract_specifiers, extract_specifiers_from_files, parse_pnpm_lockfile, parse_yarn_lockfile, ImportSpecifier,
+};
 pub use worktree::{get_main_worktree_root, is_linked_worktree, reset_worktree_cache};

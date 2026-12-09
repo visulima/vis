@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import { createXxh3Hasher } from "@shared/xxh3";
 import { join } from "@visulima/path";
 
+import type { NativeBindings } from "./native-binding";
+import { loadNativeBindings } from "./native-binding";
 import { readPackageDeps } from "./utils";
 
 /**
@@ -100,96 +102,11 @@ const parseNpmLockfile = (content: string): Map<string, string> => {
     return versions;
 };
 
-/**
- * Parses pnpm-lock.yaml to extract resolved versions.
- * Uses a lightweight regex-based parser to avoid a YAML dependency.
- */
-const parsePnpmLockfile = (content: string): Map<string, string> => {
+/** A native parser's `{ name, version }` list, first occurrence of each name first, as a map. */
+const toVersionMap = (resolved: { name: string; version: string }[]): Map<string, string> => {
     const versions = new Map<string, string>();
 
-    // pnpm lockfile v6+ uses a "packages:" section with entries like:
-    //   /@scope/name@1.2.3:
-    //     resolution: {integrity: sha512-...}
-    // or in v9+:
-    //   '@scope/name@1.2.3':
-    //     resolution: {integrity: sha512-...}
-    //
-    // We also check for the "importers:" / "dependencies:" section pattern:
-    //   dependencies:
-    //     pkg-name:
-    //       specifier: ^1.0.0
-    //       version: 1.2.3
-
-    // Strategy 1: Parse the importers/dependencies section for version entries
-    // eslint-disable-next-line sonarjs/slow-regex
-    const depVersionRegex = /^\s{4,}(\S+):\n\s+specifier:.*\n\s+version:\s*'?([^'\n(]+)/gm;
-    let match: RegExpExecArray | undefined;
-
-    // eslint-disable-next-line no-cond-assign
-    while ((match = depVersionRegex.exec(content) ?? undefined) !== undefined) {
-        const name = (match[1] as string).replaceAll(/^['"]|['"]$/g, "");
-        let version = (match[2] as string).trim();
-
-        // pnpm may append resolution info in parentheses
-        const parenIndex = version.indexOf("(");
-
-        if (parenIndex > 0) {
-            version = version.slice(0, parenIndex).trim();
-        }
-
-        if (!versions.has(name)) {
-            versions.set(name, version);
-        }
-    }
-
-    // Strategy 2: Parse the packages section for /@scope/name@version entries
-    if (versions.size === 0) {
-        // eslint-disable-next-line sonarjs/slow-regex
-        const packagesRegex = /^\s{2}[/'"]?(?:@([^/@']+)\/)?([^@']+)@(\d[^:'"\s]*)/gm;
-
-        // eslint-disable-next-line no-cond-assign
-        while ((match = packagesRegex.exec(content) ?? undefined) !== undefined) {
-            const scope = match[1];
-            const name = scope ? `@${scope}/${match[2]}` : (match[2] as string);
-            const version = match[3] as string;
-
-            if (!versions.has(name)) {
-                versions.set(name, version);
-            }
-        }
-    }
-
-    return versions;
-};
-
-/**
- * Parses yarn.lock to extract resolved versions.
- * Works with both Yarn Classic (v1) and Berry (v2+) formats.
- */
-const parseYarnLockfile = (content: string): Map<string, string> => {
-    const versions = new Map<string, string>();
-
-    // Yarn v1 format:
-    //   "package-name@^1.0.0":
-    //     version "1.2.3"
-    //
-    // Yarn Berry format:
-    //   "package-name@npm:^1.0.0":
-    //     version: 1.2.3
-
-    /* eslint-disable sonarjs/slow-regex, sonarjs/regex-complexity, regexp/no-super-linear-backtracking */
-    const entryRegex
-        = /^["']?(?:@([^/@"']+)\/)?([^@"']+)@[^"'\n]+["']?:?[\t\v\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]*\n\s+version:?\s+"?([^"\n]+)"?/gm;
-    /* eslint-enable sonarjs/slow-regex, sonarjs/regex-complexity, regexp/no-super-linear-backtracking */
-    let match: RegExpExecArray | undefined;
-
-    // eslint-disable-next-line no-cond-assign
-    while ((match = entryRegex.exec(content) ?? undefined) !== undefined) {
-        const scope = match[1];
-        const name = scope ? `@${scope}/${match[2]}` : (match[2] as string);
-        const version = (match[3] as string).trim();
-
-        // Keep first occurrence (highest-priority resolution)
+    for (const { name, version } of resolved) {
         if (!versions.has(name)) {
             versions.set(name, version);
         }
@@ -197,6 +114,21 @@ const parseYarnLockfile = (content: string): Map<string, string> => {
 
     return versions;
 };
+
+/**
+ * Parses pnpm-lock.yaml to extract resolved versions, natively and without a YAML parser.
+ *
+ * Reads the `importers` entries first (`name:` / `specifier:` / `version:`, a `(peer…)` suffix dropped from the
+ * version), and only when there are none the `packages` keys (`/@scope/name@1.2.3:`, `'name@1.2.3':`). The
+ * expressions are those of the former TypeScript parser, translated in `native/core/src/text_scan.rs`.
+ */
+const parsePnpmLockfile = (content: string): Map<string, string> => toVersionMap((loadNativeBindings() as NativeBindings).parsePnpmLockfile(content));
+
+/**
+ * Parses yarn.lock to extract resolved versions, natively.
+ * Works with both Yarn Classic (v1, `version "1.2.3"`) and Berry (v2+, `version: 1.2.3`) formats.
+ */
+const parseYarnLockfile = (content: string): Map<string, string> => toVersionMap((loadNativeBindings() as NativeBindings).parseYarnLockfile(content));
 
 /**
  * Strips JSONC comments and trailing commas so a Bun `bun.lock` (which is

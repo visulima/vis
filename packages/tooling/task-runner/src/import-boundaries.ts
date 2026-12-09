@@ -3,6 +3,8 @@ import { builtinModules } from "node:module";
 
 import { isAbsolute, join, relative, resolve } from "@visulima/path";
 
+import type { NativeBindings } from "./native-binding";
+import { loadNativeBindings } from "./native-binding";
 import type { ConstraintViolation, ProjectGraph } from "./types";
 import { collectFiles, readPackageDeps } from "./utils";
 
@@ -67,58 +69,6 @@ const SOURCE_EXTENSIONS = new Set([".cjs", ".cts", ".js", ".jsx", ".mjs", ".mts"
  * once from {@link builtinModules} so the list tracks the running Node.
  */
 const NODE_BUILTINS = new Set<string>([...builtinModules, ...builtinModules.map((m) => `node:${m}`)]);
-
-/** A single extracted import, with whether it was type-only. */
-interface ExtractedSpecifier {
-    specifier: string;
-    typeOnly: boolean;
-}
-
-/**
- * Strips line and block comments from source so commented-out imports
- * don't get flagged. Intentionally simple — it leaves string contents
- * untouched, which is fine because we only ever match import/require
- * shapes afterwards.
- */
-const stripComments = (source: string): string => source.replaceAll(/\/\*[\s\S]*?\*\//g, " ").replaceAll(/(^|[^:])\/\/[^\n]*/g, "$1");
-
-// import ... from "x" / export ... from "x". Capture group 1 is the clause
-// between the keyword and `from` (used to detect a leading `type` modifier);
-// the character class excludes `;`, quotes, and braces' separators so the
-// quantifiers cannot exchange characters (no super-linear backtracking).
-const FROM_RE = /\b(?:import|export)(\s[^;"'`]*?)from\s+["']([^"']+)["']/g;
-// side-effect import: import "x"
-const BARE_IMPORT_RE = /\bimport\s+["']([^"']+)["']/g;
-// dynamic import("x")
-const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
-// require("x")
-const REQUIRE_RE = /\brequire\s*\(\s*["']([^"']+)["']\s*\)/g;
-// Leading `type` modifier in an import/export clause.
-const TYPE_CLAUSE_RE = /^\s*type\b/;
-
-/**
- * Extracts import/require specifiers from a single source file's text.
- * Conservative by design: it only matches the canonical static/dynamic
- * import and require shapes and skips `import type` (not a runtime dep).
- */
-const extractSpecifiers = (source: string): ExtractedSpecifier[] => {
-    const cleaned = stripComments(source);
-    const found: ExtractedSpecifier[] = [];
-
-    for (const match of cleaned.matchAll(FROM_RE)) {
-        const clause = match[1] ?? "";
-
-        found.push({ specifier: match[2] as string, typeOnly: TYPE_CLAUSE_RE.test(clause) });
-    }
-
-    for (const regex of [BARE_IMPORT_RE, DYNAMIC_IMPORT_RE, REQUIRE_RE]) {
-        for (const match of cleaned.matchAll(regex)) {
-            found.push({ specifier: match[1] as string, typeOnly: false });
-        }
-    }
-
-    return found;
-};
 
 /**
  * Splits a bare specifier into its package name and the remaining
@@ -305,6 +255,7 @@ const checkImportBoundaries = async (projectGraph: ProjectGraph, options: CheckI
 
         // eslint-disable-next-line no-await-in-loop
         const files = await collectFiles(projectRootAbsolute, IGNORED_DIRECTORIES);
+        const sources: { filePath: string; relativeToWorkspace: string }[] = [];
 
         for (const filePath of files) {
             // Files of a nested project are checked against that project's manifest, not this one's.
@@ -321,20 +272,19 @@ const checkImportBoundaries = async (projectGraph: ProjectGraph, options: CheckI
 
             const relativeToWorkspace = relative(workspaceRoot, filePath).replaceAll("\\", "/");
 
-            if (isIgnored(relativeToWorkspace, ignoreRegexps)) {
-                continue;
+            if (!isIgnored(relativeToWorkspace, ignoreRegexps)) {
+                sources.push({ filePath, relativeToWorkspace });
             }
+        }
 
-            let source: string;
+        // Read every source file and extract its specifiers natively, in parallel. A file that cannot be read is
+        // skipped. Only the canonical static and dynamic import and require shapes count, comments stripped first,
+        // and `import type` / `export type` is no runtime dependency.
+        // eslint-disable-next-line no-await-in-loop
+        const extracted = sources.length > 0 ? await (loadNativeBindings() as NativeBindings).extractImportSpecifiers(sources.map(({ filePath }) => filePath)) : [];
 
-            try {
-                // eslint-disable-next-line no-await-in-loop
-                source = await readFile(filePath, "utf8");
-            } catch {
-                continue;
-            }
-
-            for (const { specifier, typeOnly } of extractSpecifiers(source)) {
+        for (const [index, { filePath, relativeToWorkspace }] of sources.entries()) {
+            for (const { specifier, typeOnly } of extracted[index] ?? []) {
                 if (typeOnly) {
                     continue;
                 }

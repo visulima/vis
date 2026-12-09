@@ -6,6 +6,7 @@ mod native_run;
 mod native_task_graph;
 mod task_graph_resolve;
 mod task_hasher;
+mod text_scan;
 mod worktree;
 
 // Pure-Rust seccomp_unotify implementation works on every Linux
@@ -34,6 +35,7 @@ pub use native_run::*;
 pub use native_task_graph::*;
 pub use task_graph_resolve::*;
 pub use task_hasher::*;
+pub use text_scan::*;
 pub use worktree::*;
 
 #[cfg(target_os = "linux")]

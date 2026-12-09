@@ -173,9 +173,31 @@ interface NativeConcurrentRun {
     write: (index: number, data: string) => boolean;
 }
 
+interface NativeFileOwner {
+    kind: "listed" | "nobody" | "project";
+    projects: string[];
+}
+
+interface NativeExpansion {
+    affected: string[];
+    downstream: string[];
+    upstream: string[];
+}
+
+interface NativeImportSpecifier {
+    specifier: string;
+    typeOnly: boolean;
+}
+
 interface NativeBindings {
+    /** `findProjectForFile` for each changed file, `fileOwners` first. */
+    classifyChangedFiles: (files: string[], rootNames: string[], roots: string[], ownerFiles: string[], owners: string[][]) => NativeFileOwner[];
     collectFiles: (directory: string) => string[];
     computeTaskHash: (details: NativeTaskHashDetails) => string;
+    /** `expandAffected` over the project graph given as its keys and their dependency targets. */
+    expandAffected: (changed: string[], projects: string[], dependencies: string[][], downstream: string, upstream: string) => NativeExpansion;
+    /** The import specifiers of each source file, `null` for one that cannot be read. */
+    extractImportSpecifiers: (paths: string[]) => Promise<(NativeImportSpecifier[] | null)[]>;
     findAllCycles: (graph: NativeTaskGraph) => string[][];
     findBackEdges: (graph: NativeTaskGraph) => string[][];
     // Graph operations
@@ -211,6 +233,10 @@ interface NativeBindings {
     /** The files below `root` by the rules of `collectFiles`, spelled from `spelling`. */
     listFiles: (root: string, spelling: string, ignored: string[]) => Promise<{ files: string[]; rootIsFile: boolean }>;
 
+    /** `parsePnpmLockfile`, first occurrence of each name first. */
+    parsePnpmLockfile: (content: string) => { name: string; version: string }[];
+    /** `parseYarnLockfile`, first occurrence of each name first. */
+    parseYarnLockfile: (content: string) => { name: string; version: string }[];
     resetWorktreeCache: () => void;
     resolveTaskGraph: (input: NativeResolveInput) => NativeResolvedGraph;
     // Concurrent process runner

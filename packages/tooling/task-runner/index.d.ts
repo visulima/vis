@@ -7,6 +7,12 @@
 export declare function collectFiles(dir: string): Array<string>;
 
 /**
+ * `findProjectForFile` for every changed file, `fileOwners` first. `roots` are `[name, root]` pairs and
+ * `owners` `[file, projects]` pairs, in the order of their objects.
+ */
+export declare function classifyChangedFiles(files: Array<string>, rootNames: Array<string>, roots: Array<string>, ownerFiles: Array<string>, owners: Array<Array<string>>): Array<NativeFileOwner>;
+
+/**
  * Computes the final combined hash from task hash details using xxh3-128.
  * This produces the cache key used for lookup.
  */
@@ -131,6 +137,18 @@ export interface CycleResult {
     /** The cycle as a list of task IDs, or empty if no cycle. */
     cycle: Array<string>;
 }
+
+/**
+ * `expandAffected`: the changed projects plus their dependents and dependencies as far as each scope (`"none"`,
+ * `"direct"`, `"deep"`) says. The project graph comes as its keys and their dependency targets, in entry order.
+ */
+export declare function expandAffected(changed: Array<string>, projects: Array<string>, dependencies: Array<Array<string>>, downstream: string, upstream: string): NativeExpansion;
+
+/**
+ * The import specifiers of each source file (comments stripped), or `null` for one that cannot be read, in the
+ * order of `paths`.
+ */
+export declare function extractImportSpecifiers(paths: Array<string>): Promise<Array<Array<NativeImportSpecifier> | undefined | null>>;
 
 /** A single file hash result. */
 export interface FileHash {
@@ -320,10 +338,30 @@ export interface NativeDependsOnRule {
     forward?: boolean;
 }
 
+export interface NativeExpansion {
+    affected: Array<string>;
+    downstream: Array<string>;
+    upstream: Array<string>;
+}
+
+/**
+ * A changed file's owner: `kind` is `"listed"` (the `fileOwners` entry, `projects` possibly empty), `"project"`
+ * (`projects` holds the one owner) or `"nobody"`.
+ */
+export interface NativeFileOwner {
+    kind: string;
+    projects: Array<string>;
+}
+
 export interface NativeFileStat {
     isFile: boolean;
     mtimeMs: number;
     size: number;
+}
+
+export interface NativeImportSpecifier {
+    specifier: string;
+    typeOnly: boolean;
 }
 
 export interface NativeListing {
@@ -367,6 +405,12 @@ export interface NativeResolvedTask {
     parent?: string;
     forward: boolean;
     dependencies: Array<string>;
+}
+
+/** A package name and the version a lockfile resolves it to. */
+export interface NativeResolvedVersion {
+    name: string;
+    version: string;
 }
 
 export interface NativeResolveInput {
@@ -503,6 +547,12 @@ export interface NativeTaskHashDetails {
     /** Runtime hashes as key-value pairs [key, hash]. */
     runtime?: Array<Array<string>>;
 }
+
+/** `parsePnpmLockfile`: resolved versions from a `pnpm-lock.yaml`, first occurrence of each name first. */
+export declare function parsePnpmLockfile(content: string): Array<NativeResolvedVersion>;
+
+/** `parseYarnLockfile`: resolved versions from a `yarn.lock` (Classic or Berry), first occurrence of each name first. */
+export declare function parseYarnLockfile(content: string): Array<NativeResolvedVersion>;
 
 /**
  * An event emitted during concurrent execution.
