@@ -156,7 +156,26 @@ describe("secrets-baseline", () => {
 
             expect(count).toBe(1);
             expect(parsed).toHaveLength(1);
-            expect(parsed[0]!.secret).toBe(real().secret);
+            expect(parsed[0]!.secret).toBe(maskFinding(real()).secret);
+        });
+
+        it("never writes a real value, and the masked entry still matches the real finding", () => {
+            expect.assertions(4);
+
+            const baselinePath = join(tmpDir, "baseline.json");
+
+            writeFileSync(baselinePath, JSON.stringify([real()]));
+            writeBaseline([makeFinding({ file: "b.env", match: "KEY=ANOTHERTOKEN_9876543210", ruleId: "tok", secret: "ANOTHERTOKEN_9876543210" })], baselinePath, tmpDir);
+
+            const written = readFileSync(baselinePath, "utf8");
+
+            expect(written).not.toContain(real().secret);
+            expect(written).not.toContain("ANOTHERTOKEN_9876543210");
+
+            const diff = diffBaseline([{ ...real(), endLine: 7, startLine: 7 }], baselinePath, tmpDir);
+
+            expect(diff.surviving).toHaveLength(1);
+            expect(diff.fresh).toStrictEqual([]);
         });
 
         it.skipIf(process.platform === "win32")("tightens an existing baseline to owner-only on every write", () => {
@@ -177,7 +196,7 @@ describe("secrets-baseline", () => {
             expect(statSync(baselinePath).mode % 0o1000).toBe(0o600);
         });
 
-        it("keeps distinct real secrets whose masks collide", () => {
+        it("keeps distinct real secrets whose masks collide as separate masked entries", () => {
             expect.assertions(2);
 
             const baselinePath = join(tmpDir, "baseline.json");
@@ -190,7 +209,7 @@ describe("secrets-baseline", () => {
             const parsed = JSON.parse(readFileSync(baselinePath, "utf8")) as { secret: string }[];
 
             expect(count).toBe(3);
-            expect(parsed.map((entry) => entry.secret)).toStrictEqual(["abcdef", "ghijkl", "mnopqr"]);
+            expect(parsed.map((entry) => entry.secret)).toStrictEqual(["******", "******", "******"]);
         });
 
         it("accepts hand-written entries that carry only ruleId, file and startLine", () => {
@@ -262,7 +281,8 @@ describe("secrets-baseline", () => {
             writeFileSync(baselinePath, JSON.stringify([old]));
             writeBaseline([{ ...old, secret: "abc123" }], baselinePath, tmpDir);
 
-            expect((JSON.parse(readFileSync(baselinePath, "utf8")) as { secret: string }[]).map((f) => f.secret)).toStrictEqual(["abc123"]);
+            // The incoming entry (secret "abc123", masked on write) replaced the whole-match one.
+            expect((JSON.parse(readFileSync(baselinePath, "utf8")) as { secret: string }[]).map((f) => f.secret)).toStrictEqual(["******"]);
         });
 
         it("splits findings into fresh / surviving / resolved", () => {

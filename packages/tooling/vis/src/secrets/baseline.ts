@@ -170,12 +170,32 @@ const isMaskedEntry = (entry: Finding): boolean => {
 };
 
 /**
+ * An entry as it is written to disk: `match` and `secret` (and those of composite
+ * `requiredFindings`) masked, so a committed baseline never holds a real value.
+ * The scanner matches a baseline on the masked form too, so suppression is
+ * unaffected. Fields the entry does not have stay absent.
+ */
+const scrubEntry = (entry: Finding): Finding => {
+    const scrubbed = maskEntry(entry);
+
+    if (typeof entry.match !== "string") {
+        delete (scrubbed as Partial<Finding>).match;
+    }
+
+    if (typeof entry.secret !== "string") {
+        delete (scrubbed as Partial<Finding>).secret;
+    }
+
+    return scrubbed;
+};
+
+/**
  * Write `findings` to `baselinePath` with paths relative to `root`. By default
  * merges with any existing baseline (so prior triage decisions for files not
  * rescanned this run are preserved; an existing entry wins over a rescan of
- * the same finding). Pass `replace: true` to overwrite. The file is always
- * written 0600: whether an entry still holds a real value cannot be told from
- * its text.
+ * the same finding). Pass `replace: true` to overwrite. Every entry is written
+ * masked, whatever `redact` says, and an existing entry that still holds a real
+ * value is masked on the way through. The file is written 0600 all the same.
  */
 export const writeBaseline = (findings: Finding[], baselinePath: string, root: string, options: WriteBaselineOptions = {}): number => {
     const incoming = findings.map((f) => toRelativeFinding(f, root));
@@ -219,7 +239,22 @@ export const writeBaseline = (findings: Finding[], baselinePath: string, root: s
         }
     }
 
-    writeReportFileSync(baselinePath, `${JSON.stringify(final, null, 4)}\n`, true);
+    // Merge first (it tells real values apart by their real fingerprints), mask
+    // after, then drop entries that masking made identical.
+    const seen = new Set<string>();
+    const scrubbed = final.map((entry) => scrubEntry(entry)).filter((entry) => {
+        const key = JSON.stringify(entry);
 
-    return final.length;
+        if (seen.has(key)) {
+            return false;
+        }
+
+        seen.add(key);
+
+        return true;
+    });
+
+    writeReportFileSync(baselinePath, `${JSON.stringify(scrubbed, null, 4)}\n`, true);
+
+    return scrubbed.length;
 };
