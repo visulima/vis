@@ -149,10 +149,9 @@ pub struct EntryContents<'a> {
 /// `fingerprint.json` and the outputs archive (`outputs.tar.br` and `outputs-manifest.json`, see
 /// [`write_outputs`]) in the staged entry too, all before `.commit`.
 ///
-/// `hash` is not checked: `Cache.put` takes any key its caller chose and joins it to the cache directory.
+/// `hash` is any key `Cache.put`'s caller chose, as long as it names one entry directly inside the cache directory.
 pub fn put_entry(cache_dir: &Path, hash: &str, contents: &EntryContents<'_>) -> Result<WrittenEntry, CacheWriteError> {
-    // Any key the TypeScript cache accepts, as long as it names one entry directly inside the cache directory. A colon
-    // names a drive or a stream on Windows only.
+    // A colon names a drive or a stream on Windows only.
     if matches!(hash, "" | "." | "..") || hash.contains(['/', '\\', '\0']) || (cfg!(windows) && hash.contains(':')) {
         return Err(CacheWriteError::InvalidHash(hash.to_owned()));
     }

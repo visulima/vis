@@ -63,7 +63,6 @@ mod duration;
 #[cfg(unix)]
 mod miss;
 #[cfg(unix)]
-#[cfg(unix)]
 mod output;
 mod preflight;
 mod render;

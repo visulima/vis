@@ -354,6 +354,7 @@ interface NativeSeccompTrackingResult {
 
 let nativeBindings: NativeBindings | undefined;
 let loadAttempted = false;
+let loadError: Error | undefined;
 
 /** The exports every load needs: the long-standing ones and those the cache, CAS and task graph moved onto. */
 const REQUIRED_EXPORTS = [
@@ -375,7 +376,6 @@ const REQUIRED_EXPORTS = [
     "casPutBlobFromFile",
     "casWriteAtomic",
 ] as const satisfies ReadonlyArray<keyof NativeBindings>;
-let loadError: Error | undefined;
 
 /**
  * Builds the hard-failure error for a missing/unusable native addon. The

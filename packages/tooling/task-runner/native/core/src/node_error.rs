@@ -47,7 +47,11 @@ fn write_call(errno: Option<i32>, path: &Path) -> String {
     #[cfg(unix)]
     let write_only = matches!(errno, Some(libc::ENOSPC | libc::EIO | libc::EFBIG));
     #[cfg(not(unix))]
-    let write_only = errno.is_none() && false;
+    let write_only = {
+        let _ = errno;
+
+        false
+    };
 
     if write_only {
         "write".to_owned()
