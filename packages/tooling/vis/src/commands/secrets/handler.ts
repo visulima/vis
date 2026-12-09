@@ -331,6 +331,17 @@ const execute = async (toolbox: Toolbox<Console, SecretsOptions>): Promise<void>
 
     const mode = await resolveScanMode(flags, args, root, toolbox.process.cwd, toolbox.process.stdin);
     const history = mode.kind === "history";
+    // `ScanOptions.baseline` also accepts an inline Finding[]/fingerprint Set, but this
+    // command only resolves a baseline file path (see resolveScanOptions), so narrow to
+    // the string form and fall back to the default path otherwise.
+    const baselineFullPath = typeof scanOptions.baseline === "string" ? scanOptions.baseline : join(root, DEFAULT_BASELINE);
+    const printsBaselineDiff = format === "text" && !history && !flags.quiet && !flags.fix && !flags.updateBaseline && isAccessibleSync(baselineFullPath);
+
+    // The scan drops baselined findings before the diff sees them; have it hand
+    // them back so the diff counts them as unchanged rather than resolved.
+    if (printsBaselineDiff) {
+        scanOptions.reportSuppressed = true;
+    }
 
     if (mode.kind === "files" && mode.files.length === 0) {
         if (!flags.quiet) {
@@ -400,11 +411,6 @@ const execute = async (toolbox: Toolbox<Console, SecretsOptions>): Promise<void>
 
     const { findings } = outcome;
 
-    // `ScanOptions.baseline` also accepts an inline Finding[]/fingerprint Set, but this
-    // command only resolves a baseline file path (see resolveScanOptions), so narrow to
-    // the string form and fall back to the default path otherwise.
-    const baselineFullPath = typeof scanOptions.baseline === "string" ? scanOptions.baseline : join(root, DEFAULT_BASELINE);
-
     if (flags.updateBaseline) {
         const count = writeBaseline(findings, baselineFullPath, root, { replace: flags.replaceBaseline });
 
@@ -415,8 +421,10 @@ const execute = async (toolbox: Toolbox<Console, SecretsOptions>): Promise<void>
 
     await emitReports(outcome, context);
 
-    if (format === "text" && !history && !flags.quiet && isAccessibleSync(baselineFullPath)) {
-        printBaselineDiff(diffBaseline(findings, baselineFullPath, root));
+    if (printsBaselineDiff) {
+        const baselined = outcome.suppressed.filter((finding) => finding.suppressedBy === "baseline");
+
+        printBaselineDiff(diffBaseline([...findings, ...baselined], baselineFullPath, root));
     }
 
     if (findings.length > 0) {

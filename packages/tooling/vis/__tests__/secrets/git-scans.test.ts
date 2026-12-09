@@ -38,6 +38,9 @@ const createRepo = (): { git: (...arguments_: string[]) => string; repo: string 
     return { git, repo };
 };
 
+// eslint-disable-next-line no-control-regex -- matches the ANSI colour codes of the baseline diff line
+const stripColours = (text: string): string => text.replaceAll(/\u001B\[[\d;]*m/g, "");
+
 const runSecrets = async (options: SecretsFlags, workspaceRoot: string): Promise<void> => {
     await (execute as unknown as (toolbox: Partial<Toolbox>) => Promise<void>)({
         argument: [],
@@ -211,6 +214,36 @@ describe("vis secrets git modes", () => {
         await runSecrets({ baseline: ".secrets-baseline.json", format: "json", quiet: true, staged: true }, repo);
 
         expect(process.exitCode).toBeUndefined();
+    });
+
+    it("counts baselined findings as unchanged in the baseline diff and writes the baseline masked", async () => {
+        expect.assertions(4);
+
+        const { repo } = createRepo();
+
+        writeFileSync(join(repo, "known.ts"), `t = "${FAKE_PAT}"\n`);
+        vi.spyOn(process, "cwd").mockReturnValue(repo);
+        vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+
+        await runSecrets({ baseline: ".secrets-baseline.json", quiet: true, updateBaseline: true }, repo);
+
+        await expect(readFile(join(repo, ".secrets-baseline.json"), "utf8")).resolves.not.toContain(FAKE_PAT);
+
+        const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+        process.exitCode = undefined;
+        await runSecrets({ baseline: ".secrets-baseline.json" }, repo);
+
+        const stderrText = (): string => stripColours(stderr.mock.calls.map(([chunk]) => String(chunk)).join(""));
+
+        expect(stderrText()).toContain("baseline diff: +0 new · 1 unchanged · -0 resolved");
+        expect(process.exitCode).toBeUndefined();
+
+        stderr.mockClear();
+        writeFileSync(join(repo, "fresh.ts"), `u = "${OTHER_PAT}"\n`);
+        await runSecrets({ baseline: ".secrets-baseline.json" }, repo);
+
+        expect(stderrText()).toContain("+1 new · 1 unchanged · -0 resolved");
     });
 
     it("--history fails when git cannot read an object", async () => {
