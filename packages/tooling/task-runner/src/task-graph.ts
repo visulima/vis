@@ -1,4 +1,4 @@
-import type { NativeDependsOnRule, NativeProjectFacts, NativeTargetFacts } from "./native-binding";
+import type { NativeBindings, NativeDependsOnRule, NativeProjectFacts, NativeTargetFacts } from "./native-binding";
 import { loadNativeBindings } from "./native-binding";
 import type { OutputSpec, ProjectGraph, TargetConfiguration, TargetDependencyConfig, Task, TaskGraph, TaskTarget, WorkspaceConfiguration } from "./types";
 
@@ -262,7 +262,7 @@ const collectProjectFacts = (initialTasks: Task[], options: CreateTaskGraphOptio
 const createTaskGraph = (initialTasks: Task[], options: CreateTaskGraphOptions): TaskGraph => {
     const { projectGraph, targetDefaults, workspace } = options;
     const projects = collectProjectFacts(initialTasks, options);
-    const resolved = (loadNativeBindings() as NonNullable<ReturnType<typeof loadNativeBindings>>).resolveTaskGraph({
+    const resolved = (loadNativeBindings() as NativeBindings).resolveTaskGraph({
         edges: projects.map(({ name }) => {
             const dependencies = projectGraph.dependencies[name];
 
