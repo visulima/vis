@@ -520,6 +520,7 @@ const runRelease = async ({ fs, logger, options, workspaceRoot }: Toolbox<Consol
                     syncLockfile: async () => {
                         await syncLockfile(ctx);
                     },
+                    syncWithPnpm: ctx.pm.id === "pnpm",
                 });
 
                 if (rebases > 0) {
