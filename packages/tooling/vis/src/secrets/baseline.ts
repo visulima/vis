@@ -128,14 +128,17 @@ const normaliseEntry = (entry: Finding): Finding => {
 
 const maskEntry = (entry: Finding): Finding => maskFinding(normaliseEntry(entry));
 
-/** The content hash of an entry's real value: stored on a masked entry, computed on any other. */
-const exactFingerprint = (entry: Finding): string => {
+/** The content hash of its real value that a masked entry carries. */
+const storedFingerprint = (entry: Finding): string | undefined => {
     const { fingerprint: stored } = entry as { fingerprint?: unknown };
 
-    return typeof stored === "string" ? stored : fingerprint(normaliseEntry(entry));
+    return typeof stored === "string" ? stored : undefined;
 };
 
-const hasStoredFingerprint = (entry: Finding): boolean => typeof (entry as { fingerprint?: unknown }).fingerprint === "string";
+/** The content hash of an entry's real value: stored on a masked entry, computed on any other. */
+const exactFingerprint = (entry: Finding): string => storedFingerprint(entry) ?? fingerprint(normaliseEntry(entry));
+
+const hasStoredFingerprint = (entry: Finding): boolean => storedFingerprint(entry) !== undefined;
 
 /**
  * The keys a baseline entry suppresses under, as the scanner indexes a baseline file. An
