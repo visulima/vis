@@ -177,6 +177,9 @@ describe("generateWorkflowFiles — GitHub", () => {
         expect(releaseJob).toContain(`- run: ${install}\n`);
         expect(releaseJob).not.toContain("run build");
         expect(releaseJob.indexOf(install)).toBeLessThan(releaseJob.indexOf("vis release ci release"));
+        // The build artifact cannot replace tracked files the release job runs.
+        expect(releaseJob.indexOf("- run: git checkout -- .")).toBeGreaterThan(releaseJob.indexOf("download-artifact"));
+        expect(releaseJob.indexOf("- run: git checkout -- .")).toBeLessThan(releaseJob.indexOf("vis release ci release"));
     });
 
     it("pins every action to a commit", () => {
