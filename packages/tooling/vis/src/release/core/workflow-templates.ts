@@ -87,6 +87,7 @@ jobs:
         steps:
             - uses: ${usesPinned(GITHUB_ACTIONS.checkout)}
               with:
+                  fetch-depth: 0
                   persist-credentials: false
 
             - uses: ${usesPinned(GITHUB_ACTIONS.setupNode)}
@@ -97,13 +98,14 @@ ${githubPmSetup(options.packageManager)}            - run: ${CI_PACKAGE_MANAGER_
             - run: ${buildCmd(options.packageManager)}
 
             # Narrow \`path\` to your build output (for example packages/*/dist) to keep the artifact small.
+            # Hidden files (.npmrc, .pnpmfile.cjs, …) stay out on purpose, and executable bits are not kept.
             - uses: ${usesPinned(GITHUB_ACTIONS.uploadArtifact)}
               with:
                   name: build
                   path: |
                       .
                       !**/node_modules/**
-                  retention-days: 1
+                  retention-days: 7
 
     release:
         needs: build
@@ -128,6 +130,10 @@ ${githubPmSetup(options.packageManager)}            # No lifecycle scripts next 
             - uses: ${usesPinned(GITHUB_ACTIONS.downloadArtifact)}
               with:
                   name: build
+
+            # Keep only what the build added: every tracked file (vis.config.ts and the
+            # rest of the configuration this job runs) comes back from the commit.
+            - run: git checkout -- .
 
             - run: ${CI_PACKAGE_MANAGER_COMMANDS[options.packageManager].exec} vis release ci release
               env:
