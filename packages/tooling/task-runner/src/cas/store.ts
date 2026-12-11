@@ -1,114 +1,46 @@
-import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
-import { pipeline } from "node:stream/promises";
-
-import { dirname } from "@visulima/path";
-
 import type { CasDigest } from "../backends/types";
-import { uniqueId } from "../utils";
+import type { NativeBindings } from "../native-binding";
+import { loadNativeBindings } from "../native-binding";
 import { digestFile } from "./digest";
 import { casBlobPath, tmpDirectory } from "./paths";
+
+const native = (): NativeBindings => loadNativeBindings() as NativeBindings;
 
 /**
  * Returns `true` if the CAS blob already exists on disk for the given
  * digest. Caller uses this for `FindMissingBlobs`-style elision and to
  * avoid re-uploading bytes the local cache already holds.
  */
-export const containsBlob = async (root: string, digest: CasDigest): Promise<boolean> => {
-    try {
-        const stats = await stat(casBlobPath(root, digest.hash));
-
-        return stats.isFile() && stats.size === digest.sizeBytes;
-    } catch {
-        return false;
-    }
-};
+export const containsBlob = (root: string, digest: CasDigest): Promise<boolean> => native().casContainsBlob(casBlobPath(root, digest.hash), digest.sizeBytes);
 
 /**
- * Stream a CAS blob from a source path into the store. The blob is
+ * Copy a CAS blob from a source path into the store. The blob is
  * staged under `v2/tmp/` and renamed into `v2/cas/&lt;aa>/&lt;digest>` after
  * the bytes land. Idempotent: a concurrent writer racing on the same
- * digest results in two POSIX renames over byte-identical content,
- * which is atomic per POSIX. On Windows we treat `EEXIST` as success.
+ * digest results in two renames over byte-identical content; one that
+ * finds the blob already there (`EEXIST` on Windows) counts as a success.
+ * A blob already in the store is touched instead.
  *
  * `digest.hash` is trusted — the caller is responsible for computing
  * the sha256 of the source file first. Re-hashing here would double
  * the IO on every put.
  */
-export const putBlobFromFile = async (root: string, digest: CasDigest, sourcePath: string): Promise<void> => {
-    const finalPath = casBlobPath(root, digest.hash);
-
-    if (await containsBlob(root, digest)) {
-        await touchBlob(root, digest).catch(() => {});
-
-        return;
-    }
-
-    const stagingPath = await stageBlob(root, sourcePath);
-
-    try {
-        await mkdir(dirname(finalPath), { recursive: true });
-        await rename(stagingPath, finalPath);
-    } catch (error) {
-        await rm(stagingPath, { force: true }).catch(() => {});
-
-        if (!isAlreadyExistsError(error)) {
-            throw error;
-        }
-    }
-};
+export const putBlobFromFile = (root: string, digest: CasDigest, sourcePath: string): Promise<void> =>
+    native().casPutBlobFromFile(casBlobPath(root, digest.hash), tmpDirectory(root), digest.sizeBytes, sourcePath);
 
 /**
  * Same as {@link putBlobFromFile} but for in-memory bytes. Used for
- * tiny payloads (the AC entry's stdout digest, tree protos) where
- * streaming would be more code than it's worth.
+ * tiny payloads (the AC entry's stdout digest, tree protos).
  */
-export const putBlobFromBytes = async (root: string, digest: CasDigest, bytes: Buffer): Promise<void> => {
-    const finalPath = casBlobPath(root, digest.hash);
-
-    if (await containsBlob(root, digest)) {
-        await touchBlob(root, digest).catch(() => {});
-
-        return;
-    }
-
-    const tmpDirectoryPath = tmpDirectory(root);
-    const stagingPath = `${tmpDirectoryPath}/${uniqueId()}`;
-
-    await mkdir(tmpDirectoryPath, { recursive: true });
-    await writeFile(stagingPath, bytes);
-
-    try {
-        await mkdir(dirname(finalPath), { recursive: true });
-        await rename(stagingPath, finalPath);
-    } catch (error) {
-        await rm(stagingPath, { force: true }).catch(() => {});
-
-        if (!isAlreadyExistsError(error)) {
-            throw error;
-        }
-    }
-};
+export const putBlobFromBytes = (root: string, digest: CasDigest, bytes: Buffer): Promise<void> =>
+    native().casPutBlobFromBytes(casBlobPath(root, digest.hash), tmpDirectory(root), digest.sizeBytes, bytes);
 
 /**
- * Materialize a CAS blob to a destination path. Streams; safe for
+ * Materialize a CAS blob to a destination path, copied natively, so it is safe for
  * large outputs. Returns `false` if the blob isn't in the local store.
  */
-export const fetchBlobToFile = async (root: string, digest: CasDigest, destinationPath: string): Promise<boolean> => {
-    const sourcePath = casBlobPath(root, digest.hash);
-
-    try {
-        await stat(sourcePath);
-    } catch {
-        return false;
-    }
-
-    await mkdir(dirname(destinationPath), { recursive: true });
-    await pipeline(createReadStream(sourcePath), createWriteStream(destinationPath));
-    await touchBlob(root, digest).catch(() => {});
-
-    return true;
-};
+export const fetchBlobToFile = (root: string, digest: CasDigest, destinationPath: string): Promise<boolean> =>
+    native().casFetchBlob(casBlobPath(root, digest.hash), destinationPath);
 
 /**
  * Verify a blob's bytes match its expected digest. Used during legacy
@@ -128,40 +60,4 @@ export const verifyBlob = async (filePath: string, expected: CasDigest): Promise
  * referenced by any AC entry. Touching on hit means LRU tracks real
  * usage rather than write-time.
  */
-export const touchBlob = async (root: string, digest: CasDigest): Promise<void> => {
-    const now = new Date();
-
-    await utimes(casBlobPath(root, digest.hash), now, now);
-};
-
-const stageBlob = async (root: string, sourcePath: string): Promise<string> => {
-    const tmpDirectoryPath = tmpDirectory(root);
-    const stagingPath = `${tmpDirectoryPath}/${uniqueId()}`;
-
-    await mkdir(tmpDirectoryPath, { recursive: true });
-
-    try {
-        await pipeline(createReadStream(sourcePath), createWriteStream(stagingPath));
-    } catch (error) {
-        // Pipeline failure (ENOSPC, source vanished mid-copy, write
-        // stream error) used to leak the half-written staging file
-        // in `v2/tmp/` because the cleanup lived in
-        // `putBlobFromFile`'s try/catch, which never runs if
-        // `stageBlob` itself throws.
-        await rm(stagingPath, { force: true }).catch(() => {});
-
-        throw error;
-    }
-
-    return stagingPath;
-};
-
-const isAlreadyExistsError = (error: unknown): boolean => {
-    if (typeof error !== "object" || error === null) {
-        return false;
-    }
-
-    const { code } = error as { code?: string };
-
-    return code === "EEXIST" || code === "ENOTEMPTY";
-};
+export const touchBlob = (root: string, digest: CasDigest): Promise<void> => native().casTouch(casBlobPath(root, digest.hash));

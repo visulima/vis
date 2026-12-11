@@ -36,8 +36,8 @@ import { createTar, parseTar } from "nanotar";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { nativeRunRestoreOutputs, nativeRunWriteOutputs } from "../../index.js";
-import { Cache } from "../../src/cache";
 import { resolveOutputs } from "../../src/output-resolver";
+import { LegacyCache } from "../parity/fixtures/legacy-cache";
 
 // A stale binary without the probes must fail this suite, not skip it.
 if (typeof nativeRunWriteOutputs !== "function" || typeof nativeRunRestoreOutputs !== "function") {
@@ -257,7 +257,7 @@ const run = async (case_: Case): Promise<Run> => {
 
         if (kind === "typescript") {
             // eslint-disable-next-line no-await-in-loop -- one case at a time: each step reads what the one before wrote
-            await new Cache({ cacheDirectory, workspaceRoot: source }).put(HASH, "", case_.outputs, 0);
+            await new LegacyCache({ cacheDirectory, workspaceRoot: source }).put(HASH, "", case_.outputs, 0);
 
             stored[kind] = existsSync(join(entryDirectory, MANIFEST)) ? (JSON.parse(readFileSync(join(entryDirectory, MANIFEST), "utf8")) as string[]) : null;
         } else {
@@ -301,7 +301,7 @@ const run = async (case_: Case): Promise<Run> => {
 
             if (restorer === "typescript") {
                 // eslint-disable-next-line no-await-in-loop -- one case at a time: each step reads what the one before wrote
-                restored = await new Cache({ cacheDirectory: join(base, store, "cache"), workspaceRoot: target }).restoreOutputs(HASH, [], case_.options);
+                restored = await new LegacyCache({ cacheDirectory: join(base, store, "cache"), workspaceRoot: target }).restoreOutputs(HASH, [], case_.options);
             } else {
                 const answer = nativeRunRestoreOutputs(target, entryDirectory, case_.options?.preserveMtime, case_.options?.preservePerms);
 
@@ -1230,7 +1230,7 @@ describe.skipIf(isWindows)("outputs, archive entries with unusual names", () => 
             const restored
                 = restorer === "typescript"
                     // eslint-disable-next-line no-await-in-loop -- one case at a time: each step reads what the one before wrote
-                    ? await new Cache({ cacheDirectory, workspaceRoot: target }).restoreOutputs(HASH, [])
+                    ? await new LegacyCache({ cacheDirectory, workspaceRoot: target }).restoreOutputs(HASH, [])
                     : nativeRunRestoreOutputs(target, entryDirectory, undefined, undefined).restored;
 
             results.push({ leaves: leftovers(join(entryBase, restorer)), restored, tree: snapshot(target) });
@@ -1268,7 +1268,7 @@ describe.skipIf(isWindows)("outputs, archive entries with unusual names", () => 
             const restored
                 = restorer === "typescript"
                     // eslint-disable-next-line no-await-in-loop -- one case at a time: each step reads what the one before wrote
-                    ? await new Cache({ cacheDirectory, workspaceRoot: target }).restoreOutputs(HASH, [])
+                    ? await new LegacyCache({ cacheDirectory, workspaceRoot: target }).restoreOutputs(HASH, [])
                     : nativeRunRestoreOutputs(target, entryDirectory, undefined, undefined).restored;
 
             expect(restored).toBe(false);

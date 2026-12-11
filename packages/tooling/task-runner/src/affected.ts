@@ -9,6 +9,8 @@ import { matchesGlob } from "node:path";
 // path utilities not needed - git returns workspace-relative paths
 import type { ExternalInputDefinition } from "./external-inputs";
 import { computeExternalInputHashes, findChangedExternalInputs, projectsForExternalPatterns } from "./external-inputs";
+import type { NativeBindings } from "./native-binding";
+import { loadNativeBindings } from "./native-binding";
 import type { AffectedScope, ProjectConfiguration, ProjectGraph } from "./types";
 
 /**
@@ -145,39 +147,6 @@ interface AffectedResult {
 const isWorkspaceRoot = (root: string): boolean => root === "" || root === ".";
 
 /**
- * Determines which project owns a given file path (relative to workspace root).
- * Returns undefined if the file is outside all projects (global file).
- *
- * A workspace-root project (`root: "."`) never owns a file here. A file outside
- * every other project — a root `tsconfig.json`, the lockfile — is shared by the
- * whole workspace, so it stays a global change instead of affecting only the
- * root project.
- */
-const findProjectForFile = (filePath: string, projects: Record<string, ProjectConfiguration>): string | undefined => {
-    let bestMatch: string | undefined;
-    let bestLength = 0;
-
-    for (const [name, config] of Object.entries(projects)) {
-        const { root } = config;
-
-        if (isWorkspaceRoot(root)) {
-            continue;
-        }
-
-        // Check if file is within this project's root
-        if (
-            (filePath.startsWith(`${root}/`) || filePath === root) // Prefer the most specific (longest) match
-            && root.length > bestLength
-        ) {
-            bestMatch = name;
-            bestLength = root.length;
-        }
-    }
-
-    return bestMatch;
-};
-
-/**
  * Builds a map from each project to the set of projects that depend on it (reverse/downstream).
  */
 const buildReverseDependencyMap = (projectGraph: ProjectGraph): Map<string, Set<string>> => {
@@ -221,69 +190,28 @@ const buildForwardDependencyMap = (projectGraph: ProjectGraph): Map<string, Set<
 };
 
 /**
- * Expands the affected set in a given direction using BFS with depth control.
- * Only seed projects (the initially changed ones) are expanded at depth 0.
- * For "direct" scope, only immediate neighbors are included.
- * For "deep" scope, all transitive neighbors are included.
- */
-const expandInDirection = (affected: Set<string>, seeds: Set<string>, adjacency: Map<string, Set<string>>, scope: "deep" | "direct"): Set<string> => {
-    const added = new Set<string>();
-    const visited = new Set(seeds);
-    const queue = [...seeds];
-
-    while (queue.length > 0) {
-        const project = queue.shift() as string;
-        const neighbors = adjacency.get(project);
-
-        if (!neighbors) {
-            continue;
-        }
-
-        for (const neighbor of neighbors) {
-            if (!visited.has(neighbor)) {
-                visited.add(neighbor);
-                affected.add(neighbor);
-                added.add(neighbor);
-
-                if (scope === "deep") {
-                    queue.push(neighbor);
-                }
-                // "direct" → only seeds expand, so neighbors are not enqueued
-            }
-        }
-    }
-
-    return added;
-};
-
-/**
  * Expands a set of changed projects based on upstream/downstream scope settings.
  * Returns a new set containing all affected projects.
+ *
+ * Breadth first from the changed projects, natively: downstream follows the projects that depend on a changed one,
+ * upstream the projects a changed one depends on. A "direct" scope adds immediate neighbours only, "deep" every
+ * transitive one.
  */
 const expandAffected = (
     changedProjects: Set<string>,
     projectGraph: ProjectGraph,
     options: { downstream: AffectedScope; upstream: AffectedScope },
 ): { affected: Set<string>; downstream: Set<string>; upstream: Set<string> } => {
-    const affected = new Set(changedProjects);
-    let downstream = new Set<string>();
-    let upstream = new Set<string>();
+    const entries = Object.entries(projectGraph.dependencies);
+    const expansion = (loadNativeBindings() as NativeBindings).expandAffected(
+        [...changedProjects],
+        entries.map(([project]) => project),
+        entries.map(([, dependencies]) => dependencies.map((dependency) => dependency.target)),
+        options.downstream,
+        options.upstream,
+    );
 
-    // Downstream: projects that depend on changed projects (dependents)
-    if (options.downstream !== "none") {
-        const reverseDeps = buildReverseDependencyMap(projectGraph);
-
-        downstream = expandInDirection(affected, changedProjects, reverseDeps, options.downstream);
-    }
-
-    // Upstream: projects that changed projects depend on (dependencies)
-    if (options.upstream !== "none") {
-        const forwardDeps = buildForwardDependencyMap(projectGraph);
-
-        upstream = expandInDirection(affected, changedProjects, forwardDeps, options.upstream);
-    }
-
-    return { affected, downstream, upstream };
+    return { affected: new Set(expansion.affected), downstream: new Set(expansion.downstream), upstream: new Set(expansion.upstream) };
 };
 
 /**
@@ -415,21 +343,26 @@ const getAffectedProjects = async (options: AffectedOptions): Promise<AffectedRe
     const ignoredFiles: string[] = [];
     let globalChange = false;
 
-    for (const file of changedFiles) {
-        const owners = fileOwners && Object.hasOwn(fileOwners, file) ? fileOwners[file] : undefined;
+    // Which project owns each file: a `fileOwners` entry first, otherwise the most specific project root the file is
+    // in. A workspace-root project (`root: "."`) never owns a file here: a file outside every other project (a root
+    // `tsconfig.json`, the lockfile) is shared by the whole workspace and stays a global change.
+    const listedOwners = Object.entries(fileOwners ?? {}).filter(([, owners]) => Boolean(owners));
+    const projectRoots = Object.entries(projects);
+    const fileOwnership = (loadNativeBindings() as NativeBindings).classifyChangedFiles(
+        changedFiles,
+        projectRoots.map(([name]) => name),
+        projectRoots.map(([, config]) => config.root),
+        listedOwners.map(([file]) => file),
+        listedOwners.map(([, owners]) => owners),
+    );
 
-        if (owners) {
-            for (const owner of owners) {
+    for (const [index, file] of changedFiles.entries()) {
+        const ownership = fileOwnership[index] as { kind: string; projects: string[] };
+
+        if (ownership.kind !== "nobody") {
+            for (const owner of ownership.projects) {
                 changedProjects.add(owner);
             }
-
-            continue;
-        }
-
-        const project = findProjectForFile(file, projects);
-
-        if (project) {
-            changedProjects.add(project);
         } else if (ignoredPatterns?.some((pattern) => matchesGlob(file, pattern))) {
             ignoredFiles.push(file);
 

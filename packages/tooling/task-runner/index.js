@@ -716,10 +716,27 @@ if (!nativeBinding) {
   throw new Error(`Failed to load native binding`)
 }
 
-const { ConcurrentRun, collectFiles, computeTaskHash, findAllCycles, findBackEdges, findCycle, getDependentTasks, getMainWorktreeRoot, getTransitiveDeps, hashCommand, hashEnvVar, hashFile, hashFilesBatch, hashFilesInDirectory, hashGlobalInputs, hashString, hashStrings, hashTaskCommand, isLinkedWorktree, nativeConfiguredTaskGraph, nativeRunLookupEntry, nativeRunRestoreOutputs, nativeRunTaskKeys, nativeRunWriteEntry, nativeRunWriteOutputs, resetWorktreeCache, runConcurrent, runConcurrentBatch, startConcurrent, topologicalSort, trackWithSeccomp } = nativeBinding
+const { ConcurrentRun, cacheGet, cachePrune, cachePut, cacheReadTaskIndex, cacheRestoreOutputs, cacheWriteTaskIndex, casContainsBlob, casDigestFile, casFetchBlob, casPutBlobFromBytes, casPutBlobFromFile, casReadText, casTouch, casWriteAtomic, classifyChangedFiles, collectFiles, computeTaskHash, expandAffected, extractImportSpecifiers, findAllCycles, findBackEdges, findCycle, getDependentTasks, getMainWorktreeRoot, getTransitiveDeps, hashCommand, hashEnvVar, hashFile, hashFileContents, hashFilesInDirectory, hashGlobalInputs, hashString, hashStrings, hashTaskCommand, isLinkedWorktree, listFiles, nativeConfiguredTaskGraph, nativeRunLookupEntry, nativeRunRestoreOutputs, nativeRunTaskKeys, nativeRunWriteEntry, nativeRunWriteOutputs, parsePnpmLockfile, parseYarnLockfile, resetWorktreeCache, resolveTaskGraph, startConcurrent, statFiles, taskWalkOrder, trackWithSeccomp } = nativeBinding
 export { ConcurrentRun }
+export { cacheGet }
+export { cachePrune }
+export { cachePut }
+export { cacheReadTaskIndex }
+export { cacheRestoreOutputs }
+export { cacheWriteTaskIndex }
+export { casContainsBlob }
+export { casDigestFile }
+export { casFetchBlob }
+export { casPutBlobFromBytes }
+export { casPutBlobFromFile }
+export { casReadText }
+export { casTouch }
+export { casWriteAtomic }
+export { classifyChangedFiles }
 export { collectFiles }
 export { computeTaskHash }
+export { expandAffected }
+export { extractImportSpecifiers }
 export { findAllCycles }
 export { findBackEdges }
 export { findCycle }
@@ -729,23 +746,26 @@ export { getTransitiveDeps }
 export { hashCommand }
 export { hashEnvVar }
 export { hashFile }
-export { hashFilesBatch }
+export { hashFileContents }
 export { hashFilesInDirectory }
 export { hashGlobalInputs }
 export { hashString }
 export { hashStrings }
 export { hashTaskCommand }
 export { isLinkedWorktree }
+export { listFiles }
 export { nativeConfiguredTaskGraph }
 export { nativeRunLookupEntry }
 export { nativeRunRestoreOutputs }
 export { nativeRunTaskKeys }
 export { nativeRunWriteEntry }
 export { nativeRunWriteOutputs }
+export { parsePnpmLockfile }
+export { parseYarnLockfile }
 export { resetWorktreeCache }
-export { runConcurrent }
-export { runConcurrentBatch }
+export { resolveTaskGraph }
 export { startConcurrent }
-export { topologicalSort }
+export { statFiles }
+export { taskWalkOrder }
 export { trackWithSeccomp }
 export const __napiBindingTarget = __napiLoadedBindingTarget

@@ -765,11 +765,23 @@ fn create_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
     options.open(path)
 }
 
+/// A mode without the owner's write bit makes a read-only file, as Node's `writeFile` with that mode does on Windows.
 #[cfg(not(unix))]
-fn create_file(path: &Path, _mode: Option<u32>) -> io::Result<File> {
-    OpenOptions::new().write(true).create(true).truncate(true).open(path)
-}
+fn create_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
 
+    const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
+
+    let mut options = OpenOptions::new();
+
+    options.write(true).create(true).truncate(true);
+
+    if mode.is_some_and(|mode| mode & 0o200 == 0) {
+        options.attributes(FILE_ATTRIBUTE_READONLY);
+    }
+
+    options.open(path)
+}
 /// The name clean-up the TypeScript tar reader applies to every entry before the traversal check.
 fn sanitize_path(path: &str) -> String {
     let mut normalized = path.replace('\\', "/");
@@ -866,8 +878,16 @@ fn copy_tree(from: &Path, to: &Path, preserve_mtime: bool) -> io::Result<()> {
 
     if preserve_mtime {
         if let Ok(modified) = metadata.modified() {
-            // A read-only handle is enough to set the times, except on Windows.
-            let handle = OpenOptions::new().write(cfg!(windows)).read(true).open(to)?;
+            // A read-only handle is enough to set the times, except on Windows, where FILE_WRITE_ATTRIBUTES is, also
+            // on a file the copy made read-only.
+            #[cfg(windows)]
+            let handle = {
+                use std::os::windows::fs::OpenOptionsExt;
+
+                OpenOptions::new().access_mode(0x100).open(to)?
+            };
+            #[cfg(not(windows))]
+            let handle = OpenOptions::new().read(true).open(to)?;
 
             handle.set_times(FileTimes::new().set_accessed(modified).set_modified(modified))?;
         }
@@ -876,21 +896,18 @@ fn copy_tree(from: &Path, to: &Path, preserve_mtime: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Removes a file, link or directory tree, best effort. A directory that is not writable is
-/// made writable first, which a plain removal (`rm -rf` in `restoreOutputsCompressed`) does not.
+/// Removes a file, link or directory tree, best effort. What a plain removal (`rm -rf` in
+/// `restoreOutputsCompressed`) cannot delete is made writable first: a directory that is not
+/// writable, or on Windows a read-only file on a filesystem such as FAT32, which has no deletion
+/// that ignores the attribute.
 fn remove_tree(path: &Path) {
     let Ok(metadata) = fs::symlink_metadata(path) else { return };
+    let remove = || if metadata.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
 
-    if !metadata.is_dir() {
-        let _ = fs::remove_file(path);
-
-        return;
-    }
-
-    if fs::remove_dir_all(path).is_err() {
+    if remove().is_err() {
         make_writable(path);
 
-        let _ = fs::remove_dir_all(path);
+        let _ = remove();
     }
 }
 
@@ -913,8 +930,55 @@ fn make_writable(path: &Path) {
     }
 }
 
+/// Clears the read-only attribute of every file in the tree, without following links or junctions. A file with
+/// another hard link keeps it: the attribute belongs to the file, so clearing it would make the other paths writable
+/// too, also when the removal then fails anyway.
 #[cfg(not(unix))]
-fn make_writable(_: &Path) {}
+fn make_writable(path: &Path) {
+    let Ok(metadata) = fs::symlink_metadata(path) else { return };
+
+    if metadata.is_symlink() {
+        return;
+    }
+
+    if metadata.is_dir() {
+        if let Ok(children) = fs::read_dir(path) {
+            for child in children.flatten() {
+                make_writable(&child.path());
+            }
+        }
+    } else if metadata.permissions().readonly() && has_one_link(path) {
+        let mut permissions = metadata.permissions();
+
+        // Windows has no world-writable bit: this only clears FILE_ATTRIBUTE_READONLY.
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+
+        let _ = fs::set_permissions(path, permissions);
+    }
+}
+
+/// Whether the file at `path` has exactly one name; `false` when that cannot be found out.
+#[cfg(windows)]
+fn has_one_link(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+
+    // FILE_READ_ATTRIBUTES, which no other handle's sharing mode can deny.
+    let Ok(file) = OpenOptions::new().access_mode(0x80).open(path) else { return false };
+    // SAFETY: an all-zero BY_HANDLE_FILE_INFORMATION is a valid value of the plain C struct.
+    let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `file` is an open handle for the duration of the call and `information` is writable.
+    let found = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } != 0;
+
+    found && information.nNumberOfLinks == 1
+}
+
+#[cfg(not(any(unix, windows)))]
+fn has_one_link(_: &Path) -> bool {
+    false
+}
 
 #[cfg(test)]
 mod tests {
@@ -1681,6 +1745,56 @@ mod tests {
         assert_eq!(fs::read_to_string(workspace.join("dist/a")).unwrap(), "new");
         assert!(!workspace.join("dist/sub/old").exists());
         assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[test]
+    fn remove_tree_removes_read_only_files() {
+        let scratch = Scratch::new("remove-read-only");
+        let tree = scratch.0.join("tree");
+        let single = scratch.0.join("single");
+
+        fs::create_dir_all(tree.join("sub")).unwrap();
+
+        for file in [tree.join("sub/a"), single.clone()] {
+            fs::write(&file, "x").unwrap();
+
+            let mut permissions = fs::metadata(&file).unwrap().permissions();
+
+            permissions.set_readonly(true);
+            fs::set_permissions(&file, permissions).unwrap();
+        }
+
+        remove_tree(&tree);
+        remove_tree(&single);
+
+        assert!(!tree.exists());
+        assert!(!single.exists());
+    }
+
+    // NTFS removes a read-only file anyway, so the fallback is called directly here.
+    #[cfg(windows)]
+    #[test]
+    fn remove_tree_fallback_leaves_a_hard_linked_file_read_only() {
+        let scratch = Scratch::new("remove-hard-link");
+        let tree = scratch.0.join("tree");
+        let outside = scratch.0.join("outside");
+
+        fs::create_dir_all(&tree).unwrap();
+        fs::write(tree.join("linked"), "x").unwrap();
+        fs::write(tree.join("single"), "x").unwrap();
+        fs::hard_link(tree.join("linked"), &outside).unwrap();
+
+        for file in [tree.join("linked"), tree.join("single")] {
+            let mut permissions = fs::metadata(&file).unwrap().permissions();
+
+            permissions.set_readonly(true);
+            fs::set_permissions(&file, permissions).unwrap();
+        }
+
+        make_writable(&tree);
+
+        assert!(fs::metadata(&outside).unwrap().permissions().readonly());
+        assert!(!fs::metadata(tree.join("single")).unwrap().permissions().readonly());
     }
 
     #[cfg(unix)]

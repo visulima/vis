@@ -5,7 +5,7 @@ import { createXxh3Hasher } from "@shared/xxh3";
 import { relative, resolve } from "@visulima/path";
 
 import type { FileAccess, TrackerKind } from "./file-access-tracker";
-import { hashFile, hashStrings, sortObjectKeys } from "./utils";
+import { hashFiles, hashStrings, sortObjectKeys } from "./utils";
 
 /**
  * Compiles one env-var pattern. A pattern is an exact name, or a name in
@@ -240,6 +240,11 @@ export class FingerprintManager {
         const readPaths = new Set<string>();
         const writePaths = new Set<string>();
 
+        // Hash every file the task read or stat'ed in one native batch, then walk the accesses in order.
+        const contentHashes = await this.#hashFilesWithCache(
+            accesses.filter((access) => access.type === "read" || access.type === "stat").map((access) => access.path),
+        );
+
         for (const access of accesses) {
             const relativePath = relative(this.#workspaceRoot, access.path);
 
@@ -254,8 +259,7 @@ export class FingerprintManager {
                     readPaths.add(relativePath);
 
                     if (!fileHashes[relativePath]) {
-                        // eslint-disable-next-line no-await-in-loop
-                        const hash = await this.#hashFileWithCache(access.path);
+                        const hash = contentHashes.get(access.path);
 
                         if (hash) {
                             fileHashes[relativePath] = hash;
@@ -360,20 +364,22 @@ export class FingerprintManager {
     ): Promise<CacheMissReason[] | undefined> {
         const reasons: CacheMissReason[] = [];
 
-        const fileCheckPromises = Object.entries(fingerprint.fileHashes).map(async ([relativePath, previousHash]) => {
-            const absolutePath = resolve(this.#workspaceRoot, relativePath);
-            const currentHash = await hashFile(absolutePath);
+        const storedFileHashes = Object.entries(fingerprint.fileHashes);
+        const fileCheckPromises = hashFiles(storedFileHashes.map(([relativePath]) => resolve(this.#workspaceRoot, relativePath))).then((currentHashes) =>
+            storedFileHashes.map(([relativePath, previousHash], index) => {
+                const currentHash = currentHashes[index];
 
-            if (!currentHash) {
-                return { detail: relativePath, previousHash, type: "file-deleted" as const };
-            }
+                if (!currentHash) {
+                    return { detail: relativePath, previousHash, type: "file-deleted" as const };
+                }
 
-            if (currentHash !== previousHash) {
-                return { currentHash, detail: relativePath, previousHash, type: "file-changed" as const };
-            }
+                if (currentHash !== previousHash) {
+                    return { currentHash, detail: relativePath, previousHash, type: "file-changed" as const };
+                }
 
-            return undefined;
-        });
+                return undefined;
+            }),
+        );
 
         // Parallelize missing file checks
         const missingCheckPromises = fingerprint.missingFiles.map(async (relativePath) => {
@@ -412,7 +418,7 @@ export class FingerprintManager {
         });
 
         const [fileResults, missingResults, directoryResults] = await Promise.all([
-            Promise.all(fileCheckPromises),
+            fileCheckPromises,
             Promise.all(missingCheckPromises),
             Promise.all(directoryCheckPromises),
         ]);
@@ -499,17 +505,15 @@ export class FingerprintManager {
         return ["Cache miss reasons:", ...reasons.map((reason) => `  - ${describeCacheMissReason(reason)}`)].join("\n");
     }
 
-    async #hashFileWithCache(filePath: string): Promise<string | undefined> {
-        const cached = this.#fileHashCache.get(filePath);
+    /** The content hash of each path, from the cache or hashed natively in one batch; a path that cannot be read has none. */
+    async #hashFilesWithCache(filePaths: string[]): Promise<Map<string, string | undefined>> {
+        const uncached = [...new Set(filePaths)].filter((filePath) => this.#fileHashCache.get(filePath) === undefined);
+        const hashes = await hashFiles(uncached);
 
-        if (cached !== undefined) {
-            return cached;
-        }
+        uncached.forEach((filePath, index) => {
+            this.#fileHashCache.set(filePath, hashes[index]);
+        });
 
-        const hash = (await hashFile(filePath)) ?? undefined;
-
-        this.#fileHashCache.set(filePath, hash);
-
-        return hash;
+        return new Map(filePaths.map((filePath) => [filePath, this.#fileHashCache.get(filePath)]));
     }
 }

@@ -35,12 +35,57 @@ interface NativeTaskHashDetails {
 
 interface NativeTaskGraph {
     edges: string[][];
-    task_ids: string[];
+    taskIds: string[];
 }
 
 interface NativeCycleResult {
     cycle: string[];
-    has_cycle: boolean;
+    hasCycle: boolean;
+}
+
+/** One `dependsOn` entry as the native resolver reads it. */
+interface NativeDependsOnRule {
+    forward?: boolean;
+    kind: "dependencies" | "projects" | "same";
+    selectors?: string[];
+    target: string;
+}
+
+interface NativeTargetFacts {
+    dependsOn: NativeDependsOnRule[];
+    has: boolean;
+    name: string;
+}
+
+interface NativeProjectFacts {
+    exists: boolean;
+    name: string;
+    own: boolean;
+    targets: NativeTargetFacts[];
+}
+
+interface NativeResolveInput {
+    edges: { dependencies: { target: string; type: string }[]; project: string }[];
+    projectOrder: string[];
+    projects: NativeProjectFacts[];
+    seeds: { id: string; project: string; target: string }[];
+}
+
+interface NativeResolvedTask {
+    dependencies: string[];
+    forward: boolean;
+    id: string;
+    parent?: string | null;
+    project: string;
+    seed?: number | null;
+    target: string;
+}
+
+interface NativeResolvedGraph {
+    brokenCycles: string[][];
+    roots: string[];
+    tasks: NativeResolvedTask[];
+    unmatchedSelectors: string[];
 }
 
 interface NativeConcurrentCommandConfig {
@@ -128,9 +173,60 @@ interface NativeConcurrentRun {
     write: (index: number, data: string) => boolean;
 }
 
+interface NativeFileOwner {
+    kind: "listed" | "nobody" | "project";
+    projects: string[];
+}
+
+interface NativeExpansion {
+    affected: string[];
+    downstream: string[];
+    upstream: string[];
+}
+
+interface NativeImportSpecifier {
+    specifier: string;
+    typeOnly: boolean;
+}
+
 interface NativeBindings {
+    /** `Cache.get`: the entry in `entryDirectory`, `null` when it is incomplete; `fingerprint` is the unparsed text. */
+    cacheGet: (entryDirectory: string) => Promise<{ code: number; fingerprint?: string; terminalOutput: string } | null>;
+    /** `Cache.removeOldEntries`: evicts by age at `nowMs`, then the oldest until the rest fit in `maxSize`. */
+    cachePrune: (cacheDirectory: string, nowMs: number, maxAgeMs: number, maxSize?: number) => Promise<void>;
+    /** `Cache.put`: resolves `null` once the entry is written, or why it was not. */
+    cachePut: (
+        cacheDirectory: string,
+        hash: string,
+        code: number,
+        terminalOutput: string,
+        fingerprint: string | undefined,
+        workspaceRoot: string,
+        outputPaths: string[],
+    ) => Promise<{ code?: string; dest?: string; errno?: number; message: string; path?: string; syscall?: string } | null>;
+    /** The hash `.task-index.json` holds for `taskId`, or `null`. */
+    cacheReadTaskIndex: (cacheDirectory: string, taskId: string) => Promise<string | null>;
+    /** `Cache.restoreOutputs`: whether the entry's outputs are in place (or it has none). */
+    cacheRestoreOutputs: (workspaceRoot: string, entryDirectory: string, preserveMtime?: boolean, preservePerms?: boolean) => Promise<boolean>;
+    /** Maps `taskId` to `hash` in `.task-index.json` under the cross-process index lock. */
+    cacheWriteTaskIndex: (cacheDirectory: string, taskId: string, hash: string) => Promise<void>;
+    // The v2 CAS and action cache; paths come from `cas/paths.ts`.
+    casContainsBlob: (blobPath: string, sizeBytes: number) => Promise<boolean>;
+    casDigestFile: (path: string) => Promise<{ hash: string; sizeBytes: number } | null>;
+    casFetchBlob: (blobPath: string, destination: string) => Promise<boolean>;
+    casPutBlobFromBytes: (blobPath: string, tmpDirectory: string, sizeBytes: number, bytes: Buffer) => Promise<void>;
+    casPutBlobFromFile: (blobPath: string, tmpDirectory: string, sizeBytes: number, sourcePath: string) => Promise<void>;
+    casReadText: (path: string) => Promise<string | null>;
+    casTouch: (path: string) => Promise<void>;
+    casWriteAtomic: (path: string, tmpDirectory: string, content: string) => Promise<void>;
+    /** `findProjectForFile` for each changed file, `fileOwners` first. */
+    classifyChangedFiles: (files: string[], rootNames: string[], roots: string[], ownerFiles: string[], owners: string[][]) => NativeFileOwner[];
     collectFiles: (directory: string) => string[];
     computeTaskHash: (details: NativeTaskHashDetails) => string;
+    /** `expandAffected` over the project graph given as its keys and their dependency targets. */
+    expandAffected: (changed: string[], projects: string[], dependencies: string[][], downstream: string, upstream: string) => NativeExpansion;
+    /** The import specifiers of each source file, `null` for one that cannot be read. */
+    extractImportSpecifiers: (paths: string[]) => Promise<(NativeImportSpecifier[] | null)[]>;
     findAllCycles: (graph: NativeTaskGraph) => string[][];
     findBackEdges: (graph: NativeTaskGraph) => string[][];
     // Graph operations
@@ -146,9 +242,10 @@ interface NativeBindings {
     hashEnvVar: (name: string, value: string) => string;
     // File hashing
     hashFile: (filePath: string) => string;
+    /** The content hash of each file, `null` for one that cannot be read, in the order of `paths`. */
+    hashFileContents: (paths: string[]) => Promise<(string | null)[]>;
 
-    hashFilesBatch: (filePaths: string[], workspaceRoot: string) => NativeFileHash[];
-    hashFilesInDirectory: (directory: string, workspaceRoot: string) => NativeFileHash[];
+    hashFilesInDirectory: (directory: string, workspaceRoot: string) => Promise<NativeFileHash[]>;
     hashGlobalInputs: (workspaceRoot: string, names: string[], extra: string[]) => string | null | undefined;
     hashString: (input: string) => string;
     hashStrings: (inputs: string[]) => string;
@@ -161,25 +258,25 @@ interface NativeBindings {
         overridesJson: string,
     ) => string;
     isLinkedWorktree: (workspaceRoot: string) => boolean;
+    /** The files below `root` by the rules of `collectFiles`, spelled from `spelling`. */
+    listFiles: (root: string, spelling: string, ignored: string[]) => Promise<{ files: string[]; rootIsFile: boolean }>;
 
+    /** `parsePnpmLockfile`, first occurrence of each name first. */
+    parsePnpmLockfile: (content: string) => { name: string; version: string }[];
+    /** `parseYarnLockfile`, first occurrence of each name first. */
+    parseYarnLockfile: (content: string) => { name: string; version: string }[];
     resetWorktreeCache: () => void;
+    resolveTaskGraph: (input: NativeResolveInput) => NativeResolvedGraph;
     // Concurrent process runner
-    runConcurrent: (
-        commands: NativeConcurrentCommandConfig[],
-        options: NativeConcurrentRunnerOptions,
-        onEvent: (event: NativeProcessEvent) => void,
-    ) => Promise<NativeConcurrentRunResult>;
-    runConcurrentBatch: (
-        commands: NativeConcurrentCommandConfig[],
-        options: NativeConcurrentRunnerOptions,
-        onLifecycle?: ((event: NativeProcessEvent) => void) | null,
-    ) => Promise<NativeConcurrentRunResult>;
     startConcurrent: (
         commands: NativeConcurrentCommandConfig[],
         options: NativeConcurrentRunnerOptions,
         onBatch?: ((batch: NativeProcessEventBatch) => void) | null,
     ) => NativeConcurrentRun;
-    topologicalSort: (graph: NativeTaskGraph) => string[];
+    /** The stat of each path (links followed), `null` for one that cannot be stat'ed, in the order of `paths`. */
+    statFiles: (paths: string[]) => Promise<({ isFile: boolean; mtimeMs: number; size: number } | null)[]>;
+    /** `walkTaskGraph`'s order; the dependency map comes as its keys and their lists, in entry order. */
+    taskWalkOrder: (taskIds: string[], dependencyIds: string[], dependencyLists: string[][]) => string[];
 
     /**
      * Windows-only: spawn the directly-exec'd `argv` suspended, inject
@@ -259,6 +356,27 @@ let nativeBindings: NativeBindings | undefined;
 let loadAttempted = false;
 let loadError: Error | undefined;
 
+/** The exports every load needs: the long-standing ones and those the cache, CAS and task graph moved onto. */
+const REQUIRED_EXPORTS = [
+    "hashCommand",
+    "hashTaskCommand",
+    "hashGlobalInputs",
+    "hashFile",
+    "startConcurrent",
+    "resolveTaskGraph",
+    "hashFileContents",
+    "statFiles",
+    "cacheGet",
+    "cachePut",
+    "cachePrune",
+    "cacheRestoreOutputs",
+    "cacheReadTaskIndex",
+    "cacheWriteTaskIndex",
+    "casDigestFile",
+    "casPutBlobFromFile",
+    "casWriteAtomic",
+] as const satisfies ReadonlyArray<keyof NativeBindings>;
+
 /**
  * Builds the hard-failure error for a missing/unusable native addon. The
  * addon is required: every supported platform ships a prebuilt binding, so a
@@ -306,18 +424,15 @@ const loadNativeBindings = (): NativeBindings | undefined => {
     try {
         const loaded = loadNativeRootBinding(import.meta.url) as NativeBindings;
 
-        // Validate that the loaded binding has the expected API surface.
-        // A stale .node binary may load successfully but be missing functions.
-        if (
-            typeof loaded.hashCommand === "function"
-            && typeof loaded.hashTaskCommand === "function"
-            && typeof loaded.hashGlobalInputs === "function"
-            && typeof loaded.hashFile === "function"
-            && typeof loaded.startConcurrent === "function"
-        ) {
+        // A stale .node binary may load successfully but be missing functions; name them instead of failing on first use.
+        const missing = REQUIRED_EXPORTS.filter((name) => typeof loaded[name] !== "function");
+
+        if (missing.length === 0) {
             nativeBindings = loaded;
         } else {
-            loadError = buildLoadError(new Error("native addon loaded but is missing expected exports (stale or version-mismatched binary)"));
+            loadError = buildLoadError(
+                new Error(`native addon loaded but is missing expected exports (stale or version-mismatched binary): ${missing.join(", ")}`),
+            );
         }
     } catch (error) {
         loadError = buildLoadError(error);
@@ -351,12 +466,15 @@ export type {
     NativeConcurrentRunnerOptions,
     NativeConcurrentRunResult,
     NativeCycleResult,
+    NativeDependsOnRule,
     NativeFileHash,
     NativeProcessEvent,
     NativeProcessEventBatch,
+    NativeProjectFacts,
     NativeSeccompFileAccess,
     NativeSeccompSpawnOptions,
     NativeSeccompTrackingResult,
+    NativeTargetFacts,
     NativeTaskGraph,
     NativeTaskHashDetails,
 };

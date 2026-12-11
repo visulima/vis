@@ -1,0 +1,135 @@
+//! The local cache for `Cache` (`src/cache.ts`): writing, reading and restoring an entry, the task-id index and the
+//! eviction of old entries, on the blocking pool so the event loop stays free.
+
+use std::path::{Path, PathBuf};
+
+use napi::bindgen_prelude::*;
+use napi_derive::napi;
+use task_runner_core as core;
+
+fn blocking_error(error: tokio::task::JoinError) -> Error {
+    Error::new(Status::GenericFailure, error.to_string())
+}
+
+/// Why `cachePut` wrote nothing: the message (without a `cache write failed:` prefix) and, for a file system failure,
+/// the properties of the Node error it is.
+#[napi(object, object_from_js = false)]
+pub struct CacheWriteFailure {
+    pub message: String,
+    pub code: Option<String>,
+    pub errno: Option<i32>,
+    pub syscall: Option<String>,
+    pub path: Option<String>,
+    pub dest: Option<String>,
+}
+
+/// Stores a task under `<cacheDir>/<hash>/`: exit code, terminal output, the fingerprint JSON when given, and the
+/// resolved `outputPaths` of `workspaceRoot` archived, staged in a temporary directory and swapped into place.
+/// Resolves `null` once written, or why it was not. A replaced entry is removed in the background.
+#[napi]
+pub async fn cache_put(
+    cache_dir: String,
+    hash: String,
+    code: i64,
+    terminal_output: String,
+    fingerprint: Option<String>,
+    workspace_root: String,
+    output_paths: Vec<String>,
+) -> Result<Option<CacheWriteFailure>> {
+    tokio::task::spawn_blocking(move || {
+        let workspace_root = PathBuf::from(workspace_root);
+        let contents = core::EntryContents {
+            code,
+            terminal_output: &terminal_output,
+            fingerprint: fingerprint.as_deref(),
+            outputs: Some((workspace_root.as_path(), output_paths.as_slice())),
+        };
+
+        core::put_entry(Path::new(&cache_dir), &hash, &contents).err().map(|error| {
+            let fields = error.node_fields().unwrap_or_default();
+
+            CacheWriteFailure {
+                message: error.detail(),
+                code: fields.code.map(str::to_owned),
+                errno: fields.errno,
+                syscall: (!fields.syscall.is_empty()).then_some(fields.syscall),
+                path: fields.path,
+                dest: fields.dest,
+            }
+        })
+    })
+    .await
+    .map_err(blocking_error)
+}
+
+/// Restores the outputs the entry in `entryDir` holds into `workspaceRoot`: `true` once they are in place or when the
+/// entry has none, `false` (and the workspace as it was) when the entry or a swap step failed.
+#[napi]
+pub async fn cache_restore_outputs(
+    workspace_root: String,
+    entry_dir: String,
+    preserve_mtime: Option<bool>,
+    preserve_perms: Option<bool>,
+) -> Result<bool> {
+    let options = core::RestoreOptions {
+        preserve_mtime: preserve_mtime.unwrap_or(true),
+        preserve_perms: preserve_perms.unwrap_or(true),
+    };
+
+    tokio::task::spawn_blocking(move || {
+        core::restore_outputs(Path::new(&workspace_root), Path::new(&entry_dir), options).is_ok()
+    })
+    .await
+    .map_err(blocking_error)
+}
+
+/// What `Cache.get` reads from an entry directory.
+#[napi(object, object_from_js = false)]
+pub struct StoredEntry {
+    pub code: i64,
+    pub terminal_output: String,
+    /// The text of `fingerprint.json`, unparsed; absent when the entry has none.
+    pub fingerprint: Option<String>,
+}
+
+/// The entry in `entryDir`, or `null` when it is incomplete (no `.commit`, no `code`, or a `code` that is not a
+/// number).
+#[napi]
+pub async fn cache_get(entry_dir: String) -> Result<Option<StoredEntry>> {
+    tokio::task::spawn_blocking(move || {
+        core::read_entry(Path::new(&entry_dir)).map(|entry| StoredEntry {
+            code: entry.code,
+            terminal_output: entry.terminal_output,
+            fingerprint: entry.fingerprint,
+        })
+    })
+    .await
+    .map_err(blocking_error)
+}
+
+/// The hash the task index of `cacheDir` holds for `taskId`, or `null`.
+#[napi]
+pub async fn cache_read_task_index(cache_dir: String, task_id: String) -> Result<Option<String>> {
+    tokio::task::spawn_blocking(move || core::read_task_index(Path::new(&cache_dir), &task_id))
+        .await
+        .map_err(blocking_error)
+}
+
+/// Maps `taskId` to `hash` in the task index of `cacheDir`, under the cross-process index lock. Rejects when the
+/// index cannot be written or the lock is not acquired within 10 s.
+#[napi]
+pub async fn cache_write_task_index(cache_dir: String, task_id: String, hash: String) -> Result<()> {
+    tokio::task::spawn_blocking(move || core::write_task_index(Path::new(&cache_dir), &task_id, &hash))
+        .await
+        .map_err(blocking_error)?
+        .map_err(|error| Error::new(Status::GenericFailure, error.to_string()))
+}
+
+/// Removes the entries of `cacheDir` older than `maxAgeMs` at `nowMs`, then the oldest until the rest fit in
+/// `maxSize` bytes when it is given. Never rejects.
+#[napi]
+pub async fn cache_prune(cache_dir: String, now_ms: f64, max_age_ms: f64, max_size: Option<f64>) -> Result<()> {
+    tokio::task::spawn_blocking(move || core::prune_entries(Path::new(&cache_dir), now_ms, max_age_ms, max_size))
+        .await
+        .map_err(blocking_error)
+}

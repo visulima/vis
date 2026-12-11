@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { nativeRunLookupEntry, nativeRunWriteEntry } from "../../index.js";
-import { Cache } from "../../src/cache";
+import { LegacyCache } from "../parity/fixtures/legacy-cache";
 
 // A stale binary without the probes must fail this suite, not skip it.
 if (typeof nativeRunWriteEntry !== "function" || typeof nativeRunLookupEntry !== "function") {
@@ -60,7 +60,7 @@ const cases: Case[] = [
 ];
 
 const cacheOf = (cacheDirectory: string, onWriteError?: (hash: string, error: unknown) => void): Cache =>
-    new Cache({ cacheDirectory, onWriteError, workspaceRoot: cacheDirectory });
+    new LegacyCache({ cacheDirectory, onWriteError, workspaceRoot: cacheDirectory });
 
 interface FileState {
     bytes: string;

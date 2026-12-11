@@ -1135,7 +1135,7 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             expectNativeEqualsNode(root);
         });
 
-        it("restores over a read-only directory: the tree is Node's, and Node leaves its old tree behind where the binary does not", () => {
+        it("restores over a read-only directory like Node, with no old tree left behind", () => {
             expect.hasAssertions();
 
             const root = stored(["{projectRoot}/dist"]);
@@ -1150,13 +1150,13 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             copyTree(root, backup);
 
             try {
-                // Node swaps the tree and cannot delete the read-only old one.
+                // Node restores through the same native swap as the binary, which clears the read-only old tree.
                 expect(runNode(root).task?.cacheStatus).toBe("HIT");
 
                 const nodeLeft = leftovers(root);
                 const nodeTree = tree(root, "packages/p1/dist");
 
-                expect(nodeLeft.some((path) => path.includes(".old-"))).toBe(true);
+                expect(nodeLeft).toStrictEqual([]);
 
                 removeTree(root);
                 copyTree(backup, root);
@@ -1170,7 +1170,7 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
                 expect(leftovers(root)).toStrictEqual([]);
             } finally {
                 removeTree(backup);
-                // Node's leftover is read-only and would stop the suite from removing the scratch directory.
+                // A read-only directory left by a failed run would stop the suite from removing the scratch directory.
                 spawnSync("chmod", ["-R", "u+rwX", root]);
             }
         });

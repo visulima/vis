@@ -1,5 +1,5 @@
 // eslint-disable-next-line n/no-unsupported-features/node-builtins -- stable in the Node 22.x runtimes we ship against
-import { glob, readFile, stat } from "node:fs/promises";
+import { glob, stat } from "node:fs/promises";
 
 // eslint-disable-next-line import/no-extraneous-dependencies -- bundled inline by packem from workspace devDependency
 import { xxh3Hash } from "@shared/xxh3";
@@ -7,7 +7,7 @@ import { isAbsolute, relative, resolve } from "@visulima/path";
 
 import { looksLikeInputUri, parseInputUri } from "./parse-input-uri";
 import type { FileSetInput, InputDefinition, NamedInputs, ProjectConfiguration, TargetConfiguration } from "./types";
-import { collectFiles } from "./utils";
+import { collectFiles, hashFiles } from "./utils";
 
 /**
  * A file-set input that resolves outside `workspaceRoot`, together with the
@@ -230,20 +230,11 @@ export const computeExternalInputHashes = async (inputs: ReadonlyArray<ExternalI
     for (const input of inputs) {
         // eslint-disable-next-line no-await-in-loop -- patterns are hashed sequentially to keep IO pressure predictable
         const files = await expandPattern(input.pattern);
-        const parts: string[] = [];
-
-        for (const file of files) {
-            try {
-                // eslint-disable-next-line no-await-in-loop -- per-file reads are bounded by the pattern's file count
-                const content = await readFile(file);
-
-                parts.push(`${file}:${xxh3Hash(content)}`);
-            } catch {
-                // Unreadable files contribute a stable marker so gaining or
-                // losing read permission still changes the snapshot.
-                parts.push(`${file}:__unreadable__`);
-            }
-        }
+        // eslint-disable-next-line no-await-in-loop -- patterns are hashed sequentially; each pattern's files are hashed as one native batch
+        const contentHashes = await hashFiles(files);
+        // Unreadable files contribute a stable marker so gaining or
+        // losing read permission still changes the snapshot.
+        const parts = files.map((file, index) => `${file}:${contentHashes[index] ?? "__unreadable__"}`);
 
         hashes[input.pattern] = xxh3Hash(Buffer.from(parts.join("\n"), "utf8"));
     }

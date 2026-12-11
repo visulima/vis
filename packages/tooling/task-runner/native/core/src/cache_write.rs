@@ -21,6 +21,7 @@ use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::cache_entry::is_hash;
+use crate::outputs::{write_outputs, OutputsError};
 
 /// Why an entry was not written. `Display` reads `cache write failed: <message>`, the text
 /// `default-task-runner.ts` hands to `onDiagnostic` for a failed `Cache.put`.
@@ -31,16 +32,36 @@ pub enum CacheWriteError {
     InvalidHash(String),
     /// The file system call that failed (`mkdir`, `write` or `rename`), on `path`; a `rename` moved `from` there.
     Io { operation: &'static str, path: PathBuf, from: Option<PathBuf>, source: io::Error },
+    /// The outputs could not be archived into the entry.
+    Outputs(OutputsError),
+}
+
+impl CacheWriteError {
+    /// The message without the `cache write failed: ` prefix, which a caller that adds its own uses.
+    pub fn detail(&self) -> String {
+        match self {
+            Self::InvalidHash(hash) => format!("{hash:?} is not a task hash"),
+            Self::Io { operation, path, from, source } => {
+                crate::node_error::message(source, operation, path, from.as_deref())
+            }
+            Self::Outputs(error) => error.to_string(),
+        }
+    }
+
+    /// The properties of the Node error a file system failure is, for a caller that rebuilds it; `None` otherwise.
+    pub fn node_fields(&self) -> Option<crate::node_error::Fields> {
+        match self {
+            Self::Io { operation, path, from, source } => {
+                Some(crate::node_error::fields(source, operation, path, from.as_deref()))
+            }
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for CacheWriteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidHash(hash) => write!(f, "cache write failed: {hash:?} is not a task hash"),
-            Self::Io { operation, path, source, .. } => {
-                write!(f, "cache write failed: {source} ({operation} {})", path.display())
-            }
-        }
+        write!(f, "cache write failed: {}", self.detail())
     }
 }
 
@@ -49,6 +70,7 @@ impl std::error::Error for CacheWriteError {
         match self {
             Self::InvalidHash(_) => None,
             Self::Io { source, .. } => Some(source),
+            Self::Outputs(error) => Some(error),
         }
     }
 }
@@ -110,7 +132,9 @@ fn write_entry_with(
     let entry = cache_dir.join(hash);
     let temporary = cache_dir.join(format!(".tmp-{hash}-{}", unique_id()));
 
-    match stage_and_swap(&entry, &temporary, code, terminal_output, &rename) {
+    let contents = EntryContents { code, terminal_output, fingerprint: None, outputs: None };
+
+    match stage_and_swap(&entry, &temporary, &contents, &rename) {
         Ok(cleanup) => Ok(WrittenEntry { cleanup }),
         Err(error) => {
             // `removeEntry(temporaryDirectory)`: best effort.
@@ -121,17 +145,61 @@ fn write_entry_with(
     }
 }
 
+/// Everything a cache entry holds.
+pub struct EntryContents<'a> {
+    pub code: i64,
+    pub terminal_output: &'a str,
+    /// `fingerprint.json`, the serialised fingerprint of an auto-fingerprinted task.
+    pub fingerprint: Option<&'a str>,
+    /// The workspace root and the resolved, workspace-relative output paths to archive into the entry.
+    pub outputs: Option<(&'a Path, &'a [String])>,
+}
+
+/// Stores a task under `<cache_dir>/<hash>/` as `Cache.put` does: [`write_entry`]'s staging and swap, with
+/// `fingerprint.json` and the outputs archive (`outputs.tar.br` and `outputs-manifest.json`, see
+/// [`write_outputs`]) in the staged entry too, all before `.commit`.
+///
+/// `hash` is any key `Cache.put`'s caller chose, as long as it names one entry directly inside the cache directory.
+pub fn put_entry(cache_dir: &Path, hash: &str, contents: &EntryContents<'_>) -> Result<WrittenEntry, CacheWriteError> {
+    // A colon names a drive or a stream on Windows only.
+    if matches!(hash, "" | "." | "..") || hash.contains(['/', '\\', '\0']) || (cfg!(windows) && hash.contains(':')) {
+        return Err(CacheWriteError::InvalidHash(hash.to_owned()));
+    }
+
+    let entry = cache_dir.join(hash);
+    let temporary = cache_dir.join(format!(".tmp-{hash}-{}", unique_id()));
+
+    match stage_and_swap(&entry, &temporary, contents, &|from: &Path, to: &Path| fs::rename(from, to)) {
+        Ok(cleanup) => Ok(WrittenEntry { cleanup }),
+        Err(error) => {
+            let _ = fs::remove_dir_all(&temporary);
+
+            Err(error)
+        }
+    }
+}
+
 fn stage_and_swap(
     entry: &Path,
     temporary: &Path,
-    code: i64,
-    terminal_output: &str,
+    contents: &EntryContents<'_>,
     rename: &impl Fn(&Path, &Path) -> io::Result<()>,
 ) -> Result<Option<JoinHandle<()>>, CacheWriteError> {
     fs::create_dir_all(temporary).map_err(io_error("mkdir", temporary))?;
 
-    write(&temporary.join("code"), code.to_string().as_bytes())?;
-    write(&temporary.join("terminalOutput"), terminal_output.as_bytes())?;
+    write(&temporary.join("code"), contents.code.to_string().as_bytes())?;
+    write(&temporary.join("terminalOutput"), contents.terminal_output.as_bytes())?;
+
+    if let Some((workspace_root, paths)) = contents.outputs {
+        if !paths.is_empty() {
+            write_outputs(workspace_root, temporary, paths).map_err(CacheWriteError::Outputs)?;
+        }
+    }
+
+    if let Some(fingerprint) = contents.fingerprint {
+        write(&temporary.join("fingerprint.json"), fingerprint.as_bytes())?;
+    }
+
     // The marker goes last: a reader that finds it finds a complete entry.
     write(&temporary.join(".commit"), b"")?;
 
@@ -395,7 +463,10 @@ mod tests {
         .err()
         .unwrap();
 
-        assert_eq!(error.to_string(), format!("cache write failed: disk full (rename {})", dir.join(HASH).display()));
+        let message = error.to_string();
+
+        assert!(message.starts_with("cache write failed: disk full, rename '"), "{message}");
+        assert!(message.ends_with(&format!("' -> '{}'", dir.join(HASH).display())), "{message}");
         assert_eq!(names(&dir), Vec::<String>::new());
         assert_eq!(lookup_entry(&dir, HASH), Ok(CacheLookup::Miss));
     }
@@ -463,6 +534,22 @@ mod tests {
 
         // Not even the cache directory was created.
         assert_eq!(names(&own), Vec::<String>::new());
+    }
+
+    #[test]
+    fn put_entry_keeps_keys_inside_the_cache_directory() {
+        let dir = cache("put-keys");
+        let contents = EntryContents { code: 0, terminal_output: "x", fingerprint: None, outputs: None };
+
+        for bad in ["", ".", "..", "../x", "/abs", "a\\b", "a\0"] {
+            assert!(matches!(put_entry(&dir, bad, &contents), Err(CacheWriteError::InvalidHash(_))), "{bad:?}");
+        }
+
+        assert_eq!(put_entry(&dir, "c:x", &contents).is_err(), cfg!(windows));
+
+        put_entry(&dir, "any-key", &contents).unwrap();
+        put_entry(&dir, "any-key", &contents).unwrap();
+        assert!(dir.join("any-key").is_dir());
     }
 
     #[test]

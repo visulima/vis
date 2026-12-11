@@ -1,10 +1,9 @@
-import { mkdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
-
-import { dirname } from "@visulima/path";
-
 import type { ActionResult } from "../backends/types";
-import { uniqueId } from "../utils";
+import type { NativeBindings } from "../native-binding";
+import { loadNativeBindings } from "../native-binding";
 import { acEntryPath, taskHashIndexPath, tmpDirectory } from "./paths";
+
+const native = (): NativeBindings => loadNativeBindings() as NativeBindings;
 
 /**
  * Atomically write an `ActionResult` JSON entry. Existence of the
@@ -15,26 +14,8 @@ import { acEntryPath, taskHashIndexPath, tmpDirectory } from "./paths";
  * The serialised JSON is human-readable: easier to inspect when
  * something goes sideways during local cache debugging.
  */
-export const writeActionEntry = async (root: string, actionHash: string, result: ActionResult): Promise<void> => {
-    const finalPath = acEntryPath(root, actionHash);
-    const tmpDirectoryPath = tmpDirectory(root);
-    const stagingPath = `${tmpDirectoryPath}/${uniqueId()}`;
-
-    await mkdir(tmpDirectoryPath, { recursive: true });
-    await mkdir(dirname(finalPath), { recursive: true });
-
-    const payload = `${JSON.stringify(result, null, 2)}\n`;
-
-    await writeFile(stagingPath, payload);
-
-    try {
-        await rename(stagingPath, finalPath);
-    } catch (error) {
-        await rm(stagingPath, { force: true }).catch(() => {});
-
-        throw error;
-    }
-};
+export const writeActionEntry = (root: string, actionHash: string, result: ActionResult): Promise<void> =>
+    native().casWriteAtomic(acEntryPath(root, actionHash), tmpDirectory(root), `${JSON.stringify(result, null, 2)}\n`);
 
 /**
  * Read an `ActionResult` JSON entry. Returns `null` on miss or any
@@ -44,13 +25,18 @@ export const writeActionEntry = async (root: string, actionHash: string, result:
  */
 export const readActionEntry = async (root: string, actionHash: string): Promise<ActionResult | null> => {
     const path = acEntryPath(root, actionHash);
+    const content = await native().casReadText(path);
+
+    if (content === null) {
+        return null;
+    }
 
     try {
-        const content = await readFile(path, "utf8");
         const parsed = JSON.parse(content) as ActionResult;
-        const now = new Date();
 
-        await utimes(path, now, now).catch(() => {});
+        await native()
+            .casTouch(path)
+            .catch(() => {});
 
         return parsed;
     } catch {
@@ -65,23 +51,8 @@ export const readActionEntry = async (root: string, actionHash: string): Promise
  * text file so it's trivial to read by hand and impossible to confuse
  * with a JSON payload.
  */
-export const writeTaskHashIndex = async (root: string, taskHash: string, actionHash: string): Promise<void> => {
-    const finalPath = taskHashIndexPath(root, taskHash);
-    const tmpDirectoryPath = tmpDirectory(root);
-    const stagingPath = `${tmpDirectoryPath}/${uniqueId()}`;
-
-    await mkdir(tmpDirectoryPath, { recursive: true });
-    await mkdir(dirname(finalPath), { recursive: true });
-    await writeFile(stagingPath, actionHash);
-
-    try {
-        await rename(stagingPath, finalPath);
-    } catch (error) {
-        await rm(stagingPath, { force: true }).catch(() => {});
-
-        throw error;
-    }
-};
+export const writeTaskHashIndex = (root: string, taskHash: string, actionHash: string): Promise<void> =>
+    native().casWriteAtomic(taskHashIndexPath(root, taskHash), tmpDirectory(root), actionHash);
 
 /**
  * Resolve a task hash to its action digest via the bridge file.
@@ -89,12 +60,7 @@ export const writeTaskHashIndex = async (root: string, taskHash: string, actionH
  * to legacy lookup or executes the task.
  */
 export const readTaskHashIndex = async (root: string, taskHash: string): Promise<string | null> => {
-    try {
-        const content = await readFile(taskHashIndexPath(root, taskHash), "utf8");
-        const trimmed = content.trim();
+    const content = await native().casReadText(taskHashIndexPath(root, taskHash));
 
-        return trimmed.length > 0 ? trimmed : null;
-    } catch {
-        return null;
-    }
+    return content?.trim() || null;
 };

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 // eslint-disable-next-line n/no-unsupported-features/node-builtins
 import { matchesGlob } from "node:path";
 
@@ -660,8 +660,7 @@ class InProcessTaskHasher implements TaskHasher {
     }
 
     /**
-     * Hashes all files matching a fileset pattern.
-     * Uses native Rust parallel hashing (via rayon) when available.
+     * Hashes all files matching a fileset pattern, walking and hashing natively in parallel off the event loop.
      */
     async #hashFileSet(task: Task, pattern: string, negationPatterns: string[] = []): Promise<Record<string, string>> {
         const project = this.#projects[task.target.project];
@@ -701,14 +700,8 @@ class InProcessTaskHasher implements TaskHasher {
         const isIncluded = (filePath: string): boolean => absolutePattern === undefined || matchesGlob(filePath, absolutePattern);
 
         try {
-            const fileHashes = this.#native.hashFilesInDirectory(absoluteBase, this.#workspaceRoot);
-            const incremental = this.#incrementalHasher;
-
-            // Populate the persistent snapshot with the native batch so
-            // subsequent runs can reuse these hashes. Stat in parallel — snapshot writes are
-            // ordered by completion and cheap enough that a sequential loop
-            // would dominate for large workspaces.
-            const recordPromises: Promise<void>[] = [];
+            const fileHashes = await this.#native.hashFilesInDirectory(absoluteBase, this.#workspaceRoot);
+            const recorded: { absPath: string; hash: string }[] = [];
 
             for (const { hash, path } of fileHashes) {
                 const absPath = resolve(this.#workspaceRoot, path);
@@ -724,28 +717,23 @@ class InProcessTaskHasher implements TaskHasher {
                 // deterministic across machines instead of embedding an
                 // absolute checkout path in the cache key.
                 result[isAbsolute(path) ? relative(this.#workspaceRoot, path) : path] = hash;
-
-                if (incremental) {
-                    recordPromises.push(
-                        stat(absPath)
-                            .then((s) => {
-                                if (s.isFile()) {
-                                    incremental.recordSnapshot(absPath, hash, s.mtimeMs, s.size);
-                                }
-
-                                return undefined;
-                            })
-                            .catch(() => {
-                                // Best-effort — missing or unreadable file just
-                                // means the snapshot misses next run. Not a
-                                // correctness issue.
-                            }),
-                    );
-                }
+                recorded.push({ absPath, hash });
             }
 
-            if (recordPromises.length > 0) {
-                await Promise.all(recordPromises);
+            // Populate the persistent snapshot so subsequent runs can reuse these hashes, with one native stat batch.
+            // A file that is gone or no file any more is left out: the snapshot misses it next run.
+            const incremental = this.#incrementalHasher;
+
+            if (incremental && recorded.length > 0) {
+                const stats = await this.#native.statFiles(recorded.map(({ absPath }) => absPath));
+
+                for (const [index, { absPath, hash }] of recorded.entries()) {
+                    const fileStat = stats[index];
+
+                    if (fileStat?.isFile) {
+                        incremental.recordSnapshot(absPath, hash, fileStat.mtimeMs, fileStat.size);
+                    }
+                }
             }
 
             return result;

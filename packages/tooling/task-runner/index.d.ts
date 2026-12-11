@@ -7,6 +7,79 @@
 export declare function collectFiles(dir: string): Array<string>;
 
 /**
+ * The entry in `entryDir`, or `null` when it is incomplete (no `.commit`, no `code`, or a `code` that is not a
+ * number).
+ */
+export declare function cacheGet(entryDir: string): Promise<StoredEntry | null>;
+
+/**
+ * Removes the entries of `cacheDir` older than `maxAgeMs` at `nowMs`, then the oldest until the rest fit in
+ * `maxSize` bytes when it is given. Never rejects.
+ */
+export declare function cachePrune(cacheDir: string, nowMs: number, maxAgeMs: number, maxSize?: number | undefined | null): Promise<void>;
+
+/**
+ * Stores a task under `<cacheDir>/<hash>/`: exit code, terminal output, the fingerprint JSON when given, and the
+ * resolved `outputPaths` of `workspaceRoot` archived, staged in a temporary directory and swapped into place.
+ * Resolves `null` once written, or why it was not. A replaced entry is removed in the background.
+ */
+export declare function cachePut(cacheDir: string, hash: string, code: number, terminalOutput: string, fingerprint: string | undefined | null, workspaceRoot: string, outputPaths: Array<string>): Promise<CacheWriteFailure | null>;
+
+/** The hash the task index of `cacheDir` holds for `taskId`, or `null`. */
+export declare function cacheReadTaskIndex(cacheDir: string, taskId: string): Promise<string | null>;
+
+/**
+ * Restores the outputs the entry in `entryDir` holds into `workspaceRoot`: `true` once they are in place or when the
+ * entry has none, `false` (and the workspace as it was) when the entry or a swap step failed.
+ */
+export declare function cacheRestoreOutputs(workspaceRoot: string, entryDir: string, preserveMtime?: boolean | undefined | null, preservePerms?: boolean | undefined | null): Promise<boolean>;
+
+/**
+ * Maps `taskId` to `hash` in the task index of `cacheDir`, under the cross-process index lock. Rejects when the
+ * index cannot be written or the lock is not acquired within 10 s.
+ */
+export declare function cacheWriteTaskIndex(cacheDir: string, taskId: string, hash: string): Promise<void>;
+
+/** Whether `blobPath` is a file of `sizeBytes` bytes. */
+export declare function casContainsBlob(blobPath: string, sizeBytes: number): Promise<boolean>;
+
+/** The sha256 of a file's contents and its size, or `null` when it cannot be read. */
+export declare function casDigestFile(path: string): Promise<CasFileDigest | null>;
+
+/** Copies `blobPath` to `destination` and touches the blob: `false` when the blob is not in the store. */
+export declare function casFetchBlob(blobPath: string, destination: string): Promise<boolean>;
+
+/** A sha256 digest, as REAPI spells it. */
+export interface CasFileDigest {
+    hash: string;
+    sizeBytes: number;
+}
+
+/** `casPutBlobFromFile` for bytes in memory. */
+export declare function casPutBlobFromBytes(blobPath: string, tmpDirectory: string, sizeBytes: number, bytes: Buffer): Promise<void>;
+
+/**
+ * Stores the file at `sourcePath` as `blobPath`, staged in `tmpDirectory` and renamed into place; a blob already
+ * there is touched instead.
+ */
+export declare function casPutBlobFromFile(blobPath: string, tmpDirectory: string, sizeBytes: number, sourcePath: string): Promise<void>;
+
+/** The text of `path` decoded as UTF-8 (invalid bytes replaced), or `null` when it cannot be read. */
+export declare function casReadText(path: string): Promise<string | null>;
+
+/** Sets the access and modification times of `path` to now. */
+export declare function casTouch(path: string): Promise<void>;
+
+/** Writes `content` to `path` through a staging file in `tmpDirectory` and a rename. */
+export declare function casWriteAtomic(path: string, tmpDirectory: string, content: string): Promise<void>;
+
+/**
+ * `findProjectForFile` for every changed file, `fileOwners` first. `roots` are `[name, root]` pairs and
+ * `owners` `[file, projects]` pairs, in the order of their objects.
+ */
+export declare function classifyChangedFiles(files: Array<string>, rootNames: Array<string>, roots: Array<string>, ownerFiles: Array<string>, owners: Array<Array<string>>): Array<NativeFileOwner>;
+
+/**
  * Computes the final combined hash from task hash details using xxh3-128.
  * This produces the cache key used for lookup.
  */
@@ -132,6 +205,18 @@ export interface CycleResult {
     cycle: Array<string>;
 }
 
+/**
+ * `expandAffected`: the changed projects plus their dependents and dependencies as far as each scope (`"none"`,
+ * `"direct"`, `"deep"`) says. The project graph comes as its keys and their dependency targets, in entry order.
+ */
+export declare function expandAffected(changed: Array<string>, projects: Array<string>, dependencies: Array<Array<string>>, downstream: string, upstream: string): NativeExpansion;
+
+/**
+ * The import specifiers of each source file (comments stripped), or `null` for one that cannot be read, in the
+ * order of `paths`.
+ */
+export declare function extractImportSpecifiers(paths: Array<string>): Promise<Array<Array<NativeImportSpecifier> | undefined | null>>;
+
 /** A single file hash result. */
 export interface FileHash {
     path: string;
@@ -201,19 +286,17 @@ export declare function hashEnvVar(name: string, value: string): string;
  */
 export declare function hashFile(filePath: string): string;
 
-/**
- * Computes xxh3-128 hashes for multiple files in parallel.
- * Takes absolute file paths, returns relative_path + hash pairs.
- */
-export declare function hashFilesBatch(filePaths: Array<string>, workspaceRoot: string): Array<FileHash>;
+/** The xxh3-128 content hash of each file, or `null` for one that cannot be read, in the order of `paths`. */
+export declare function hashFileContents(paths: Array<string>): Promise<Array<string | undefined | null>>;
 
 /**
  * Collects all files in a directory and computes xxh3-128 hashes for each,
  * using parallel processing via rayon for maximum throughput.
  *
- * Returns a list of { path, hash } objects where path is relative to workspace_root.
+ * Returns a list of { path, hash } objects where path is relative to workspace_root. Runs on the blocking pool, so
+ * the event loop stays free during the walk.
  */
-export declare function hashFilesInDirectory(dir: string, workspaceRoot: string): Array<FileHash>;
+export declare function hashFilesInDirectory(dir: string, workspaceRoot: string): Promise<Array<FileHash>>;
 
 /**
  * Hashes the global input files `names` below `workspace_root` (a missing or unreadable file is skipped), then the
@@ -252,6 +335,12 @@ export declare function hashTaskCommand(
  * checkouts (where `.git` is a directory) and for non-git directories.
  */
 export declare function isLinkedWorktree(workspaceRoot: string): boolean;
+
+/**
+ * The files below `root` by the rules of the JavaScript walker: `ignored` names are skipped whatever the entry is,
+ * dangling links are left out, symlinks are followed and a cycle ends. Listed paths start with `spelling`.
+ */
+export declare function listFiles(root: string, spelling: string, ignored: Array<string>): Promise<NativeListing>;
 
 /** A workspace project: its scripts in file order and the edges of the project graph from it. */
 export interface NativeConfigProject {
@@ -300,6 +389,97 @@ export interface NativeConfiguredTaskGraph {
     roots: Array<string>;
     warnings: Array<string>;
     refusal?: string;
+}
+
+/** One `dependsOn` entry, normalised by the caller. */
+export interface NativeDependsOnRule {
+    /** `"same"`, `"dependencies"` or `"projects"`. */
+    kind: string;
+    target: string;
+    selectors?: Array<string>;
+    forward?: boolean;
+}
+
+export interface NativeExpansion {
+    affected: Array<string>;
+    downstream: Array<string>;
+    upstream: Array<string>;
+}
+
+/**
+ * A changed file's owner: `kind` is `"listed"` (the `fileOwners` entry, `projects` possibly empty), `"project"`
+ * (`projects` holds the one owner) or `"nobody"`.
+ */
+export interface NativeFileOwner {
+    kind: string;
+    projects: Array<string>;
+}
+
+export interface NativeFileStat {
+    isFile: boolean;
+    mtimeMs: number;
+    size: number;
+}
+
+export interface NativeImportSpecifier {
+    specifier: string;
+    typeOnly: boolean;
+}
+
+export interface NativeListing {
+    /** The root is a file: `files` is empty and the caller lists the root in its own spelling. */
+    rootIsFile: boolean;
+    files: Array<string>;
+}
+
+export interface NativeProjectEdge {
+    target: string;
+    /** The project-graph edge type: `"static"`, `"devDependency"`, `"peerDependency"`, … */
+    type: string;
+}
+
+export interface NativeProjectEdges {
+    project: string;
+    dependencies: Array<NativeProjectEdge>;
+}
+
+export interface NativeProjectFacts {
+    name: string;
+    exists: boolean;
+    own: boolean;
+    targets: Array<NativeTargetFacts>;
+}
+
+export interface NativeResolvedGraph {
+    tasks: Array<NativeResolvedTask>;
+    roots: Array<string>;
+    brokenCycles: Array<Array<string>>;
+    unmatchedSelectors: Array<string>;
+}
+
+export interface NativeResolvedTask {
+    id: string;
+    project: string;
+    target: string;
+    /** Set when the task is a seed: its index in the seeds. */
+    seed?: number;
+    /** Set when the task was reached as a dependency: the task that first declared it. */
+    parent?: string;
+    forward: boolean;
+    dependencies: Array<string>;
+}
+
+/** A package name and the version a lockfile resolves it to. */
+export interface NativeResolvedVersion {
+    name: string;
+    version: string;
+}
+
+export interface NativeResolveInput {
+    seeds: Array<NativeSeed>;
+    projectOrder: Array<string>;
+    projects: Array<NativeProjectFacts>;
+    edges: Array<NativeProjectEdges>;
 }
 
 /** The answer of a cache lookup: `status` is `hit`, `miss` or `not-reproducible`. */
@@ -398,6 +578,18 @@ export interface NativeRunStoredOutputs {
  */
 export declare function nativeRunWriteOutputs(workspaceRoot: string, entryDir: string, paths: Array<string>): NativeRunStoredOutputs;
 
+export interface NativeSeed {
+    id: string;
+    project: string;
+    target: string;
+}
+
+export interface NativeTargetFacts {
+    name: string;
+    has: boolean;
+    dependsOn: Array<NativeDependsOnRule>;
+}
+
 /** Represents a task graph for native graph operations. */
 export interface NativeTaskGraph {
     /** All task IDs in the graph. */
@@ -417,6 +609,12 @@ export interface NativeTaskHashDetails {
     /** Runtime hashes as key-value pairs [key, hash]. */
     runtime?: Array<Array<string>>;
 }
+
+/** `parsePnpmLockfile`: resolved versions from a `pnpm-lock.yaml`, first occurrence of each name first. */
+export declare function parsePnpmLockfile(content: string): Array<NativeResolvedVersion>;
+
+/** `parseYarnLockfile`: resolved versions from a `yarn.lock` (Classic or Berry), first occurrence of each name first. */
+export declare function parseYarnLockfile(content: string): Array<NativeResolvedVersion>;
 
 /**
  * An event emitted during concurrent execution.
@@ -475,37 +673,10 @@ export interface PtySize {
 export declare function resetWorktreeCache(): void;
 
 /**
- * Run commands concurrently with real-time event streaming.
- *
- * Each stdout/stderr line and process lifecycle event is sent to the
- * `on_event` callback as it occurs. The function resolves with the
- * final result after all processes have completed.
- *
- * Commands originate from package.json scripts (trusted input).
+ * The dependency resolution of `createTaskGraph`: the tasks reached from the seeds, their edges, the broken
+ * dev-only cycles and the unmatched `dependsOn.projects` selectors.
  */
-export declare function runConcurrent(
-    commands: Array<ConcurrentCommandConfig>,
-    options: ConcurrentRunnerOptions,
-    onEvent: (event: ProcessEvent) => void,
-): Promise<ConcurrentRunResult>;
-
-/**
- * Run commands concurrently without per-line event streaming.
- *
- * Collects all output internally and returns the final result. The
- * optional `on_lifecycle` callback receives only low-frequency
- * lifecycle events ("started", "close", "error") — never per-line
- * stdout/stderr — so callers can track child PIDs for SIGINT cleanup
- * without paying the throughput cost (and platform flakiness) of
- * streaming every output line back through NAPI.
- *
- * Commands originate from package.json scripts (trusted input).
- */
-export declare function runConcurrentBatch(
-    commands: Array<ConcurrentCommandConfig>,
-    options: ConcurrentRunnerOptions,
-    onLifecycle?: ((event: ProcessEvent) => void) | undefined | null,
-): Promise<ConcurrentRunResult>;
+export declare function resolveTaskGraph(input: NativeResolveInput): NativeResolvedGraph;
 
 /**
  * Mirrors the TypeScript `FileAccess` shape in
@@ -568,11 +739,35 @@ export declare function startConcurrent(
     onBatch?: ((batch: ProcessEventBatch) => void) | undefined | null,
 ): ConcurrentRun;
 
+/** The stat of each path (links followed), or `null` for one that cannot be stat'ed, in the order of `paths`. */
+export declare function statFiles(paths: Array<string>): Promise<Array<NativeFileStat | undefined | null>>;
+
 /**
- * Performs a topological sort of the task graph.
- * Returns task IDs in topological order (dependencies first).
+ * Why `cachePut` wrote nothing: the message (without a `cache write failed:` prefix) and, for a file system failure,
+ * the properties of the Node error it is.
  */
-export declare function topologicalSort(graph: NativeTaskGraph): Array<string>;
+export interface CacheWriteFailure {
+    message: string;
+    code?: string;
+    errno?: number;
+    syscall?: string;
+    path?: string;
+    dest?: string;
+}
+
+/** What `Cache.get` reads from an entry directory. */
+export interface StoredEntry {
+    code: number;
+    terminalOutput: string;
+    /** The text of `fingerprint.json`, unparsed; absent when the entry has none. */
+    fingerprint?: string;
+}
+
+/**
+ * `walkTaskGraph`'s order: dependencies before dependents. The graph's dependency map comes as its keys
+ * (`dependency_ids`) and their lists (`dependency_lists`), in entry order.
+ */
+export declare function taskWalkOrder(taskIds: Array<string>, dependencyIds: Array<string>, dependencyLists: Array<Array<string>>): Array<string>;
 
 /**
  * `on_started` is a top-level parameter (not inside the options

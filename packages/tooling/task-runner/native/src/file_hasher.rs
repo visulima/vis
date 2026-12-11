@@ -39,19 +39,15 @@ pub fn collect_files(dir: String) -> Result<Vec<String>> {
 /// Collects all files in a directory and computes xxh3-128 hashes for each,
 /// using parallel processing via rayon for maximum throughput.
 ///
-/// Returns a list of { path, hash } objects where path is relative to workspace_root.
-#[napi(catch_unwind)]
-pub fn hash_files_in_directory(dir: String, workspace_root: String) -> Result<Vec<FileHash>> {
-    core::hash_files_in_directory(&dir, &workspace_root)
+/// Returns a list of { path, hash } objects where path is relative to workspace_root. Runs on the blocking pool, so
+/// the event loop stays free during the walk.
+#[napi]
+pub async fn hash_files_in_directory(dir: String, workspace_root: String) -> Result<Vec<FileHash>> {
+    tokio::task::spawn_blocking(move || core::hash_files_in_directory(&dir, &workspace_root))
+        .await
+        .map_err(|error| Error::new(Status::GenericFailure, error.to_string()))?
         .map(|files| files.into_iter().map(Into::into).collect())
         .map_err(to_napi_error)
-}
-
-/// Computes xxh3-128 hashes for multiple files in parallel.
-/// Takes absolute file paths, returns relative_path + hash pairs.
-#[napi(catch_unwind)]
-pub fn hash_files_batch(file_paths: Vec<String>, workspace_root: String) -> Result<Vec<FileHash>> {
-    Ok(core::hash_files_batch(&file_paths, &workspace_root).into_iter().map(Into::into).collect())
 }
 
 /// Computes an xxh3-128 hash from a string.
