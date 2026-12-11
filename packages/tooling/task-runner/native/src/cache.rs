@@ -88,8 +88,10 @@ pub async fn cache_restore_outputs(
 pub struct RestoreOutcome {
     /// `"restored"` or `"failed"`.
     pub status: String,
-    /// For a failure, `"lock"` (nothing was read or written: a lock was not available), `"entry"` (the entry or its
-    /// manifest cannot be used) or `"workspace"` (the workspace was written to and rolled back).
+    /// For a failure, `"lock"` (a lock was not available and the workspace was not touched; when a destination lock is
+    /// the one that failed, the archive was already extracted into `.restore-<id>` inside the entry, and removed again),
+    /// `"entry"` (the entry or its manifest cannot be used) or `"workspace"` (the workspace was written to and rolled
+    /// back).
     pub stage: Option<String>,
     /// For a failure, whether another restore held a lock for too long.
     pub busy: Option<bool>,

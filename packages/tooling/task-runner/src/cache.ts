@@ -471,9 +471,10 @@ class Cache {
     /**
      * {@link restoreOutputs} that says where a failed restore failed:
      *
-     * - `lock`: a restore lock could not be made, opened or taken, or another restore held one for too long. Nothing
-     *   was read or written, and the outputs in the workspace may be half way through that other restore, so they are
-     *   not "kept".
+     * - `lock`: a restore lock could not be made, opened or taken, or another restore held one for too long. The
+     *   workspace was not touched, and its outputs may be half way through that other restore, so they are not "kept".
+     *   When a destination lock is the one that failed, the archive was already extracted into a `.restore-` staging
+     *   directory inside the entry, and removed again.
      * - `entry`: the entry or its manifest cannot be used. The workspace was not touched.
      * - `workspace`: the workspace was written to and the swap was rolled back.
      */

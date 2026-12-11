@@ -558,7 +558,7 @@ fn plan_run(
     }
 
     // What no key decides is settled first: a run it hands to Node then reads no project's files.
-    let prepared = miss::prepare(gates, keyer, invocation.slots)?;
+    let prepared = miss::prepare(gates, keyer, invocation.slots, invocation.no_cache)?;
     let tasks = classify_all(keyer, &gates.cache, invocation.no_cache)?;
     let context = miss::Context {
         gates,
@@ -638,6 +638,8 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     restores.run(&mut answer);
     drop(restores);
 
+    // The one hand-over after a restore: `Restores::plan` has checked that the summary can be written, so this only
+    // fails when the disk does so in between.
     if write_summary(&answer).is_none() {
         leave_to_node(raw_args);
     }

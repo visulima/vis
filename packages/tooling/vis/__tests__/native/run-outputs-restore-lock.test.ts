@@ -442,6 +442,49 @@ describe.skipIf(!runnable)("a hit whose restore cannot take its locks runs the t
         expect(tree(nativeRoot, "packages/p1/dist")).toStrictEqual(["packages/p1/dist/p1.js p1"]);
     });
 
+    describe("a workspace under a directory whose name the binary cannot lay out", () => {
+        const WIDTH_REASON = "a task id or input path with characters the binary does not lay out";
+
+        /** A cold cache and a build that declares outputs, in a workspace below `jürgen/`. */
+        const underNonAscii = (names: string[]): string => {
+            counter += 1;
+
+            return generate(join(paths.scratch, "jürgen", `w${String(counter)}`), Object.fromEntries(names.map((name) => [name, SCRIPT(name)])), {
+                "vis.config.ts": configOf(["{projectRoot}/dist"]),
+            });
+        };
+
+        it.each([
+            ["a single task", ["p1"], ["run", "build"]],
+            ["tasks that all start in the first batch", ["p1", "p2"], ["run", "build"]],
+            ["tasks of a run that looks nothing up again", ["p1", "p2"], ["run", "build", "--parallel=1", "--no-cache"]],
+        ] as [string, string[], string[]][])("runs %s natively and stores their outputs", (_name, names, args) => {
+            expect.hasAssertions();
+
+            const root = underNonAscii(names);
+            const native = runBinary(root, args, "stub");
+
+            expect(native.stdout).not.toContain(marker);
+            expect(native.declines).toBe("");
+            expect(native.status).toBe(0);
+            expect(runCount(root)).toBe(names.length);
+            expect(entryNames(root)).toHaveLength(names.length);
+        });
+
+        it("hands a run over where a task could start after the first batch, and its hit could print the notice", () => {
+            expect.hasAssertions();
+
+            const root = underNonAscii(["p1", "p2"]);
+            const before = snapshot(root);
+            const native = runBinary(root, ["run", "build", "--parallel=1"], "stub");
+
+            expect(native.stdout).toBe(`${marker}\n`);
+            expect(native.status).toBe(99);
+            expect(native.declines).toContain(WIDTH_REASON);
+            expect(snapshot(root)).toStrictEqual(before);
+        });
+    });
+
     describe("a lock that another process releases while the restore waits for it", () => {
         // The wait is 6 s and the lock is held for 2 s: Node waits and then restores, so the task is a hit, as is the run
         // that the binary hands to Node (all hits) or restores itself (a late hit).

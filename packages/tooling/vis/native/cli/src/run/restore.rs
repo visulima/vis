@@ -11,8 +11,8 @@
 //! lock of every restore of the run, in the order a restore takes them, before the first restore, without waiting, and
 //! [`Restores::run`] keeps them until the last one is done. A lock that is not available then sends the run to Node, which
 //! waits for it and runs the task, with nothing restored here. Once the locks are held none can appear between two
-//! restores, so a run is never handed over after a restore: that would let Node key a task over outputs this run put
-//! in place (an output inside the task's own inputs changes the key), and Node would answer another way.
+//! restores, so a run is not handed over after a restore because of a lock: that would let Node key a task over outputs
+//! this run put in place (an output inside the task's own inputs changes the key), and Node would answer another way.
 //!
 //! A restore has side effects, so everything this module cannot show to be what Node does is settled before the
 //! first one, in [`Restores::plan`], and the run goes to Node when it is not:
@@ -34,8 +34,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use task_runner_core::{
-    lock_restores, restore_outputs_locked, RestoreLocks, RestoreOptions, RunTask, OUTPUTS_ARCHIVE_FILE as ARCHIVE,
-    OUTPUTS_MANIFEST_FILE as MANIFEST,
+    lock_restores, restore_outputs, restore_outputs_locked, RestoreLocks, RestoreOptions, RunTask,
+    OUTPUTS_ARCHIVE_FILE as ARCHIVE, OUTPUTS_MANIFEST_FILE as MANIFEST,
 };
 
 use crate::process::reason;
@@ -141,8 +141,13 @@ impl Restores {
             return decline(reason::RUN_OUTPUTS_RESTORE);
         }
 
-        // Every lock of every restore, before the first restore. One that is not available is a run for Node, which waits
-        // for it and then runs the task, and nothing has been restored here yet.
+        self.take_locks()
+    }
+
+    /// Every lock of every restore, before the first restore. One that is not available is a run for Node, which waits
+    /// for it and then runs the task, and nothing has been restored here yet.
+    #[cfg(unix)]
+    fn take_locks(&mut self) -> Option<()> {
         let entries: Vec<PathBuf> = self.items.iter().map(|(_, entry)| entry.clone()).collect();
 
         match lock_restores(&self.root, &entries) {
@@ -194,7 +199,7 @@ impl Restores {
     pub(super) fn run(&self, answer: &mut Answer) {
         let mut total = Duration::ZERO;
 
-        for ((index, _), took) in self.items.iter().zip(self.restore_each()) {
+        for ((index, _), took) in self.items.iter().zip(self.restore_each(|_| {})) {
             let task = &mut answer.tasks[*index];
 
             task.milliseconds += took.as_millis() as u64;
@@ -208,18 +213,28 @@ impl Restores {
 }
 
 impl Restores {
-    /// Restores every entry in turn under the locks taken by the check, and how long each took.
-    fn restore_each(&self) -> Vec<Duration> {
+    /// Restores every entry in turn under the locks taken by the check, and how long each took. `after_each` is called
+    /// with the position of an entry once it is restored, which is how a test looks at the locks between two restores.
+    fn restore_each(&self, mut after_each: impl FnMut(usize)) -> Vec<Duration> {
+        debug_assert!(self.locks.is_some() || self.items.is_empty(), "the check takes the locks of every restore");
+
         self.items
             .iter()
-            .map(|(_, entry)| {
+            .enumerate()
+            .map(|(position, (_, entry))| {
                 let began = Instant::now();
 
-                if let Some(locks) = &self.locks {
-                    let _ = restore_outputs_locked(&self.root, entry, RestoreOptions::default(), locks);
-                }
+                // Without the locks (the check did not take them) the restore takes its own, as `restore_outputs` does, rather
+                // than leaving the tree as it was and reporting a hit.
+                let _ = match &self.locks {
+                    Some(locks) => restore_outputs_locked(&self.root, entry, RestoreOptions::default(), locks),
+                    None => restore_outputs(&self.root, entry, RestoreOptions::default()),
+                };
+                let took = began.elapsed();
 
-                began.elapsed()
+                after_each(position);
+
+                took
             })
             .collect()
     }
@@ -228,8 +243,6 @@ impl Restores {
 #[cfg(all(test, unix))]
 mod tests {
     use std::path::PathBuf;
-
-    use task_runner_core::restore_outputs;
 
     use super::*;
 
@@ -426,14 +439,23 @@ mod tests {
             fs::write(root.join(format!("packages/{name}/dist/f")), "old").expect("older output");
         }
 
-        let locks = lock_restores(&root, &entries).expect("locks");
-        let restores =
-            Restores { locks: Some(locks), root: root.clone(), items: entries.iter().cloned().enumerate().collect() };
+        let mut restores =
+            Restores { locks: None, root: root.clone(), items: entries.iter().cloned().enumerate().collect() };
 
-        // Between the check and the end of the run no other taker gets any of the locks, so no restore can find one gone.
+        // The step of the check that takes the locks, which the restores of the run then rely on.
+        assert!(restores.take_locks().is_some());
+
+        // Between the check and the end of the run no other taker gets any of the locks: not before the first restore, and
+        // not between the first and the second, where a restore that took and gave back its own locks would leave a gap.
         assert!(lock_restores(&root, &entries).expect_err("held").is_busy());
-        assert_eq!(restores.restore_each().len(), 2);
-        assert!(lock_restores(&root, &entries).expect_err("still held").is_busy());
+
+        let mut looked = Vec::new();
+
+        assert_eq!(
+            restores.restore_each(|position| looked.push((position, lock_restores(&root, &entries).is_err()))).len(),
+            2
+        );
+        assert_eq!(looked, [(0, true), (1, true)]);
 
         for name in ["a", "b"] {
             assert_eq!(
@@ -456,17 +478,61 @@ mod tests {
         );
     }
 
+    /// An answer for `count` hits, which `Restores::run` adds the times of its restores to.
+    fn answer_of(count: usize) -> Answer {
+        let now = SystemTime::now();
+        let tasks = (0..count)
+            .map(|index| Finished {
+                key: task_runner_core::TaskKey {
+                    id: format!("p{index}:build"),
+                    hash: format!("{index:032x}"),
+                    keyed: true,
+                    details: Default::default(),
+                    outputs: Vec::new(),
+                },
+                graph_index: index,
+                status: super::super::Status::Hit,
+                code: 0,
+                terminal_output: String::new(),
+                self_modified: Vec::new(),
+                restore_skipped: None,
+                started: now,
+                ended: now,
+                milliseconds: 0,
+            })
+            .collect();
+
+        Answer {
+            look: super::super::render::Look {
+                colour: false,
+                unicode: true,
+                grouping: super::super::render::Grouping::Separators,
+            },
+            tasks,
+            target: "build".to_owned(),
+            started: now,
+            ended: now,
+            milliseconds: 0,
+            arch: "arm64",
+            platform: "darwin",
+            node_version: "v22.0.0".to_owned(),
+        }
+    }
+
     #[test]
     fn a_restore_that_fails_leaves_the_tree_as_it_was() {
-        let (root, restores) = owed("run", &[Some(r#"["packages/p1/dist"]"#)]);
-        let entry = &restores.items[0].1;
+        let (root, mut restores) = owed("run", &[Some(r#"["packages/p1/dist"]"#)]);
+        let entry = restores.items[0].1.clone();
 
         fs::create_dir_all(root.join("packages/p1/dist")).expect("dist");
         fs::write(root.join("packages/p1/dist/a.js"), "kept").expect("file");
         // A corrupted archive: the restore fails and the tree stays.
         fs::write(entry.join(ARCHIVE), "garbage").expect("archive");
 
-        let _ = restore_outputs(&root, entry, RestoreOptions::default());
+        let mut answer = answer_of(1);
+
+        assert!(restores.take_locks().is_some());
+        restores.run(&mut answer);
 
         assert_eq!(fs::read_to_string(root.join("packages/p1/dist/a.js")).expect("kept"), "kept");
     }
