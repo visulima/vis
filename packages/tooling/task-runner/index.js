@@ -716,7 +716,7 @@ if (!nativeBinding) {
   throw new Error(`Failed to load native binding`)
 }
 
-const { ConcurrentRun, cacheGet, cachePrune, cachePut, cacheReadTaskIndex, cacheRestoreOutputs, cacheWriteTaskIndex, casContainsBlob, casDigestFile, casFetchBlob, casPutBlobFromBytes, casPutBlobFromFile, casReadText, casTouch, casWriteAtomic, classifyChangedFiles, collectFiles, computeTaskHash, expandAffected, extractImportSpecifiers, findAllCycles, findBackEdges, findCycle, getDependentTasks, getMainWorktreeRoot, getTransitiveDeps, hashCommand, hashEnvVar, hashFile, hashFileContents, hashFilesInDirectory, hashGlobalInputs, hashString, hashStrings, hashTaskCommand, isLinkedWorktree, listFiles, nativeConfiguredTaskGraph, nativeRunLookupEntry, nativeRunRestoreOutputs, nativeRunTaskKeys, nativeRunWriteEntry, nativeRunWriteOutputs, parsePnpmLockfile, parseYarnLockfile, resetWorktreeCache, resolveTaskGraph, startConcurrent, statFiles, taskWalkOrder, trackWithSeccomp } = nativeBinding
+const { ConcurrentRun, cacheGet, cachePrune, cachePut, cacheReadTaskIndex, cacheRestoreOutputs, cacheWriteTaskIndex, casContainsBlob, casDigestFile, casFetchBlob, casPutBlobFromBytes, casPutBlobFromFile, casReadText, casTouch, casWriteAtomic, classifyChangedFiles, collectFiles, computeTaskHash, expandAffected, extractImportSpecifiers, findAllCycles, findBackEdges, findCycle, getDependentTasks, getMainWorktreeRoot, getTransitiveDeps, hashCommand, hashEnvVar, hashFile, hashFileContents, hashFilesInDirectory, hashGlobalInputs, hashString, hashStrings, hashTaskCommand, isLinkedWorktree, listFiles, nativeConfiguredTaskGraph, nativeRunGlobNodeProven, nativeRunLookupEntry, nativeRunOutputsForm, nativeRunResolveOutputs, nativeRunRestoreOutputs, nativeRunTaskKeys, nativeRunWriteEntry, nativeRunWriteOutputs, parsePnpmLockfile, parseYarnLockfile, resetWorktreeCache, resolveTaskGraph, startConcurrent, statFiles, taskWalkOrder, trackWithSeccomp } = nativeBinding
 export { ConcurrentRun }
 export { cacheGet }
 export { cachePrune }
@@ -755,7 +755,10 @@ export { hashTaskCommand }
 export { isLinkedWorktree }
 export { listFiles }
 export { nativeConfiguredTaskGraph }
+export { nativeRunGlobNodeProven }
 export { nativeRunLookupEntry }
+export { nativeRunOutputsForm }
+export { nativeRunResolveOutputs }
 export { nativeRunRestoreOutputs }
 export { nativeRunTaskKeys }
 export { nativeRunWriteEntry }
