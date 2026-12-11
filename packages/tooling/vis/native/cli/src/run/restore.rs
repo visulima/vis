@@ -53,7 +53,11 @@ fn is_plain_relative(path: &str) -> bool {
 /// it moves anything), `Err(())` when it is JSON that is not a list of strings.
 fn manifest_paths(entry: &Path) -> Result<Option<Vec<String>>, ()> {
     let Ok(text) = fs::read(entry.join(MANIFEST)) else { return Ok(None) };
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&text) else { return Ok(None) };
+    // The restorer reads the manifest as lossy UTF-8 (`read_manifest` of the core crate); reading it any other way would let
+    // a text that it accepts, with an invalid byte in it, pass here unchecked.
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&String::from_utf8_lossy(&text)) else {
+        return Ok(None);
+    };
 
     match value {
         serde_json::Value::Array(items) => items
@@ -66,12 +70,13 @@ fn manifest_paths(entry: &Path) -> Result<Option<Vec<String>>, ()> {
 }
 
 /// Whether the manifest of `entry` is plain paths that `allowed` takes, so the entry may be restored by a run that cannot
-/// be handed to Node any more. A manifest that is absent or not valid JSON fails the restore before it moves anything,
-/// so it needs no check here.
+/// be handed to Node any more. A manifest file that is absent fails the restore before it moves anything, so it needs no
+/// check; one that is there and cannot be read as a list of paths here is not restored, whatever the restorer would make
+/// of it.
 pub(super) fn manifest_is_allowed(entry: &Path, allowed: impl Fn(&str) -> bool) -> bool {
     match manifest_paths(entry) {
         Err(()) => false,
-        Ok(None) => true,
+        Ok(None) => !entry.join(MANIFEST).exists(),
         Ok(Some(paths)) => paths.iter().all(|path| is_plain_relative(path) && allowed(path)),
     }
 }
@@ -197,6 +202,29 @@ mod tests {
             outputs: Vec::new(),
             dependencies: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_manifest_the_restorer_reads_is_checked_the_way_it_reads_it() {
+        let entry = scratch("manifest-lossy");
+
+        // An invalid byte in a name: the restorer decodes the manifest lossily and takes the list, so the check must too.
+        fs::write(entry.join(MANIFEST), b"[\"a\xFF\", \".vis/last-summary.json\"]").expect("manifest");
+
+        assert_eq!(manifest_paths(&entry), Ok(Some(vec!["a\u{FFFD}".to_owned(), ".vis/last-summary.json".to_owned()])));
+        assert!(!manifest_is_allowed(&entry, |path| !path.starts_with(".vis")));
+
+        // A manifest that is there and is no list of paths is not restored; one that is absent restores nothing anyway.
+        fs::write(entry.join(MANIFEST), b"{not json").expect("manifest");
+        assert!(!manifest_is_allowed(&entry, |_| true));
+        fs::write(entry.join(MANIFEST), b"{}").expect("manifest");
+        assert!(!manifest_is_allowed(&entry, |_| true));
+        fs::remove_file(entry.join(MANIFEST)).expect("remove");
+        assert!(manifest_is_allowed(&entry, |_| false));
+
+        fs::write(entry.join(MANIFEST), br#"["packages/p/dist"]"#).expect("manifest");
+        assert!(manifest_is_allowed(&entry, |path| path.starts_with("packages/p/")));
+        assert!(!manifest_is_allowed(&entry, |path| path.starts_with("packages/q/")));
     }
 
     fn scratch(name: &str) -> PathBuf {
