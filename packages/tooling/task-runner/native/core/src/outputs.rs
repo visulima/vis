@@ -2890,6 +2890,7 @@ mod tests {
     struct ChildGuard(Option<std::process::Child>);
 
     impl ChildGuard {
+        #[cfg(unix)]
         fn id(&self) -> u32 {
             self.0.as_ref().unwrap().id()
         }
