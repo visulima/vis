@@ -376,7 +376,9 @@ describe(Cache, () => {
             await expect(readFile(join(distDirectory, "bundle.js"), "utf8")).resolves.toBe("bundle");
             await expect(readFile(join(distDirectory, ".nojekyll"), "utf8")).resolves.toBe("");
             await expect(readFile(join(distDirectory, "sub/py.typed"), "utf8")).resolves.toBe("");
-            expect((await stat(join(distDirectory, "cache/deeper"))).isDirectory()).toBe(true);
+            const deeper = await stat(join(distDirectory, "cache/deeper"));
+
+            expect(deeper.isDirectory()).toBe(true);
 
             // The reader that predates directory members (nanotar, which also skips a 0-byte file) restores the same entry without the empty items.
             const extracted = join(workspaceRoot, "extracted");

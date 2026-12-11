@@ -191,15 +191,16 @@ interface Options {
 interface Case {
     /** Source workspace. */
     build: (workspace: string) => void;
-    /** The restored tree has an mtime of its own and is compared without it. */
-    ignoreMtime?: boolean;
+
     /**
-     * What differs by `<writer>/<restorer>` once empty files and empty directories are in the tree: the paths left and
+     * What differs by `&lt;writer>/&lt;restorer>` once empty files and empty directories are in the tree: the paths left and
      * whether the restore answers `true`, instead of `paths` and `restored`. The trees of different combinations are
      * then not compared with each other, and the archives are compared without their directory members (the
      * TypeScript writer has none).
      */
     emptyItems?: Partial<Record<`${Kind}/${Kind}`, { paths: string[]; restored?: boolean; untouched?: boolean }>>;
+    /** The restored tree has an mtime of its own and is compared without it. */
+    ignoreMtime?: boolean;
     /** The manifest both writers store; `null`: nothing is stored. */
     manifest: string[] | null;
     /** Changes the stored entry before any restore. */
