@@ -66,7 +66,7 @@
 //! where a restore that follows links would replace it with no way back.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, FileTimes, OpenOptions};
@@ -1057,7 +1057,7 @@ fn recover(dir: &Path, held: &Held) {
     // The order they were made in, which a modification time of a tree does not say.
     found.sort_by(|a, b| a.0.created.cmp(&b.0.created).then_with(|| a.2.cmp(&b.2)));
 
-    let mut restored: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut restored: HashSet<PathBuf> = HashSet::new();
 
     for (journal, committed, path) in &found {
         let mut taken = Vec::new();
@@ -1110,7 +1110,7 @@ fn finish(swap: &JournalSwap) -> bool {
 
 /// An uncommitted swap, one destination of it: the old tree comes back. `false` when something stays
 /// that the journal still has to account for.
-fn undo(swap: &JournalSwap, restored: &mut std::collections::HashSet<PathBuf>) -> bool {
+fn undo(swap: &JournalSwap, restored: &mut HashSet<PathBuf>) -> bool {
     if exists(&swap.backup) {
         if restored.contains(&swap.destination) {
             return false;
@@ -3157,7 +3157,7 @@ mod tests {
         let before = tree(&workspace);
         let dir = cleanup.0.join(LOCK_DIR);
 
-        // The lock directory is a file; then it is a directory whose lock file is one.
+        // A file stands where the lock directory goes; then a directory where the entry's lock file goes.
         fs::write(&dir, "in the way").unwrap();
 
         let error = restore(&workspace, &entry).unwrap_err();
@@ -3187,8 +3187,7 @@ mod tests {
         // A parent that does not exist yet is keyed too.
         assert_eq!(bucket(&workspace.join("new/dist")), bucket(&workspace.join("new/./dist")));
 
-        let used: std::collections::HashSet<usize> =
-            (0..2000).map(|index| bucket(&workspace.join(format!("out{index}")))).collect();
+        let used: HashSet<usize> = (0..2000).map(|index| bucket(&workspace.join(format!("out{index}")))).collect();
 
         assert!(used.len() > 32 && used.iter().all(|index| *index < 64), "{} files", used.len());
     }
@@ -3204,7 +3203,7 @@ mod tests {
 
     #[test]
     fn a_sibling_that_no_journal_names_survives_a_restore() {
-        let Fixture { workspace, entry, cleanup } = fixture("foreign-siblings");
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("foreign-siblings");
 
         put(&workspace, "dist/f", "new");
         store(&workspace, &entry, &["dist"]).unwrap();
@@ -3239,7 +3238,6 @@ mod tests {
 
         assert!(!workspace.join("dist").exists());
         assert_eq!(journals(&entry), Vec::<String>::new());
-        drop(cleanup);
     }
 
     #[cfg(unix)]
