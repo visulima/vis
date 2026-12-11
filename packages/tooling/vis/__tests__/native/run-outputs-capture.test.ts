@@ -133,9 +133,16 @@ interface TaskSummary {
 
 const readSummaryText = (root: string): string => readFileSync(join(root, ".vis", "last-summary.json"), "utf8");
 
-/** The summary with its times masked, for comparing two runs. */
-const normaliseSummary = (text: string): string => {
+/**
+ * The summary with its times masked, for comparing two runs. With `byTask` the tasks are put in id order: Node lists
+ * tasks in the order they finish, and the cache reads of tasks that hit side by side finish in no fixed order.
+ */
+const normaliseSummary = (text: string, byTask = false): string => {
     const summary = JSON.parse(text) as Record<string, unknown> & { tasks: Record<string, unknown>[] };
+
+    if (byTask) {
+        summary.tasks.sort((a, b) => String(a.taskId).localeCompare(String(b.taskId)));
+    }
 
     for (const field of ["startTime", "endTime", "id", "duration"]) {
         summary[field] = "MASKED";
@@ -479,7 +486,7 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
         const node = runNode(root, args);
         const nodeTree = treeState(root);
         const nodeLeftovers = leftovers(root);
-        const nodeSummary = normaliseSummary(readSummaryText(root));
+        const nodeSummary = normaliseSummary(readSummaryText(root), asSet);
 
         removeTree(root);
         copyTree(backup, root);
@@ -496,7 +503,7 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
         expect(lines(native.stdout)).toStrictEqual(lines(node.stdout));
         expect(native.stderr).toBe(node.stderr);
         expect(native.status).toBe(node.status);
-        expect(normaliseSummary(readSummaryText(root))).toBe(nodeSummary);
+        expect(normaliseSummary(readSummaryText(root), asSet)).toBe(nodeSummary);
         expect(treeState(root)).toStrictEqual(nodeTree);
         expect(leftovers(root)).toStrictEqual(nodeLeftovers);
 
