@@ -97,6 +97,28 @@ pub struct OutputsForm {
     pub has_glob: bool,
 }
 
+/// The directory a declared output starts in: its leading names up to the first one with a glob character, `.` and
+/// empty parts left out (`./packages/p1/dist/**` is `packages/p1/dist`, a literal path is all of it, `**` is empty).
+/// Everything the output can list is below it, which is what a caller that must keep the outputs of one task out of
+/// another's tree (or out of the cache) checks.
+pub fn static_prefix(text: &str) -> String {
+    let mut parts = Vec::new();
+
+    for part in text.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+
+        if is_glob(part) {
+            break;
+        }
+
+        parts.push(part);
+    }
+
+    parts.join("/")
+}
+
 /// The workspace-relative paths `resolveOutputs(workspace_root, outputs)` returns: sorted by UTF-16 code unit,
 /// without repeats. `None` when one of the outputs is a form this module does not reproduce (see the module
 /// documentation); nothing is read from disk then.
@@ -992,7 +1014,7 @@ pub fn compare_utf16(a: &str, b: &str) -> Ordering {
     a.encode_utf16().cmp(b.encode_utf16())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -1245,6 +1267,17 @@ mod tests {
         ] {
             assert!(!glob_behaviour_proven(version), "{version}");
         }
+    }
+
+    #[test]
+    fn the_static_prefix_is_the_names_before_the_first_glob_character() {
+        assert_eq!(static_prefix("packages/p1/dist/**"), "packages/p1/dist");
+        assert_eq!(static_prefix("./packages/p1/dist/"), "packages/p1/dist");
+        assert_eq!(static_prefix("packages//p1/./dist/*.js"), "packages/p1/dist");
+        assert_eq!(static_prefix("packages/{p1,p2}/dist"), "packages");
+        assert_eq!(static_prefix("**/dist"), "");
+        assert_eq!(static_prefix("."), "");
+        assert_eq!(static_prefix("dist"), "dist");
     }
 
     #[test]

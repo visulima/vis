@@ -66,7 +66,7 @@ fn manifest_paths(entry: &Path) -> Result<Option<Vec<String>>, ()> {
 }
 
 /// Whether `inner` is a path strictly below `outer`, both plain relative paths.
-fn is_below(inner: &str, outer: &str) -> bool {
+pub(super) fn is_below(inner: &str, outer: &str) -> bool {
     inner.strip_prefix(outer).is_some_and(|rest| rest.starts_with('/') && rest.len() > 1)
 }
 
