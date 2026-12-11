@@ -111,7 +111,7 @@ A literal directory output (`"dist"`) is archived as its whole tree, and a resto
 
 A glob output lists files only, so an empty file the glob lists is archived and restored, and an empty directory is not (it is not listed). The same holds for a literal directory next to a negation (`["dist", "!dist/cache/**"]`), which expands the directory to the files a glob lists first (a glob skips dotfiles, as it does for any glob output).
 
-An entry written before empty directories were archived restores as it did, plus its empty files. The entry has no version and its manifest is unchanged: a vis that predates this restores a newer entry as before, without the empty files and empty directories, and an output made only of them fails that restore with the tree untouched, as it did.
+An entry written before empty directories were archived restores as it did, plus its empty files. The entry has no version and its manifest is unchanged: a vis that predates this restores a newer entry as before, without the empty files and empty directories, and an output made only of them fails that restore with the tree untouched, as it did. An entry stored before this change keeps restoring without its empty directories until its key changes and the task runs again. The setuid, setgid and sticky bits of a restored empty directory are dropped.
 
 ## Cache Storage
 

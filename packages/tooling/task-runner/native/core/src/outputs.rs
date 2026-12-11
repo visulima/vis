@@ -33,8 +33,12 @@
 //!   empty files. Two outcomes differ for such an entry, both from a failure to a success: an
 //!   output that holds only empty files, and a glob output that lists an empty file (its manifest
 //!   path is that file, which a restore used to find missing).
-//! - Directory attributes are applied once every member is in place, and a directory is made with
-//!   its mode under the umask, as a file is. Symlinks are still not archived.
+//! - A directory is made with its mode (`mkdir` under the umask, as a file is created), and its mtime is set once
+//!   every member is in place, as making things inside a directory stamps it. The setuid, setgid and sticky bits of
+//!   a directory member are dropped (only the low nine bits are used), so a restored directory never has a bit that
+//!   decides who may enter or remove entries in it. A 0-byte member that names a path an earlier member already
+//!   wrote in the restore is ignored, so the data of that member stays whichever comes first. Symlinks are still not
+//!   archived.
 //!
 //! # What the TypeScript side does that this module reproduces
 //!
@@ -92,7 +96,7 @@
 //! where a restore that follows links would replace it with no way back.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, FileTimes, OpenOptions};
@@ -974,6 +978,7 @@ fn extract(archive: &Path, staging: &Path, options: RestoreOptions) -> io::Resul
     let decoder = brotli::Decompressor::new(File::open(archive)?, BROTLI_BUFFER);
     let mut tar = tar::Archive::new(decoder);
     let mut directories: Vec<ExtractedDirectory> = Vec::new();
+    let mut written: HashSet<PathBuf> = HashSet::new();
 
     for entry in tar.entries()? {
         let mut entry = entry?;
@@ -1003,6 +1008,13 @@ fn extract(archive: &Path, staging: &Path, options: RestoreOptions) -> io::Resul
             fs::create_dir_all(parent)?;
         }
 
+        // A 0-byte member naming a path an earlier member wrote leaves it as it is, so data wins whichever comes first
+        // (a data member after an empty one truncates and fills it, and the reader before empty files were restored
+        // skipped every 0-byte member).
+        if hollow && !is_directory && written.contains(&target) {
+            continue;
+        }
+
         let mode = if options.preserve_perms { Some(entry.header().mode()?) } else { None };
 
         if is_directory {
@@ -1022,6 +1034,7 @@ fn extract(archive: &Path, staging: &Path, options: RestoreOptions) -> io::Resul
         let mtime = options.preserve_mtime.then(|| entry.header().as_old().mtime);
         let mut file = create_file(&target, mode)?;
 
+        written.insert(target);
         io::copy(&mut entry, &mut file)?;
 
         if let Some(field) = mtime {
@@ -1036,10 +1049,8 @@ fn extract(archive: &Path, staging: &Path, options: RestoreOptions) -> io::Resul
     // The whole stream, as `decompressBuffer` reads it: damage after the last entry fails too.
     io::copy(&mut tar.into_inner(), &mut io::sink())?;
 
-    // After every member is in place, deepest first: a directory's own mtime is not touched by what is made inside it
-    // afterwards. (An archive written by this module only has empty directories, which hold nothing.)
-    directories.sort_by_key(|directory| std::cmp::Reverse(directory.path.components().count()));
-
+    // After every member is in place: making a file or a directory inside one stamps it. Setting the time of a
+    // directory does not touch its parent, so the order among directories does not matter.
     for directory in &directories {
         if let Some(field) = directory.mtime {
             let time = parse_mtime_field(&field).and_then(system_time).ok_or_else(|| {
@@ -1063,7 +1074,10 @@ fn create_directory(path: &Path, mode: Option<u32>) -> io::Result<()> {
         let mut builder = fs::DirBuilder::new();
 
         if let Some(mode) = mode {
-            builder.mode(mode);
+            // The setuid, setgid and sticky bits are dropped, whatever the platform's mkdir does with them (Linux
+            // keeps the sticky bit and macOS does not): a restored directory never carries a bit that changes who may
+            // enter or remove entries in it.
+            builder.mode(mode & 0o777);
         }
 
         builder
@@ -1236,8 +1250,10 @@ fn safe_join(destination: &Path, name: &str) -> Option<PathBuf> {
 
 /// The rename of the extracted tree next to its destination. A directory is moved to another parent, which on Unix
 /// writes its `..` entry and so needs write permission on the directory itself: an extracted output that is a
-/// directory without the owner's write bit (an empty one can be) gets it for the move and has its mode back after.
-/// The move may also stamp the directory, so the mtime it had is set again.
+/// directory without the owner's write bit (an empty one can be) gets it for the move and has its mode back after;
+/// when that cannot be done the move fails, so a restore never leaves a directory more writable than the archive had it.
+/// A move may also stamp the directory (APFS and ext4 were seen not to; another file system may), so the mtime it
+/// had is set again, which is best effort: the tree is in place either way.
 fn move_tree(
     from: &Path,
     to: &Path,
@@ -1261,9 +1277,8 @@ fn move_tree(
         return moved;
     }
 
-    // The tree is in place; what follows only puts back what the move touched, so a failure of it is not one of the restore.
     if writable {
-        let _ = fs::set_permissions(to, metadata.permissions());
+        fs::set_permissions(to, metadata.permissions())?;
     }
 
     if preserve_mtime {
@@ -1304,12 +1319,14 @@ fn copy_tree(from: &Path, to: &Path, preserve_mtime: bool) -> io::Result<()> {
         }
 
         // After the children, which a directory without the owner's write bit would refuse, and which stamp it.
+        // Best effort: the directory and what it holds are in place, which is all a copy that used to leave the
+        // directory with the default mode and a fresh time ever promised.
         #[cfg(unix)]
-        fs::set_permissions(to, metadata.permissions())?;
+        let _ = fs::set_permissions(to, metadata.permissions());
 
         if preserve_mtime {
             if let Ok(modified) = metadata.modified() {
-                set_directory_mtime(to, modified)?;
+                let _ = set_directory_mtime(to, modified);
             }
         }
 
@@ -1594,13 +1611,23 @@ mod tests {
 
     /// [`write_raw_archive`] with the 12 bytes of every header's mtime field as given.
     fn write_raw_archive_with(entry: &Path, files: &[(&str, &[u8])], mtime_field: Option<[u8; 12]>) {
+        let members: Vec<(&str, tar::EntryType, &[u8])> =
+            files.iter().map(|(name, content)| (*name, tar::EntryType::Regular, *content)).collect();
+
+        write_raw_members(entry, &members, mtime_field);
+    }
+
+    /// A tar archive of raw `(name, type, content)` members in a brotli stream, as `entry/outputs.tar.br`: what a
+    /// writer that made other member kinds than the current one would leave.
+    fn write_raw_members(entry: &Path, members: &[(&str, tar::EntryType, &[u8])], mtime_field: Option<[u8; 12]>) {
         let mut tar = Vec::new();
 
-        for (name, content) in files {
+        for (name, kind, content) in members {
             let mut header = tar::Header::new_gnu();
 
+            header.set_entry_type(*kind);
             header.set_size(content.len() as u64);
-            header.set_mode(0o644);
+            header.set_mode(if kind.is_dir() { 0o755 } else { 0o644 });
             header.set_mtime(1_700_000_000);
             header.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
 
@@ -2035,6 +2062,168 @@ mod tests {
 
     /// An empty directory without the owner's write bit, as an output itself and inside one, survives the rename into
     /// place (a directory moved to another parent is written to) with its mode and its mtime.
+    #[test]
+    fn a_0_byte_member_naming_a_path_already_written_leaves_its_data_in_either_order() {
+        for (label, members) in [
+            ("data then empty", [("dist/a", &b"hi"[..]), ("dist/a", &b""[..])]),
+            ("empty then data", [("dist/a", &b""[..]), ("dist/a", &b"hi"[..])]),
+        ] {
+            let Fixture { workspace, entry, cleanup: _cleanup } = fixture("duplicate-member");
+
+            write_raw_archive(&entry, &members);
+            write_manifest(&entry, r#"["dist"]"#);
+            restore(&workspace, &entry).unwrap();
+
+            assert_eq!(fs::read_to_string(workspace.join("dist/a")).unwrap(), "hi", "{label}");
+        }
+    }
+
+    /// The reader before empty files were restored dropped a 0-byte member or a directory member whatever its name:
+    /// a name that is no path inside the extraction (`.`, `./`) must not fail the restore of the entry it is in.
+    #[test]
+    fn an_empty_member_or_a_directory_member_with_no_usable_name_is_ignored() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("unusable-names");
+
+        write_raw_members(
+            &entry,
+            &[
+                (".", tar::EntryType::Regular, b""),
+                ("./", tar::EntryType::Directory, b""),
+                ("dist/a", tar::EntryType::Regular, b"a"),
+                ("dist/zero", tar::EntryType::Regular, b""),
+            ],
+            None,
+        );
+        write_manifest(&entry, r#"["dist"]"#);
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(tree(&workspace), ["dist/", "dist/a 644 1", "dist/zero 644 0"]);
+        // A member with data still fails the restore when its name is unusable.
+        write_raw_archive(&entry, &[("..", b"x")]);
+        assert!(restore(&workspace, &entry).is_err());
+    }
+
+    /// An entry the writer before directory members made: files only (an empty one is a 0-byte member), restored
+    /// as it was, empty files now included; an output that was only empty directories has an archive with no
+    /// member at all and still fails its restore, with the tree untouched.
+    #[test]
+    fn an_entry_written_by_the_previous_writer_restores_as_it_did_plus_its_empty_files() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("previous-writer");
+
+        write_raw_archive(&entry, &[("dist/a.js", b"a"), ("dist/sub/b.js", b"bb"), ("dist/.nojekyll", b"")]);
+        write_manifest(&entry, r#"["dist"]"#);
+        put(&workspace, "dist/stale.js", "stale");
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(
+            tree(&workspace),
+            ["dist/", "dist/.nojekyll 644 0", "dist/a.js 644 1", "dist/sub/", "dist/sub/b.js 644 2"]
+        );
+        assert_eq!(
+            fs::metadata(workspace.join("dist/sub/b.js")).unwrap().modified().unwrap(),
+            UNIX_EPOCH + Duration::from_secs(1_700_000_000)
+        );
+        assert_no_leftovers(workspace.parent().unwrap());
+
+        // No member at all: the output was a directory with nothing but directories in it.
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("previous-writer-hollow");
+
+        write_raw_archive(&entry, &[]);
+        write_manifest(&entry, r#"["hollow"]"#);
+        put(&workspace, "hollow/old.txt", "old");
+
+        let before = tree(&workspace);
+
+        assert!(restore(&workspace, &entry).is_err());
+        assert_eq!(tree(&workspace), before);
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    /// A directory member never brings the setuid, setgid or sticky bit back, whatever the platform's `mkdir` would do
+    /// (Linux's keeps the sticky bit, macOS's does not: only the first shows a difference to the mask in the restore).
+    #[cfg(unix)]
+    #[test]
+    fn special_bits_of_a_directory_member_are_dropped() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("special-bits");
+
+        fs::create_dir_all(workspace.join("dist/shared")).unwrap();
+        chmod(&workspace.join("dist/shared"), 0o1775);
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        // The writer records the bits it finds; the restore does not use them.
+        let stored = archive_members(&entry);
+
+        assert_eq!(stored, [("dist/shared".to_owned(), "directory")]);
+
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(mode_bits(&fs::metadata(workspace.join("dist/shared")).unwrap()), 0o775 & !umask_bits());
+    }
+
+    /// A file system whose rename stamps the moved directory (APFS and ext4 do not, so the closure does it) must not
+    /// leave the directory with that time: the restore sets back the one the archive had.
+    #[cfg(unix)]
+    #[test]
+    fn a_move_that_stamps_the_directory_does_not_change_the_restored_mtime() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("move-stamps");
+        let time = UNIX_EPOCH + Duration::from_secs(1_650_000_000);
+
+        fs::create_dir_all(workspace.join("lone")).unwrap();
+        set_directory_mtime(&workspace.join("lone"), time).unwrap();
+        store(&workspace, &entry, &["lone"]).unwrap();
+        fs::remove_dir_all(workspace.join("lone")).unwrap();
+
+        restore_with(&workspace, &entry, RestoreOptions::default(), &|from, to| {
+            fs::rename(from, to)?;
+
+            if to.to_string_lossy().contains(".restoring-") {
+                set_directory_mtime(to, UNIX_EPOCH + Duration::from_secs(1_800_000_000))?;
+            }
+
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(fs::metadata(workspace.join("lone")).unwrap().modified().unwrap(), time);
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    /// The directory is made owner-writable for the move; when its mode cannot be put back the restore fails and
+    /// rolls back, rather than reporting success for a directory that is writable when the archive had it read-only.
+    #[cfg(unix)]
+    #[test]
+    fn a_failure_to_put_the_mode_back_after_the_move_fails_the_restore() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("mode-back-fails");
+
+        fs::create_dir_all(workspace.join("lone")).unwrap();
+        chmod(&workspace.join("lone"), 0o555);
+        store(&workspace, &entry, &["lone"]).unwrap();
+        chmod(&workspace.join("lone"), 0o755);
+        put(&workspace, "lone/old.txt", "old");
+
+        let before = tree(&workspace);
+
+        // The rename reports success, and what stands where the directory was put is a link to nothing, so its mode
+        // cannot be set (every later rename still works, so only that failure can fail the restore).
+        let result = restore_with(&workspace, &entry, RestoreOptions::default(), &|from, to| {
+            fs::rename(from, to)?;
+
+            if to.to_string_lossy().contains(".restoring-") {
+                fs::rename(to, suffixed(to, ".elsewhere"))?;
+                std::os::unix::fs::symlink("nowhere", to)?;
+            }
+
+            Ok(())
+        });
+
+        assert!(result.is_err());
+        assert_eq!(
+            tree(&workspace).iter().filter(|line| !line.contains(".elsewhere")).cloned().collect::<Vec<_>>(),
+            before
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_empty_directory_that_is_read_only_restores_nested_and_as_the_output_itself() {
