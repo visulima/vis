@@ -522,7 +522,8 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             for (const item of readdirSync(join(root, relative)).toSorted()) {
                 const path = relative === "" ? item : `${relative}/${item}`;
 
-                if (path === ".vis") {
+                // The restore keeps its lock files in `.outputs-locks` beside the cache entries: bookkeeping like `.vis`.
+                if (path === ".vis" || item === ".outputs-locks") {
                     continue;
                 }
 

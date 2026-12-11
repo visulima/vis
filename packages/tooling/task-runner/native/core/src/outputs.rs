@@ -72,7 +72,9 @@ use std::fmt;
 use std::fs::{self, File, FileTimes, OpenOptions};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use xxhash_rust::xxh3::xxh3_64;
 
 use crate::cache_write::unique_id;
 
@@ -483,24 +485,38 @@ impl Default for RestoreOptions {
 /// Why a restore did not happen: the cache entry or the extraction was unusable, or a swap
 /// step failed (and was rolled back). `Cache.restoreOutputs` answers `false` for all of them.
 #[derive(Debug)]
-pub struct RestoreError(String);
+pub struct RestoreError {
+    message: String,
+    busy: bool,
+}
+
+impl RestoreError {
+    /// The restore did not start because another restore of the same outputs held a lock for too long. Nothing was
+    /// moved, and the outputs in the workspace may be half way through that other restore: they are not "kept".
+    pub fn is_busy(&self) -> bool {
+        self.busy
+    }
+}
 
 impl fmt::Display for RestoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "outputs restore failed: {}", self.0)
+        write!(f, "outputs restore failed: {}", self.message)
     }
 }
 
 impl std::error::Error for RestoreError {}
 
 fn failed(step: &str, detail: impl fmt::Display) -> RestoreError {
-    RestoreError(format!("{step}: {detail}"))
+    RestoreError { message: format!("{step}: {detail}"), busy: false }
 }
 
 /// Restores the outputs `entry_dir` holds into `workspace_root`, as `restoreOutputsCompressed`
 /// does. `Ok` is its `true`: the outputs are in place, or the entry has no archive and there
 /// is nothing to do. `Err` is its `false`, and the workspace is as it was.
 ///
+/// 0. The restore takes the lock of the entry, and then, once it has the manifest, one lock per
+///    destination (see [Locks](#locks)). A lock that stays held past 30 s fails the restore
+///    ([`RestoreError::is_busy`]) before anything moves, and so does one that cannot be made or taken.
 /// 1. The archive is extracted into `<entry>/.restore-<id>`.
 /// 2. The manifest gives the swap roots, the exact output paths and not the archive's top
 ///    directory (which for `packages/x/dist` is `packages`, with every sibling in it).
@@ -515,6 +531,24 @@ fn failed(step: &str, detail: impl fmt::Display) -> RestoreError {
 /// No `.restore-`, `.restoring-`, `.old-` or `.failed-` path is left behind, except an
 /// `.old-` tree whose move back failed, which is kept rather than deleted. Directories the
 /// swap had to create above a path stay.
+///
+/// # Locks
+///
+/// Advisory file locks (`File::try_lock`, so `flock` on Unix and `LockFileEx` on Windows) on files in
+/// `<cache dir>/.outputs-locks/`, where `<cache dir>` is the parent of `entry_dir`. A lock is held by an open
+/// file, so the operating system drops it when the process dies, however it dies. The number of lock files is
+/// fixed: an entry, and a destination, hash into one of 64 files of its kind, so a restore of any width holds at
+/// most 65 descriptors, and two destinations can share a lock, which only makes them wait for each other. The
+/// key is the path with its parent made canonical, in lower case on macOS and Windows, whose file systems fold
+/// case by default. Locks are taken in a fixed order (the entry, then the destinations by file index), so two
+/// restores cannot wait on each other. Two restores of the same destination, or of the same entry, run one after
+/// the other, in one process or in several. Lock files are never removed: removing one while another process
+/// waits on it would let two holders in.
+///
+/// What the locks do not cover: restores that use a different cache directory (they have different lock files),
+/// restores of a destination and one of its descendants from different entries (they take different locks), a
+/// build of this code without the locks, and a tool that moves the same paths. They do not recover a killed
+/// restore either: its `.old-` and `.restoring-` paths stay where they are.
 pub fn restore_outputs(workspace_root: &Path, entry_dir: &Path, options: RestoreOptions) -> Result<(), RestoreError> {
     restore_with(workspace_root, entry_dir, options, &|from, to| fs::rename(from, to))
 }
@@ -532,6 +566,127 @@ struct Swap {
     installed: bool,
 }
 
+/// How long a restore waits for a lock another restore holds. A restore of a large tree takes
+/// seconds; one that holds a lock for longer than this is stuck, and this one gives up.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(30);
+const LOCK_POLL: Duration = Duration::from_millis(5);
+const LOCK_DIR: &str = ".outputs-locks";
+/// How many lock files of each kind there are, and so the most a restore holds.
+const LOCK_BUCKETS: u64 = 64;
+
+/// Where the lock files are, and how long a lock is waited for.
+struct Locking {
+    dir: PathBuf,
+    timeout: Duration,
+}
+
+/// A held lock: released when dropped, and by the operating system when the process ends.
+struct Lock {
+    _file: File,
+}
+
+/// What one restore has made and taken, kept outside the swap so that the clean-up reaches it after a failure.
+struct Run<'a> {
+    swaps: Vec<Swap>,
+    /// Dropped with the run, after the clean-up.
+    held: Vec<Lock>,
+    locking: &'a Locking,
+    deadline: Instant,
+}
+
+/// `path` with its parent directory made canonical, as far as that exists, so that two spellings
+/// of one directory (a symlinked `/tmp`, a link inside the workspace) name one lock.
+fn lock_key(path: &Path) -> PathBuf {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return path.to_path_buf() };
+    let mut missing: Vec<&std::ffi::OsStr> = Vec::new();
+    let mut existing = parent;
+
+    let mut key = loop {
+        if let Ok(canonical) = fs::canonicalize(existing) {
+            break canonical;
+        }
+
+        match (existing.parent(), existing.file_name()) {
+            (Some(above), Some(part)) => {
+                missing.push(part);
+                existing = above;
+            }
+            _ => break parent.to_path_buf(),
+        }
+    };
+
+    key.extend(missing.iter().rev());
+    key.push(name);
+
+    key
+}
+
+/// The lock file index of `path`. Lower case on the platforms whose file systems fold case by default:
+/// two spellings of one directory entry must not take two locks, and a folded key on a case-sensitive
+/// volume only makes two restores wait for each other.
+fn bucket(path: &Path) -> usize {
+    let key = lock_key(path);
+
+    #[cfg(any(target_os = "macos", windows))]
+    let bytes = key.to_string_lossy().to_lowercase().into_bytes();
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let bytes = key.as_os_str().as_encoded_bytes().to_vec();
+
+    (xxh3_64(&bytes) % LOCK_BUCKETS) as usize
+}
+
+fn lock_file(kind: &str, index: usize) -> String {
+    format!("{kind}-{index:02}.lock")
+}
+
+/// The lock directory. A new one is readable by its owner only on Unix; an existing one is used as it is.
+fn make_lock_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(dir)
+    }
+}
+
+/// Takes the lock `name` in `dir`, polling until `deadline`. Nothing here falls back to going on unlocked: a lock
+/// that cannot be opened or taken fails the restore, and so does one another restore holds for too long.
+fn acquire(dir: &Path, name: &str, deadline: Instant, timeout: Duration) -> Result<Lock, RestoreError> {
+    let path = dir.join(name);
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(|error| failed("lock", format!("cannot open {}: {error}", path.display())))?;
+
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Lock { _file: file }),
+            Err(fs::TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline {
+                    return Err(RestoreError {
+                        message: format!(
+                            "lock: another restore of these outputs still holds {} after {timeout:?}; nothing was moved",
+                            path.display()
+                        ),
+                        busy: true,
+                    });
+                }
+
+                std::thread::sleep(LOCK_POLL);
+            }
+            Err(fs::TryLockError::Error(error)) => {
+                return Err(failed("lock", format!("cannot lock {}: {error}", path.display())));
+            }
+        }
+    }
+}
+
 /// [`restore_outputs`] with the rename as a parameter, which is how a test makes it fail or
 /// cross a file system.
 fn restore_with(
@@ -540,6 +695,19 @@ fn restore_with(
     options: RestoreOptions,
     rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
 ) -> Result<(), RestoreError> {
+    let locking = Locking { dir: entry_dir.parent().unwrap_or(entry_dir).join(LOCK_DIR), timeout: LOCK_TIMEOUT };
+
+    restore_locked(workspace_root, entry_dir, options, rename, &locking)
+}
+
+/// [`restore_with`] with the lock directory and timeout as a parameter, which is how a test shortens the wait.
+fn restore_locked(
+    workspace_root: &Path,
+    entry_dir: &Path,
+    options: RestoreOptions,
+    rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
+    locking: &Locking,
+) -> Result<(), RestoreError> {
     let archive = entry_dir.join(ARCHIVE_FILE);
 
     // No archive, readable or not: the entry has no saved outputs.
@@ -547,17 +715,23 @@ fn restore_with(
         return Ok(());
     }
 
+    let deadline = Instant::now() + locking.timeout;
+
+    make_lock_dir(&locking.dir)
+        .map_err(|error| failed("lock", format!("cannot make {}: {error}", locking.dir.display())))?;
+
+    let entry_lock = acquire(&locking.dir, &lock_file("entry", bucket(entry_dir)), deadline, locking.timeout)?;
     let staging = entry_dir.join(format!(".restore-{}", unique_id()));
-    let mut swaps = Vec::new();
-    let result = swap(workspace_root, entry_dir, &archive, &staging, options, rename, &mut swaps);
+    let mut run = Run { swaps: Vec::new(), held: vec![entry_lock], locking, deadline };
+    let result = swap(workspace_root, entry_dir, &archive, &staging, options, rename, &mut run);
 
     if result.is_err() {
-        roll_back(&mut swaps, rename);
+        roll_back(&mut run.swaps, rename);
     }
 
     remove_tree(&staging);
 
-    for swap in &swaps {
+    for swap in &run.swaps {
         remove_tree(&swap.prepared);
 
         // A backup that is still the only copy of the old tree stays for the operator.
@@ -578,8 +752,10 @@ fn swap(
     staging: &Path,
     options: RestoreOptions,
     rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
-    swaps: &mut Vec<Swap>,
+    run: &mut Run<'_>,
 ) -> Result<(), RestoreError> {
+    let Run { swaps, held, locking, deadline } = run;
+
     extract(archive, staging, options).map_err(|error| failed("extract", error))?;
 
     let manifest = read_manifest(entry_dir)?;
@@ -609,6 +785,17 @@ fn swap(
             backed_up: false,
             installed: false,
         });
+    }
+
+    // One lock file per bucket the destinations fall into, in index order and each once, so that two
+    // restores that share destinations cannot wait on each other. Nothing has moved yet.
+    let mut buckets: Vec<usize> = swaps.iter().map(|swap| bucket(&swap.destination)).collect();
+
+    buckets.sort_unstable();
+    buckets.dedup();
+
+    for index in buckets {
+        held.push(acquire(&locking.dir, &lock_file("dest", index), *deadline, locking.timeout)?);
     }
 
     // Pre-position: next to the destination, so that the install is a rename inside one directory.
@@ -1089,6 +1276,11 @@ mod tests {
         names
     }
 
+    /// [`names`] without the directory the restore keeps its lock files in.
+    fn names_without_locks(dir: &Path) -> Vec<String> {
+        names(dir).into_iter().filter(|name| name != LOCK_DIR).collect()
+    }
+
     /// No swap path anywhere under `base`.
     fn assert_no_leftovers(base: &Path) {
         fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
@@ -1498,7 +1690,7 @@ mod tests {
 
             assert!(restore(&workspace, &entry).is_err(), "{manifest}");
             assert_eq!(fs::read_to_string(workspace.join("dist/a")).unwrap(), "existing", "{manifest}");
-            assert_eq!(names(workspace.parent().unwrap()), ["entry", "ws"], "{manifest}");
+            assert_eq!(names_without_locks(workspace.parent().unwrap()), ["entry", "ws"], "{manifest}");
             assert_no_leftovers(workspace.parent().unwrap());
         }
     }
@@ -1653,7 +1845,7 @@ mod tests {
                     // Only `dist` is installed; the sanitised file is wherever it landed in the extraction.
                     assert_eq!(workspace.join(path).exists(), path.starts_with("dist/"), "{name}");
                     assert_eq!(names(&workspace), ["dist"], "{name}");
-                    assert_eq!(names(workspace.parent().unwrap()), ["entry", "ws"], "{name}");
+                    assert_eq!(names_without_locks(workspace.parent().unwrap()), ["entry", "ws"], "{name}");
                 }
                 None => {
                     assert!(outcome.is_err(), "{name}");
@@ -1676,7 +1868,7 @@ mod tests {
 
         let base = workspace.parent().unwrap();
 
-        assert_eq!(names(base), ["entry", "ws"]);
+        assert_eq!(names_without_locks(base), ["entry", "ws"]);
         assert_eq!(names(&workspace), ["dist"]);
         assert_eq!(names(&workspace.join("dist")), ["a"]);
     }
@@ -2291,5 +2483,425 @@ mod tests {
             assert_eq!(safe_join(Path::new("C:\\stage"), "dir/D:/x"), None);
             assert_eq!(path_parts("dist/D:/x"), None);
         }
+    }
+
+    // ---- locks, and the cases a restore documents rather than changes ----
+
+    const CHILD_TEST: &str = "outputs::tests::restore_child_process";
+
+    /// A child process that is killed and reaped when it goes out of scope, a failing parent included.
+    struct ChildGuard(Option<std::process::Child>);
+
+    impl ChildGuard {
+        #[cfg(unix)]
+        fn id(&self) -> u32 {
+            self.0.as_ref().unwrap().id()
+        }
+
+        fn kill(&mut self) {
+            if let Some(mut child) = self.0.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+
+        fn finish(mut self) -> std::process::Output {
+            self.0.take().unwrap().wait_with_output().unwrap()
+        }
+    }
+
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            self.kill();
+        }
+    }
+
+    /// Re-runs this test binary on [`restore_child_process`] in `mode`, with the values it needs, and with at most
+    /// `descriptors` open files when given.
+    fn spawn_child(mode: &str, vars: &[(&str, &Path)], descriptors: Option<u32>) -> ChildGuard {
+        use std::process::{Command, Stdio};
+
+        let exe = std::env::current_exe().unwrap();
+        let args = ["--exact", CHILD_TEST, "--nocapture", "--test-threads=1"];
+        let mut command = match descriptors {
+            Some(limit) => {
+                let mut command = Command::new("sh");
+
+                command.arg("-c").arg(format!("ulimit -n {limit} && exec \"$0\" \"$@\"")).arg(exe).args(args);
+                command
+            }
+            None => {
+                let mut command = Command::new(exe);
+
+                command.args(args);
+                command
+            }
+        };
+
+        command.env("OUTPUTS_CHILD_MODE", mode).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+
+        for (name, value) in vars {
+            command.env(name, value);
+        }
+
+        ChildGuard(Some(command.spawn().unwrap()))
+    }
+
+    /// The other half of the process tests: does nothing unless `OUTPUTS_CHILD_MODE` is set. Every wait has a
+    /// deadline, so a child whose parent died ends by itself.
+    ///
+    /// - `race`: waits for the file `GO`, then restores `ENTRY` into `WS` `ROUNDS` times and panics when one fails.
+    /// - `wide`: restores once and panics when it holds more than 100 descriptors.
+    #[test]
+    fn restore_child_process() {
+        let Ok(mode) = std::env::var("OUTPUTS_CHILD_MODE") else { return };
+        let var = |name: &str| PathBuf::from(std::env::var_os(name).unwrap());
+        let (workspace, entry) = (var("WS"), var("ENTRY"));
+        let until = |seconds: u64| Instant::now() + Duration::from_secs(seconds);
+
+        match mode.as_str() {
+            "race" => {
+                let go = var("GO");
+                let rounds: usize = std::env::var("ROUNDS").unwrap().parse().unwrap();
+                let deadline = until(30);
+
+                while !go.exists() {
+                    assert!(Instant::now() < deadline, "the start signal never came");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+
+                for round in 0..rounds {
+                    if let Err(error) = restore_outputs(&workspace, &entry, RestoreOptions::default()) {
+                        panic!("round {round}: {error}");
+                    }
+                }
+            }
+            "wide" => {
+                let first = Cell::new(true);
+                let outcome = restore_with(&workspace, &entry, RestoreOptions::default(), &|from, to| {
+                    if first.replace(false) {
+                        let open = fs::read_dir("/dev/fd").unwrap().count();
+
+                        assert!(open < 100, "{open} descriptors are open");
+                    }
+
+                    fs::rename(from, to)
+                });
+
+                outcome.unwrap();
+            }
+            other => panic!("unknown mode {other}"),
+        }
+    }
+
+    /// A stored `dist` of 24 files, then an older `dist` with a file of its own in the workspace.
+    /// Returns the tree the restore must produce.
+    fn race_fixture(name: &str) -> (Fixture, Vec<String>) {
+        let fixture = fixture(name);
+
+        for index in 0..24 {
+            put(&fixture.workspace, &format!("dist/part{}/file{index}.js", index % 4), &"new".repeat(500 + index));
+        }
+
+        store(&fixture.workspace, &fixture.entry, &["dist"]).unwrap();
+
+        let expected = tree(&fixture.workspace);
+
+        fs::remove_dir_all(fixture.workspace.join("dist/part1")).unwrap();
+        put(&fixture.workspace, "dist/user-only.txt", "old");
+
+        (fixture, expected)
+    }
+
+    fn restore_within(workspace: &Path, entry: &Path, timeout: Duration) -> Result<(), RestoreError> {
+        let locking = Locking { dir: entry.parent().unwrap().join(LOCK_DIR), timeout };
+
+        restore_locked(workspace, entry, RestoreOptions::default(), &|from, to| fs::rename(from, to), &locking)
+    }
+
+    #[test]
+    fn restores_of_one_entry_into_one_destination_from_several_processes_all_succeed() {
+        let (Fixture { workspace, entry, cleanup }, expected) = race_fixture("race-processes");
+        let go = cleanup.0.join("go");
+        let rounds = Path::new("40");
+        let vars = [("WS", workspace.as_path()), ("ENTRY", entry.as_path()), ("GO", go.as_path()), ("ROUNDS", rounds)];
+        let children: Vec<_> = (0..4).map(|_| spawn_child("race", &vars, None)).collect();
+
+        fs::write(&go, "go").unwrap();
+
+        for child in children {
+            let output = child.finish();
+
+            assert!(
+                output.status.success(),
+                "a restore failed:\n{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        assert_eq!(tree(&workspace), expected);
+        assert_no_leftovers(&cleanup.0);
+    }
+
+    #[test]
+    fn restores_of_one_entry_into_one_destination_from_several_threads_all_succeed() {
+        let (Fixture { workspace, entry, cleanup }, expected) = race_fixture("race-threads");
+        let barrier = std::sync::Barrier::new(6);
+
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..6)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+
+                        (0..25)
+                            .map(|_| restore(&workspace, &entry))
+                            .filter_map(Result::err)
+                            .map(|error| error.to_string())
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+
+            for handle in handles {
+                assert_eq!(handle.join().unwrap(), Vec::<String>::new());
+            }
+        });
+
+        assert_eq!(tree(&workspace), expected);
+        assert_no_leftovers(&cleanup.0);
+    }
+
+    #[test]
+    fn a_held_destination_lock_makes_a_restore_wait_and_then_fail_busy_and_untouched() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("lock-held");
+
+        put(&workspace, "dist/f", "new");
+        store(&workspace, &entry, &["dist"]).unwrap();
+        put(&workspace, "dist/f", "old");
+
+        let before = tree(&workspace);
+        let dir = entry.parent().unwrap().join(LOCK_DIR);
+
+        fs::create_dir_all(&dir).unwrap();
+
+        let name = lock_file("dest", bucket(&workspace.join("dist")));
+        let held = acquire(&dir, &name, Instant::now() + Duration::from_secs(1), Duration::from_secs(1)).unwrap();
+        let started = Instant::now();
+        let error = restore_within(&workspace, &entry, Duration::from_millis(150)).unwrap_err();
+
+        assert!(error.is_busy());
+        assert!(error.to_string().contains("nothing was moved"), "{error}");
+        assert!(started.elapsed() >= Duration::from_millis(150));
+        assert_eq!(tree(&workspace), before);
+        assert_no_leftovers(workspace.parent().unwrap());
+
+        // One that is waiting when the lock is released goes through.
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| restore_within(&workspace, &entry, Duration::from_secs(20)));
+
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+
+            waiting.join().unwrap().unwrap();
+        });
+
+        assert_eq!(fs::read_to_string(workspace.join("dist/f")).unwrap(), "new");
+    }
+
+    #[test]
+    fn a_lock_that_cannot_be_made_or_taken_fails_the_restore_before_anything_moves() {
+        let Fixture { workspace, entry, cleanup } = fixture("lock-broken");
+
+        put(&workspace, "dist/f", "new");
+        store(&workspace, &entry, &["dist"]).unwrap();
+        put(&workspace, "dist/f", "old");
+
+        let before = tree(&workspace);
+        let dir = cleanup.0.join(LOCK_DIR);
+
+        // A file stands where the lock directory goes; then a directory where the entry's lock file goes.
+        fs::write(&dir, "in the way").unwrap();
+
+        let error = restore(&workspace, &entry).unwrap_err();
+
+        assert!(!error.is_busy());
+        assert!(error.to_string().contains("lock"), "{error}");
+        assert_eq!(tree(&workspace), before);
+
+        fs::remove_file(&dir).unwrap();
+        fs::create_dir_all(dir.join(lock_file("entry", bucket(&entry)))).unwrap();
+
+        let error = restore(&workspace, &entry).unwrap_err();
+
+        assert!(error.to_string().contains("lock"), "{error}");
+        assert_eq!(tree(&workspace), before);
+        assert_no_leftovers(&cleanup.0);
+    }
+
+    #[test]
+    fn two_spellings_of_one_destination_share_a_lock_and_the_lock_files_are_few() {
+        let Fixture { workspace, entry: _entry, cleanup: _cleanup } = fixture("lock-spellings");
+
+        fs::create_dir_all(workspace.join("pkg")).unwrap();
+
+        // `..` is not folded by a path comparison, but the canonical parent is.
+        assert_eq!(bucket(&workspace.join("pkg/dist")), bucket(&workspace.join("pkg/../pkg/./dist")));
+        // A parent that does not exist yet is keyed too.
+        assert_eq!(bucket(&workspace.join("new/dist")), bucket(&workspace.join("new/./dist")));
+
+        let used: std::collections::HashSet<usize> =
+            (0..2000).map(|index| bucket(&workspace.join(format!("out{index}")))).collect();
+
+        assert!(used.len() > 32 && used.iter().all(|index| *index < 64), "{} files", used.len());
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn spellings_that_differ_by_case_share_a_lock_where_the_file_system_folds_case() {
+        let Fixture { workspace, entry: _entry, cleanup: _cleanup } = fixture("lock-case");
+
+        assert_eq!(bucket(&workspace.join("Dist")), bucket(&workspace.join("dist")));
+        assert_eq!(bucket(&workspace.join("Pkg/Dist")), bucket(&workspace.join("pkg/dist")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_lock_directory_is_used_as_it_is() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("lock-directory-existing");
+        let dir = entry.parent().unwrap().join(LOCK_DIR);
+
+        put(&workspace, "dist/f", "new");
+        store(&workspace, &entry, &["dist"]).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        // Nothing relies on the mode: it is neither checked nor changed.
+        assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(fs::read_to_string(workspace.join("dist/f")).unwrap(), "new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_lock_directory_is_for_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("lock-directory-mode");
+
+        put(&workspace, "dist/f", "new");
+        store(&workspace, &entry, &["dist"]).unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        let mode = fs::metadata(entry.parent().unwrap().join(LOCK_DIR)).unwrap().permissions().mode();
+
+        assert_eq!(mode & 0o777, 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_of_500_destinations_holds_a_bounded_number_of_descriptors() {
+        let Fixture { workspace, entry, cleanup } = fixture("wide");
+
+        for index in 0..500 {
+            put(&workspace, &format!("out{index}/f"), "new");
+        }
+
+        let outputs: Vec<String> = (0..500).map(|index| format!("out{index}")).collect();
+        let outputs: Vec<&str> = outputs.iter().map(String::as_str).collect();
+
+        store(&workspace, &entry, &outputs).unwrap();
+
+        let expected = tree(&workspace);
+
+        for index in 0..500 {
+            put(&workspace, &format!("out{index}/f"), "old");
+        }
+
+        let child = spawn_child("wide", &[("WS", &workspace), ("ENTRY", &entry)], Some(160));
+        let output = child.finish();
+
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(tree(&workspace), expected);
+        assert_no_leftovers(&cleanup.0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_is_killed_when_the_test_that_started_it_panics() {
+        let Fixture { workspace, entry, cleanup } = fixture("child-guard");
+        let go = cleanup.0.join("never");
+        let rounds = Path::new("1");
+        let pid = std::sync::atomic::AtomicU32::new(0);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let child =
+                spawn_child("race", &[("WS", &workspace), ("ENTRY", &entry), ("GO", &go), ("ROUNDS", rounds)], None);
+
+            pid.store(child.id(), AtomicOrdering::Relaxed);
+            panic!("the parent fails");
+        }));
+
+        assert!(outcome.is_err());
+
+        // `kill -0` finds no process: the guard killed and reaped it while unwinding.
+        let alive = std::process::Command::new("kill")
+            .arg("-0")
+            .arg(pid.load(AtomicOrdering::Relaxed).to_string())
+            .output()
+            .unwrap();
+
+        assert!(!alive.status.success());
+    }
+
+    /// Open question, not a decision: both restorers follow a symlink that is a parent of an output.
+    /// Kept so that a change to it is deliberate (it would change the TypeScript restore too).
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_parent_inside_the_workspace_receives_the_restore() {
+        let Fixture { workspace, entry, cleanup } = fixture("symlinked-parent");
+
+        put(&workspace, "pkg/dist/f", "new");
+        store(&workspace, &entry, &["pkg/dist"]).unwrap();
+
+        let outside = cleanup.0.join("outside");
+
+        fs::create_dir_all(&outside).unwrap();
+        fs::remove_dir_all(workspace.join("pkg")).unwrap();
+        std::os::unix::fs::symlink(&outside, workspace.join("pkg")).unwrap();
+
+        restore(&workspace, &entry).unwrap();
+
+        // The files landed outside the workspace, through the link.
+        assert_eq!(fs::read_to_string(outside.join("dist/f")).unwrap(), "new");
+        assert!(fs::symlink_metadata(workspace.join("pkg")).unwrap().is_symlink());
+        assert_no_leftovers(&cleanup.0);
+    }
+
+    /// Open question, not a decision: a literal directory output is swapped whole, so what the archive
+    /// does not hold is deleted, an empty marker file included (empty files are never restored).
+    #[test]
+    fn a_literal_directory_swap_deletes_files_the_archive_does_not_hold() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("literal-directory");
+
+        put(&workspace, "dist/a.js", "a");
+        put(&workspace, "dist/.nojekyll", "");
+        put(&workspace, "dist/.gitkeep", "");
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        // A clean checkout has the marker files (they are tracked) and a file the build did not make.
+        put(&workspace, "dist/a.js", "stale");
+        put(&workspace, "dist/other.txt", "kept by the user");
+
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(tree(&workspace), ["dist/", "dist/a.js 644 1"]);
     }
 }
