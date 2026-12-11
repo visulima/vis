@@ -304,11 +304,10 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
     const shapes: [string, Shape][] = [
         ["one package", { packages: 1 }],
         ["twenty independent packages", { packages: 20 }],
-        ["a chain of twenty", { chain: true, packages: 20 }],
         ["a project without the script", { packages: 6, withoutScript: [2, 5] }],
-        ["scoped names", { chain: true, packages: 4, scoped: true }],
+        ["scoped names", { packages: 4, scoped: true }],
         ["a global tsconfig.json", { packages: 5, tsconfig: true }],
-        ["many files and two workspace patterns", { apps: true, busy: true, chain: true, packages: 9 }],
+        ["many files and two workspace patterns", { apps: true, busy: true, packages: 9 }],
         ["projects with no scripts", { emptyScripts: [4], noScripts: [2], packages: 6 }],
         // The tasks are keyed and looked up side by side: the printed order and the summary stay the project order.
         ["two hundred packages in two workspace patterns", { apps: true, busy: true, packages: 200 }],
@@ -366,12 +365,34 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         });
     });
 
+    // Node starts a project that depends on others first, which the fixed order of a run of hits does not follow: a run of
+    // several cached tasks over project edges is Node's, untouched, however many tasks it has.
+    describe("a chain of twenty", () => {
+        it("hands a run of hits over before anything is written", () => {
+            expect.hasAssertions();
+
+            const { root } = warm("a-chain-of-twenty", { chain: true, packages: 20 });
+            const handed = fresh(root);
+            const before = snapshot(handed);
+            const native = runNative(handed, ["run", "build"], paths.stub);
+
+            expect(native.stdout).toBe(`${marker}\n`);
+            expect(native.stderr).toBe("");
+            expect(native.status).toBe(99);
+            expect(snapshot(handed)).toStrictEqual(before);
+        }, 300_000);
+    });
+
     describe("the all-hit decision follows Node's", () => {
+        // A chain, so that a miss is handed over (Node starts a project that depends on others first), and the same
+        // workspace without the project edges, which is the one a run of hits is answered in.
         const shape: Shape = { chain: true, packages: 5, tsconfig: true };
         const base = { root: "", summary: "" };
+        const answering = { root: "" };
 
         beforeAll(() => {
             Object.assign(base, warm("mutations", shape));
+            answering.root = warm("answering", { packages: 5, tsconfig: true }).root;
         }, 120_000);
 
         /** Runs both on a mutated copy: Node must not be all-hit, and the binary must hand the run to Node, untouched. */
@@ -470,12 +491,12 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
                 write(root, "packages/p3/node_modules/dep/index.js", "x\n");
                 write(root, "packages/p3/coverage/index.html", "x\n");
             };
-            const nodeRoot = fresh(base.root);
+            const nodeRoot = fresh(answering.root);
 
             mutate(nodeRoot);
 
             const node = runNode(nodeRoot, ["run", "build"]);
-            const root = fresh(base.root);
+            const root = fresh(answering.root);
 
             mutate(root);
 
@@ -496,8 +517,8 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect.hasAssertions();
 
             // Node keys the run under this config as it does under none, so the entries of the base workspace are hits.
-            const nodeRoot = fresh(base.root);
-            const root = fresh(base.root);
+            const nodeRoot = fresh(answering.root);
+            const root = fresh(answering.root);
 
             write(nodeRoot, "vis.config.ts", source);
             write(root, "vis.config.ts", source);
@@ -516,7 +537,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             it(`delegates when ${label}`, () => {
                 expect.assertions(4);
 
-                const root = fresh(base.root);
+                const root = fresh(answering.root);
 
                 setup(root);
 
@@ -581,7 +602,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it.each(["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "bun.lock", "bun.lockb", "aube-lock.yaml"])("delegates when %s exists", (lockfile) => {
             expect.assertions(3);
 
-            const root = fresh(base.root);
+            const root = fresh(answering.root);
 
             write(root, lockfile, "{}\n");
 
@@ -639,7 +660,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("still answers when only a dot file, the v2 store or an entry inside the window is old", () => {
             expect.assertions(2);
 
-            const root = fresh(base.root);
+            const root = fresh(answering.root);
             const old = Date.now() / 1000 - 40 * 24 * 60 * 60;
             const recent = Date.now() / 1000 - 5 * 24 * 60 * 60;
 
@@ -658,7 +679,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("through the launcher, answers a hit natively and runs Node in the same process for a miss", () => {
             expect.assertions(7);
 
-            const hit = fresh(base.root);
+            const hit = fresh(answering.root);
             const answered = runLauncher(hit, ["run", "build"], paths.stub);
 
             expect(answered.stdout).not.toContain(marker);
@@ -718,7 +739,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("delegates when the working directory is not the workspace root", () => {
             expect.assertions(2);
 
-            const root = fresh(base.root);
+            const root = fresh(answering.root);
             const native = runNative(join(root, "packages", "p1"), ["run", "build"], paths.stub);
 
             expect(native.stdout).toBe(`${marker}\n`);
@@ -728,7 +749,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("delegates when VIS_MONOREPO_ROOT names another directory", () => {
             expect.assertions(1);
 
-            const native = runNative(fresh(base.root), ["run", "build"], paths.stub, baseEnvironment({ VIS_MONOREPO_ROOT: paths.scratch }));
+            const native = runNative(fresh(answering.root), ["run", "build"], paths.stub, baseEnvironment({ VIS_MONOREPO_ROOT: paths.scratch }));
 
             expect(native.stdout).toBe(`${marker}\n`);
         });
@@ -736,7 +757,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("ignores a stale VIS_NODE_VERSION when the launcher did not start it, and asks the Node it would delegate to", () => {
             expect.assertions(3);
 
-            const root = fresh(base.root);
+            const root = fresh(answering.root);
             const native = runNative(root, ["run", "build"], paths.stub, baseEnvironment({ VIS_NODE_VERSION: "v1.2.3" }), false);
 
             expect(native.stdout).not.toContain(marker);
@@ -747,7 +768,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("records the launcher's Node version, not its own", () => {
             expect.assertions(1);
 
-            const root = fresh(base.root);
+            const root = fresh(answering.root);
 
             runNative(root, ["run", "build"], paths.stub);
 
@@ -757,7 +778,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("hands a stale `last-summary.json` over: the next run overwrites it", () => {
             expect.assertions(2);
 
-            const root = fresh(base.root);
+            const root = fresh(answering.root);
 
             write(root, ".vis/last-summary.json", "{}");
 
@@ -855,7 +876,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             const scoped = join(paths.scratch, "gitlab-scoped");
 
-            generate(scoped, { chain: true, packages: 3, scoped: true });
+            generate(scoped, { packages: 3, scoped: true });
             write(scoped, "packages/p2/package.json", JSON.stringify({ name: "@acme/p2", scripts: { build: "echo built-2" }, version: "1.0.0" }));
             runNode(scoped, ["run", "build"]);
 

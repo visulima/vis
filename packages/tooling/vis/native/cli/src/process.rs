@@ -109,6 +109,11 @@ pub(crate) mod reason {
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_MISS_DEPENDENCIES: &str =
         "a run of several tasks that misses the cache or takes a flag, in a workspace whose projects depend on each other";
+    /// A run of several tasks that all hit the cache, in a workspace whose projects depend on each other: Node starts
+    /// the projects that depend on others first and prints their lines in that order, which the binary's fixed order for
+    /// a run of hits (project order) does not follow. A parity gap.
+    pub(crate) const RUN_HIT_DEPENDENCIES: &str =
+        "a run of several cached tasks in a workspace whose projects depend on each other";
     /// Task ids whose start order the binary cannot decide: a locale with a collation of its own, or two ids that
     /// compare equal. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
@@ -362,6 +367,7 @@ mod kind_tests {
             RUN_NODE_OPTIONS => Kind::Parity,
             RUN_REGISTERED_SERVICES => Kind::Parity,
             RUN_MISS_DEPENDENCIES => Kind::Parity,
+            RUN_HIT_DEPENDENCIES => Kind::Parity,
             RUN_OUTPUTS_NOT_ALL_HITS => Kind::Parity,
             RUN_OUTPUTS_RESTORE => Kind::Parity,
             RUN_MISS_ORDER => Kind::Parity,

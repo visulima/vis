@@ -440,6 +440,13 @@ fn attempt(args: &[String]) -> Option<Decision> {
         return plan_run(&gates, &invocation, &projects, &keyer, started, clock);
     };
 
+    // Node starts the tasks of a project that depends on others first, so a run of several tasks over projects that
+    // depend on each other starts, and prints, them in an order this module does not reproduce (it prints in project
+    // order). Nothing has been printed or written yet; on Windows the same workspaces were handed over above.
+    if hits.len() > 1 && !projects_are_independent(&gates.root) {
+        return decline(reason::RUN_HIT_DEPENDENCIES);
+    }
+
     sort_times(&mut hits);
 
     if !nothing_to_sweep(&gates.cache) {
