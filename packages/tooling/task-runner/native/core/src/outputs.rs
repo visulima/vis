@@ -485,8 +485,10 @@ impl Default for RestoreOptions {
 /// Where a restore failed, which decides what a caller does about it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RestoreStage {
-    /// A lock could not be made, opened or taken, or another restore held one for too long. Nothing was read or
-    /// written, and the outputs in the workspace may be half way through that other restore.
+    /// A lock could not be made, opened or taken, or another restore held one for too long. The workspace was not
+    /// touched, and its outputs may be half way through that other restore. Only the entry lock is taken before the
+    /// archive is read: when a destination lock is the one that fails, the archive has already been extracted into the
+    /// entry's own `.restore-<id>` staging directory, which is removed again.
     Lock,
     /// The entry or its manifest cannot be used. Only the entry's own staging directory was written.
     Entry,
@@ -502,6 +504,8 @@ pub struct RestoreError {
     message: String,
     stage: RestoreStage,
     busy: bool,
+    /// For a lock that cannot be used, the lock directory: what a user has to fix.
+    lock_dir: Option<String>,
 }
 
 impl RestoreError {
@@ -521,7 +525,10 @@ impl RestoreError {
     pub fn reason(&self) -> String {
         match (self.stage, self.busy) {
             (RestoreStage::Lock, true) => "another restore of these outputs holds a lock".to_owned(),
-            (RestoreStage::Lock, false) => "the outputs restore locks cannot be used".to_owned(),
+            (RestoreStage::Lock, false) => match &self.lock_dir {
+                Some(dir) => format!("the outputs restore locks in {dir} cannot be used"),
+                None => "the outputs restore locks cannot be used".to_owned(),
+            },
             _ => self.to_string(),
         }
     }
@@ -536,7 +543,17 @@ impl fmt::Display for RestoreError {
 impl std::error::Error for RestoreError {}
 
 fn failed(stage: RestoreStage, step: &str, detail: impl fmt::Display) -> RestoreError {
-    RestoreError { message: format!("{step}: {detail}"), stage, busy: false }
+    RestoreError { message: format!("{step}: {detail}"), stage, busy: false, lock_dir: None }
+}
+
+/// A lock in `dir` that cannot be made, opened or taken.
+fn lock_unusable(dir: &Path, detail: impl fmt::Display) -> RestoreError {
+    RestoreError {
+        message: format!("lock: {detail}"),
+        stage: RestoreStage::Lock,
+        busy: false,
+        lock_dir: Some(dir.display().to_string()),
+    }
 }
 
 /// Restores the outputs `entry_dir` holds into `workspace_root`, as `restoreOutputsCompressed`
@@ -603,13 +620,23 @@ const LOCK_DIR: &str = ".outputs-locks";
 /// How many lock files of each kind there are, and so the most a restore holds.
 const LOCK_BUCKETS: u64 = 64;
 
-/// Where the lock files are, and how long a lock is waited for.
+/// Where the lock files are, and how long a lock is waited for. A restore of a run that holds its locks beforehand
+/// (see [`lock_restores`]) takes none of its own, and names the lock files it relies on in `held`.
 struct Locking {
     dir: PathBuf,
     timeout: Duration,
+    held: Option<HeldBuckets>,
+}
+
+/// The lock files, by index, that [`RestoreLocks`] holds.
+#[derive(Clone, Debug)]
+struct HeldBuckets {
+    entries: Vec<usize>,
+    destinations: Vec<usize>,
 }
 
 /// A held lock: released when dropped, and by the operating system when the process ends.
+#[derive(Debug)]
 struct Lock {
     _file: File,
 }
@@ -691,7 +718,7 @@ fn acquire(dir: &Path, name: &str, deadline: Instant, timeout: Duration) -> Resu
         .create(true)
         .truncate(false)
         .open(&path)
-        .map_err(|error| failed(RestoreStage::Lock, "lock", format!("cannot open {}: {error}", path.display())))?;
+        .map_err(|error| lock_unusable(dir, format!("cannot open {}: {error}", path.display())))?;
 
     loop {
         match file.try_lock() {
@@ -705,13 +732,14 @@ fn acquire(dir: &Path, name: &str, deadline: Instant, timeout: Duration) -> Resu
                             path.display()
                         ),
                         busy: true,
+                        lock_dir: None,
                     });
                 }
 
                 std::thread::sleep(LOCK_POLL);
             }
             Err(fs::TryLockError::Error(error)) => {
-                return Err(failed(RestoreStage::Lock, "lock", format!("cannot lock {}: {error}", path.display())));
+                return Err(lock_unusable(dir, format!("cannot lock {}: {error}", path.display())));
             }
         }
     }
@@ -725,7 +753,7 @@ fn restore_with(
     options: RestoreOptions,
     rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
 ) -> Result<(), RestoreError> {
-    let locking = Locking { dir: lock_dir_of(entry_dir), timeout: lock_timeout() };
+    let locking = Locking { dir: lock_dir_of(entry_dir), timeout: lock_timeout(), held: None };
 
     restore_locked(workspace_root, entry_dir, options, rename, &locking)
 }
@@ -750,41 +778,25 @@ fn lock_wait(setting: Option<&str>) -> Duration {
         .unwrap_or(LOCK_TIMEOUT)
 }
 
-/// Whether a restore of `entry_dir` into `workspace_root` could take its locks right now, without waiting and without
-/// holding them afterwards. `Err` is only ever the [`RestoreStage::Lock`] class: a lock directory or file that cannot
-/// be used, or one another restore holds. Anything else a restore would fail on (no archive, an unreadable manifest, an
-/// unsafe path) is `Ok` here, because the restore itself reports it and its caller keeps the existing tree.
-///
-/// A snapshot: a lock can be taken between this and the restore. It decides, before anything is restored, whether
-/// the restore would stall or fail on a lock, and so whether to run the task instead.
-pub fn probe_restore(workspace_root: &Path, entry_dir: &Path) -> Result<(), RestoreError> {
-    let locking = Locking { dir: lock_dir_of(entry_dir), timeout: Duration::ZERO };
-
-    probe_locked(workspace_root, entry_dir, &locking)
+/// The lock files of the restores of a run, taken together and held until this is dropped. Taken by [`lock_restores`],
+/// used by [`restore_outputs_locked`].
+#[derive(Debug)]
+pub struct RestoreLocks {
+    _held: Vec<Lock>,
+    dir: PathBuf,
+    buckets: HeldBuckets,
 }
 
-fn probe_locked(workspace_root: &Path, entry_dir: &Path, locking: &Locking) -> Result<(), RestoreError> {
-    if fs::metadata(entry_dir.join(ARCHIVE_FILE)).is_err() {
-        return Ok(());
-    }
-
-    let deadline = Instant::now();
-
-    make_lock_dir(&locking.dir).map_err(|error| {
-        failed(RestoreStage::Lock, "lock", format!("cannot make {}: {error}", locking.dir.display()))
-    })?;
-
-    // Each lock is dropped before the next is tried: two destinations in one bucket must not contend with each other.
-    drop(acquire(&locking.dir, &lock_file("entry", bucket(entry_dir)), deadline, locking.timeout)?);
-
-    // What the restore would lock for destinations, worked out as `swap` does. A manifest it cannot use is its to report.
-    let Ok(manifest) = read_manifest(entry_dir) else { return Ok(()) };
+/// The lock file indices of the destinations a restore of `entry_dir` into `workspace_root` swaps, worked out as `swap`
+/// does. Empty for a manifest the restore cannot use (it reports that itself, before it locks a destination).
+fn destination_buckets(workspace_root: &Path, entry_dir: &Path) -> Vec<usize> {
+    let Ok(manifest) = read_manifest(entry_dir) else { return Vec::new() };
 
     if manifest.iter().any(|entry| path_parts(entry).is_none()) {
-        return Ok(());
+        return Vec::new();
     }
 
-    let mut buckets: Vec<usize> = non_overlapping(&manifest)
+    non_overlapping(&manifest)
         .into_iter()
         .filter_map(|index| {
             let mut destination = workspace_root.to_path_buf();
@@ -793,16 +805,64 @@ fn probe_locked(workspace_root: &Path, entry_dir: &Path, locking: &Locking) -> R
 
             destination.starts_with(workspace_root).then(|| bucket(&destination))
         })
-        .collect();
+        .collect()
+}
 
-    buckets.sort_unstable();
-    buckets.dedup();
+/// Takes the locks of the restores of every entry in `entry_dirs` (all of them in one cache directory) into
+/// `workspace_root` at once, without waiting, and holds them. `Err` is only ever the [`RestoreStage::Lock`] class: a
+/// lock directory or file that cannot be used, or one another restore holds; nothing is held then. An entry without an
+/// archive restores nothing and needs no lock, and one whose manifest the restore cannot use needs no destination
+/// lock: its restore reports that itself.
+///
+/// Each lock file is taken once, whatever number of entries and destinations share it (a second open of one lock file
+/// in the same process would not get it), in the order a single restore takes them: entries, then destinations, each by
+/// file index. With the locks held, [`restore_outputs_locked`] restores each entry in turn and takes none of its own, so
+/// no restore of the run can find a lock taken since the check, and another process that wants one of these waits for the
+/// whole run.
+pub fn lock_restores(workspace_root: &Path, entry_dirs: &[PathBuf]) -> Result<RestoreLocks, RestoreError> {
+    let with_archive: Vec<&PathBuf> =
+        entry_dirs.iter().filter(|entry| fs::metadata(entry.join(ARCHIVE_FILE)).is_ok()).collect();
+    let dir = with_archive.first().map(|entry| lock_dir_of(entry)).unwrap_or_default();
+    let mut entries: Vec<usize> = with_archive.iter().map(|entry| bucket(entry)).collect();
+    let mut destinations: Vec<usize> =
+        with_archive.iter().flat_map(|entry| destination_buckets(workspace_root, entry)).collect();
 
-    for index in buckets {
-        drop(acquire(&locking.dir, &lock_file("dest", index), deadline, locking.timeout)?);
+    entries.sort_unstable();
+    entries.dedup();
+    destinations.sort_unstable();
+    destinations.dedup();
+
+    let mut held = Vec::with_capacity(entries.len() + destinations.len());
+
+    if !with_archive.is_empty() {
+        make_lock_dir(&dir).map_err(|error| lock_unusable(&dir, format!("cannot make {}: {error}", dir.display())))?;
+
+        let now = Instant::now();
+
+        for index in &entries {
+            held.push(acquire(&dir, &lock_file("entry", *index), now, Duration::ZERO)?);
+        }
+
+        for index in &destinations {
+            held.push(acquire(&dir, &lock_file("dest", *index), now, Duration::ZERO)?);
+        }
     }
 
-    Ok(())
+    Ok(RestoreLocks { _held: held, dir, buckets: HeldBuckets { entries, destinations } })
+}
+
+/// [`restore_outputs`] for an entry whose locks `locks` holds ([`lock_restores`]): no lock is taken or waited for. A
+/// manifest that now names a destination the locks do not cover (the entry was replaced since they were taken) fails the
+/// restore in the [`RestoreStage::Entry`] class, as any entry that cannot be used does, before anything moves.
+pub fn restore_outputs_locked(
+    workspace_root: &Path,
+    entry_dir: &Path,
+    options: RestoreOptions,
+    locks: &RestoreLocks,
+) -> Result<(), RestoreError> {
+    let locking = Locking { dir: locks.dir.clone(), timeout: Duration::ZERO, held: Some(locks.buckets.clone()) };
+
+    restore_locked(workspace_root, entry_dir, options, &|from, to| fs::rename(from, to), &locking)
 }
 
 /// [`restore_with`] with the lock directory and timeout as a parameter, which is how a test shortens the wait.
@@ -822,13 +882,19 @@ fn restore_locked(
 
     let deadline = Instant::now() + locking.timeout;
 
-    make_lock_dir(&locking.dir).map_err(|error| {
-        failed(RestoreStage::Lock, "lock", format!("cannot make {}: {error}", locking.dir.display()))
-    })?;
+    let held = match &locking.held {
+        Some(buckets) if buckets.entries.contains(&bucket(entry_dir)) => Vec::new(),
+        Some(_) => return Err(lock_unusable(&locking.dir, "the lock of this entry is not held")),
+        None => {
+            make_lock_dir(&locking.dir).map_err(|error| {
+                lock_unusable(&locking.dir, format!("cannot make {}: {error}", locking.dir.display()))
+            })?;
 
-    let entry_lock = acquire(&locking.dir, &lock_file("entry", bucket(entry_dir)), deadline, locking.timeout)?;
+            vec![acquire(&locking.dir, &lock_file("entry", bucket(entry_dir)), deadline, locking.timeout)?]
+        }
+    };
     let staging = entry_dir.join(format!(".restore-{}", unique_id()));
-    let mut run = Run { swaps: Vec::new(), held: vec![entry_lock], locking, deadline };
+    let mut run = Run { swaps: Vec::new(), held, locking, deadline };
     let result = swap(workspace_root, entry_dir, &archive, &staging, options, rename, &mut run);
 
     if result.is_err() {
@@ -904,8 +970,21 @@ fn swap(
     buckets.sort_unstable();
     buckets.dedup();
 
-    for index in buckets {
-        held.push(acquire(&locking.dir, &lock_file("dest", index), *deadline, locking.timeout)?);
+    match &locking.held {
+        None => {
+            for index in buckets {
+                held.push(acquire(&locking.dir, &lock_file("dest", index), *deadline, locking.timeout)?);
+            }
+        }
+        Some(taken) => {
+            if buckets.iter().any(|index| !taken.destinations.contains(index)) {
+                return Err(failed(
+                    RestoreStage::Entry,
+                    "manifest",
+                    "names a destination that was not locked: the entry changed since the locks were taken",
+                ));
+            }
+        }
     }
 
     // Pre-position: next to the destination, so that the install is a rename inside one directory.
@@ -2735,7 +2814,7 @@ mod tests {
     }
 
     fn restore_within(workspace: &Path, entry: &Path, timeout: Duration) -> Result<(), RestoreError> {
-        let locking = Locking { dir: entry.parent().unwrap().join(LOCK_DIR), timeout };
+        let locking = Locking { dir: entry.parent().unwrap().join(LOCK_DIR), timeout, held: None };
 
         restore_locked(workspace, entry, RestoreOptions::default(), &|from, to| fs::rename(from, to), &locking)
     }
@@ -2963,7 +3042,7 @@ mod tests {
         let name = lock_file("dest", bucket(&workspace.join("dist")));
         let _held = acquire(&dir, &name, Instant::now() + Duration::from_secs(1), Duration::from_secs(1)).unwrap();
         let waited = restore_within(&workspace, &entry, Duration::from_millis(20)).unwrap_err();
-        let looked = probe_restore(&workspace, &entry).unwrap_err();
+        let looked = lock_restores(&workspace, std::slice::from_ref(&entry)).unwrap_err();
 
         assert!(waited.is_busy() && looked.is_busy());
         assert_eq!(waited.reason(), looked.reason());
@@ -2979,102 +3058,184 @@ mod tests {
         assert_eq!(error.reason(), error.to_string());
     }
 
-    #[test]
-    fn a_probe_passes_a_free_entry_and_holds_nothing_afterwards() {
-        let Fixture { workspace, entry, cleanup: _cleanup } = stored_dist("probe-free");
-        let before = tree(&workspace);
+    /// Another process's view of a lock file: whether it can be taken now.
+    fn is_free(dir: &Path, name: &str) -> bool {
+        let file = OpenOptions::new().write(true).create(true).truncate(false).open(dir.join(name)).unwrap();
 
-        // Twice: the first probe must have let go of every lock it took.
-        probe_restore(&workspace, &entry).unwrap();
-        probe_restore(&workspace, &entry).unwrap();
-
-        assert_eq!(tree(&workspace), before);
-        assert_eq!(names_without_locks(workspace.parent().unwrap()), ["entry", "ws"]);
-
-        restore(&workspace, &entry).unwrap();
-
-        assert_eq!(fs::read_to_string(workspace.join("dist/f")).unwrap(), "new");
+        file.try_lock().is_ok()
     }
 
     #[test]
-    fn a_probe_fails_on_a_held_entry_lock_a_held_destination_lock_and_an_unusable_lock_directory() {
-        let Fixture { workspace, entry, cleanup } = stored_dist("probe-held");
+    fn locks_for_a_free_entry_are_taken_held_and_released_when_dropped() {
+        let Fixture { workspace, entry, cleanup } = stored_dist("hold-free");
         let dir = cleanup.0.join(LOCK_DIR);
+        let entries = [entry.clone()];
+        let locks = lock_restores(&workspace, &entries).unwrap();
+        let entry_file = lock_file("entry", bucket(&entry));
+        let dest_file = lock_file("dest", bucket(&workspace.join("dist")));
+
+        // Held: neither another taker nor a second set of locks gets them.
+        assert!(!is_free(&dir, &entry_file));
+        assert!(!is_free(&dir, &dest_file));
+        assert!(lock_restores(&workspace, &entries).unwrap_err().is_busy());
+
+        // The restore takes none of its own and succeeds.
+        restore_outputs_locked(&workspace, &entry, RestoreOptions::default(), &locks).unwrap();
+
+        assert_eq!(fs::read_to_string(workspace.join("dist/f")).unwrap(), "new");
+        // Still held after the restore, until the run ends.
+        assert!(!is_free(&dir, &entry_file));
+        assert!(!is_free(&dir, &dest_file));
+
+        drop(locks);
+
+        assert!(is_free(&dir, &entry_file));
+        assert!(is_free(&dir, &dest_file));
+        assert_eq!(names_without_locks(workspace.parent().unwrap()), ["entry", "ws"]);
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[test]
+    fn one_set_of_locks_serves_several_entries_even_when_their_destinations_share_a_lock_file() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("hold-several");
+        let second = entry.parent().unwrap().join("second");
+
+        fs::create_dir_all(&second).unwrap();
+
+        // Both entries restore into `dist` (one destination, so one lock file for both) and `other` (one per entry).
+        put(&workspace, "dist/f", "new");
+        put(&workspace, "other/g", "new-g");
+        store(&workspace, &entry, &["dist"]).unwrap();
+        store(&workspace, &second, &["dist", "other"]).unwrap();
+        put(&workspace, "dist/f", "old");
+        put(&workspace, "other/g", "old-g");
+
+        let entries = [entry.clone(), second.clone()];
+        let locks = lock_restores(&workspace, &entries).unwrap();
+
+        for each in &entries {
+            restore_outputs_locked(&workspace, each, RestoreOptions::default(), &locks).unwrap();
+        }
+
+        assert_eq!(fs::read_to_string(workspace.join("dist/f")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(workspace.join("other/g")).unwrap(), "new-g");
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[test]
+    fn locks_cannot_be_taken_for_a_held_entry_lock_a_held_destination_lock_or_an_unusable_lock_directory() {
+        let Fixture { workspace, entry, cleanup } = stored_dist("hold-busy");
+        let dir = cleanup.0.join(LOCK_DIR);
+        let entries = [entry.clone()];
 
         fs::create_dir_all(&dir).unwrap();
 
         for name in [lock_file("entry", bucket(&entry)), lock_file("dest", bucket(&workspace.join("dist")))] {
             let held = acquire(&dir, &name, Instant::now() + Duration::from_secs(1), Duration::from_secs(1)).unwrap();
             let started = Instant::now();
-            let error = probe_restore(&workspace, &entry).unwrap_err();
+            let error = lock_restores(&workspace, &entries).unwrap_err();
 
             assert_eq!(error.stage(), RestoreStage::Lock, "{name}");
             assert!(error.is_busy(), "{name}");
-            assert!(started.elapsed() < Duration::from_secs(5), "the probe does not wait: {name}");
+            assert!(started.elapsed() < Duration::from_secs(5), "taking the locks does not wait: {name}");
 
             drop(held);
 
-            probe_restore(&workspace, &entry).unwrap();
+            // A failure holds nothing: the locks it did take are given back.
+            drop(lock_restores(&workspace, &entries).unwrap());
         }
 
         fs::remove_dir_all(&dir).unwrap();
         fs::write(&dir, "in the way").unwrap();
 
-        let error = probe_restore(&workspace, &entry).unwrap_err();
+        let error = lock_restores(&workspace, &entries).unwrap_err();
 
         assert_eq!(error.stage(), RestoreStage::Lock);
         assert!(!error.is_busy());
+        assert!(error.reason().contains(&*dir.to_string_lossy()), "{}", error.reason());
     }
 
     #[test]
-    fn a_probe_leaves_everything_but_the_lock_class_to_the_restore() {
+    fn locks_leave_everything_but_the_lock_class_to_the_restore() {
         // No archive: nothing to restore, so no lock is looked at either.
-        let Fixture { workspace, entry, cleanup } = fixture("probe-none");
+        let Fixture { workspace, entry, cleanup } = fixture("hold-none");
 
         fs::write(cleanup.0.join(LOCK_DIR), "in the way").unwrap();
-        probe_restore(&workspace, &entry).unwrap();
+        drop(lock_restores(&workspace, &[entry]).unwrap());
 
         // An unusable manifest is the restore's to report, as are unsafe paths and a corrupt archive.
         for manifest in [None, Some("{not json"), Some(r#"["../out"]"#), Some(r#"["/abs"]"#), Some("[1]")] {
-            let Fixture { workspace, entry, cleanup: _cleanup } = stored_dist("probe-entry");
+            let Fixture { workspace, entry, cleanup: _cleanup } = stored_dist("hold-entry");
 
             match manifest {
                 Some(text) => fs::write(entry.join(MANIFEST_FILE), text).unwrap(),
                 None => fs::remove_file(entry.join(MANIFEST_FILE)).unwrap(),
             }
 
-            probe_restore(&workspace, &entry).unwrap();
+            let locks = lock_restores(&workspace, std::slice::from_ref(&entry)).unwrap();
+
+            assert_eq!(
+                stage_of(restore_outputs_locked(&workspace, &entry, RestoreOptions::default(), &locks)),
+                RestoreStage::Entry
+            );
         }
 
-        let Fixture { workspace, entry, cleanup: _cleanup } = stored_dist("probe-corrupt");
+        let Fixture { workspace, entry, cleanup: _cleanup } = stored_dist("hold-corrupt");
 
         fs::write(entry.join(ARCHIVE_FILE), "garbage").unwrap();
-        probe_restore(&workspace, &entry).unwrap();
+
+        let locks = lock_restores(&workspace, std::slice::from_ref(&entry)).unwrap();
+
+        assert_eq!(
+            stage_of(restore_outputs_locked(&workspace, &entry, RestoreOptions::default(), &locks)),
+            RestoreStage::Entry
+        );
     }
 
     #[test]
-    fn a_probe_takes_the_locks_of_the_destinations_a_restore_takes() {
-        let Fixture { workspace, entry, cleanup } = fixture("probe-buckets");
+    fn a_restore_under_held_locks_fails_the_entry_class_when_its_manifest_names_an_unlocked_destination() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = stored_dist("hold-changed");
 
-        put(&workspace, "a/dist/f", "new");
-        put(&workspace, "b/dist/f", "new");
-        store(&workspace, &entry, &["a/dist", "b/dist", "a/dist/nested"]).unwrap();
+        // A destination whose lock file is not `dist`'s, so that the locks taken for `dist` do not cover it.
+        let other_name = (0..)
+            .map(|n| format!("other{n}"))
+            .find(|name| bucket(&workspace.join(name)) != bucket(&workspace.join("dist")))
+            .unwrap();
 
+        put(&workspace, &format!("{other_name}/g"), "new-g");
+
+        let locks = lock_restores(&workspace, std::slice::from_ref(&entry)).unwrap();
+        let before = tree(&workspace);
+
+        // The entry is replaced after the locks were taken: its manifest now names a destination nobody locked. The new
+        // manifest and archive are written the way the cache writes them.
+        let replacement = entry.parent().unwrap().join("replacement");
+
+        fs::create_dir_all(&replacement).unwrap();
+        store(&workspace, &replacement, &[other_name.as_str()]).unwrap();
+        fs::copy(replacement.join(ARCHIVE_FILE), entry.join(ARCHIVE_FILE)).unwrap();
+        fs::copy(replacement.join(MANIFEST_FILE), entry.join(MANIFEST_FILE)).unwrap();
+
+        let error = restore_outputs_locked(&workspace, &entry, RestoreOptions::default(), &locks).unwrap_err();
+
+        assert_eq!(error.stage(), RestoreStage::Entry);
+        assert!(error.to_string().contains("not locked"), "{error}");
+        assert_eq!(tree(&workspace), before);
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[test]
+    fn an_unusable_lock_directory_is_named_in_the_notice_of_a_waited_and_of_a_batched_restore() {
+        let Fixture { workspace, entry, cleanup } = stored_dist("lock-reason-dir");
         let dir = cleanup.0.join(LOCK_DIR);
 
-        fs::create_dir_all(&dir).unwrap();
+        fs::write(&dir, "in the way").unwrap();
 
-        // Each destination is looked at, and a path below another one is not a destination of its own.
-        for destination in ["a/dist", "b/dist"] {
-            let name = lock_file("dest", bucket(&workspace.join(destination)));
-            let held = acquire(&dir, &name, Instant::now() + Duration::from_secs(1), Duration::from_secs(1)).unwrap();
+        let waited = restore(&workspace, &entry).unwrap_err();
+        let held = lock_restores(&workspace, &[entry]).unwrap_err();
 
-            assert!(probe_restore(&workspace, &entry).unwrap_err().is_busy(), "{destination}");
-
-            drop(held);
-        }
-
-        probe_restore(&workspace, &entry).unwrap();
+        assert_eq!(waited.reason(), held.reason());
+        assert_eq!(waited.reason(), format!("the outputs restore locks in {} cannot be used", dir.display()));
     }
 
     #[test]

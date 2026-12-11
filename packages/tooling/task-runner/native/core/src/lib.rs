@@ -45,8 +45,8 @@ pub use graph::{
 pub use key_parts::{canonical_outputs_json, hash_global_inputs, hash_task_command, GlobalInputs};
 pub use output_resolver::{glob_behaviour_proven, is_glob, outputs_form, resolve_outputs, static_prefix, OutputsForm};
 pub use outputs::{
-    probe_restore, restore_outputs, write_outputs, OutputsError, RestoreError, RestoreOptions, RestoreStage,
-    ARCHIVE_FILE as OUTPUTS_ARCHIVE_FILE, MANIFEST_FILE as OUTPUTS_MANIFEST_FILE,
+    lock_restores, restore_outputs, restore_outputs_locked, write_outputs, OutputsError, RestoreError, RestoreLocks,
+    RestoreOptions, RestoreStage, ARCHIVE_FILE as OUTPUTS_ARCHIVE_FILE, MANIFEST_FILE as OUTPUTS_MANIFEST_FILE,
 };
 pub use run_graph::{
     build_task_graph, unkeyed_tasks, DependencyKind, DependsOn, NotReproducible, ProjectDependency, RunProject,

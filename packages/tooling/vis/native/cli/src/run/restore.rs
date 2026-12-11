@@ -7,10 +7,12 @@
 //! restore needs no answer here, and [`Restores::run`] drops it as Node does.
 //!
 //! The exception is a restore that could not take its locks (another restore holds one, or the lock files cannot be made
-//! or taken): Node runs the task instead of reporting a hit whose outputs are missing. The locks are looked at before the
-//! first restore (`probe_restore`, in [`Restores::plan`]) and the run goes to Node when one is not available, and a lock
-//! that was taken after that look and is still held when a restore waits for it goes to Node too, with the restores
-//! that came before it done again there (they restore the same trees, and nothing was printed or written).
+//! or taken): Node runs the task instead of reporting a hit whose outputs are missing. So [`Restores::plan`] takes every
+//! lock of every restore of the run, in the order a restore takes them, before the first restore, without waiting, and
+//! [`Restores::run`] keeps them until the last one is done. A lock that is not available then sends the run to Node, which
+//! waits for it and runs the task, with nothing restored here. Once the locks are held none can appear between two
+//! restores, so a run is never handed over after a restore: that would let Node key a task over outputs this run put
+//! in place (an output inside the task's own inputs changes the key), and Node would answer another way.
 //!
 //! A restore has side effects, so everything this module cannot show to be what Node does is settled before the
 //! first one, in [`Restores::plan`], and the run goes to Node when it is not:
@@ -32,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use task_runner_core::{
-    probe_restore, restore_outputs, RestoreOptions, RestoreStage, RunTask, OUTPUTS_ARCHIVE_FILE as ARCHIVE,
+    lock_restores, restore_outputs_locked, RestoreLocks, RestoreOptions, RunTask, OUTPUTS_ARCHIVE_FILE as ARCHIVE,
     OUTPUTS_MANIFEST_FILE as MANIFEST,
 };
 
@@ -43,6 +45,8 @@ use super::{Answer, Finished};
 
 /// The restores a run of hits owes, in project order.
 pub(super) struct Restores {
+    /// Held from the check until the run's last restore is done, and then until this is dropped.
+    locks: Option<RestoreLocks>,
     root: PathBuf,
     /// The position of the task in the answer, and the entry directory that holds its archive.
     items: Vec<(usize, PathBuf)>,
@@ -107,7 +111,7 @@ impl Restores {
             }
         }
 
-        let restores = Self { root: gates.root.clone(), items };
+        let mut restores = Self { locks: None, root: gates.root.clone(), items };
 
         if restores.items.is_empty() {
             return Some(restores);
@@ -121,12 +125,12 @@ impl Restores {
     /// The checks of the module documentation, which only unix runs: Windows hands every config with outputs over
     /// before it gets here.
     #[cfg(not(unix))]
-    fn check(&self, _gates: &Gates, _tasks: &[RunTask]) -> Option<()> {
+    fn check(&mut self, _gates: &Gates, _tasks: &[RunTask]) -> Option<()> {
         decline(reason::RUN_OUTPUTS_RESTORE)
     }
 
     #[cfg(unix)]
-    fn check(&self, gates: &Gates, tasks: &[RunTask]) -> Option<()> {
+    fn check(&mut self, gates: &Gates, tasks: &[RunTask]) -> Option<()> {
         // The summary is written after the restores; a `.vis` that cannot take it would hand the run over after the
         // first of them.
         if !super::miss::summary_is_writable(&gates.root) {
@@ -137,13 +141,18 @@ impl Restores {
             return decline(reason::RUN_OUTPUTS_RESTORE);
         }
 
-        // Before the first restore: a lock that is not available now is a run for Node, which waits for it and then runs
-        // the task, and nothing has been restored here yet.
-        if self.items.iter().any(|(_, entry)| probe_restore(&self.root, entry).is_err()) {
-            return decline(reason::RUN_OUTPUTS_LOCKED);
-        }
+        // Every lock of every restore, before the first restore. One that is not available is a run for Node, which waits
+        // for it and then runs the task, and nothing has been restored here yet.
+        let entries: Vec<PathBuf> = self.items.iter().map(|(_, entry)| entry.clone()).collect();
 
-        Some(())
+        match lock_restores(&self.root, &entries) {
+            Ok(locks) => {
+                self.locks = Some(locks);
+
+                Some(())
+            }
+            Err(_) => decline(reason::RUN_OUTPUTS_LOCKED),
+        }
     }
 
     #[cfg(unix)]
@@ -180,21 +189,12 @@ impl Restores {
     /// Restores each task's outputs, in project order, and adds the time it took to the task and to the run: Node ends a
     /// task's line after its restore. A task's end moves by what its own restore took, so its span and its duration
     /// agree, and the run's end by what all of them took, because the restores run one after the other. A restore
-    /// that fails changes nothing the output or the summary shows, unless it failed for want of a lock (a lock taken
-    /// since [`Restores::plan`] looked): `None` then, and the run is Node's.
-    pub(super) fn run(&self, answer: &mut Answer) -> Option<()> {
+    /// that fails changes nothing the output or the summary shows: the locks are held, so it cannot fail for want of
+    /// one, and the entry or swap failures it can have are Node's own kept-existing.
+    pub(super) fn run(&self, answer: &mut Answer) {
         let mut total = Duration::ZERO;
 
-        for (index, entry) in &self.items {
-            let began = Instant::now();
-
-            if let Err(error) = restore_outputs(&self.root, entry, RestoreOptions::default()) {
-                if error.stage() == RestoreStage::Lock {
-                    return decline(reason::RUN_OUTPUTS_LOCKED);
-                }
-            }
-
-            let took = began.elapsed();
+        for ((index, _), took) in self.items.iter().zip(self.restore_each()) {
             let task = &mut answer.tasks[*index];
 
             task.milliseconds += took.as_millis() as u64;
@@ -204,14 +204,32 @@ impl Restores {
 
         answer.milliseconds += total.as_millis() as u64;
         answer.ended = answer.tasks.iter().map(|task| task.ended).fold(answer.ended + total, SystemTime::max);
+    }
+}
 
-        Some(())
+impl Restores {
+    /// Restores every entry in turn under the locks taken by the check, and how long each took.
+    fn restore_each(&self) -> Vec<Duration> {
+        self.items
+            .iter()
+            .map(|(_, entry)| {
+                let began = Instant::now();
+
+                if let Some(locks) = &self.locks {
+                    let _ = restore_outputs_locked(&self.root, entry, RestoreOptions::default(), locks);
+                }
+
+                began.elapsed()
+            })
+            .collect()
     }
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use std::path::PathBuf;
+
+    use task_runner_core::restore_outputs;
 
     use super::*;
 
@@ -275,7 +293,7 @@ mod tests {
             items.push((index, entry));
         }
 
-        (root.clone(), Restores { root, items })
+        (root.clone(), Restores { locks: None, root, items })
     }
 
     fn is_safe(restores: &Restores, tasks: &[RunTask]) -> bool {
@@ -389,6 +407,53 @@ mod tests {
         let tasks = [task("outer", "packages/outer"), task("outer-inner", "packages/outer-inner")];
 
         assert!(is_safe(&restores, &tasks));
+    }
+
+    #[test]
+    fn the_locks_of_every_restore_are_held_from_the_check_to_the_end_of_the_run_and_given_back_after() {
+        let root = scratch("held");
+        let cache = root.join("node_modules/.cache/vis");
+        let entries: Vec<PathBuf> = ["a", "b"]
+            .iter()
+            .map(|name| cache.join(format!("{:032x}", name.len() + name.as_bytes()[0] as usize)))
+            .collect();
+
+        for (name, entry) in ["a", "b"].iter().zip(&entries) {
+            fs::create_dir_all(entry).expect("entry");
+            fs::create_dir_all(root.join(format!("packages/{name}/dist"))).expect("dist");
+            fs::write(root.join(format!("packages/{name}/dist/f")), format!("new-{name}")).expect("output");
+            task_runner_core::write_outputs(&root, entry, &[format!("packages/{name}/dist")]).expect("stored");
+            fs::write(root.join(format!("packages/{name}/dist/f")), "old").expect("older output");
+        }
+
+        let locks = lock_restores(&root, &entries).expect("locks");
+        let restores =
+            Restores { locks: Some(locks), root: root.clone(), items: entries.iter().cloned().enumerate().collect() };
+
+        // Between the check and the end of the run no other taker gets any of the locks, so no restore can find one gone.
+        assert!(lock_restores(&root, &entries).expect_err("held").is_busy());
+        assert_eq!(restores.restore_each().len(), 2);
+        assert!(lock_restores(&root, &entries).expect_err("still held").is_busy());
+
+        for name in ["a", "b"] {
+            assert_eq!(
+                fs::read_to_string(root.join(format!("packages/{name}/dist/f"))).expect("restored"),
+                format!("new-{name}")
+            );
+        }
+
+        drop(restores);
+
+        // The run ends: the locks are free again, and nothing but the lock files is left in the cache directory.
+        drop(lock_restores(&root, &entries).expect("free after the run"));
+        assert_eq!(
+            fs::read_dir(&cache)
+                .expect("cache")
+                .filter_map(Result::ok)
+                .filter(|item| !item.file_name().to_string_lossy().starts_with('.'))
+                .count(),
+            2
+        );
     }
 
     #[test]

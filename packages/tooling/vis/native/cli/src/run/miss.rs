@@ -189,6 +189,11 @@ pub(super) fn prepare(gates: &Gates, keyer: &TaskKeyer, slots: Option<usize>) ->
         return decline(reason::RUN_MISS_INPUT_PATHS);
     }
 
+    // So is the notice of a restore that cannot use its locks, which names the lock directory in the cache.
+    if keyer.tasks().iter().any(|task| !task.outputs.is_empty()) && !fits_one_column(&gates.cache.to_string_lossy()) {
+        return decline(reason::RUN_MISS_INPUT_PATHS);
+    }
+
     if !super::script_shell::is_certainly_unset(&gates.root) {
         return decline(reason::RUN_MISS_SCRIPT_SHELL);
     }
@@ -814,18 +819,7 @@ fn look_up_again(plan: &mut Plan, index: usize, progress: &mut Progress) -> Opti
     plan.answer.tasks[index].key = key;
 
     match found {
-        Ok(CacheLookup::Hit(entry)) if entry.code == 0 => {
-            // A hit whose outputs cannot be restored for want of a lock is not replayed: the task runs, its entry is not
-            // written over, and the notice says why (the restore Node would wait for, and then give up on, in the same way).
-            if let Err(error) = probe_late_restore(plan, index) {
-                progress.storable[index] = false;
-                plan.answer.tasks[index].restore_skipped = Some(error.reason());
-
-                return None;
-            }
-
-            Some(entry)
-        }
+        Ok(CacheLookup::Hit(entry)) if entry.code == 0 => Some(entry),
         Ok(CacheLookup::Miss) => None,
         Ok(CacheLookup::Hit(_)) | Err(_) => {
             progress.storable[index] = false;
@@ -836,51 +830,40 @@ fn look_up_again(plan: &mut Plan, index: usize, progress: &mut Progress) -> Opti
 }
 
 /// Restores the outputs of the entry a task that started after the first batch hit, between its start line and its end
-/// line as Node does (`#applyCachedResult`). The first batch is looked up before anything starts and a hit that holds
-/// outputs there is Node's; a later one cannot be handed over, because earlier tasks have run. A restore that fails
-/// leaves the tree and the cached output is replayed, as in Node. A lock another restore holds when the hit is looked
-/// up is the exception, and [`look_up_again`] runs the task instead; one taken after that look is not seen here. A
-/// manifest that is not plain paths this run may write (the cache, `.vis`, another project's tree) is not restored at all, which is the one place this differs from
+/// line as Node does (`#applyCachedResult`), waiting for a lock another restore holds as Node does. The first batch is
+/// looked up before anything starts and a hit that holds outputs there is Node's; a later one cannot be handed over,
+/// because earlier tasks have run. A restore that fails leaves the tree and the cached output is replayed, as in Node,
+/// but for a failure to take a lock (another restore held one past the wait, or the lock files cannot be used): that is
+/// no hit, and the error is returned for the caller to run the task. A manifest that is not plain paths this run may
+/// write (the cache, `.vis`, another project's tree) is not restored at all, which is the one place this differs from
 /// Node, whose restore would write there.
-fn restore_late_outputs(plan: &Plan, index: usize) {
-    if let Some(entry) = late_restore_entry(plan, index) {
-        let _ = restore_outputs(&plan.root, &entry, RestoreOptions::default());
-    }
-}
-
-/// The entry directory [`restore_late_outputs`] restores for task `index`, `None` when it restores nothing: the task
-/// declares no outputs, the entry holds no archive, or its manifest names a path this run may not write.
-fn late_restore_entry(plan: &Plan, index: usize) -> Option<PathBuf> {
+fn restore_late_outputs(plan: &Plan, index: usize) -> Result<(), task_runner_core::RestoreError> {
     if plan.tasks[index].outputs.is_empty() {
-        return None;
+        return Ok(());
     }
 
     let entry = plan.cache.join(&plan.answer.tasks[index].key.hash);
 
     if !entry.join(OUTPUTS_ARCHIVE_FILE).exists() {
-        return None;
+        return Ok(());
     }
 
     let project = (plan.tasks.len() > 1).then_some(plan.tasks[index].project_root.as_str());
     let allowed = |path: &str| output_is_allowed(&plan.root, &plan.cache, project, path);
 
-    super::restore::manifest_is_allowed(&entry, allowed).then_some(entry)
-}
+    if !super::restore::manifest_is_allowed(&entry, allowed) {
+        return Ok(());
+    }
 
-/// Whether the restore of a late hit could take its locks now, without waiting (`Ok` for a hit that restores nothing).
-fn probe_late_restore(plan: &Plan, index: usize) -> Result<(), task_runner_core::RestoreError> {
-    match late_restore_entry(plan, index) {
-        Some(entry) => task_runner_core::probe_restore(&plan.root, &entry),
-        None => Ok(()),
+    match restore_outputs(&plan.root, &entry, RestoreOptions::default()) {
+        Err(error) if error.stage() == task_runner_core::RestoreStage::Lock => Err(error),
+        _ => Ok(()),
     }
 }
 
 /// Records the hit of task `index` and prints it, as the static renderer prints a task its lookup answered.
 fn finish_hit(plan: &mut Plan, index: usize, entry: CacheEntry, progress: &mut Progress, stdout: &mut impl Write) {
     let (started, clock) = progress.started[index];
-
-    restore_late_outputs(plan, index);
-
     let task = &mut plan.answer.tasks[index];
 
     task.status = Status::Hit;
@@ -1131,6 +1114,20 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
             first_batch = false;
 
             for (index, entry) in hits {
+                // The restore waits for a lock another restore holds, as Node's does. A lock that stays out of reach makes
+                // this no hit: the task runs, and its entry is not written over.
+                if let Err(error) = restore_late_outputs(&plan, index) {
+                    progress.storable[index] = false;
+                    plan.answer.tasks[index].restore_skipped = Some(error.reason());
+
+                    let config = command_of(&mut plan.tasks[index], &plan.answer.tasks[index].key.id);
+
+                    // The thread only ends with the process.
+                    let _ = starter.send(Start { index, config });
+
+                    continue;
+                }
+
                 running -= 1;
                 finish_hit(&mut plan, index, entry, &mut progress, &mut stdout);
             }

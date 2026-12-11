@@ -156,8 +156,8 @@ pub(crate) mod reason {
     /// `VIS_VERSION`, or a macOS text encoding variable the Node runtime rewrites. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_MISS_ENVIRONMENT: &str = "an environment the binary cannot hand a task the way Node does";
-    /// A task id or input path the cache notice would print in characters whose width the binary does not know. A
-    /// parity gap.
+    /// A task id, input path or cache directory the notices of a run that misses would print in characters whose width the
+    /// binary does not know. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_MISS_INPUT_PATHS: &str = "a task id or input path with characters the binary does not lay out";
     /// A cache directory or a `.vis` directory the binary cannot create or write: Node prints its own warning. A parity
