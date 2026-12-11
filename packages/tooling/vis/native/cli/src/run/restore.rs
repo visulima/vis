@@ -6,6 +6,12 @@
 //! restore that worked (the status is `local-cache-kept-existing`, which prints and records as a hit). So a failed
 //! restore needs no answer here, and [`Restores::run`] drops it as Node does.
 //!
+//! The exception is a restore that could not take its locks (another restore holds one, or the lock files cannot be made
+//! or taken): Node runs the task instead of reporting a hit whose outputs are missing. The locks are looked at before the
+//! first restore (`probe_restore`, in [`Restores::plan`]) and the run goes to Node when one is not available, and a lock
+//! that was taken after that look and is still held when a restore waits for it goes to Node too, with the restores
+//! that came before it done again there (they restore the same trees, and nothing was printed or written).
+//!
 //! A restore has side effects, so everything this module cannot show to be what Node does is settled before the
 //! first one, in [`Restores::plan`], and the run goes to Node when it is not:
 //!
@@ -26,7 +32,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use task_runner_core::{
-    restore_outputs, RestoreOptions, RunTask, OUTPUTS_ARCHIVE_FILE as ARCHIVE, OUTPUTS_MANIFEST_FILE as MANIFEST,
+    probe_restore, restore_outputs, RestoreOptions, RestoreStage, RunTask, OUTPUTS_ARCHIVE_FILE as ARCHIVE,
+    OUTPUTS_MANIFEST_FILE as MANIFEST,
 };
 
 use crate::process::reason;
@@ -126,11 +133,17 @@ impl Restores {
             return decline(reason::RUN_MISS_NOT_WRITABLE);
         }
 
-        if self.is_safe(&gates.root, &gates.cache, tasks) {
-            Some(())
-        } else {
-            decline(reason::RUN_OUTPUTS_RESTORE)
+        if !self.is_safe(&gates.root, &gates.cache, tasks) {
+            return decline(reason::RUN_OUTPUTS_RESTORE);
         }
+
+        // Before the first restore: a lock that is not available now is a run for Node, which waits for it and then runs
+        // the task, and nothing has been restored here yet.
+        if self.items.iter().any(|(_, entry)| probe_restore(&self.root, entry).is_err()) {
+            return decline(reason::RUN_OUTPUTS_LOCKED);
+        }
+
+        Some(())
     }
 
     #[cfg(unix)]
@@ -167,13 +180,20 @@ impl Restores {
     /// Restores each task's outputs, in project order, and adds the time it took to the task and to the run: Node ends a
     /// task's line after its restore. A task's end moves by what its own restore took, so its span and its duration
     /// agree, and the run's end by what all of them took, because the restores run one after the other. A restore
-    /// that fails changes nothing the output or the summary shows.
-    pub(super) fn run(&self, answer: &mut Answer) {
+    /// that fails changes nothing the output or the summary shows, unless it failed for want of a lock (a lock taken
+    /// since [`Restores::plan`] looked): `None` then, and the run is Node's.
+    pub(super) fn run(&self, answer: &mut Answer) -> Option<()> {
         let mut total = Duration::ZERO;
 
         for (index, entry) in &self.items {
             let began = Instant::now();
-            let _ = restore_outputs(&self.root, entry, RestoreOptions::default());
+
+            if let Err(error) = restore_outputs(&self.root, entry, RestoreOptions::default()) {
+                if error.stage() == RestoreStage::Lock {
+                    return decline(reason::RUN_OUTPUTS_LOCKED);
+                }
+            }
+
             let took = began.elapsed();
             let task = &mut answer.tasks[*index];
 
@@ -184,6 +204,8 @@ impl Restores {
 
         answer.milliseconds += total.as_millis() as u64;
         answer.ended = answer.tasks.iter().map(|task| task.ended).fold(answer.ended + total, SystemTime::max);
+
+        Some(())
     }
 }
 

@@ -1030,7 +1030,8 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
 
         /**
          * Ways to change a stored entry: the restore fails (the tree is kept, the status is kept-existing), or it
-         * succeeds with nothing to do (no archive, or an empty manifest). Neither shows in the output or the summary.
+         * succeeds with nothing to do (no archive, or an empty manifest). Neither shows in the output or the summary. A
+         * restore that cannot take its locks is the exception: it runs the task (see `run-outputs-restore-lock.test.ts`).
          */
         const broken: [string, (entry: string) => void, boolean?][] = [
             ["fails on a corrupted archive", (entry) => { writeFileSync(join(entry, "outputs.tar.br"), "garbage"); }],

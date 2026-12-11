@@ -26,7 +26,7 @@ export type {
     RemoteCacheSigning,
 } from "./backends/types";
 // Cache
-export type { CachedResult, CacheOptions } from "./cache";
+export type { CachedResult, CacheOptions, RestoreOutcome } from "./cache";
 export { Cache, DEFAULT_CACHE_DIRECTORY_NAME, formatCacheSize, parseCacheSize } from "./cache";
 // CAS primitives (v2 layout: digest helpers, sharded paths, blob/AC store)
 export { digestBuffer, digestFile } from "./cas/digest";

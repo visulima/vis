@@ -101,6 +101,13 @@ interface TaskOrchestratorOptions {
     workspaceRoot: string;
 }
 
+/** A cache hit given up on: its outputs could not be restored for want of a lock, and the notice says why. */
+interface RestoreSkipped {
+    restoreSkipped: string;
+}
+
+const isRestoreSkipped = (applied: RestoreSkipped | TaskResult): applied is RestoreSkipped => "restoreSkipped" in applied;
+
 /** Upper bound on miss reasons written to the run summary (a changed generated file can list thousands). */
 const MAX_PERSISTED_MISS_REASONS = 50;
 
@@ -690,7 +697,9 @@ class TaskOrchestrator {
             const cachedResult = await this.#cache.get(hash);
 
             if (cachedResult) {
-                return this.#applyCachedResult(task, cachedResult, startTime);
+                const applied = await this.#applyCachedResult(task, cachedResult, startTime);
+
+                return isRestoreSkipped(applied) ? this.#runInsteadOfRestore(task, applied, () => this.#executeTask(task, startTime, false)) : applied;
             }
 
             // Nothing to fetch for a task that will neither run nor restore outputs.
@@ -706,6 +715,10 @@ class TaskOrchestrator {
 
                     if (remoteCached) {
                         const result = await this.#applyCachedResult(task, remoteCached, startTime);
+
+                        if (isRestoreSkipped(result)) {
+                            return this.#runInsteadOfRestore(task, result, () => this.#executeTask(task, startTime, false));
+                        }
 
                         result.status = "remote-cache";
 
@@ -785,7 +798,11 @@ class TaskOrchestrator {
                         // (the next segment, or a declared task that `dependsOn` it) folds the same key either way.
                         Object.assign(task, { hash: cachedResult.hash });
 
-                        return this.#applyCachedResult(task, cachedResult, startTime);
+                        const applied = await this.#applyCachedResult(task, cachedResult, startTime);
+
+                        return isRestoreSkipped(applied)
+                            ? this.#runInsteadOfRestore(task, applied, () => this.#executeTaskWithTracking(task, startTime, undefined, undefined, chainKey, false))
+                            : applied;
                     }
 
                     cacheMissReasons = missReasons;
@@ -801,7 +818,11 @@ class TaskOrchestrator {
                 declaredKey = await this.#computeDeclaredHash(task);
 
                 if (declaredKey === cachedResult.hash) {
-                    return this.#applyCachedResult(task, cachedResult, startTime, "declared-fallback");
+                    const applied = await this.#applyCachedResult(task, cachedResult, startTime, "declared-fallback");
+
+                    return isRestoreSkipped(applied)
+                        ? this.#runInsteadOfRestore(task, applied, () => this.#executeTaskWithTracking(task, startTime, undefined, declaredKey, chainKey, false))
+                        : applied;
                 }
 
                 cacheMissReasons = [{ detail: "declared inputs", type: "declared-changed" }];
@@ -867,10 +888,35 @@ class TaskOrchestrator {
         return this.#trackedExecutor.trackerKindFor(shellCommand, { inheritEnv: childSpawn?.inheritEnv });
     }
 
-    async #applyCachedResult(task: Task, cachedResult: CachedResult, startTime: number, hashSource?: TaskResult["hashSource"]): Promise<TaskResult> {
+    /**
+     * Runs a task whose cache hit could not be restored for want of a lock, after the hit was given up on: the entry
+     * stays as it is (storing over it could pull the staging directory out from under the restore that holds the lock),
+     * and the notice says why the task ran. It comes after the run, as the notice of a task that changed its own
+     * input does, so that it sits just before the task's line wherever the tasks run side by side.
+     */
+    async #runInsteadOfRestore(task: Task, skipped: RestoreSkipped, run: () => Promise<TaskResult>): Promise<TaskResult> {
+        const result = await run();
+
+        this.#lifeCycle.printRestoreSkipped?.(task, skipped.restoreSkipped);
+
+        return result;
+    }
+
+    /**
+     * Applies a hit: restores the entry's outputs and records the cached result. A restore that fails because a lock
+     * was not available (see {@link Cache.restoreOutputsDetailed}) is not a hit: the outputs may be half way through
+     * another restore, so the caller runs the task instead. Any other failure leaves the tree as it was and the hit
+     * stands (`local-cache-kept-existing`).
+     */
+    async #applyCachedResult(task: Task, cachedResult: CachedResult, startTime: number, hashSource?: TaskResult["hashSource"]): Promise<RestoreSkipped | TaskResult> {
         // A satisfied task's outputs are already on disk from the run that produced them.
-        const restored = task.satisfied !== true && (await this.#cache.restoreOutputs(cachedResult.hash, task.outputs, task.cacheRestore));
-        const status: TaskStatus = restored ? "local-cache" : "local-cache-kept-existing";
+        const outcome = task.satisfied === true ? undefined : await this.#cache.restoreOutputsDetailed(cachedResult.hash, task.outputs, task.cacheRestore);
+
+        if (outcome?.status === "failed" && outcome.stage === "lock") {
+            return { restoreSkipped: outcome.message };
+        }
+
+        const status: TaskStatus = outcome?.status === "restored" ? "local-cache" : "local-cache-kept-existing";
 
         const result: TaskResult = {
             code: cachedResult.code,
@@ -1008,9 +1054,10 @@ class TaskOrchestrator {
         cacheMissReasons?: CacheMissReason[],
         declaredKey?: string,
         chainKey?: string | null,
+        store = true,
     ): Promise<TaskResult> {
         if (!this.#fingerprintManager) {
-            return this.#executeTask(task, startTime);
+            return this.#executeTask(task, startTime, store);
         }
 
         const taskCommand = `${task.target.project}:${task.target.target}`;
@@ -1158,7 +1205,7 @@ class TaskOrchestrator {
             const skipCacheOnWarning = hadWarnings && task.cacheOnWarning === false;
 
             // Same abort-gate as the declared path — see `#executeTask`.
-            if (code === 0 && task.cache !== false && fingerprint && chainKey !== null && !skipCacheOnWarning && !this.#aborted) {
+            if (store && code === 0 && task.cache !== false && fingerprint && chainKey !== null && !skipCacheOnWarning && !this.#aborted) {
                 const modified = this.#detectSelfModifiedFingerprint(fingerprint);
                 const emptyFingerprintReason = this.#describeEmptyFingerprint(fingerprint, usedRealTracker, trackerAccessCount, trackerIncomplete);
 

@@ -17,6 +17,11 @@ import { resolveOutputs } from "./output-resolver";
 import type { OutputSpec } from "./types";
 import { uniqueId } from "./utils";
 
+/** What {@link Cache.restoreOutputsDetailed} answers: the outputs are in place, or where the restore failed. */
+type RestoreOutcome
+    = | { status: "restored" }
+        | { busy: boolean; message: string; stage: "entry" | "lock" | "workspace"; status: "failed" };
+
 /**
  * Represents a cached task result.
  */
@@ -457,12 +462,40 @@ class Cache {
      * `restore_outputs` in `native/core/src/outputs.rs`. The `outputs` parameter is not
      * consulted: the manifest is authoritative. Still accepted for backward compat.
      */
-    public async restoreOutputs(hash: string, _outputs?: OutputSpec[], options?: ExtractOptions): Promise<boolean> {
+    public async restoreOutputs(hash: string, outputs?: OutputSpec[], options?: ExtractOptions): Promise<boolean> {
+        const outcome = await this.restoreOutputsDetailed(hash, outputs, options);
+
+        return outcome.status === "restored";
+    }
+
+    /**
+     * {@link restoreOutputs} that says where a failed restore failed:
+     *
+     * - `lock`: a restore lock could not be made, opened or taken, or another restore held one for too long. Nothing
+     *   was read or written, and the outputs in the workspace may be half way through that other restore, so they are
+     *   not "kept".
+     * - `entry`: the entry or its manifest cannot be used. The workspace was not touched.
+     * - `workspace`: the workspace was written to and the swap was rolled back.
+     */
+    public async restoreOutputsDetailed(hash: string, _outputs?: OutputSpec[], options?: ExtractOptions): Promise<RestoreOutcome> {
         if (this.#disabled) {
-            return false;
+            return { busy: false, message: "the cache is disabled", stage: "entry", status: "failed" };
         }
 
-        return (loadNativeBindings() as NativeBindings).cacheRestoreOutputs(this.#workspaceRoot, join(this.#cacheDirectory, hash), options?.preserveMtime, options?.preservePerms);
+        const outcome = await (loadNativeBindings() as NativeBindings).cacheRestoreOutputsDetailed(
+            this.#workspaceRoot,
+            join(this.#cacheDirectory, hash),
+            options?.preserveMtime,
+            options?.preservePerms,
+        );
+
+        if (outcome.status === "restored") {
+            return { status: "restored" };
+        }
+
+        const stage = outcome.stage === "lock" || outcome.stage === "workspace" ? outcome.stage : "entry";
+
+        return { busy: outcome.busy === true, message: outcome.message ?? "the outputs could not be restored", stage, status: "failed" };
     }
 
     /**
@@ -556,5 +589,5 @@ class Cache {
     }
 }
 
-export type { CachedResult, CacheOptions };
+export type { CachedResult, CacheOptions, RestoreOutcome };
 export { Cache, DEFAULT_CACHE_DIRECTORY_NAME, formatCacheSize, parseCacheSize };

@@ -369,6 +369,7 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
             code: 0,
             terminal_output: String::new(),
             self_modified: Vec::new(),
+            restore_skipped: None,
             started: now,
             ended: now,
             milliseconds: 0,
@@ -813,7 +814,18 @@ fn look_up_again(plan: &mut Plan, index: usize, progress: &mut Progress) -> Opti
     plan.answer.tasks[index].key = key;
 
     match found {
-        Ok(CacheLookup::Hit(entry)) if entry.code == 0 => Some(entry),
+        Ok(CacheLookup::Hit(entry)) if entry.code == 0 => {
+            // A hit whose outputs cannot be restored for want of a lock is not replayed: the task runs, its entry is not
+            // written over, and the notice says why (the restore Node would wait for, and then give up on, in the same way).
+            if let Err(error) = probe_late_restore(plan, index) {
+                progress.storable[index] = false;
+                plan.answer.tasks[index].restore_skipped = Some(error.reason());
+
+                return None;
+            }
+
+            Some(entry)
+        }
         Ok(CacheLookup::Miss) => None,
         Ok(CacheLookup::Hit(_)) | Err(_) => {
             progress.storable[index] = false;
@@ -826,25 +838,40 @@ fn look_up_again(plan: &mut Plan, index: usize, progress: &mut Progress) -> Opti
 /// Restores the outputs of the entry a task that started after the first batch hit, between its start line and its end
 /// line as Node does (`#applyCachedResult`). The first batch is looked up before anything starts and a hit that holds
 /// outputs there is Node's; a later one cannot be handed over, because earlier tasks have run. A restore that fails
-/// leaves the tree and the cached output is replayed, as in Node. A manifest that is not plain paths this run may
-/// write (the cache, `.vis`, another project's tree) is not restored at all, which is the one place this differs from
+/// leaves the tree and the cached output is replayed, as in Node. A lock another restore holds when the hit is looked
+/// up is the exception, and [`look_up_again`] runs the task instead; one taken after that look is not seen here. A
+/// manifest that is not plain paths this run may write (the cache, `.vis`, another project's tree) is not restored at all, which is the one place this differs from
 /// Node, whose restore would write there.
 fn restore_late_outputs(plan: &Plan, index: usize) {
+    if let Some(entry) = late_restore_entry(plan, index) {
+        let _ = restore_outputs(&plan.root, &entry, RestoreOptions::default());
+    }
+}
+
+/// The entry directory [`restore_late_outputs`] restores for task `index`, `None` when it restores nothing: the task
+/// declares no outputs, the entry holds no archive, or its manifest names a path this run may not write.
+fn late_restore_entry(plan: &Plan, index: usize) -> Option<PathBuf> {
     if plan.tasks[index].outputs.is_empty() {
-        return;
+        return None;
     }
 
     let entry = plan.cache.join(&plan.answer.tasks[index].key.hash);
 
     if !entry.join(OUTPUTS_ARCHIVE_FILE).exists() {
-        return;
+        return None;
     }
 
     let project = (plan.tasks.len() > 1).then_some(plan.tasks[index].project_root.as_str());
     let allowed = |path: &str| output_is_allowed(&plan.root, &plan.cache, project, path);
 
-    if super::restore::manifest_is_allowed(&entry, allowed) {
-        let _ = restore_outputs(&plan.root, &entry, RestoreOptions::default());
+    super::restore::manifest_is_allowed(&entry, allowed).then_some(entry)
+}
+
+/// Whether the restore of a late hit could take its locks now, without waiting (`Ok` for a hit that restores nothing).
+fn probe_late_restore(plan: &Plan, index: usize) -> Result<(), task_runner_core::RestoreError> {
+    match late_restore_entry(plan, index) {
+        Some(entry) => task_runner_core::probe_restore(&plan.root, &entry),
+        None => Ok(()),
     }
 }
 
@@ -1532,6 +1559,7 @@ mod tests {
             code,
             terminal_output: String::new(),
             self_modified: Vec::new(),
+            restore_skipped: None,
             started: now,
             ended: now,
             milliseconds: 0,

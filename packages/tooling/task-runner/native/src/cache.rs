@@ -83,6 +83,56 @@ pub async fn cache_restore_outputs(
     .map_err(blocking_error)
 }
 
+/// What `Cache.restoreOutputsDetailed` answers: that the outputs are in place, or where the restore failed.
+#[napi(object, object_from_js = false)]
+pub struct RestoreOutcome {
+    /// `"restored"` or `"failed"`.
+    pub status: String,
+    /// For a failure, `"lock"` (nothing was read or written: a lock was not available), `"entry"` (the entry or its
+    /// manifest cannot be used) or `"workspace"` (the workspace was written to and rolled back).
+    pub stage: Option<String>,
+    /// For a failure, whether another restore held a lock for too long.
+    pub busy: Option<bool>,
+    /// For a failure, the text a notice gives for it.
+    pub message: Option<String>,
+}
+
+/// [`cache_restore_outputs`] that says why a restore failed, so that a caller can treat a lock that was not available
+/// (the outputs may be half way through another restore) differently from an entry or a swap that failed.
+#[napi]
+pub async fn cache_restore_outputs_detailed(
+    workspace_root: String,
+    entry_dir: String,
+    preserve_mtime: Option<bool>,
+    preserve_perms: Option<bool>,
+) -> Result<RestoreOutcome> {
+    let options = core::RestoreOptions {
+        preserve_mtime: preserve_mtime.unwrap_or(true),
+        preserve_perms: preserve_perms.unwrap_or(true),
+    };
+
+    tokio::task::spawn_blocking(move || {
+        match core::restore_outputs(Path::new(&workspace_root), Path::new(&entry_dir), options) {
+            Ok(()) => RestoreOutcome { status: "restored".to_owned(), stage: None, busy: None, message: None },
+            Err(error) => RestoreOutcome {
+                status: "failed".to_owned(),
+                stage: Some(
+                    match error.stage() {
+                        core::RestoreStage::Lock => "lock",
+                        core::RestoreStage::Entry => "entry",
+                        core::RestoreStage::Workspace => "workspace",
+                    }
+                    .to_owned(),
+                ),
+                busy: Some(error.is_busy()),
+                message: Some(error.reason()),
+            },
+        }
+    })
+    .await
+    .map_err(blocking_error)
+}
+
 /// What `Cache.get` reads from an entry directory.
 #[napi(object, object_from_js = false)]
 pub struct StoredEntry {

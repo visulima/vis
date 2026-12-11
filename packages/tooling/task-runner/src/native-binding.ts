@@ -189,6 +189,14 @@ interface NativeImportSpecifier {
     typeOnly: boolean;
 }
 
+/** What `cacheRestoreOutputsDetailed` answers. */
+interface NativeRestoreOutcome {
+    busy?: boolean;
+    message?: string;
+    stage?: string;
+    status: string;
+}
+
 interface NativeBindings {
     /** `Cache.get`: the entry in `entryDirectory`, `null` when it is incomplete; `fingerprint` is the unparsed text. */
     cacheGet: (entryDirectory: string) => Promise<{ code: number; fingerprint?: string; terminalOutput: string } | null>;
@@ -208,6 +216,8 @@ interface NativeBindings {
     cacheReadTaskIndex: (cacheDirectory: string, taskId: string) => Promise<string | null>;
     /** `Cache.restoreOutputs`: whether the entry's outputs are in place (or it has none). */
     cacheRestoreOutputs: (workspaceRoot: string, entryDirectory: string, preserveMtime?: boolean, preservePerms?: boolean) => Promise<boolean>;
+    /** `Cache.restoreOutputsDetailed`: the same restore, and where it failed when it did. */
+    cacheRestoreOutputsDetailed: (workspaceRoot: string, entryDirectory: string, preserveMtime?: boolean, preservePerms?: boolean) => Promise<NativeRestoreOutcome>;
     /** Maps `taskId` to `hash` in `.task-index.json` under the cross-process index lock. */
     cacheWriteTaskIndex: (cacheDirectory: string, taskId: string, hash: string) => Promise<void>;
     // The v2 CAS and action cache; paths come from `cas/paths.ts`.
@@ -370,6 +380,7 @@ const REQUIRED_EXPORTS = [
     "cachePut",
     "cachePrune",
     "cacheRestoreOutputs",
+    "cacheRestoreOutputsDetailed",
     "cacheReadTaskIndex",
     "cacheWriteTaskIndex",
     "casDigestFile",
@@ -471,6 +482,7 @@ export type {
     NativeProcessEvent,
     NativeProcessEventBatch,
     NativeProjectFacts,
+    NativeRestoreOutcome,
     NativeSeccompFileAccess,
     NativeSeccompSpawnOptions,
     NativeSeccompTrackingResult,
