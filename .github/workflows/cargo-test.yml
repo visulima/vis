@@ -273,6 +273,13 @@ jobs:
               working-directory: "packages/tooling/task-runner/native"
               run: "cargo test -p task-runner-core --verbose concurrent"
 
+            # Cleanup of read-only outputs differs on Windows, where the attribute belongs to the file.
+            - name: "Run the output cleanup tests"
+              if: "runner.os == 'Windows'"
+              shell: "bash"
+              working-directory: "packages/tooling/task-runner/native"
+              run: "cargo test -p task-runner-core --verbose outputs::tests::remove_tree"
+
             - name: "Run cargo clippy"
               if: "runner.os != 'Linux'"
               shell: "bash"

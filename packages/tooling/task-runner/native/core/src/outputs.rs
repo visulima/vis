@@ -930,7 +930,9 @@ fn make_writable(path: &Path) {
     }
 }
 
-/// Clears the read-only attribute of every file in the tree, without following links or junctions.
+/// Clears the read-only attribute of every file in the tree, without following links or junctions. A file with
+/// another hard link keeps it: the attribute belongs to the file, so clearing it would make the other paths writable
+/// too, also when the removal then fails anyway.
 #[cfg(not(unix))]
 fn make_writable(path: &Path) {
     let Ok(metadata) = fs::symlink_metadata(path) else { return };
@@ -945,7 +947,7 @@ fn make_writable(path: &Path) {
                 make_writable(&child.path());
             }
         }
-    } else if metadata.permissions().readonly() {
+    } else if metadata.permissions().readonly() && has_one_link(path) {
         let mut permissions = metadata.permissions();
 
         // Windows has no world-writable bit: this only clears FILE_ATTRIBUTE_READONLY.
@@ -954,6 +956,28 @@ fn make_writable(path: &Path) {
 
         let _ = fs::set_permissions(path, permissions);
     }
+}
+
+/// Whether the file at `path` has exactly one name; `false` when that cannot be found out.
+#[cfg(windows)]
+fn has_one_link(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+
+    // FILE_READ_ATTRIBUTES, which no other handle's sharing mode can deny.
+    let Ok(file) = OpenOptions::new().access_mode(0x80).open(path) else { return false };
+    // SAFETY: an all-zero BY_HANDLE_FILE_INFORMATION is a valid value of the plain C struct.
+    let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `file` is an open handle for the duration of the call and `information` is writable.
+    let found = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } != 0;
+
+    found && information.nNumberOfLinks == 1
+}
+
+#[cfg(not(any(unix, windows)))]
+fn has_one_link(_: &Path) -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -1745,6 +1769,35 @@ mod tests {
 
         assert!(!tree.exists());
         assert!(!single.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn remove_tree_leaves_a_hard_linked_file_read_only_when_it_cannot_remove_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let scratch = Scratch::new("remove-hard-link");
+        let tree = scratch.0.join("tree");
+        let outside = scratch.0.join("outside");
+
+        fs::create_dir_all(&tree).unwrap();
+        fs::write(tree.join("a"), "x").unwrap();
+        fs::hard_link(tree.join("a"), &outside).unwrap();
+
+        let mut permissions = fs::metadata(&outside).unwrap().permissions();
+
+        permissions.set_readonly(true);
+        fs::set_permissions(&outside, permissions).unwrap();
+
+        // Open without FILE_SHARE_DELETE, so neither removal can succeed.
+        let held = OpenOptions::new().read(true).share_mode(0x1).open(&outside).unwrap();
+
+        remove_tree(&tree);
+
+        assert!(tree.join("a").exists());
+        assert!(fs::metadata(&outside).unwrap().permissions().readonly());
+
+        drop(held);
     }
 
     #[cfg(unix)]
