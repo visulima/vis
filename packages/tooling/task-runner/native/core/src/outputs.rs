@@ -572,6 +572,8 @@ fn failed(step: &str, detail: impl fmt::Display) -> RestoreError {
 ///   journal stays. So does the journal of a destination an earlier journal of the same pass already
 ///   restored, and one whose move back failed.
 ///
+/// A journal is acted on only when it names what a restore of this workspace writes (see `is_trustworthy`).
+///
 /// The journal is deleted once none of its paths exist. A file next to an output that no journal names,
 /// whatever its name, is not touched: `dist.old-backup` of a user, or the swap of a restore that has no journal.
 ///
@@ -681,6 +683,20 @@ fn lock_file(kind: &str, index: usize) -> String {
     format!("{kind}-{index:02}.lock")
 }
 
+/// The lock directory, readable by its owner only on Unix: what is in it decides what a later restore moves.
+fn make_lock_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(dir)
+    }
+}
+
 fn open_lock(dir: &Path, name: &str) -> Result<(File, PathBuf), RestoreError> {
     let path = dir.join(name);
     let file = OpenOptions::new()
@@ -768,7 +784,7 @@ fn restore_locked(
     let deadline = Instant::now() + locking.timeout;
     let mut run = Run::default();
 
-    fs::create_dir_all(&locking.dir)
+    make_lock_dir(&locking.dir)
         .map_err(|error| failed("lock", format!("cannot make {}: {error}", locking.dir.display())))?;
 
     let name = lock_file("entry", bucket(entry_dir));
@@ -871,7 +887,7 @@ fn swap(context: &Context<'_>, run: &mut Run) -> Result<(), RestoreError> {
         run.held.locks.push((name, lock));
     }
 
-    recover(&locking.dir, &run.held);
+    recover(&locking.dir, workspace_root, &run.held);
 
     extract(archive, staging, options).map_err(|error| failed("extract", error))?;
 
@@ -1033,7 +1049,7 @@ fn read_journal(path: &Path) -> Option<Journal> {
 
 /// Finishes or undoes the interrupted swaps whose journals share a destination lock file with the ones `held`
 /// (see "Recovery" on [`restore_outputs`]). A journal whose other lock files are held, by an owner that is alive, is left.
-fn recover(dir: &Path, held: &Held) {
+fn recover(dir: &Path, workspace_root: &Path, held: &Held) {
     let Ok(listing) = fs::read_dir(dir) else { return };
     let mut found: Vec<(Journal, bool, PathBuf)> = Vec::new();
 
@@ -1047,7 +1063,9 @@ fn recover(dir: &Path, held: &Held) {
             continue;
         }
 
-        if let Some(journal) = read_journal(&path) {
+        let id = name.trim_start_matches(JOURNAL_PREFIX).split('.').next().unwrap_or_default();
+
+        if let Some(journal) = read_journal(&path).filter(|journal| is_trustworthy(journal, id, workspace_root)) {
             if journal.buckets.iter().any(|index| held.holds(&lock_file("dest", *index))) {
                 found.push((journal, committed, path));
             }
@@ -1094,6 +1112,29 @@ fn recover(dir: &Path, held: &Held) {
             let _ = fs::remove_file(path);
         }
     }
+}
+
+/// Whether a journal asks for nothing but what a restore of this workspace writes: the journal is read from a
+/// directory anyone who can write the cache can write to, and recovery removes and renames what it names. Each
+/// destination is inside `workspace_root` (and not it), with no `..`, its two swap paths are the ones the journal's
+/// own `id` makes, and the lock files it lists are the ones its destinations hash to. A journal of another
+/// workspace, or one that fails any of this, is left alone.
+fn is_trustworthy(journal: &Journal, id: &str, workspace_root: &Path) -> bool {
+    let mut buckets: Vec<usize> = journal.swaps.iter().map(|swap| bucket(&swap.destination)).collect();
+
+    buckets.sort_unstable();
+    buckets.dedup();
+
+    is_unique_id(id)
+        && !journal.swaps.is_empty()
+        && buckets == journal.buckets
+        && journal.swaps.iter().all(|swap| {
+            swap.destination.starts_with(workspace_root)
+                && swap.destination != workspace_root
+                && !swap.destination.components().any(|part| part == Component::ParentDir)
+                && swap.prepared == suffixed(&swap.destination, &format!(".restoring-{id}"))
+                && swap.backup == suffixed(&swap.destination, &format!(".old-{id}"))
+        })
 }
 
 fn exists(path: &Path) -> bool {
@@ -3335,6 +3376,122 @@ mod tests {
         assert_eq!(fs::read_to_string(workspace.join("dist/rebuilt.txt")).unwrap(), "built after the kill");
         assert_eq!(fs::read_to_string(backup.join("user.txt")).unwrap(), "the old tree");
         assert_eq!(journals(&entry).len(), 1);
+    }
+
+    /// A journal that a restore of this workspace could not have written must not be acted on.
+    #[test]
+    fn a_journal_whose_swap_paths_are_not_the_ones_its_id_makes_is_ignored() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("journal-forged-paths");
+
+        put(&workspace, "dist/f", "new");
+        store(&workspace, &entry, &["dist"]).unwrap();
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        put(&workspace, "precious/keep", "not a backup of anything");
+
+        let (destination, precious) = (workspace.join("dist"), workspace.join("precious"));
+
+        // Committed, it would delete `precious`; not committed, it would move it to `dist`.
+        for (seed, committed) in [(20, true), (21, false)] {
+            let prepared = workspace.join(format!("dist.restoring-{}", id(seed)));
+
+            plant_journal(
+                &entry,
+                &id(seed),
+                1000 + u64::from(seed),
+                committed,
+                &[(&destination, &prepared, &precious)],
+            );
+        }
+
+        corrupt_archive(&entry);
+
+        assert!(restore(&workspace, &entry).is_err());
+        assert_eq!(fs::read_to_string(precious.join("keep")).unwrap(), "not a backup of anything");
+        assert!(!destination.exists());
+        assert_eq!(journals(&entry).len(), 2);
+    }
+
+    #[test]
+    fn a_journal_naming_a_destination_outside_the_workspace_is_ignored() {
+        let Fixture { workspace, entry, cleanup } = fixture("journal-outside");
+
+        put(&workspace, "dist/f", "new");
+        store(&workspace, &entry, &["dist"]).unwrap();
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+
+        // A path outside the workspace whose lock file is the one `dist` takes, so that the journal is looked at.
+        let wanted = bucket(&workspace.join("dist"));
+        let outside = (0..10_000)
+            .map(|index| cleanup.0.join(format!("outside/d{index}")))
+            .find(|path| bucket(path) == wanted)
+            .unwrap();
+
+        for (seed, committed) in [(22, true), (23, false)] {
+            let backup = suffixed(&outside, &format!(".old-{}", id(seed)));
+            let prepared = suffixed(&outside, &format!(".restoring-{}", id(seed)));
+
+            put(&backup, "keep", "outside the workspace");
+            plant_journal(&entry, &id(seed), 1000 + u64::from(seed), committed, &[(&outside, &prepared, &backup)]);
+        }
+
+        corrupt_archive(&entry);
+
+        assert!(restore(&workspace, &entry).is_err());
+
+        for seed in [22, 23] {
+            let backup = suffixed(&outside, &format!(".old-{}", id(seed)));
+
+            assert_eq!(fs::read_to_string(backup.join("keep")).unwrap(), "outside the workspace");
+        }
+
+        assert!(!outside.exists());
+        assert_eq!(journals(&entry).len(), 2);
+    }
+
+    #[test]
+    fn a_journal_that_lists_other_lock_files_than_its_destinations_hash_to_is_ignored() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("journal-forged-locks");
+
+        put(&workspace, "dist/f", "new");
+        store(&workspace, &entry, &["dist"]).unwrap();
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+
+        let (destination, seed) = (workspace.join("dist"), 24);
+        let backup = workspace.join(format!("dist.old-{}", id(seed)));
+        let prepared = workspace.join(format!("dist.restoring-{}", id(seed)));
+
+        put(&backup, "keep", "the user's");
+        plant_journal(&entry, &id(seed), 1000, false, &[(&destination, &prepared, &backup)]);
+
+        // The same journal with one more lock file, which the owner never held.
+        let file = JournalFile { dir: entry.parent().unwrap().join(LOCK_DIR), id: id(seed) };
+        let mut value: serde_json::Value = serde_json::from_slice(&fs::read(file.pending()).unwrap()).unwrap();
+        let extra = (bucket(&destination) + 1) % 64;
+
+        value["buckets"] = serde_json::json!([bucket(&destination).min(extra), bucket(&destination).max(extra)]);
+        fs::write(file.pending(), value.to_string()).unwrap();
+        corrupt_archive(&entry);
+
+        assert!(restore(&workspace, &entry).is_err());
+        assert_eq!(fs::read_to_string(backup.join("keep")).unwrap(), "the user's");
+        assert!(!destination.exists());
+        assert_eq!(journals(&entry).len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_lock_directory_is_for_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("lock-directory-mode");
+
+        put(&workspace, "dist/f", "new");
+        store(&workspace, &entry, &["dist"]).unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        let mode = fs::metadata(entry.parent().unwrap().join(LOCK_DIR)).unwrap().permissions().mode();
+
+        assert_eq!(mode & 0o777, 0o700);
     }
 
     #[test]
