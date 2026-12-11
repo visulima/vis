@@ -119,12 +119,23 @@ pub(crate) mod reason {
     /// task would start under another shell. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_MISS_SCRIPT_SHELL: &str = "an npm script-shell setting the binary cannot rule out";
-    /// A run whose config declares task outputs and whose tasks do not all hit the cache (or that takes a flag): a
-    /// miss would have to store the outputs, and a restore beside a task that runs is not ordered as Node orders it.
-    /// A parity gap.
+    /// A run in which a task runs while another hits an entry that holds outputs: Node restores them between the
+    /// hit's start line and its end line, beside the task that runs, which the binary does not order as Node does. A
+    /// parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
-    pub(crate) const RUN_OUTPUTS_NOT_ALL_HITS: &str =
-        "a run with declared task outputs that does not hit the cache for every task, or takes a flag";
+    pub(crate) const RUN_OUTPUTS_HIT_BESIDE_MISS: &str =
+        "a cache hit that restores outputs in a run that is not only hits, or that takes a flag";
+    /// A declared task output of a form the binary cannot show to list what Node lists (an absolute path, a `..`, a
+    /// negation, `{ auto: true }`, an extended glob, a class or brace form it does not read, a glob that starts at
+    /// the workspace root), or outputs of one task that reach into another project in a run of several tasks. A parity
+    /// gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_OUTPUTS_FORM: &str = "a declared task output the binary cannot resolve as Node does";
+    /// A glob among the declared task outputs, on a Node whose `fs.glob` the binary does not follow (it follows 24.22
+    /// and later 24.x, and 26.12 and later 26.x): the files a glob lists differ between Node versions. A parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_OUTPUTS_GLOB_NODE: &str =
+        "a glob among the declared task outputs on a Node the binary does not follow";
     /// A hit whose outputs the binary cannot restore as Node does: a manifest it cannot read as paths, a path that is
     /// not a plain path below the workspace root or that reaches the cache or `.vis`, or, in a run of several tasks,
     /// a path outside its own project or projects inside each other, where one restore could change another task's
@@ -362,7 +373,9 @@ mod kind_tests {
             RUN_NODE_OPTIONS => Kind::Parity,
             RUN_REGISTERED_SERVICES => Kind::Parity,
             RUN_MISS_DEPENDENCIES => Kind::Parity,
-            RUN_OUTPUTS_NOT_ALL_HITS => Kind::Parity,
+            RUN_OUTPUTS_HIT_BESIDE_MISS => Kind::Parity,
+            RUN_OUTPUTS_FORM => Kind::Parity,
+            RUN_OUTPUTS_GLOB_NODE => Kind::Parity,
             RUN_OUTPUTS_RESTORE => Kind::Parity,
             RUN_MISS_ORDER => Kind::Parity,
             RUN_MISS_PLATFORM => Kind::Parity,

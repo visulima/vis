@@ -24,8 +24,9 @@
 //! * a pnpm workspace of script-only JS projects (`targets::script_targets`), no `vis.config` or a literal one in the
 //!   root that sets only keys that cannot change such a run (`vis_config::INERT_RUN_KEYS`; not on Windows), no
 //!   `dependsOn`, default inputs, no `cache: false`, and no outputs except the plain strings a `tasks` block of that
-//!   config declares (`vis_config::RunConfig::Outputs`), which only a run of hits takes: the outputs are part of the
-//!   task key, and a hit restores them (`restore.rs`);
+//!   config declares (`vis_config::RunConfig::Outputs`): the outputs are part of the task key, a hit restores them
+//!   (`restore.rs`) and a task that runs stores the files they list (`miss.rs`, for the forms
+//!   `task_runner_core::outputs_form` accepts; a glob also needs a Node whose `fs.glob` the binary follows);
 //! * a workspace whose startup preflights print nothing: no toolchain pin, or one that every pinned tool meets
 //!   (`toolchain.rs`), a lockfile that is fresh against `node_modules`, no legacy task-runner directory, no run
 //!   history.
@@ -47,6 +48,8 @@ use rayon::prelude::*;
 #[cfg(unix)]
 use task_runner_core::CacheEntry;
 use task_runner_core::{lookup_entry, lookup_entry_with_outputs, CacheLookup, RunProject, TaskKey, TaskKeyer};
+#[cfg(unix)]
+use task_runner_core::{OUTPUTS_ARCHIVE_FILE, OUTPUTS_MANIFEST_FILE};
 
 use crate::process::reason;
 
@@ -474,23 +477,52 @@ fn attempt(args: &[String]) -> Option<Decision> {
 
 /// Keys every task and looks its key up, in project order: the entry of a task that hits, `None` for one that misses
 /// (or skips the lookup, `--no-cache`). The whole run is `None` when one task's key cannot be reproduced or its entry
-/// cannot be replayed the way Node replays it (one with outputs, a traced one, one that is not text, and without
-/// `--no-cache` a stored failure, which Node replays as a hit).
+/// cannot be replayed the way Node replays it (a traced one, one that is not text, one that holds outputs for a task
+/// that declares none, and without `--no-cache` a stored failure, which Node replays as a hit). A hit whose entry
+/// holds outputs to restore is Node's too, with a reason of its own: Node restores them beside the tasks that run.
+/// With `--no-cache` an entry that holds outputs is no obstacle for a task that declares some: the task runs and its
+/// entry is replaced.
 #[cfg(unix)]
 fn classify_all(keyer: &TaskKeyer, cache: &Path, no_cache: bool) -> Option<Vec<(TaskKey, Option<CacheEntry>)>> {
-    (0..keyer.tasks().len())
+    // `decline` records its reason for this thread only, so the entries that hold outputs are counted here and the
+    // reason is named once the lookups are done.
+    let classified: Option<Vec<(TaskKey, Option<CacheEntry>, bool)>> = (0..keyer.tasks().len())
         .into_par_iter()
         .map(|index| {
             let key = keyer.key(index).ok()?;
+            let declares_outputs = !keyer.tasks()[index].outputs.is_empty();
+            let found = if declares_outputs {
+                lookup_entry_with_outputs(cache, &key.hash)
+            } else {
+                lookup_entry(cache, &key.hash)
+            };
 
-            match lookup_entry(cache, &key.hash).ok()? {
-                CacheLookup::Hit(_) if no_cache => Some((key, None)),
-                CacheLookup::Hit(entry) if entry.code == 0 => Some((key, Some(entry))),
+            match found.ok()? {
+                CacheLookup::Hit(_) if no_cache => Some((key, None, false)),
+                CacheLookup::Hit(entry) if entry.code == 0 => {
+                    let directory = cache.join(&key.hash);
+                    let holds_outputs =
+                        directory.join(OUTPUTS_ARCHIVE_FILE).exists() || directory.join(OUTPUTS_MANIFEST_FILE).exists();
+
+                    // An entry that holds outputs for a task that declares none is not Node's plain replay.
+                    if holds_outputs && !declares_outputs {
+                        return None;
+                    }
+
+                    Some((key, Some(entry), holds_outputs))
+                }
                 CacheLookup::Hit(_) => None,
-                CacheLookup::Miss => Some((key, None)),
+                CacheLookup::Miss => Some((key, None, false)),
             }
         })
-        .collect()
+        .collect();
+    let classified = classified?;
+
+    if classified.iter().any(|(_, _, holds_outputs)| *holds_outputs) {
+        return decline(reason::RUN_OUTPUTS_HIT_BESIDE_MISS);
+    }
+
+    Some(classified.into_iter().map(|(key, entry, _)| (key, entry)).collect())
 }
 
 /// The run of the tasks of `keyer` when they do not all hit, or when a flag asks for a run of several (`--no-cache`,
@@ -505,11 +537,9 @@ fn plan_run(
     started: SystemTime,
     clock: Instant,
 ) -> Option<Decision> {
-    // A task that runs would store its outputs, and a restore beside a task that runs is not ordered as Node orders it:
-    // only a run of hits answers a config that declares outputs.
-    if gates.declared.is_some() {
-        return decline(reason::RUN_OUTPUTS_NOT_ALL_HITS);
-    }
+    // A task that runs stores the outputs it declares, so every form of every output must be one this module lists as
+    // Node does, before anything starts.
+    let has_glob = miss::settle_outputs(&gates.root, &gates.cache, keyer.tasks())?;
 
     // Node starts a task whose project others depend on first, and lets no dependent of a failed task run.
     if keyer.tasks().len() > 1 && !projects_are_independent(&gates.root) {
@@ -527,6 +557,7 @@ fn plan_run(
         prepared,
         tasks,
         no_cache: invocation.no_cache,
+        has_glob,
         started,
         clock,
     };
@@ -860,6 +891,49 @@ mod tests {
         }
 
         (root, cache, projects)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_miss_run_hands_a_hit_that_restores_outputs_to_node_and_runs_over_them_under_no_cache() {
+        let (root, cache, projects) = workspace_with_outputs("classify-outputs", &[&["packages/p0/dist/**"]]);
+        let keyer = TaskKeyer::new(root.to_str().expect("utf-8"), "build", &projects).expect("keyer");
+
+        // The entry of `p0` holds outputs for a task that declares some: Node restores them beside a task that runs.
+        assert!(classify_all(&keyer, &cache, false).is_none());
+        assert_eq!(declined_reason(), Some(reason::RUN_OUTPUTS_HIT_BESIDE_MISS));
+
+        // `--no-cache` ignores the entry: the tasks run and the entry is replaced.
+        let classified = classify_all(&keyer, &cache, true).expect("classified");
+
+        assert!(classified.iter().all(|(_, entry)| entry.is_none()));
+
+        // An entry without an archive (the task wrote none of its outputs) replays like any hit.
+        let entry = cache.join(keyer.key(0).expect("key").hash);
+
+        fs::remove_file(entry.join("outputs.tar.br")).expect("archive");
+        fs::remove_file(entry.join("outputs-manifest.json")).expect("manifest");
+
+        let classified = classify_all(&keyer, &cache, false).expect("classified");
+
+        assert!(classified[0].1.is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_entry_that_holds_outputs_for_a_task_that_declares_none_is_not_a_hit() {
+        let (root, cache, projects) = cached_workspace("classify-no-outputs", 1);
+        let keyer = TaskKeyer::new(root.to_str().expect("utf-8"), "build", &projects).expect("keyer");
+        let entry = cache.join(keyer.key(0).expect("key").hash);
+
+        // A plain entry hits; once it holds an archive, it is not Node's plain replay.
+        assert!(classify_all(&keyer, &cache, false).expect("classified")[0].1.is_some());
+
+        fs::write(entry.join("outputs.tar.br"), "").expect("archive");
+
+        assert!(classify_all(&keyer, &cache, false).is_none());
+        // Not under `--no-cache` either: an entry Node would not replay as it is stays Node's.
+        assert!(classify_all(&keyer, &cache, true).is_none());
     }
 
     #[test]
