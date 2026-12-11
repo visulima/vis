@@ -188,7 +188,7 @@ impl<'a> Tables<'a> {
             return Vec::new();
         }
 
-        let pattern: Vec<char> = selector.chars().collect();
+        let pattern: Vec<u16> = selector.encode_utf16().collect();
 
         self.project_order.iter().map(String::as_str).filter(|name| glob_matches(&pattern, name)).collect()
     }
@@ -199,10 +199,13 @@ fn task_id(project: &str, target: &str) -> String {
 }
 
 /// The JavaScript regex `expandProjectSelector` compiles: `*` is `.*`, `?` is `.`, anything else is literal, and
-/// `.` matches every character except a line terminator.
-fn glob_matches(pattern: &[char], name: &str) -> bool {
-    let text: Vec<char> = name.chars().collect();
-    let any = |c: char| !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}');
+/// `.` matches every UTF-16 code unit (the regex has no `u` flag) except a line terminator.
+fn glob_matches(pattern: &[u16], name: &str) -> bool {
+    const STAR: u16 = b'*' as u16;
+    const QUESTION: u16 = b'?' as u16;
+
+    let text: Vec<u16> = name.encode_utf16().collect();
+    let any = |unit: u16| !matches!(unit, 0x0A | 0x0D | 0x2028 | 0x2029);
     // matched[j]: the pattern so far matches the first j characters of the text.
     let mut matched = vec![false; text.len() + 1];
 
@@ -212,14 +215,14 @@ fn glob_matches(pattern: &[char], name: &str) -> bool {
         let mut next = vec![false; text.len() + 1];
 
         match token {
-            '*' => {
+            STAR => {
                 for j in 0..=text.len() {
                     next[j] = matched[j] || (j > 0 && next[j - 1] && any(text[j - 1]));
                 }
             }
             _ => {
                 for j in 1..=text.len() {
-                    let fits = if token == '?' { any(text[j - 1]) } else { text[j - 1] == token };
+                    let fits = if token == QUESTION { any(text[j - 1]) } else { text[j - 1] == token };
 
                     next[j] = matched[j - 1] && fits;
                 }
@@ -447,7 +450,7 @@ mod tests {
 
     #[test]
     fn glob_matches_like_the_javascript_regex() {
-        let glob = |pattern: &str, name: &str| glob_matches(&pattern.chars().collect::<Vec<_>>(), name);
+        let glob = |pattern: &str, name: &str| glob_matches(&pattern.encode_utf16().collect::<Vec<_>>(), name);
 
         assert!(glob("*", "@scope/name"));
         assert!(glob("@scope/*", "@scope/a"));
@@ -457,6 +460,9 @@ mod tests {
         assert!(!glob("*", "line\nbreak"));
         assert!(glob("a.b*", "a.bc"));
         assert!(!glob("a.b", "axb"));
+        // `.` is one UTF-16 code unit, and a character outside the basic plane is two.
+        assert!(glob("a??", "a\u{1f600}"));
+        assert!(!glob("a?", "a\u{1f600}"));
     }
 
     #[test]

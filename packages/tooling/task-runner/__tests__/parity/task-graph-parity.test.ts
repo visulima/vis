@@ -205,6 +205,26 @@ describe("task graph parity with the TypeScript implementation", () => {
         expect(native.taskOrder).toStrictEqual(expect.arrayContaining(["b:build", "b:prepare-b", "c:build"]));
     });
 
+    it("matches a glob against a project name outside the basic plane by UTF-16 code unit", () => {
+        expect.hasAssertions();
+
+        const workspace = {
+            projects: {
+                a: { name: "a", root: "packages/a", targets: { build: { command: "build", dependsOn: [{ projects: ["p?", "p??", "p???"], target: "build" }] } } },
+                "p\u{1F600}": { name: "p\u{1F600}", root: "packages/p", targets: { build: { command: "build" } } },
+            },
+            version: 2,
+        } as WorkspaceConfiguration;
+        const fixture: Fixture = {
+            options: { projectGraph: { dependencies: {}, nodes: {} }, targetDefaults: {}, workspace },
+            seeds: [{ id: "a:build", overrides: {}, projectRoot: "packages/a", target: { project: "a", target: "build" } } as Task],
+        };
+        const native = build(createTaskGraph, fixture);
+
+        expect(native).toStrictEqual(build(legacyCreateTaskGraph, fixture));
+        expect(native.unmatched).toStrictEqual(["p?", "p???"]);
+    });
+
     it("answers the graph queries the same way", () => {
         expect.hasAssertions();
 
