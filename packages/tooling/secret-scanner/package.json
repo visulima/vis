@@ -110,7 +110,7 @@
         "eslint": "catalog:lint",
         "fallow": "catalog:lint",
         "google-auth-library": "11.3.1",
-        "mongodb": "7.7.0",
+        "mongodb": "7.9.0",
         "mysql2": "3.24.6",
         "pg": "8.23.1",
         "prettier": "catalog:lint",
