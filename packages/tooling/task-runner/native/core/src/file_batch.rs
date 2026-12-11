@@ -68,10 +68,13 @@ fn walk(directory: &Path, spelling: &str, ignored: &[String], ancestors: &mut Ve
     };
     // Owned names and types only: a `DirEntry` keeps its directory open on Unix, and holding one per level while
     // recursing would run a deep tree into the open-file limit.
+    #[cfg_attr(windows, allow(unused_mut))]
     let mut entries: Vec<(std::ffi::OsString, Option<fs::FileType>)> =
         entries.flatten().map(|entry| (entry.file_name(), entry.file_type().ok())).collect();
 
-    // Node's `readdir` returns names sorted by byte (libuv's `scandir` with `alphasort`, in the C locale).
+    // Node's `readdir` returns names sorted by byte on Unix (libuv's `scandir` with `alphasort`, in the C locale) and in
+    // the file system's own order on Windows, which `read_dir` lists them in too.
+    #[cfg(not(windows))]
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     ancestors.push(real);
 

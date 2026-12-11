@@ -11,6 +11,40 @@ import { legacyCollectFiles } from "./fixtures/legacy-collect-files";
 
 const IGNORED = new Set([".git", "dist", "node_modules"]);
 
+describe("collectFiles parity with the TypeScript walker, without links", () => {
+    let root: string;
+
+    beforeAll(() => {
+        root = mkdtempSync(join(tmpdir(), "collect-files-parity-plain-"));
+
+        // Names whose order differs between a byte sort and a case-insensitive one, as Windows lists them.
+        for (const directory of ["src", "Src2", "_lib", "node_modules"]) {
+            mkdirSync(join(root, directory, "Nested"), { recursive: true });
+
+            for (const name of ["b.ts", "A.ts", "_c.ts", "a10.ts", "a9.ts", "Z.ts"]) {
+                writeFileSync(join(root, directory, name), name);
+                writeFileSync(join(root, directory, "Nested", name), name);
+            }
+        }
+    });
+
+    afterAll(() => {
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    it("lists the same files in the same order", async () => {
+        expect.hasAssertions();
+
+        for (const ignored of [IGNORED, new Set<string>()]) {
+            // eslint-disable-next-line no-await-in-loop
+            const [native, legacy] = await Promise.all([collectFiles(root, ignored), legacyCollectFiles(root, ignored)]);
+
+            expect(native).toStrictEqual(legacy);
+        }
+    });
+});
+
+// Symbolic links need a privilege Windows grants only in Developer Mode.
 describe.skipIf(process.platform === "win32")("collectFiles parity with the TypeScript walker", () => {
     let root: string;
 

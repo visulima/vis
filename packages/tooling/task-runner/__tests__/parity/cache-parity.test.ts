@@ -165,11 +165,20 @@ describe("cache parity with the TypeScript Cache", () => {
         expect(lookups[1]).toStrictEqual(lookups[0]);
     });
 
+    // Links in the cache directory need a privilege Windows grants only in Developer Mode, so only the other platforms
+    // add them; the eviction by age and size is compared everywhere.
     it.each([
-        ["age only", undefined],
-        ["age and size", "3KB"],
-        ["size that keeps nothing", "1B"],
-    ])("evicts the same entries as the TypeScript Cache (%s)", async (_name, maxCacheSize) => {
+        ["age only", undefined, false],
+        ["age and size", "3KB", false],
+        ["size that keeps nothing", "1B", false],
+        ...(process.platform === "win32"
+            ? []
+            : ([
+                ["age only, with links", undefined, true],
+                ["age and size, with links", "3KB", true],
+                ["size that keeps nothing, with links", "1B", true],
+            ] as const)),
+    ])("evicts the same entries as the TypeScript Cache (%s)", async (_name, maxCacheSize, links) => {
         expect.hasAssertions();
 
         const now = Date.now();
@@ -195,10 +204,13 @@ describe("cache parity with the TypeScript Cache", () => {
             entry("newest", 1000, [1500]);
             entry(".hidden", 30 * day, [10]);
             entry("v2", 30 * day, [10]);
-            symlinkSync(join(cacheDirectory, "newest"), join(cacheDirectory, "link"));
             writeFileSync(join(cacheDirectory, "loose-file"), Buffer.alloc(50));
             utimesSync(join(cacheDirectory, "loose-file"), new Date(now - 2000), new Date(now - 2000));
-            symlinkSync(join(cacheDirectory, "gone"), join(cacheDirectory, "dangling"));
+
+            if (links) {
+                symlinkSync(join(cacheDirectory, "newest"), join(cacheDirectory, "link"));
+                symlinkSync(join(cacheDirectory, "gone"), join(cacheDirectory, "dangling"));
+            }
         };
 
         const legacyDirectory = workspace().cacheDirectory;
@@ -227,5 +239,29 @@ describe("cache parity with the TypeScript Cache", () => {
 
         expect(reported).toHaveLength(1);
         expect(reported[0]).toMatch(new RegExp(`^${HASH}: .*mkdir`));
+    });
+
+    it.skipIf(process.platform === "win32")("reports a failed write with the properties of the Node error, as the TypeScript Cache did", async () => {
+        expect.hasAssertions();
+
+        const reported: { cacheDirectory: string; error: unknown }[] = [];
+
+        for (const CacheClass of [LegacyCache, Cache]) {
+            const { cacheDirectory, root } = workspace();
+
+            writeFileSync(cacheDirectory, "not a directory");
+
+            // eslint-disable-next-line no-await-in-loop
+            await new CacheClass({ cacheDirectory, onWriteError: (_hash, error) => reported.push({ cacheDirectory, error }), workspaceRoot: root }).put(HASH, "x", [], 0);
+        }
+
+        const [legacy, native] = reported.map(({ cacheDirectory, error }) => {
+            const { code, dest, errno, path, syscall } = error as NodeJS.ErrnoException & { dest?: string };
+
+            return { code, dest, errno, path: path?.replace(cacheDirectory, "<cache>").replace(/\.tmp-[^/]*$/, ".tmp-*"), syscall };
+        });
+
+        expect(native).toStrictEqual(legacy);
+        expect(native?.code).toBe("ENOTDIR");
     });
 });
