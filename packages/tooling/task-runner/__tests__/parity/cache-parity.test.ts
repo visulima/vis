@@ -69,7 +69,8 @@ describe("cache parity with the TypeScript Cache", () => {
         await expect(store.get(HASH)).resolves.toStrictEqual({ code: 3, fingerprint: FINGERPRINT, hash: HASH, terminalOutput: "line one\nline two ✓\n" });
         await expect(store.restoreOutputs(HASH, [])).resolves.toBe(true);
         expect(tree(target)).toStrictEqual(["packages/a/dist/index.js=export {};\n", "packages/a/dist/nested/chunk.js=chunk\n"]);
-        expect(readdirSync(cacheDirectory)).toStrictEqual([HASH]);
+        // The restore keeps its lock files in `.outputs-locks` beside the entries; nothing else is left.
+        expect(readdirSync(cacheDirectory).filter((name) => name !== ".outputs-locks")).toStrictEqual([HASH]);
     });
 
     it("writes the same entry files as the TypeScript Cache", async () => {
