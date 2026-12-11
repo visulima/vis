@@ -1771,33 +1771,30 @@ mod tests {
         assert!(!single.exists());
     }
 
+    // NTFS removes a read-only file anyway, so the fallback is called directly here.
     #[cfg(windows)]
     #[test]
-    fn remove_tree_leaves_a_hard_linked_file_read_only_when_it_cannot_remove_it() {
-        use std::os::windows::fs::OpenOptionsExt;
-
+    fn remove_tree_fallback_leaves_a_hard_linked_file_read_only() {
         let scratch = Scratch::new("remove-hard-link");
         let tree = scratch.0.join("tree");
         let outside = scratch.0.join("outside");
 
         fs::create_dir_all(&tree).unwrap();
-        fs::write(tree.join("a"), "x").unwrap();
-        fs::hard_link(tree.join("a"), &outside).unwrap();
+        fs::write(tree.join("linked"), "x").unwrap();
+        fs::write(tree.join("single"), "x").unwrap();
+        fs::hard_link(tree.join("linked"), &outside).unwrap();
 
-        let mut permissions = fs::metadata(&outside).unwrap().permissions();
+        for file in [tree.join("linked"), tree.join("single")] {
+            let mut permissions = fs::metadata(&file).unwrap().permissions();
 
-        permissions.set_readonly(true);
-        fs::set_permissions(&outside, permissions).unwrap();
+            permissions.set_readonly(true);
+            fs::set_permissions(&file, permissions).unwrap();
+        }
 
-        // Open without FILE_SHARE_DELETE, so neither removal can succeed.
-        let held = OpenOptions::new().read(true).share_mode(0x1).open(&outside).unwrap();
+        make_writable(&tree);
 
-        remove_tree(&tree);
-
-        assert!(tree.join("a").exists());
         assert!(fs::metadata(&outside).unwrap().permissions().readonly());
-
-        drop(held);
+        assert!(!fs::metadata(tree.join("single")).unwrap().permissions().readonly());
     }
 
     #[cfg(unix)]
