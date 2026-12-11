@@ -65,6 +65,17 @@ fn manifest_paths(entry: &Path) -> Result<Option<Vec<String>>, ()> {
     }
 }
 
+/// Whether the manifest of `entry` is plain paths that `allowed` takes, so the entry may be restored by a run that cannot
+/// be handed to Node any more. A manifest that is absent or not valid JSON fails the restore before it moves anything,
+/// so it needs no check here.
+pub(super) fn manifest_is_allowed(entry: &Path, allowed: impl Fn(&str) -> bool) -> bool {
+    match manifest_paths(entry) {
+        Err(()) => false,
+        Ok(None) => true,
+        Ok(Some(paths)) => paths.iter().all(|path| is_plain_relative(path) && allowed(path)),
+    }
+}
+
 /// Whether `inner` is a path strictly below `outer`, both plain relative paths.
 pub(super) fn is_below(inner: &str, outer: &str) -> bool {
     inner.strip_prefix(outer).is_some_and(|rest| rest.starts_with('/') && rest.len() > 1)

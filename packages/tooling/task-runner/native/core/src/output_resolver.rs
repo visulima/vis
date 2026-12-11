@@ -23,8 +23,13 @@
 //! - on a platform whose `fs.glob` matches case-insensitively (macOS, Windows) a segment with a wildcard, class or `?`
 //!   is ASCII only, since the engine folds case by Unicode rules this module does not carry over.
 //!
-//! Everything else (extglobs, POSIX classes, sequences `{1..3}`, escapes) is refused. Where `fs.glob` itself changed
-//! between Node versions the result is only proven for the versions [`glob_behaviour_proven`] names.
+//! Everything else (extglobs, POSIX classes, sequences `{1..3}`, escapes) is refused. `fs.glob` itself changed between
+//! Node versions, so a glob is resolved only on the Node versions [`glob_behaviour_proven`] accepts. What was measured
+//! is narrower than what it accepts: the result was compared with `resolveOutputs` on 24.22.1 and 26.12.0 only. The
+//! gate accepts every release from 24.22.0 on in the 24 line and from 26.12.0 on in the 26 line, because the owner
+//! ruled that the glob store follows Node 24.22 and 26. A release that changes `fs.glob` inside that range is a
+//! risk nothing here sees before it ships; the parity test that compares this module with `resolveOutputs` runs on
+//! the Node CI installs (24, the latest 24.x), so a change there shows up in CI after the fact.
 //!
 //! What the walk does not do: a name that is not UTF-8 is left out (Node reads it with replacement characters, which
 //! name nothing on disk); a directory it cannot read is empty, as it is in Node.
@@ -35,9 +40,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-/// The Node releases whose `fs.glob` this module follows: the first release of each line that carries the behaviour
-/// (a `**/*` walk does not enter a linked directory) and every later release of the line. Settled by running
-/// `resolveOutputs` on every Node installed when the module was written (see the plan's progress notes).
+/// The first release of each Node line from which a glob is resolved, and every later release of the line with it
+/// (`major`, `minor`): 24.22.0 and later 24.x, 26.12.0 and later 26.x. The behaviour that tells these from earlier
+/// releases (a `**/*` walk does not enter a linked directory) was measured on 24.22.1 and 26.12.0, and on the older
+/// 22.x and 24.x releases that lack it; 24.22.0, the 24.x and 26.x releases after the measured ones, and 26.0 to 26.11
+/// were not run, which is why 26.0 to 26.11 are left out and the open range above 24.22 and 26.12 is a ruling, not a
+/// measurement.
 const PROVEN_NODE: &[(u32, u32)] = &[(24, 22), (26, 12)];
 
 /// A brace pattern that would expand to more than this many patterns stays on Node.
@@ -50,8 +58,9 @@ const MAX_SEGMENTS: usize = 64;
 /// Whether this platform matches glob wildcards without regard to case (`nocase` of the `fs.glob` matcher).
 const NOCASE: bool = cfg!(any(target_os = "macos", windows));
 
-/// Whether `version` (`process.version`, `v24.22.1`) is a Node whose `fs.glob` behaviour this module reproduces.
-/// A pre-release, or text that is not `v<major>.<minor>.<patch>`, is not.
+/// Whether `version` (`process.version`, `v24.22.1`) is a Node on which a glob is resolved: a release in the ranges of
+/// [`PROVEN_NODE`], which are wider than the two versions the result was compared on. A pre-release, or text that is
+/// not `v<major>.<minor>.<patch>`, is not.
 pub fn glob_behaviour_proven(version: &str) -> bool {
     let Some(rest) = version.strip_prefix('v') else { return false };
     let numbers: Option<Vec<u32>> = rest
@@ -383,7 +392,15 @@ fn parse_segment(text: &str) -> Option<Segment> {
             })
             .collect();
 
-        return String::from_utf16(&literal).ok().map(Segment::Literal);
+        let decoded = String::from_utf16(&literal).ok()?;
+
+        // A class that decodes to `.`, `..` or a name with a `/` is a path part `minimatch` does not remove or split
+        // (`dist/[.]/a.js` lists nothing), which this walk does not reproduce.
+        if decoded != text && (decoded == "." || decoded == ".." || decoded.contains('/')) {
+            return None;
+        }
+
+        return Some(Segment::Literal(decoded));
     }
 
     // A segment whose wildcards are matched with a Unicode-aware case fold stays on Node where the platform folds.
@@ -392,38 +409,32 @@ fn parse_segment(text: &str) -> Option<Segment> {
     }
 
     let no_leading_dot = matches!(tokens.first(), Some(Token::Star | Token::Any | Token::Class { .. }));
-    let fast = fast_shape(&tokens);
+    let fast = fast_shape(text);
 
     Some(Segment::Matcher(Matcher { tokens, no_leading_dot, fast }))
 }
 
-/// The two shapes `minimatch` tests with a function of their own (`starDotExtRE` and `qmarksRE`).
-fn fast_shape(tokens: &[Token]) -> Option<Fast> {
-    // The ending is plain text: none of the characters `minimatch` keeps out of these shapes (`+@!?*[(`).
-    let literals = |from: usize| -> Option<Vec<u16>> {
-        tokens[from..]
-            .iter()
-            .map(|token| match token {
-                Token::Literal(unit) if !matches!(u8::try_from(*unit), Ok(b'+' | b'@' | b'!')) => Some(*unit),
-                _ => None,
-            })
-            .collect()
-    };
+/// The two shapes `minimatch` tests with a function of their own (`starDotExtRE` and `qmarksRE`), decided from the text
+/// of the segment as `minimatch` does: a class that reads as one character (`*.[k]`) is not part of either, though its
+/// tokens look like a plain ending.
+fn fast_shape(text: &str) -> Option<Fast> {
+    // The ending is plain text: none of the characters `minimatch` keeps out of these shapes.
+    let plain = |ending: &str| !ending.contains(['+', '@', '!', '?', '*', '[', '(']);
 
-    match tokens.first()? {
-        Token::Star => {
-            let ext = literals(1)?;
+    if let Some(ending) = text.strip_prefix('*') {
+        let ending = ending.trim_start_matches('*');
 
-            (!ext.is_empty()).then_some(Fast::StarExt(ext))
-        }
-        Token::Any => {
-            let questions = tokens.iter().take_while(|token| **token == Token::Any).count();
-            let ext = literals(questions)?;
-
-            Some(Fast::Qmarks { length: questions + ext.len(), ext })
-        }
-        _ => None,
+        return (!ending.is_empty() && plain(ending)).then(|| Fast::StarExt(ending.encode_utf16().collect()));
     }
+
+    let ending = text.trim_start_matches('?');
+    let questions = text.len() - ending.len();
+
+    (questions > 0 && plain(ending)).then(|| {
+        let ext: Vec<u16> = ending.encode_utf16().collect();
+
+        Fast::Qmarks { length: questions + ext.len(), ext }
+    })
 }
 
 /// A class at the start of `units` (which begins with `[`): the token and the units it takes. A class of one
@@ -753,6 +764,28 @@ struct Walk {
     result_paths: HashSet<String>,
 }
 
+/// What `join` and `relative` of `@visulima/path` make of a listed path: a `\` in a name is a separator there, and `.` and
+/// `..` parts and repeated separators go. A path without a backslash is unchanged (no name is `.` or `..`).
+fn normalise(path: &str) -> String {
+    if !path.contains('\\') {
+        return path.to_owned();
+    }
+
+    let mut parts: Vec<&str> = Vec::new();
+
+    for part in path.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+
+    parts.join("/")
+}
+
 fn join(path: &str, name: &str) -> String {
     if path == "." {
         name.to_owned()
@@ -799,8 +832,9 @@ impl Walk {
         self.results
             .into_iter()
             // `isFile()` of a `Dirent` of `lstat`, and `toWorkspaceRelative`.
-            .filter(|(path, kind)| *kind == Kind::File && !path.is_empty() && !path.starts_with(".."))
-            .map(|(path, _)| path)
+            .filter(|(_, kind)| *kind == Kind::File)
+            .map(|(path, _)| normalise(&path))
+            .filter(|path| !path.is_empty() && !path.starts_with(".."))
             .collect()
     }
 
@@ -1266,6 +1300,39 @@ mod tests {
             "v",
         ] {
             assert!(!glob_behaviour_proven(version), "{version}");
+        }
+    }
+
+    #[test]
+    fn a_backslash_in_a_listed_name_is_a_separator_as_it_is_for_node() {
+        // `join` of `@visulima/path` reads `gen\\index.js` as `gen/index.js`, which is a file of its own or nothing.
+        let root = workspace("backslash", &["dist/gen\\index.js", "dist/a.js", "other/x\\y.js"]);
+
+        assert_eq!(resolve(&root, &["dist/*.js"]), ["dist/a.js", "dist/gen/index.js"]);
+        assert_eq!(resolve(&root, &["other/*"]), ["other/x/y.js"]);
+        assert_eq!(normalise("dist/a\\..\\b.js"), "dist/b.js");
+        assert_eq!(normalise("dist\\\\x.js"), "dist/x.js");
+    }
+
+    #[test]
+    fn a_class_that_reads_as_a_dot_or_a_slash_is_refused() {
+        let root = workspace("class-dot", &["dist/a.js"]);
+
+        for text in ["dist/[.]/a.js", "[.]/dist/a.js", "dist/[.][.]/a.js", "dist/a[/]b"] {
+            assert_eq!(resolve_outputs(&root, &strings(&[text])), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_lower_case_ending_is_only_for_the_plain_shapes() {
+        assert!(matches!(fast_shape("*.k"), Some(Fast::StarExt(_))));
+        assert!(matches!(fast_shape("**.js"), Some(Fast::StarExt(_))));
+        assert!(matches!(fast_shape("??.js"), Some(Fast::Qmarks { length: 5, .. })));
+        assert!(matches!(fast_shape("???"), Some(Fast::Qmarks { length: 3, .. })));
+
+        // A class, a second wildcard or one of `+@!` in the ending is the regular expression's.
+        for text in ["*.[k]", "*[k]", "?.[k]", "*.k*", "*.k?", "*+k", "*@k", "*!k", "a*.k", "*", "**"] {
+            assert!(fast_shape(text).is_none(), "{text}");
         }
     }
 

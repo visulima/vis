@@ -42,18 +42,20 @@
 
 use std::fs;
 use std::io::Write;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::exit;
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::{mpsc as std_mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use task_runner_core::concurrent::types::{
     ConcurrentCommandConfig, ConcurrentRunnerOptions, ControlMessage, KillOthers, ProcessEvent, StdinMode,
 };
 use task_runner_core::{
-    glob_behaviour_proven, hash_file, lookup_entry, outputs_form, put_entry, resolve_outputs, static_prefix,
-    CacheEntry, CacheLookup, CacheWriteError, ConcurrentRunner, EntryContents, RunProject, RunTask, TaskKey, TaskKeyer,
-    WrittenEntry,
+    glob_behaviour_proven, hash_file, lookup_entry, lookup_entry_with_outputs, outputs_form, put_entry,
+    resolve_outputs, restore_outputs, static_prefix, CacheEntry, CacheLookup, CacheWriteError, ConcurrentRunner,
+    EntryContents, RestoreOptions, RunProject, RunTask, TaskKey, TaskKeyer, WrittenEntry, OUTPUTS_ARCHIVE_FILE,
 };
 use tokio::sync::mpsc;
 
@@ -223,30 +225,100 @@ pub(super) fn prepare(gates: &Gates, keyer: &TaskKeyer, slots: Option<usize>) ->
     Some(Prepared { tasks, start_order, slots })
 }
 
-/// Whether outputs of the tasks of the run that the binary stores as Node does: the form of every declared output of
-/// every task, since any task can end up running (a hit that finds its entry gone when it starts runs it). `Some(true)`
-/// when one of them is a glob, which also needs a Node the binary follows (checked once Node's version is known);
-/// `None` hands the run to Node, naming the reason.
+/// Whether this file system folds case (macOS, whose default volumes do): `.VIS` is `.vis` there.
+const FOLDS_CASE: bool = cfg!(target_os = "macos");
+
+/// `path` with the part of it that exists resolved through links, and the rest as written.
+fn resolved(path: &Path) -> PathBuf {
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    let mut base = path.to_path_buf();
+
+    loop {
+        if let Ok(mut real) = fs::canonicalize(&base) {
+            real.extend(rest.iter().rev());
+
+            return real;
+        }
+
+        match (base.file_name().map(std::ffi::OsStr::to_os_string), base.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                base = parent.to_path_buf();
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+/// `path` as the guards compare it: resolved through links, and in lower case where the file system folds case.
+fn comparable(path: &Path) -> PathBuf {
+    let real = resolved(path);
+
+    if FOLDS_CASE {
+        PathBuf::from(real.to_string_lossy().to_lowercase())
+    } else {
+        real
+    }
+}
+
+/// Whether the directory `inner` is the directory `outer`, or inside it, wherever links and case say each of them is.
+fn is_within(inner: &Path, outer: &Path) -> bool {
+    comparable(inner).starts_with(comparable(outer))
+}
+
+/// Whether `inner` is a project directory inside the project directory `outer` (the root project, `.`, has every other
+/// project inside it), both as the task graph writes them.
+fn is_inside_project(inner: &str, outer: &str) -> bool {
+    if outer == "." || outer.is_empty() {
+        return inner != "." && !inner.is_empty();
+    }
+
+    super::restore::is_below(inner, outer)
+}
+
+/// Whether the binary may list `output` of a task as Node does, from where it starts: not the cache directory, `.vis`
+/// or anything above them, and, for a task of a run of several (`project` is its directory), strictly inside its own
+/// project. Everything is compared where links and case put it, now, so a link made by the task before it is listed
+/// is seen too.
+fn output_is_allowed(root: &Path, cache: &Path, project: Option<&str>, output: &str) -> bool {
+    let start = root.join(static_prefix(output));
+    let reaches = |keep: &Path| is_within(&start, keep) || is_within(keep, &start);
+
+    if reaches(&root.join(".vis")) || reaches(cache) {
+        return false;
+    }
+
+    project.is_none_or(|project| {
+        let own = comparable(&root.join(project));
+        let start = comparable(&start);
+
+        start != own && start.starts_with(own)
+    })
+}
+
+/// Whether the outputs of the tasks of the run are ones the binary stores as Node does: the form of every declared
+/// output of every task, since any task can end up running (a hit that finds its entry gone when it starts runs it).
+/// `Some(true)` when one of them is a glob, which also needs a Node the binary follows (checked once Node's version
+/// is known); `None` hands the run to Node, naming the reason.
 ///
 /// An output is stored after its task ended, while other tasks of the run may still be writing, and Node's own store
 /// then lists whatever those wrote. So, as for a restore (`restore.rs`), in a run of several tasks every output must
-/// lie inside its own task's project directory, and no project directory may lie inside another. Nothing the output
-/// can list may be the cache directory or `.vis` (the summary is written there): its leading names are not inside, nor
-/// above, either of them, which also keeps an output that starts at the workspace root (`**`) on Node.
+/// lie strictly inside its own task's project directory (an output that is the project directory itself, and so a
+/// glob such as `{projectRoot}/*.js` or `{projectRoot}/{dist,lib}/**`, is Node's), and no project directory may lie
+/// inside another (the root project has all of them inside it). Nothing the output can list may be the cache
+/// directory or `.vis` (the summary is written there): its leading names are not inside, nor above, either of them,
+/// which also keeps an output that starts at the workspace root (`**`) on Node. See [`output_is_allowed`].
 pub(super) fn settle_outputs(root: &Path, cache: &Path, tasks: &[RunTask]) -> Option<bool> {
     let several = tasks.len() > 1;
-    let protected = [root.join(".vis"), cache.to_path_buf()];
     let mut has_glob = false;
 
     if several
-        && tasks.iter().any(|task| {
-            tasks.iter().any(|other| task.id != other.id && super::restore::is_below(&task.root, &other.root))
-        })
+        && tasks.iter().any(|task| !task.outputs.is_empty())
+        && tasks
+            .iter()
+            .any(|task| tasks.iter().any(|other| task.id != other.id && is_inside_project(&task.root, &other.root)))
     {
-        // Only a task that declares outputs makes this matter.
-        if tasks.iter().any(|task| !task.outputs.is_empty()) {
-            return decline(reason::RUN_OUTPUTS_FORM);
-        }
+        return decline(reason::RUN_OUTPUTS_FORM);
     }
 
     for task in tasks {
@@ -258,15 +330,10 @@ pub(super) fn settle_outputs(root: &Path, cache: &Path, tasks: &[RunTask]) -> Op
 
         has_glob |= form.has_glob;
 
-        for output in &task.outputs {
-            let prefix = static_prefix(output);
-            let absolute = root.join(&prefix);
+        let project = several.then_some(task.root.as_str());
 
-            if protected.iter().any(|keep| absolute.starts_with(keep) || keep.starts_with(&absolute))
-                || (several && !super::restore::is_below(&prefix, &task.root))
-            {
-                return decline(reason::RUN_OUTPUTS_FORM);
-            }
+        if !task.outputs.iter().all(|output| output_is_allowed(root, cache, project, output)) {
+            return decline(reason::RUN_OUTPUTS_FORM);
         }
     }
 
@@ -649,7 +716,7 @@ struct Start {
 /// (`runConcurrently` with one command), and sends back what each did with its index. The thread keeps running the
 /// tasks while this one hashes, writes and prints, as the runner of the Node addon keeps reading a task's pipes while
 /// the Node thread is busy. `None` when the runtime or the thread cannot be made.
-fn start_runner_thread(done: std::sync::mpsc::Sender<(usize, Ran)>) -> Option<mpsc::UnboundedSender<Start>> {
+fn start_runner_thread(done: std_mpsc::Sender<(usize, Ran)>) -> Option<mpsc::UnboundedSender<Start>> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
     let (starter, mut starts) = mpsc::unbounded_channel::<Start>();
 
@@ -709,19 +776,29 @@ struct Progress {
     failures: Vec<(usize, Vec<u16>)>,
     /// The entries written, whose replaced copies are still being removed.
     written: Vec<WrittenEntry>,
+    /// The result of a task whose entry is being written, until the writing is done.
+    parked: Vec<Option<Ran>>,
 }
 
 /// Keys the task `index` of `plan` again as it starts and looks the key up, as Node keys a task when it starts it:
 /// the tasks that ran before it may have changed its files. The entry of a hit, `None` for a task that runs. A key
-/// that cannot be reproduced, or an entry Node would replay in a way this module does not (a stored failure, one with
-/// outputs), can no longer send the run to Node: the task runs and its entry is not written.
+/// that cannot be reproduced, or an entry Node would replay in a way this module does not (a stored failure, a traced
+/// one, one with outputs for a task that declares none), can no longer send the run to Node: the task runs and its
+/// entry is not written.
 fn look_up_again(plan: &mut Plan, index: usize, progress: &mut Progress) -> Option<CacheEntry> {
     let Ok(key) = plan.keyer.key(index) else {
         progress.storable[index] = false;
 
         return None;
     };
-    let found = if plan.no_cache { Ok(CacheLookup::Miss) } else { lookup_entry(&plan.cache, &key.hash) };
+    let found = if plan.no_cache {
+        Ok(CacheLookup::Miss)
+    } else if plan.tasks[index].outputs.is_empty() {
+        lookup_entry(&plan.cache, &key.hash)
+    } else {
+        // An entry that holds outputs is a hit for a task that declares some, and `finish_hit` restores them.
+        lookup_entry_with_outputs(&plan.cache, &key.hash)
+    };
 
     plan.answer.tasks[index].key = key;
 
@@ -736,9 +813,37 @@ fn look_up_again(plan: &mut Plan, index: usize, progress: &mut Progress) -> Opti
     }
 }
 
+/// Restores the outputs of the entry a task that started after the first batch hit, between its start line and its end
+/// line as Node does (`#applyCachedResult`). The first batch is looked up before anything starts and a hit that holds
+/// outputs there is Node's; a later one cannot be handed over, because earlier tasks have run. A restore that fails
+/// leaves the tree and the cached output is replayed, as in Node. A manifest that is not plain paths this run may
+/// write (the cache, `.vis`, another project's tree) is not restored at all, which is the one place this differs from
+/// Node, whose restore would write there.
+fn restore_late_outputs(plan: &Plan, index: usize) {
+    if plan.tasks[index].outputs.is_empty() {
+        return;
+    }
+
+    let entry = plan.cache.join(&plan.answer.tasks[index].key.hash);
+
+    if !entry.join(OUTPUTS_ARCHIVE_FILE).exists() {
+        return;
+    }
+
+    let project = (plan.tasks.len() > 1).then_some(plan.tasks[index].project_root.as_str());
+    let allowed = |path: &str| output_is_allowed(&plan.root, &plan.cache, project, path);
+
+    if super::restore::manifest_is_allowed(&entry, allowed) {
+        let _ = restore_outputs(&plan.root, &entry, RestoreOptions::default());
+    }
+}
+
 /// Records the hit of task `index` and prints it, as the static renderer prints a task its lookup answered.
 fn finish_hit(plan: &mut Plan, index: usize, entry: CacheEntry, progress: &mut Progress, stdout: &mut impl Write) {
     let (started, clock) = progress.started[index];
+
+    restore_late_outputs(plan, index);
+
     let task = &mut plan.answer.tasks[index];
 
     task.status = Status::Hit;
@@ -755,32 +860,81 @@ fn finish_hit(plan: &mut Plan, index: usize, entry: CacheEntry, progress: &mut P
 /// `Cache.put` of a task that exited 0: the declared `outputs` are listed after the task ended, and what they name is
 /// archived into the entry with its exit code and output. An output the task did not create names nothing, and the
 /// entry is stored without it; paths that lie inside each other, or are written twice, are archived once.
+///
+/// An output is checked again before it is listed: the task may have made `dist` a link into the cache or into another
+/// project since the run was settled, and such an output is left out (`project` is the task's directory in a run of
+/// several tasks).
 fn store_entry(
     root: &Path,
     cache: &Path,
+    project: Option<&str>,
     hash: &str,
     outputs: &[String],
     terminal_output: &str,
 ) -> Result<WrittenEntry, CacheWriteError> {
-    let resolved = if outputs.is_empty() { Vec::new() } else { resolve_outputs(root, outputs).unwrap_or_default() };
+    let allowed: Vec<String> =
+        outputs.iter().filter(|output| output_is_allowed(root, cache, project, output)).cloned().collect();
+    let resolved = if allowed.is_empty() { Some(Vec::new()) } else { resolve_outputs(root, &allowed) };
+
+    // `settle_outputs` and the resolver accept the same forms; a form only one of them takes is a defect to see in tests.
+    debug_assert!(resolved.is_some(), "an output the run was settled for is a form the resolver refuses: {allowed:?}");
+
+    let resolved = resolved.unwrap_or_default();
     let contents = EntryContents { code: 0, terminal_output, fingerprint: None, outputs: Some((root, &resolved)) };
 
     put_entry(cache, hash, &contents)
 }
 
-/// Records what task `index` did once it ended and follows the Node run's steps for it: the inputs it changed and the
-/// entry (when it exited 0 and no signal has come), the line and the output, the failure log.
-fn finish_run(
+/// What the entry of a task that ended is written from, owned, so that a thread of its own can write it.
+struct StoreJob {
+    root: PathBuf,
+    cache: PathBuf,
+    project: Option<String>,
+    key: TaskKey,
+    outputs: Vec<String>,
+    text: String,
+}
+
+/// What writing the entry of a task found.
+#[derive(Default)]
+struct Stored {
+    /// The inputs the task changed while it ran (its entry is not written then).
+    self_modified: Vec<String>,
+    entry: Option<WrittenEntry>,
+    /// What Node prints on stderr for an entry it could not write.
+    warning: String,
+}
+
+impl StoreJob {
+    /// The steps the Node run takes after a task exited 0: the inputs it changed, and then the entry.
+    fn run(self) -> Stored {
+        let self_modified = changed_inputs(&self.root, &self.key);
+
+        if !self_modified.is_empty() {
+            return Stored { self_modified, ..Stored::default() };
+        }
+
+        match store_entry(&self.root, &self.cache, self.project.as_deref(), &self.key.hash, &self.outputs, &self.text) {
+            Ok(entry) => Stored { entry: Some(entry), ..Stored::default() },
+            Err(error) => Stored { warning: write_warning(&error), ..Stored::default() },
+        }
+    }
+}
+
+/// Records what task `index` did once it ended, and starts the writing of its entry when it exited 0 and no signal has
+/// come. Node does the same work for each task as its own promise, so another task that ends meanwhile is taken up and
+/// its slot filled; the writing runs on a thread of its own and its result comes back on `stored`, while the slot of
+/// the task stays taken until then. The output of the task is returned when it is over, `None` when it waits for that
+/// result in `progress.parked`.
+fn end_run(
     plan: &mut Plan,
     index: usize,
     ran: Ran,
     progress: &mut Progress,
-    stdout: &mut impl Write,
-    stderr: &mut impl Write,
-) {
+    stored: &std_mpsc::Sender<(usize, Stored)>,
+) -> Option<Ran> {
     let (started, clock) = progress.started[index];
     let text = lossy(&ran.output);
-    let mut warnings = String::new();
     // The orchestrator decides about the entry right after the task ends; a signal after that only reaches the summary.
     let aborted_before_entry = signal_counts() != (0, 0);
     let task = &mut plan.answer.tasks[index];
@@ -792,20 +946,62 @@ fn finish_run(
     task.ended = SystemTime::now();
     task.milliseconds = clock.elapsed().as_millis() as u64;
 
-    if ran.code == 0 && !aborted_before_entry && progress.storable[index] {
-        task.self_modified = changed_inputs(&plan.root, &task.key);
+    if ran.code != 0 || aborted_before_entry || !progress.storable[index] {
+        return Some(ran);
+    }
 
-        if task.self_modified.is_empty() {
-            let outputs = &plan.tasks[index].outputs;
+    let job = StoreJob {
+        root: plan.root.clone(),
+        cache: plan.cache.clone(),
+        project: (plan.tasks.len() > 1).then(|| plan.tasks[index].project_root.clone()),
+        key: task.key.clone(),
+        outputs: plan.tasks[index].outputs.clone(),
+        text,
+    };
+    // The job is taken by whoever runs it: the thread, or this one when no thread can be made.
+    let slot = Arc::new(Mutex::new(Some(job)));
+    let (worker_slot, sender) = (Arc::clone(&slot), stored.clone());
 
-            match store_entry(&plan.root, &plan.cache, &task.key.hash, outputs, &text) {
-                Ok(entry) => progress.written.push(entry),
-                Err(error) => warnings.push_str(&write_warning(&error)),
-            }
+    progress.parked[index] = Some(ran);
+
+    let spawned = std::thread::Builder::new().name("vis-run-store".to_owned()).spawn(move || {
+        let job = worker_slot.lock().ok().and_then(|mut slot| slot.take());
+
+        if let Some(job) = job {
+            // A panic in the writing must still answer, or the run would wait for it for ever.
+            let result = catch_unwind(AssertUnwindSafe(|| job.run())).unwrap_or_default();
+
+            let _ = sender.send((index, result));
+        }
+    });
+
+    if spawned.is_err() {
+        let job = slot.lock().ok().and_then(|mut slot| slot.take());
+
+        if let Some(job) = job {
+            let _ = stored.send((index, job.run()));
         }
     }
 
-    print(stderr, &warnings);
+    None
+}
+
+/// The rest of a task's end, once its entry is written (or was not to be): the line and the output, the failure log.
+fn finish_run(
+    plan: &mut Plan,
+    index: usize,
+    ran: Ran,
+    stored: Stored,
+    progress: &mut Progress,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) {
+    let task = &mut plan.answer.tasks[index];
+
+    task.self_modified = stored.self_modified;
+    progress.written.extend(stored.entry);
+
+    print(stderr, &stored.warning);
 
     let task = &plan.answer.tasks[index];
 
@@ -833,7 +1029,8 @@ fn finish_run(
 /// Only the runtime, its thread and the signal handlers are set up before the header: a failure there still hands the
 /// run to Node, as nothing has been printed.
 pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
-    let (done_sender, done) = std::sync::mpsc::channel();
+    let (done_sender, done) = std_mpsc::channel();
+    let (stored_sender, stored) = std_mpsc::channel::<(usize, Stored)>();
     let Some(starter) = start_runner_thread(done_sender) else { super::leave_to_node(raw_args) };
 
     if !catch_signals() {
@@ -852,6 +1049,7 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
         ended: Vec::with_capacity(count),
         failures: Vec::new(),
         written: Vec::new(),
+        parked: (0..count).map(|_| None).collect(),
     };
     let mut running = 0;
     let mut first_batch = true;
@@ -908,14 +1106,24 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
             break;
         }
 
+        // The entries written meanwhile: their tasks are over.
+        while let Ok((index, result)) = stored.try_recv() {
+            let Some(ran) = progress.parked[index].take() else { continue };
+
+            running -= 1;
+            finish_run(&mut plan, index, ran, result, &mut progress, &mut stdout, &mut stderr);
+        }
+
         match done.recv_timeout(SIGNAL_POLL) {
             Ok((index, ran)) => {
-                running -= 1;
-                finish_run(&mut plan, index, ran, &mut progress, &mut stdout, &mut stderr);
+                if let Some(ran) = end_run(&mut plan, index, ran, &mut progress, &stored_sender) {
+                    running -= 1;
+                    finish_run(&mut plan, index, ran, Stored::default(), &mut progress, &mut stdout, &mut stderr);
+                }
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std_mpsc::RecvTimeoutError::Timeout) => {}
             // The runtime thread is gone (it panicked): the tasks it ran cannot be told about any more.
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => exit(1),
+            Err(std_mpsc::RecvTimeoutError::Disconnected) => exit(1),
         }
     }
 
@@ -1109,6 +1317,86 @@ mod tests {
         assert_eq!(inside(&[run_task("root", ".", &["dist"]), q(&[])]), None);
     }
 
+    #[test]
+    fn the_root_project_beside_a_project_that_stores_is_nodes_even_when_it_stores_nothing() {
+        let p = |outputs: &[&str]| run_task("p", "packages/p", outputs);
+        let root = |outputs: &[&str]| run_task("root", ".", outputs);
+
+        // The root task may write into the tree of `p` while its outputs are listed.
+        assert_eq!(settled(&[root(&[]), p(&["packages/p/dist"])]).0, None);
+        assert_eq!(settled(&[p(&["packages/p/dist"]), root(&[])]).0, None);
+        assert_eq!(settled(&[root(&[]), p(&[])]).0, Some(false));
+        assert_eq!(settled(&[root(&["dist"])]).0, Some(false));
+    }
+
+    #[test]
+    fn a_glob_that_starts_at_the_project_directory_is_nodes_in_a_run_of_several_tasks() {
+        let p = |outputs: &[&str]| run_task("p", "packages/p", outputs);
+        let q = || run_task("q", "packages/q", &[]);
+
+        for output in ["packages/p/*.js", "packages/p/{dist,lib}/**", "packages/p", "packages/p/*"] {
+            assert_eq!(settled(&[p(&[output])]).0, Some(output.contains(['*', '{'])), "{output} alone");
+            assert_eq!(settled(&[p(&[output]), q()]).0, None, "{output} beside another project");
+        }
+    }
+
+    #[test]
+    fn the_cache_and_summary_guard_follows_the_case_the_file_system_folds() {
+        let cache = |output: &str| settled(&[run_task("p", "packages/p", &[output])]).0;
+
+        // A different case names another directory where the file system keeps it apart, and the same one where it folds.
+        let folded = if cfg!(target_os = "macos") { None } else { Some(true) };
+
+        assert_eq!(cache(".VIS/**"), folded);
+        assert_eq!(cache("Node_Modules/.Cache/Vis/**"), folded);
+        assert_eq!(cache(".vis/**"), None);
+        assert_eq!(cache("node_modules/.cache/vis/**"), None);
+    }
+
+    #[test]
+    fn an_output_directory_that_is_a_link_is_judged_where_it_leads() {
+        let root = scratch("link-guard");
+        let cache = root.join("node_modules/.cache/vis");
+
+        fs::create_dir_all(&cache).expect("cache");
+        fs::create_dir_all(root.join(".vis")).expect("summary directory");
+        fs::create_dir_all(root.join("packages/p")).expect("p");
+        fs::create_dir_all(root.join("packages/q/dist")).expect("q");
+        std::os::unix::fs::symlink(&cache, root.join("packages/p/to-cache")).expect("link to the cache");
+        std::os::unix::fs::symlink("../../.vis", root.join("packages/p/to-summary")).expect("link to .vis");
+        std::os::unix::fs::symlink("../q", root.join("packages/p/to-q")).expect("link to another project");
+
+        let one = |output: &str| settle_outputs(&root, &cache, &[run_task("p", "packages/p", &[output])]);
+        let two = |output: &str| {
+            settle_outputs(&root, &cache, &[run_task("p", "packages/p", &[output]), run_task("q", "packages/q", &[])])
+        };
+
+        assert_eq!(one("packages/p/to-cache/**"), None);
+        assert_eq!(one("packages/p/to-summary"), None);
+        assert_eq!(one("packages/p/to-q/dist/**"), Some(true));
+        // Lexically inside `p`, but it leads into `q`.
+        assert_eq!(two("packages/p/to-q/dist/**"), None);
+        assert_eq!(two("packages/p/dist/**"), Some(true));
+    }
+
+    #[test]
+    fn an_output_that_became_a_link_into_the_cache_after_the_run_was_settled_is_not_stored() {
+        let root = scratch("link-store");
+        let cache = root.join("cache");
+
+        fs::create_dir_all(&cache).expect("cache");
+        write_file(&cache, "other-entry/secret", "s");
+        write_file(&root, "lib/l.js", "l");
+        std::os::unix::fs::symlink(&cache, root.join("dist")).expect("link to the cache");
+
+        let outputs = ["dist/**".to_owned(), "lib".to_owned()];
+
+        store_entry(&root, &cache, None, HASH, &outputs, "built\n").expect("stored").wait_for_cleanup();
+
+        // `lib` is stored, what `dist` leads to is not.
+        assert_eq!(manifest(&cache), Some(vec!["lib".to_owned()]));
+    }
+
     fn write_file(root: &Path, path: &str, content: &str) {
         let file = root.join(path);
 
@@ -1127,7 +1415,7 @@ mod tests {
     fn stored(root: &Path, cache: &Path, outputs: &[&str]) {
         let outputs: Vec<String> = outputs.iter().map(|output| (*output).to_owned()).collect();
 
-        store_entry(root, cache, HASH, &outputs, "built\n").expect("stored").wait_for_cleanup();
+        store_entry(root, cache, None, HASH, &outputs, "built\n").expect("stored").wait_for_cleanup();
     }
 
     #[test]

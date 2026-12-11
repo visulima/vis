@@ -86,6 +86,16 @@ const treeEntries = [
     "dist/a1.js",
     "dist/a2.js",
     "dist/z9.js",
+    // A backslash in a name is a separator for `join` of `@visulima/path`: this one lists as `dist/gen/index.js`, which
+    // exists, and `gen\\only.js` as `gen/only.js`, which does not.
+    String.raw`dist/gen\index.js`,
+    "dist/gen/index.js",
+    "gen/a.js",
+    String.raw`gen/only\x.js`,
+    // Names whose lower case is another name: the Kelvin sign is `k` to `toLowerCase` and not to a case-insensitive `[k]`.
+    "fold/x.k",
+    "fold/y.\u212A",
+    "fold/z.K",
     "dist/l.js -> a.js",
     "dist/ld -> ../linked",
     "dist/lsub -> sub",
@@ -341,6 +351,19 @@ const answered: string[] = [
     "ROOT*",
     // several at once
     "packages/p1/dist/**",
+    // a backslash in a listed name, a class that reads as one character beside a plain ending
+    "dist/*.js",
+    "dist/*",
+    "gen/*",
+    "gen/*.js",
+    "dist/**/*.js",
+    "fold/*.k",
+    "fold/*.[k]",
+    "fold/*.K",
+    "fold/*.[K]",
+    "fold/?.k",
+    "fold/?.[k]",
+    "fold/*[.]k",
 ];
 
 /** Forms that must stay on Node. */
@@ -355,12 +378,12 @@ const refused: string[] = [
     "dist/*/..",
     "**/..",
     "C:/dist",
-    "C:\\dist",
-    "dist\\a.js",
-    "dist\\**",
-    "dist/\\[x\\].js",
-    "dist/*\\.js",
-    "dist/a\\*",
+    String.raw`C:\dist`,
+    String.raw`dist\a.js`,
+    String.raw`dist\**`,
+    String.raw`dist/\[x\].js`,
+    String.raw`dist/*\.js`,
+    String.raw`dist/a\*`,
     "dist/*/",
     "dist/**/",
     "dist/sub/**/",
@@ -381,8 +404,9 @@ const refused: string[] = [
     "dist/{1..3}.js",
     "dist/{a..c}.js",
     "dist/{a,1..3}.js",
-    "dist/${a,b}.js",
-    "dist/{a,b}${c,d}",
+    // A `$` before a brace group is not expanded by `brace-expansion`.
+    ["dist/$", "{a,b}.js"].join(""),
+    ["dist/{a,b}$", "{c,d}"].join(""),
     "dist/+(a|b).js*",
     "dist/@(a|b).js*",
     "dist/!(a).js*",
@@ -401,12 +425,16 @@ const refused: string[] = [
     "dist/[-a]",
     "dist/[a-c-e]",
     "dist/[z-a]",
-    "dist/[a\\]]",
+    String.raw`dist/[a\]]`,
     "dist/[[]x]*",
     "[[]bracket]/f.js",
     "dist/[\u{1F600}]*",
     "dist/[a-\u{1F600}]*",
-    "dist/\u{1F600}*",
+    // A class that reads as a path part `minimatch` removes or splits is not a name.
+    "dist/[.]/a.js",
+    "[.]/dist/a.js",
+    "dist/[.][.]/a.js",
+    "dist/a[/]b",
 ];
 
 /**
@@ -414,7 +442,20 @@ const refused: string[] = [
  * engine folds case by Unicode rules the native matcher does not carry over, so there they stay on Node; elsewhere they
  * are answered.
  */
-const unicodeWildcards: string[] = ["dist/\u00E9*", "dist/*\u00E9.js", "dist/\u65E5*", "dist/[\u00E9\u65E5].js", "dist/[\u65E5\u672C].js", "dist/?\u672C.js", "dist/\u65E5?.js"];
+const unicodeWildcards: string[] = [
+    "dist/\u00E9*",
+    "dist/*\u00E9.js",
+    "dist/\u65E5*",
+    "dist/[\u00E9\u65E5].js",
+    "dist/[\u65E5\u672C].js",
+    "dist/?\u672C.js",
+    "dist/\u65E5?.js",
+    // An astral letter in a segment with a wildcard: a literal code unit pair for the matcher, so it is answered
+    // wherever the platform does not fold case.
+    "dist/\u{1F600}*",
+    "dist/*\u{1F600}.js",
+    "dist/?.js/\u{1F600}*",
+];
 const foldsCase = process.platform === "darwin" || process.platform === "win32";
 
 /** Forms made only of names (a literal path to keep whole, or nothing). */
@@ -440,11 +481,17 @@ describe.skipIf(isWindows)("the native output resolver against resolveOutputs", 
     });
 
     it("answers a wildcard with a non-ASCII letter only where the platform matches case-sensitively", async () => {
+        expect.hasAssertions();
+
         for (const pattern of unicodeWildcards) {
             expect(nativeRunOutputsForm([pattern]).supported, pattern).toBe(!foldsCase);
+        }
 
-            if (!foldsCase && proven) {
-                expect(nativeRunResolveOutputs(root, [pattern]), pattern).toEqual(await nodeAnswer(root, [pattern]));
+        if (!foldsCase && proven) {
+            const answers = await Promise.all(unicodeWildcards.map(async (pattern) => [pattern, await nodeAnswer(root, [pattern])] as const));
+
+            for (const [pattern, expected] of answers) {
+                expect(nativeRunResolveOutputs(root, [pattern]), pattern).toStrictEqual(expected);
             }
         }
     });
@@ -469,39 +516,35 @@ describe.skipIf(isWindows)("the native output resolver against resolveOutputs", 
     });
 
     it("resolves each answered form to the paths Node does, one at a time", async () => {
-        const differences: string[] = [];
+        expect.hasAssertions();
 
-        for (const pattern of answered) {
-            if (!isLiteral(pattern) && !proven && !report) {
-                continue;
-            }
+        const compared = answered.filter((pattern) => isLiteral(pattern) || proven || report);
+        const results = await Promise.all(
+            compared.map(async (pattern): Promise<string | undefined> => {
+                try {
+                    const expected = await nodeAnswer(root, [pattern]);
+                    const actual = nativeRunResolveOutputs(root, [pattern]);
 
-            let expected: string[];
-
-            try {
-                expected = await nodeAnswer(root, [pattern]);
-            } catch (error) {
-                // `fs.glob` of an old Node throws on a walk that meets a link; the native walk has no such failure.
-                differences.push(`${pattern}\n  node threw: ${(error as Error).message}`);
-
-                continue;
-            }
-
-            const actual = nativeRunResolveOutputs(root, [pattern]);
-
-            if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-                differences.push(difference(pattern, expected, actual));
-            }
-        }
+                    return JSON.stringify(actual) === JSON.stringify(expected) ? undefined : difference(pattern, expected, actual);
+                } catch (error) {
+                    // `fs.glob` of an old Node throws on a walk that meets a link; the native walk has no such failure.
+                    return `${pattern}\n  node threw: ${(error as Error).message}`;
+                }
+            }),
+        );
+        const differences = results.filter((result): result is string => result !== undefined);
 
         if (report) {
+            // eslint-disable-next-line no-console
             console.log(`node ${process.version} (proven: ${String(proven)}): ${differences.length} of ${answered.length} differ\n${differences.join("\n")}`);
         } else {
-            expect(differences).toEqual([]);
+            expect(differences).toStrictEqual([]);
         }
     });
 
     it("resolves several outputs together to the union Node lists", async () => {
+        expect.hasAssertions();
+
         const groups = [
             ["dist/**", "build/**"],
             ["dist/*.js", "dist/**/*.ts", "packages/*/dist/**"],
@@ -512,55 +555,60 @@ describe.skipIf(isWindows)("the native output resolver against resolveOutputs", 
             ["case/*.js", "CASE/*.JS", "case/**/*.js"],
             [".", "dist/a.js"],
             ["dist/l.js", "dist/ld", "dist/br.js", "out/a.js"],
-        ];
+            ["gen/*", "dist/*.js"],
+        ].filter((outputs) => outputs.every((output) => isLiteral(output)) || proven || report);
+        const results = await Promise.all(
+            groups.map(async (outputs) => {
+                return { actual: nativeRunResolveOutputs(root, outputs), expected: await nodeAnswer(root, outputs), label: outputs.join(" + ") };
+            }),
+        );
+        const differences = results.filter(({ actual, expected }) => JSON.stringify(actual) !== JSON.stringify(expected)).map(({ actual, expected, label }) => difference(label, expected, actual));
 
-        for (const outputs of groups) {
-            if (outputs.some((output) => !isLiteral(output)) && !proven && !report) {
-                continue;
-            }
-
-            const expected = await nodeAnswer(root, outputs);
-            const actual = nativeRunResolveOutputs(root, outputs);
-
-            if (!report) {
-                expect(actual, outputs.join(" + ")).toEqual(expected);
-            } else if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-                console.log(difference(outputs.join(" + "), expected, actual));
-            }
+        if (report) {
+            // eslint-disable-next-line no-console
+            console.log(differences.join("\n"));
+        } else {
+            expect(differences).toStrictEqual([]);
         }
     });
 
     it("sorts the way Array#sort does for strings: by UTF-16 code unit", async () => {
-        const sorted = workspace(["z.txt", "\u{1F600}.txt", "\uFF5E.txt", "B.txt", "a.txt", "\u00E9.txt", "e.txt", "10.txt", "9.txt"]);
+        expect.hasAssertions();
 
-        expect(nativeRunResolveOutputs(sorted, ["*.txt"])).toEqual(await nodeAnswer(sorted, ["*.txt"]));
-        expect(nativeRunResolveOutputs(sorted, ["**/*.txt", "*.txt"])).toEqual(await nodeAnswer(sorted, ["**/*.txt", "*.txt"]));
+        // U+FF5E sorts after the surrogate pair of U+1F600 by code unit and before it by code point.
+        const sorted = workspace(["z.txt", "\u{1F600}.txt", `${String.fromCodePoint(0xff_5e)}.txt`, "B.txt", "a.txt", "\u00E9.txt", "e.txt", "10.txt", "9.txt"]);
+
+        expect(nativeRunResolveOutputs(sorted, ["*.txt"])).toStrictEqual(await nodeAnswer(sorted, ["*.txt"]));
+        expect(nativeRunResolveOutputs(sorted, ["**/*.txt", "*.txt"])).toStrictEqual(await nodeAnswer(sorted, ["**/*.txt", "*.txt"]));
     });
 
     it("walks a link as the first segment and a link cycle the way Node does", async () => {
+        expect.hasAssertions();
+
         const links = workspace(["real/a.js", "real/sub/b.js", "real/.hidden/c.js", "out -> real", "real/loop -> .", "real/up -> ..", "other/x.js"]);
+        const patterns = ["out/**", "out/*.js", "out/**/*.js", "out/sub/*", "out/.hidden/**", "real/**", "real/**/*", "real/loop/**", "real/up/other/**", "**/b.js", "out/loop/a.js", "*/a.js"].filter(
+            (pattern) => isLiteral(pattern) || proven || report,
+        );
+        const results = await Promise.all(patterns.map(async (pattern) => { return { actual: nativeRunResolveOutputs(links, [pattern]), expected: await nodeAnswer(links, [pattern]), pattern }; }));
+        const differences = results.filter(({ actual, expected }) => JSON.stringify(actual) !== JSON.stringify(expected)).map(({ actual, expected, pattern }) => difference(pattern, expected, actual));
 
-        for (const pattern of ["out/**", "out/*.js", "out/**/*.js", "out/sub/*", "out/.hidden/**", "real/**", "real/**/*", "real/loop/**", "real/up/other/**", "**/b.js", "out/loop/a.js", "*/a.js"]) {
-            if (!isLiteral(pattern) && !proven && !report) {
-                continue;
-            }
-
-            const expected = await nodeAnswer(links, [pattern]);
-            const actual = nativeRunResolveOutputs(links, [pattern]);
-
-            if (!report) {
-                expect(actual, pattern).toEqual(expected);
-            } else if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-                console.log(difference(pattern, expected, actual));
-            }
+        if (report) {
+            // eslint-disable-next-line no-console
+            console.log(differences.join("\n"));
+        } else {
+            expect(differences).toStrictEqual([]);
         }
     });
 
     it("resolves nothing from a workspace root that has no such directory", async () => {
-        const empty = workspace([]);
+        expect.hasAssertions();
 
-        for (const pattern of ["dist", "dist/**", "**", "*", "{a,b}/**", "."]) {
-            expect(nativeRunResolveOutputs(empty, [pattern]), pattern).toEqual(await nodeAnswer(empty, [pattern]));
+        const empty = workspace([]);
+        const patterns = ["dist", "dist/**", "**", "*", "{a,b}/**", "."];
+        const answers = await Promise.all(patterns.map(async (pattern) => [pattern, await nodeAnswer(empty, [pattern])] as const));
+
+        for (const [pattern, expected] of answers) {
+            expect(nativeRunResolveOutputs(empty, [pattern]), pattern).toStrictEqual(expected);
         }
     });
 });

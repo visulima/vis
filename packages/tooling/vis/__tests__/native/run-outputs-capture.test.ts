@@ -19,11 +19,12 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
-
 import { brotliDecompressSync } from "node:zlib";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+// The addon loader is not an export of the package (the probes are not part of its API), so the suite reaches it by path.
+// eslint-disable-next-line import/no-relative-packages
 import { nativeRunGlobNodeProven, nativeRunOutputsForm } from "../../../task-runner/index.js";
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
 
@@ -603,7 +604,7 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             .filter((name) => name !== ".vis" && name !== "node_modules")
             .toSorted()
             .flatMap((name) => tree(root, name))
-            .map(maskStamps);
+            .map((line) => maskStamps(line));
 
     /**
      * The tar bytes of an archive with the checksum and the mtime of each header zeroed: two runs write the files at

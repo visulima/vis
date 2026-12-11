@@ -7,11 +7,13 @@ import { brotliDecompressSync } from "node:zlib";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+// The addon loader is not an export of the package (the probes are not part of its API), so the suite reaches it by path.
+// eslint-disable-next-line import/no-relative-packages
 import { nativeRunGlobNodeProven } from "../../../task-runner/index.js";
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
 
 /**
- * `vis run <target>` for a task that declares `outputs` and misses the cache: the native binary runs the task, lists the
+ * `vis run &lt;target>` for a task that declares `outputs` and misses the cache: the native binary runs the task, lists the
  * files its outputs name as Node's `resolveOutputs` does and stores them in the cache entry (`miss.rs`, `store_entry`).
  * Each case generates a workspace twice and runs Node in one copy and the binary in the other; stdout (durations
  * masked), stderr, the exit status, `.vis/last-summary.json`, the files the run left and the cache entry (every file; the
@@ -211,12 +213,12 @@ const workspaceFiles = (root: string): string[] =>
         .toSorted()
         .flatMap((name) => tree(root, name));
 
-/** The swap and staging paths a store or a restore leaves behind when it does not clean up. */
+/** The swap, staging and trash paths a store or a restore leaves behind when it does not clean up. */
 const leftovers = (root: string): string[] => {
     const found: string[] = [];
     const walk = (directory: string): void => {
         for (const item of readdirSync(directory, { withFileTypes: true })) {
-            if (/\.(?:restoring|old|failed)-|^\.restore-|^\.outputs-stage-|^\.tmp-/.test(item.name)) {
+            if (/\.(?:restoring|old|failed|trash)-|^\.restore-|^\.outputs-stage-|^\.tmp-/.test(item.name)) {
                 found.push(join(directory, item.name).slice(root.length));
             }
 
@@ -347,7 +349,9 @@ describe.skipIf(!runnable)("vis run, tasks that miss under declared outputs: nat
 
         expect(entries(nativeRoot)).toStrictEqual(entries(nodeRoot));
         expect(workspaceFiles(nativeRoot)).toStrictEqual(workspaceFiles(nodeRoot));
-        expect(leftovers(nativeRoot)).toStrictEqual(leftovers(nodeRoot));
+        // Node does not wait for the removal of an entry it replaced, so its trash may still be there; the binary waits.
+        expect(leftovers(nativeRoot)).toStrictEqual([]);
+        expect(leftovers(nodeRoot).filter((path) => !path.includes(".trash-"))).toStrictEqual([]);
 
         if (restore && entries(nodeRoot).some((entry) => entry.manifest !== undefined)) {
             const afterRestore = (directory: string): { after: string[]; status: string | undefined } => {
@@ -387,45 +391,55 @@ describe.skipIf(!runnable)("vis run, tasks that miss under declared outputs: nat
         expect(declines).toContain(reason);
     };
 
-    const SCRIPT = 'mkdir -p dist/sub && echo a > dist/a.js && echo b > dist/sub/b.js && echo h > dist/.h && echo ok';
+    const SCRIPT = "mkdir -p dist/sub && echo a > dist/a.js && echo b > dist/sub/b.js && echo h > dist/.h && echo ok";
 
     describe.skipIf(!globsAreAnswered)("globs, on a Node whose fs.glob the binary follows", () => {
         it.each([
-            [["{projectRoot}/dist/**"]],
-            [["{projectRoot}/dist/*"]],
-            [["{projectRoot}/dist/**/*.js"]],
-            [["{projectRoot}/dist/{a,b}.js", "{projectRoot}/dist/sub/*.js"]],
-            [["{projectRoot}/dist/[ab].js"]],
-            [["{projectRoot}/dist/.*"]],
-            [["{projectRoot}/dist/**/.*", "{projectRoot}/dist/**/*.js"]],
-            [["{projectRoot}/dist/missing/**"]],
-            [["packages/{projectName}/dist/**"]],
-            [["dist/**"]],
-        ])("stores %j like Node", (outputs) => {
+            [["{projectRoot}/dist/**"], true],
+            [["{projectRoot}/dist/*"], true],
+            [["{projectRoot}/dist/**/*.js"], true],
+            [["{projectRoot}/dist/{a,b}.js", "{projectRoot}/dist/sub/*.js"], true],
+            [["{projectRoot}/dist/[ab].js"], true],
+            [["{projectRoot}/dist/.*"], true],
+            [["{projectRoot}/dist/**/.*", "{projectRoot}/dist/**/*.js"], true],
+            [["{projectRoot}/dist/missing/**"], false],
+            [["packages/{projectName}/dist/**"], true],
+            [["dist/**"], false],
+        ])("stores %j like Node", (outputs, stores) => {
             expect.hasAssertions();
 
-            const { first, node } = expectParity(single(SCRIPT, outputs));
+            const { first, native, nativeRoot, node } = expectParity(single(SCRIPT, outputs));
 
             expect(node.status).toBe(0);
+            expect(native.status).toBe(0);
             expect(first?.cacheStatus).toBe("MISS");
+
+            // A case that lists files stores them: an archive and a manifest, not only the entry.
+            const [entry] = entries(nativeRoot);
+
+            expect(entry?.manifest !== undefined && entry.manifest.length > 0).toBe(stores);
+            expect(entry?.files.some(([name]) => name === "outputs.tar.br")).toBe(stores);
         });
     });
 
     describe("literal outputs and tokens", () => {
         it.each([
-            [["{projectRoot}/dist"]],
-            [["{projectRoot}/dist/"]],
-            [["./packages/p1/dist"]],
-            [["{projectRoot}/dist/a.js", "{projectRoot}/dist/sub/b.js"]],
-            [["{projectRoot}/dist", "{projectRoot}/missing"]],
-            [["{projectRoot}/dist/.h"]],
-            [["dist"]],
-        ])("stores %j like Node", (outputs) => {
+            [["{projectRoot}/dist"], true],
+            [["{projectRoot}/dist/"], true],
+            [["./packages/p1/dist"], true],
+            [["{projectRoot}/dist/a.js", "{projectRoot}/dist/sub/b.js"], true],
+            [["{projectRoot}/dist", "{projectRoot}/missing"], true],
+            [["{projectRoot}/dist/.h"], true],
+            [["dist"], false],
+        ])("stores %j like Node", (outputs, stores) => {
             expect.hasAssertions();
 
-            const { first } = expectParity(single(SCRIPT, outputs));
+            const { first, nativeRoot } = expectParity(single(SCRIPT, outputs));
+            const [entry] = entries(nativeRoot);
 
             expect(first?.cacheStatus).toBe("MISS");
+            expect(entry?.manifest !== undefined && entry.manifest.length > 0).toBe(stores);
+            expect(entry?.files.some(([name]) => name === "outputs.tar.br")).toBe(stores);
         });
 
         it("keeps the dotfiles and drops the links of a literal directory, like Node", () => {
@@ -589,6 +603,7 @@ describe.skipIf(!runnable)("vis run, tasks that miss under declared outputs: nat
             const root = single("mkdir -p dist && date +%s%N > dist/a.js && echo built", ["{projectRoot}/dist"]);
 
             runNode(root);
+
             expect(entries(root)).toHaveLength(1);
 
             const { nativeRoot, nodeRoot } = expectParity(root, ["run", "build", "--no-cache"]);
@@ -654,6 +669,40 @@ describe.skipIf(!runnable)("vis run, tasks that miss under declared outputs: nat
             expect(entries(nativeRoot)).toHaveLength(2);
         });
 
+        it("restores the outputs of a task that starts after the first batch and finds its entry, like Node", () => {
+            expect.hasAssertions();
+
+            // `p1` writes a file into `p2`, so `p2` is keyed anew when it starts, after `p1` ended (`--parallel=1`).
+            // That key has an entry (from the first run), which the key `p2` had when the run was planned does not.
+            const root = workspace(
+                { p1: `mkdir -p dist && echo p1 > dist/p1.js && echo x > "$INIT_CWD/packages/p2/src/extra.ts" && ${RUN_LOG}`, p2: script("p2") },
+                { "vis.config.ts": configOf(["{projectRoot}/dist"]) },
+            );
+            const args = ["run", "build", "--parallel=1"];
+
+            runNode(root, args);
+
+            expect(entries(root)).toHaveLength(2);
+
+            const lateKey = taskOf(root, "p2:build")!.hash;
+
+            // Back to the start, except that the entry of `p2` under its late key stays: `p1` misses, `p2` hits.
+            rmSync(join(cacheDirectory(root), taskOf(root, "p1:build")!.hash), { recursive: true });
+            rmSync(join(root, "packages/p2/src/extra.ts"));
+            rmSync(join(root, "packages/p1/dist"), { recursive: true });
+            rmSync(join(root, "packages/p2/dist"), { recursive: true });
+            rmSync(join(root, "runs.log"));
+
+            const { nativeRoot, nodeRoot } = expectParity(root, args, { restore: false });
+
+            expect(taskOf(nodeRoot, "p2:build")).toMatchObject({ cacheStatus: "HIT", hash: lateKey });
+            expect(taskOf(nativeRoot, "p2:build")).toMatchObject({ cacheStatus: "HIT", hash: lateKey });
+            // `p1` ran, `p2` did not, and its outputs are back.
+            expect(runCount(nativeRoot)).toBe(1);
+            expect(tree(nativeRoot, "packages/p2/dist")).toStrictEqual(["packages/p2/dist/p2.js 644 p2"]);
+            expect(leftovers(nativeRoot)).toStrictEqual([]);
+        });
+
         it("hands a run over where a task outside its project, or one project inside another, would store", () => {
             expect.hasAssertions();
 
@@ -710,6 +759,34 @@ describe.skipIf(!runnable)("vis run, tasks that miss under declared outputs: nat
             expectHandedOver(root, reason);
         });
 
+        it.skipIf(process.platform !== "darwin")("compares the cache and summary guard without regard to case where the file system folds it", () => {
+            expect.hasAssertions();
+
+            for (const output of [".VIS/**", "Node_Modules/.cache/vis/**", "node_modules/.Cache/Vis"]) {
+                expectHandedOver(single(MARK, [output]), FORM_REASON);
+            }
+        });
+
+        it("judges an output directory that is a link where it leads", () => {
+            expect.hasAssertions();
+
+            const root = single(MARK, ["{projectRoot}/to-cache/**"]);
+
+            mkdirSync(join(root, "node_modules/.cache/vis"), { recursive: true });
+            symlinkSync("../../node_modules/.cache/vis", join(root, "packages/p1/to-cache"));
+            expectHandedOver(root, FORM_REASON);
+
+            // Inside its own project, a link to a directory of the project is as good as the directory.
+            const own = single(MARK, ["{projectRoot}/to-dist"]);
+
+            mkdirSync(join(own, "packages/p1/real"), { recursive: true });
+            symlinkSync("real", join(own, "packages/p1/to-dist"));
+
+            const native = runNative(own);
+
+            expect(native.stdout).not.toContain(marker);
+        });
+
         it("keeps a run with declared outputs on Node when the Node version is not one whose fs.glob the binary follows, for a glob only", () => {
             expect.hasAssertions();
 
@@ -757,6 +834,7 @@ describe.skipIf(!runnable)("vis run, tasks that miss under declared outputs: nat
             rmSync(join(two, "packages/p1/dist"), { recursive: true });
             rmSync(join(two, "packages/p2/dist"), { recursive: true });
             expectHandedOver(two, "a cache hit that restores outputs in a run that is not only hits, or that takes a flag", ["run", "build", "--parallel=2"]);
+
             expect(existsSync(join(two, "packages/p1/dist"))).toBe(false);
         });
     });
