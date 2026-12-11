@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,9 +16,9 @@ import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
  * order tasks start in, what a skipped task writes, which keys a dependent gets, the warnings) and holds the native binary
  * to the one thing it must do today: hand every such shape over to Node before a task starts. A suite that only runs Node
  * passes vacuously, so every shape also runs the binary with a stub as its fallback, and asserts that the stub answered
- * (stdout is exactly the marker, status 99), that the workspace is left exactly as it was (no task ran, nothing was
- * written) and, where the binary can say it, that the decline log names the reason. Those assertions flip to "native
- * equals Node" in the change that ships a shape.
+ * with the arguments the binary was given (stdout is the marker and those arguments, status 99), that the workspace is
+ * left byte for byte as it was (no task ran, nothing was written) and that the decline log names the reason. Those
+ * assertions flip to "native equals Node" in the change that ships a shape.
  *
  * One shape is not handed over today and is pinned as it is: a run of hits in a workspace whose projects depend on each
  * other, with no `dependsOn` (see "answers a run of hits ..."). The binary answers it, in project order, where Node starts
@@ -266,31 +267,16 @@ const expectSlotsRefilled = (events: Event[], dependencies: Record<string, strin
 const runnable = Boolean(binary) && process.platform !== "win32" && existsSync(nodeEntry);
 
 /**
- * Whether the binary can rule out npm's `script-shell` setting on this machine. Where it cannot, it hands every run to
- * Node for that reason first, so the cases below still see a hand-over but not the reason they name.
+ * The decline census of the CI job (`VIS_DECLINE_LOG`), when there is one. Each case reads the binary's reasons from a log
+ * of its own, so the records are appended here once they were read.
  */
-const readsNpmConfig = ((): boolean => {
-    if (!runnable) {
-        return false;
-    }
+const censusLog = process.env["VIS_DECLINE_LOG"];
 
-    const root = generate(mkdtempSync(join(tmpdir(), "vis-run-depends-on-probe-")), { p1: project("p1") });
-    const log = join(root, "declines.log");
+/** How long one CLI process may run: shorter than the timeout of a case, so a stuck child fails the case that started it. */
+const SPAWN_DEADLINE_MS = 60_000;
 
-    spawnSync(binary as string, ["run", "build"], {
-        cwd: root,
-        env: { ...baseEnvironment(), VIS_DECLINE_LOG: log, VIS_FALLBACK_ENTRY: join(root, "none.mjs"), VIS_HANDOFF: "launcher", VIS_NODE_VERSION: process.version, VIS_VERSION: version },
-    });
-
-    const declined = existsSync(log) && readFileSync(log, "utf8").includes("an npm script-shell setting the binary cannot rule out");
-
-    rmSync(root, { force: true, recursive: true });
-
-    return !declined;
-})();
-
-// In CI the reasons are asserted anyway, so a runner where the binary hands every run over for the npm reason fails.
-const inCi = Boolean(process.env["CI"]);
+/** The stub that stands in for the Node CLI: the marker, then the arguments it was started with. */
+const STUB = `console.log("${marker}");\nconsole.log(JSON.stringify(process.argv.slice(2)));\nprocess.exit(99);\n`;
 
 describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node does, and that the binary hands it over", { timeout: 120_000 }, () => {
     const paths = { declineLog: "", scratch: "", stub: "" };
@@ -302,7 +288,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
         paths.stub = join(paths.scratch, "stub.mjs");
         paths.declineLog = join(paths.scratch, "declines.log");
 
-        writeFileSync(paths.stub, `console.log("${marker}");\nprocess.exit(99);\n`);
+        writeFileSync(paths.stub, STUB);
     });
 
     afterAll(() => {
@@ -322,23 +308,37 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
 
         const to = join(paths.scratch, `w${String(counter)}`);
 
-        expect(spawnSync("cp", ["-a", root, to]).status).toBe(0);
+        expect(spawnSync("cp", ["-a", root, to], { killSignal: "SIGKILL", timeout: SPAWN_DEADLINE_MS }).status).toBe(0);
 
         return to;
     };
 
-    /** Runs `command` with stdout and stderr in files, so a large output is complete (see the miss suite). */
+    /**
+     * Runs `command` with stdout and stderr in files, so a large output is complete (see the miss suite). The process has a
+     * deadline and is killed when it passes; a process that cannot start or is killed fails the case with the command, its
+     * arguments and what it wrote to stderr.
+     */
     const capture = (command: string, argv: string[], options: { cwd: string; env: Record<string, string> }): { status: number | null; stderr: string; stdout: string } => {
         captures += 1;
 
         const files = { stderr: join(paths.scratch, `stderr-${String(captures)}`), stdout: join(paths.scratch, `stdout-${String(captures)}`) };
         const descriptors = { stderr: openSync(files.stderr, "w"), stdout: openSync(files.stdout, "w") };
-        const { status } = spawnSync(command, argv, { ...options, stdio: ["ignore", descriptors.stdout, descriptors.stderr] });
+        let result: ReturnType<typeof spawnSync>;
 
-        closeSync(descriptors.stdout);
-        closeSync(descriptors.stderr);
+        try {
+            result = spawnSync(command, argv, { ...options, killSignal: "SIGKILL", stdio: ["ignore", descriptors.stdout, descriptors.stderr], timeout: SPAWN_DEADLINE_MS });
+        } finally {
+            closeSync(descriptors.stdout);
+            closeSync(descriptors.stderr);
+        }
 
-        return { status, stderr: readFileSync(files.stderr, "utf8"), stdout: readFileSync(files.stdout, "utf8") };
+        const output = { status: result.status, stderr: readFileSync(files.stderr, "utf8"), stdout: readFileSync(files.stdout, "utf8") };
+
+        if (result.error !== undefined) {
+            throw new Error(`${command} ${argv.join(" ")} (in ${options.cwd}) did not finish: ${result.error.message}\nstderr:\n${output.stderr}`, { cause: result.error });
+        }
+
+        return output;
     };
 
     const readSummary = (root: string): RunSummary => JSON.parse(readFileSync(join(root, ".vis", "last-summary.json"), "utf8")) as RunSummary;
@@ -368,8 +368,8 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
     };
 
     /**
-     * Every path under `directory` (symbolic links not followed): a file with its mode and content, a link with its
-     * target, an empty directory with a trailing `/`.
+     * Every path under `directory` (symbolic links not followed): a file with its mode, size and a digest of its bytes (no
+     * decoding, no trimming), a link with its target, an empty directory with a trailing `/`.
      */
     const tree = (root: string, directory: string): string[] => {
         const out: string[] = [];
@@ -389,7 +389,9 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
                     walk(`${relative}/${item}`);
                 }
             } else {
-                out.push(`${relative} ${info.mode.toString(8).slice(-3)} ${readFileSync(join(root, relative), "utf8").trim()}`);
+                const bytes = readFileSync(join(root, relative));
+
+                out.push(`${relative} ${info.mode.toString(8).slice(-3)} ${String(bytes.length)} ${createHash("sha256").update(bytes).digest("hex")}`);
             }
         };
 
@@ -423,27 +425,30 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
         takeDeclines();
 
         const result = capture(binary as string, args, { cwd: root, env: nativeEnvironment() });
+        const declines = takeDeclines();
 
-        return { ...result, declines: takeDeclines() };
+        // The records also go to the census of the CI job, which these runs bypass with a log of their own.
+        if (censusLog !== undefined && censusLog !== "" && declines !== "") {
+            appendFileSync(censusLog, declines);
+        }
+
+        return { ...result, declines };
     };
 
     /**
-     * The binary hands `args` to Node before any task starts: the stub answers (stdout is exactly the marker, status 99),
-     * the workspace (its cache, its summary, the run log, every file a task could have written) is left exactly as it
-     * was, and the decline log is not empty and, where the binary can rule out npm's settings, names `reason`.
+     * The binary hands `args` to Node before any task starts: the stub answers with the marker and exactly `args` (status
+     * 99), the workspace (its cache, its summary, the run log, every file a task could have written) is left byte for byte
+     * as it was, and the decline log names `reason`. Every case's reason is decided before the check of npm's shell
+     * setting, so it holds on any machine.
      */
     const expectHandedOver = (root: string, args: string[], reason: string): void => {
         const before = snapshot(root);
         const native = runNative(root, args);
 
-        expect(native.stdout).toBe(`${marker}\n`);
+        expect(native.stdout).toBe(`${marker}\n${JSON.stringify(args)}\n`);
         expect(native.status).toBe(99);
         expect(snapshot(root)).toStrictEqual(before);
-        expect(native.declines).not.toBe("");
-
-        if (readsNpmConfig || inCi) {
-            expect(native.declines).toContain(reason);
-        }
+        expect(native.declines).toContain(reason);
     };
 
     /** The flags a run can take that change how tasks are started: each is handed over with the same reason. */
@@ -462,6 +467,13 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             .filter((key) => key.startsWith("dep:"))
             .map((key) => key.slice("dep:".length))
             .toSorted();
+
+    /** The text of every failure log of the last run. */
+    const failureLogs = (root: string): string[] => {
+        const directory = join(root, ".vis", "last-failures");
+
+        return existsSync(directory) ? readdirSync(directory).map((name) => readFileSync(join(directory, name), "utf8")) : [];
+    };
 
     const runLog = (root: string): string[] => (existsSync(join(root, "runs.log")) ? readFileSync(join(root, "runs.log"), "utf8").split("\n").filter(Boolean) : []);
 
@@ -848,13 +860,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(run.summary?.stats).toStrictEqual({ cached: 0, failed: 1, skipped: 2, succeeded: 2, total: 5 });
 
             // The text a skipped task carries inside Node is written nowhere a user or a script can read it.
-            const written = [run.stdout, run.stderr, readFileSync(join(root, ".vis", "last-summary.json"), "utf8")];
-
-            if (existsSync(join(root, ".vis", "last-failures"))) {
-                for (const name of readdirSync(join(root, ".vis", "last-failures"))) {
-                    written.push(readFileSync(join(root, ".vis", "last-failures", name), "utf8"));
-                }
-            }
+            const written = [run.stdout, run.stderr, readFileSync(join(root, ".vis", "last-summary.json"), "utf8"), ...failureLogs(root)];
 
             for (const text of written) {
                 expect(text).not.toContain("upstream dependency failed");
@@ -957,7 +963,8 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
         it("folds the dependency's declared key although the dependency stored nothing, and misses each run while that key moves", () => {
             expect.hasAssertions();
 
-            const root = workspace(DEPENDENT("date +%s%N > src/index.ts"), BUILD_AFTER_DEPENDENCIES);
+            // Appending a line changes the input's bytes on every run.
+            const root = workspace(DEPENDENT("echo line >> src/index.ts"), BUILD_AFTER_DEPENDENCIES);
 
             expectHandedOverWithFlags(root, CONFIG_REASON);
 
@@ -1078,7 +1085,8 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
         it("never settles when the dependency writes new content each run, and says so from the second run on", () => {
             expect.hasAssertions();
 
-            const root = workspace(PAIR("; date +%s%N > generated.txt"), TEST_AFTER_BUILD);
+            // The file is absent before the first run, then grows by one line per run: the bytes differ each time.
+            const root = workspace(PAIR("; echo line >> generated.txt"), TEST_AFTER_BUILD);
             const runs = Array.from({ length: 3 }, () => runNode(root, ["run", "test"]));
 
             expect(runs.map((run) => [run.tasks["p:build"]?.cacheStatus, run.tasks["p:build"]?.cacheSkipReason])).toStrictEqual([["MISS", undefined], ["MISS", "self-modified"], ["MISS", "self-modified"]]);
@@ -1126,11 +1134,18 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(run.footer.slice(0, 3)).toStrictEqual([" VIS  •  Successfully ran target build for project app", "", "   ✓  2 tasks completed  ·  Took N"]);
             expect(run.events.map((event) => `${event.kind} ${event.id}`)).toStrictEqual(["start lib:gen", "done lib:gen", "start app:build", "done app:build"]);
 
-            // `^build` through a project that has no build: the project is skipped, not walked through.
-            const through = runNode(workspace({ app: project("app", ["lib"]), lib: { scripts: { other: "true" } }, top: project("top", ["app"]) }, BUILD_AFTER_DEPENDENCIES));
+            // `^build` through a project that has no build: `top` depends on `mid` (no build), which depends on `leaf`.
+            // The project without the target is skipped, not walked through, so `top` and `leaf` have no edge.
+            const throughRoot = workspace({ leaf: project("leaf"), mid: { deps: ["leaf"], scripts: { other: "true" } }, top: project("top", ["mid"]) }, BUILD_AFTER_DEPENDENCIES);
+
+            expectHandedOverWithFlags(throughRoot, CONFIG_REASON);
+
+            const through = runNode(throughRoot);
 
             expect(through.header).toBe(" VIS  •  Running target build for 2 projects");
-            expect(through.summary?.taskGraph.dependencies).toStrictEqual({ "app:build": [], "top:build": ["app:build"] });
+            expect(through.summary?.taskGraph.dependencies).toStrictEqual({ "leaf:build": [], "top:build": [] });
+            expect(Object.keys(through.tasks).toSorted()).toStrictEqual(["leaf:build", "top:build"]);
+            expect(through.tasks["top:build"]?.dependencies).not.toContain("leaf:build");
         });
 
         it("keys a task by its own project and target, not by the target the run named", () => {
@@ -1258,14 +1273,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
     });
 
     describe("the scheduler settings beside dependsOn", () => {
-        const THREE = { a: { scripts: { build: `${LOG("a-start")}; sleep 0.3; ${LOG("a-end")}` } }, b: { scripts: { build: `${LOG("b-start")}; sleep 0.3; ${LOG("b-end")}` } }, c: { scripts: { build: `${LOG("c-start")}; sleep 0.3; ${LOG("c-end")}` } } };
-
-        /** The runs of the log in the order they happened, and whether any task started after another had ended. */
-        const startedBeforeAnyEnded = (root: string): boolean => {
-            const lines = runLog(root);
-
-            return lines.findIndex((line) => line.endsWith("-end")) >= 3 || !lines.some((line) => line.endsWith("-end"));
-        };
+        const THREE = { a: project("a"), b: project("b"), c: project("c") };
 
         /** A `vis.config.ts` with `build: setting` (and `dependsOn`), and the `taskRunner` options when given. */
         const withSetting = (setting: Record<string, unknown>, dependsOn: string[] | undefined, taskRunner?: Record<string, unknown>): Record<string, string> => {
@@ -1275,7 +1283,8 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
         };
 
         /**
-         * Node starts all three tasks at once under each of these. For a priority (every task here has the same one) and an
+         * Node admits all three tasks in the first batch under each of these (the `>` lines before the first end line: what
+         * the scheduler decided, not how fast the processes started). For a priority (every task here has the same one) and an
          * undeclared group (documented as uncapped) that shows nothing. A weight of 2 with three slots, a cap of 1 on the
          * target and a declared group cap of 1 would each serialise the tasks if they reached the scheduler, so they do
          * not reach it: probably a defect in Node, recorded as seen and not a behaviour to copy.
@@ -1298,7 +1307,6 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
 
                 expect(run.status).toBe(0);
                 expect(run.stderr).toBe("");
-                expect(startedBeforeAnyEnded(root)).toBe(true);
                 expect(firstBatch(run.events)).toStrictEqual(["a:build", "b:build", "c:build"]);
 
                 expectHandedOverWithFlags(root, CONFIG_REASON);
@@ -1314,8 +1322,8 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
 
             const run = runNode(root);
 
-            expect(runLog(root)).toStrictEqual(["a-start", "a-end", "b-start", "b-end", "c-start", "c-end"]);
-            expect(firstBatch(run.events)).toStrictEqual(["a:build"]);
+            // One task at a time: each start line is followed by its own end line.
+            expect(run.events.map((event) => `${event.kind} ${event.id}`)).toStrictEqual(["a", "b", "c"].flatMap((name) => [`start ${name}:build`, `done ${name}:build`]));
 
             expectHandedOverWithFlags(root, CONFIG_REASON);
         });
