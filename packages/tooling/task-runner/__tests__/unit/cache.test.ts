@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { extractTarBrotli } from "../../src/archive";
 import type { ActionResult } from "../../src/backends/types";
 import { Cache, formatCacheSize, parseCacheSize } from "../../src/cache";
 
@@ -355,6 +356,57 @@ describe(Cache, () => {
             // top-level, so both files land back in place.
             await expect(readFile(join(distDirectory, "bundle.js"), "utf8")).resolves.toContain("console.log(1);");
             await expect(readFile(join(distDirectory, "nested/deep.js"), "utf8")).resolves.toBe("deep");
+        });
+
+        it("archives and restores the empty files and empty directories of a literal directory", async () => {
+            expect.assertions(9);
+
+            const distDirectory = join(workspaceRoot, "dist");
+
+            await mkdir(join(distDirectory, "cache/deeper"), { recursive: true });
+            await mkdir(join(distDirectory, "sub"), { recursive: true });
+            await writeFile(join(distDirectory, "bundle.js"), "bundle");
+            await writeFile(join(distDirectory, ".nojekyll"), "");
+            await writeFile(join(distDirectory, "sub/py.typed"), "");
+
+            await cache.put("markers", "built", ["dist"], 0);
+            await rm(distDirectory, { force: true, recursive: true });
+
+            await expect(cache.restoreOutputs("markers", ["dist"])).resolves.toBe(true);
+            await expect(readFile(join(distDirectory, "bundle.js"), "utf8")).resolves.toBe("bundle");
+            await expect(readFile(join(distDirectory, ".nojekyll"), "utf8")).resolves.toBe("");
+            await expect(readFile(join(distDirectory, "sub/py.typed"), "utf8")).resolves.toBe("");
+            expect((await stat(join(distDirectory, "cache/deeper"))).isDirectory()).toBe(true);
+
+            // The reader that predates directory members (nanotar, which also skips a 0-byte file) restores the same entry without the empty items.
+            const extracted = join(workspaceRoot, "extracted");
+
+            await extractTarBrotli(join(cache.cacheDirectory, "markers", "outputs.tar.br"), extracted);
+
+            await expect(readFile(join(extracted, "dist/bundle.js"), "utf8")).resolves.toBe("bundle");
+            await expect(stat(join(extracted, "dist/.nojekyll"))).rejects.toMatchObject({ code: "ENOENT" });
+            await expect(stat(join(extracted, "dist/cache"))).rejects.toMatchObject({ code: "ENOENT" });
+            await expect(stat(join(extracted, "dist/sub/py.typed"))).rejects.toMatchObject({ code: "ENOENT" });
+        });
+
+        it("keeps the empty files and drops the empty directories of a literal directory next to a negative glob", async () => {
+            expect.assertions(4);
+
+            const distDirectory = join(workspaceRoot, "dist");
+
+            await mkdir(join(distDirectory, "hollow"), { recursive: true });
+            await mkdir(join(distDirectory, "skip"), { recursive: true });
+            await writeFile(join(distDirectory, "py.typed"), "");
+            await writeFile(join(distDirectory, "bundle.js"), "bundle");
+            await writeFile(join(distDirectory, "skip/x.js"), "x");
+
+            await cache.put("negated", "built", ["dist", "!dist/skip/**"], 0);
+            await rm(distDirectory, { force: true, recursive: true });
+
+            await expect(cache.restoreOutputs("negated", ["dist"])).resolves.toBe(true);
+            await expect(readFile(join(distDirectory, "py.typed"), "utf8")).resolves.toBe("");
+            await expect(stat(join(distDirectory, "hollow"))).rejects.toMatchObject({ code: "ENOENT" });
+            await expect(stat(join(distDirectory, "skip/x.js"))).rejects.toMatchObject({ code: "ENOENT" });
         });
 
         it("excludes files matching a negative glob from the archive", async () => {

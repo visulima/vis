@@ -3,7 +3,8 @@
 //! `restoreOutputsCompressed`) use, so either side reads what the other wrote:
 //!
 //! - `outputs.tar.br`: a tar archive of the output files in a brotli stream (text mode,
-//!   quality 4), each file under its workspace-relative path;
+//!   quality 4), each file under its workspace-relative path, and each directory with nothing in
+//!   it as a directory member (typeflag `5`, size 0, the directory's mode and mtime);
 //! - `outputs-manifest.json`: a JSON array of the output paths the archive was made from,
 //!   written last. A restore swaps at exactly these paths.
 //!
@@ -11,15 +12,40 @@
 //! bytes need not be equal (nothing hashes the archive), and are not: the Rust writer streams
 //! and the TypeScript writer builds the whole tar in memory.
 //!
+//! # Empty files and empty directories
+//!
+//! A restore swaps a literal directory output whole, so anything the archive does not hold is
+//! gone after it. Empty marker files (`.nojekyll`, `.gitkeep`, `py.typed`) and empty directories
+//! are therefore archived and restored, with their mode and mtime:
+//!
+//! - An empty file is a 0-byte member, which both writers always stored; what changed is the
+//!   restore, which used to skip a member with no data and now creates the file.
+//! - A directory with no entry at all is a directory member. A directory that holds anything
+//!   (a file, another directory, a link) is not a member of its own: it exists because of what is
+//!   in it, and the extraction creates it. A directory of nothing but links has nothing to carry it
+//!   and is not restored, as the links are not.
+//! - The format has no version, and the manifest is unchanged, so an older reader neither refuses
+//!   nor misreads an entry with these members: it skips a member of size 0 without looking at its
+//!   type or name, so it restores the entry as before, without the empty files and the empty
+//!   directories. An output made only of them has nothing for that reader to extract, and its
+//!   restore fails with the tree untouched, as it did for the same output before.
+//! - An entry written before this change has no directory member and restores as it did, plus its
+//!   empty files. Two outcomes differ for such an entry, both from a failure to a success: an
+//!   output that holds only empty files, and a glob output that lists an empty file (its manifest
+//!   path is that file, which a restore used to find missing).
+//! - Directory attributes are applied once every member is in place, and a directory is made with
+//!   its mode under the umask, as a file is. Symlinks are still not archived.
+//!
 //! # What the TypeScript side does that this module reproduces
 //!
 //! Recorded by running it (`__tests__/unit/native-run-outputs-parity.test.ts`):
 //!
-//! - **Empty files, empty directories and symlinks do not survive a restore.** The archive
-//!   holds a 0-byte file (as a header with no data), but the extractor writes only entries
-//!   that have data, so the file is not restored. Directories and symlinks are never archived.
-//!   An output that is only such things leaves nothing in the extracted tree, and the swap
-//!   then fails on the missing source: the whole restore is `false` and the existing tree stays.
+//! - **Symlinks do not survive a restore**, and neither did empty files and empty directories in
+//!   the TypeScript reader, the reference of this module: its extractor writes only entries that
+//!   have data, and it never archives a directory. This module restores the empty items on
+//!   purpose (see above); symlinks are never archived. An output that is only symlinks leaves
+//!   nothing in the extracted tree, and the swap then fails on the missing source: the whole
+//!   restore is `false` and the existing tree stays.
 //! - **Entry names are sanitised, not refused** (the tar reader does it before the traversal
 //!   check): `\` becomes `/`, a drive prefix and leading `/` are dropped, `.` and empty parts
 //!   vanish and `..` pops a part (`../x` is extracted as `x`). Only a name that is empty after
@@ -111,8 +137,17 @@ fn write_error<'a>(operation: &'static str, path: &'a Path) -> impl FnOnce(io::E
     move |source| OutputsError { operation, path: path.to_path_buf(), source }
 }
 
-/// A file to archive: its parts of the workspace-relative path, and what the header records.
+/// What a member of the archive is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    File,
+    /// A directory with nothing in it: it has no file to carry it, so it is a member of its own.
+    EmptyDirectory,
+}
+
+/// A file or an empty directory to archive: its parts of the workspace-relative path, and what the header records.
 struct SourceFile {
+    kind: Kind,
     parts: Vec<String>,
     source: PathBuf,
     mode: u32,
@@ -131,9 +166,9 @@ struct SourceFile {
 /// name that is not UTF-8, or is not a plain relative path (absolute, empty or with `..`).
 ///
 /// The archive is what `collectEntries` (`src/archive.ts`) lists, depth first with the names of
-/// each directory in UTF-16 code unit order: regular files only (symlinks and special files are
-/// left out, a directory with no file in it does not appear), with the low 12 bits of the mode
-/// and the mtime in seconds.
+/// each directory in UTF-16 code unit order: regular files, and directories with no entry at all
+/// (symlinks and special files are left out, and so is a directory that holds only such things),
+/// with the low 12 bits of the mode and the mtime in seconds.
 ///
 /// On an error the archive and the manifest this call wrote are removed, and the caller
 /// discards `entry_dir` (it is the temporary directory `Cache.put` swaps into place).
@@ -271,6 +306,8 @@ fn stage_output(workspace_root: &Path, relative: &str) -> Option<Vec<SourceFile>
 
 fn collect(path: &Path, parts: Vec<String>, file_type: fs::FileType, files: &mut Vec<SourceFile>) -> io::Result<()> {
     if file_type.is_dir() {
+        let mut empty = true;
+
         for child in fs::read_dir(path)? {
             let child = child?;
             let name = child
@@ -279,8 +316,23 @@ fn collect(path: &Path, parts: Vec<String>, file_type: fs::FileType, files: &mut
                 .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "a name that is not UTF-8"))?;
             let mut child_parts = parts.clone();
 
+            empty = false;
             child_parts.push(name);
             collect(&child.path(), child_parts, child.file_type()?, files)?;
+        }
+
+        // Only a directory with no entry at all. One that holds anything else, a link included, is not a member:
+        // a directory of nothing but links is left out, as the links are.
+        if empty {
+            let metadata = fs::metadata(path)?;
+
+            files.push(SourceFile {
+                kind: Kind::EmptyDirectory,
+                parts,
+                source: path.to_path_buf(),
+                mode: directory_mode_bits(&metadata),
+                mtime: metadata.modified().map_or(0, header_seconds),
+            });
         }
 
         Ok(())
@@ -289,6 +341,7 @@ fn collect(path: &Path, parts: Vec<String>, file_type: fs::FileType, files: &mut
         let metadata = File::open(path)?.metadata()?;
 
         files.push(SourceFile {
+            kind: Kind::File,
             parts,
             source: path.to_path_buf(),
             mode: mode_bits(&metadata),
@@ -411,6 +464,18 @@ fn mode_bits(metadata: &fs::Metadata) -> u32 {
     }
 }
 
+/// The mode a directory is stored with: the low 12 bits on Unix; elsewhere the mode has no meaning, so it is the one a
+/// directory made with the default umask has, which a restore on Unix can use.
+#[cfg(unix)]
+fn directory_mode_bits(metadata: &fs::Metadata) -> u32 {
+    mode_bits(metadata)
+}
+
+#[cfg(not(unix))]
+fn directory_mode_bits(_: &fs::Metadata) -> u32 {
+    0o755
+}
+
 /// `a < b` of JavaScript strings: UTF-16 code units, which is not the byte order of UTF-8
 /// once a name has a character outside the basic plane.
 fn cmp_utf16(a: &str, b: &str) -> Ordering {
@@ -443,11 +508,17 @@ fn write_archive(archive: &Path, files: &[SourceFile]) -> Result<(), OutputsErro
     for source in files {
         data.clear();
 
-        File::open(&source.source)
-            .and_then(|mut opened| opened.read_to_end(&mut data))
-            .map_err(write_error("read", &source.source))?;
+        if source.kind == Kind::File {
+            File::open(&source.source)
+                .and_then(|mut opened| opened.read_to_end(&mut data))
+                .map_err(write_error("read", &source.source))?;
+        }
 
         let mut header = tar::Header::new_gnu();
+
+        if source.kind == Kind::EmptyDirectory {
+            header.set_entry_type(tar::EntryType::Directory);
+        }
 
         header.set_size(data.len() as u64);
         header.set_mode(source.mode);
@@ -808,7 +879,7 @@ fn swap(
             fs::create_dir_all(parent).map_err(|error| failed("mkdir", format!("{error} ({})", parent.display())))?;
         }
 
-        match rename(&extracted, &swap.prepared) {
+        match move_tree(&extracted, &swap.prepared, options.preserve_mtime, rename) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
                 copy_tree(&extracted, &swap.prepared, options.preserve_mtime)
@@ -885,25 +956,43 @@ fn read_manifest(entry_dir: &Path) -> Result<Vec<String>, RestoreError> {
     Ok(manifest)
 }
 
-/// Extracts the archive into `staging` as `extractTarBrotli` does: files with data only,
-/// under sanitised names, with the mode and mtime of the header.
+/// A directory member of an archive, whose mtime is set once every member is in place.
+struct ExtractedDirectory {
+    path: PathBuf,
+    /// Read only when it is used, as a file's is.
+    mtime: Option<[u8; 12]>,
+    name: String,
+}
+
+/// Extracts the archive into `staging`: regular files (an empty one included) and directory members, under sanitised
+/// names, with the mode and mtime of the header. A member of any other kind is left out, and so is one that is empty
+/// or a directory whose name is not a path inside `staging` (an entry the reader before empty items were stored
+/// dropped without looking at its name).
 fn extract(archive: &Path, staging: &Path, options: RestoreOptions) -> io::Result<()> {
     fs::create_dir_all(staging)?;
 
     let decoder = brotli::Decompressor::new(File::open(archive)?, BROTLI_BUFFER);
     let mut tar = tar::Archive::new(decoder);
+    let mut directories: Vec<ExtractedDirectory> = Vec::new();
 
     for entry in tar.entries()? {
         let mut entry = entry?;
+        let entry_type = entry.header().entry_type();
+        let is_directory = entry_type.is_dir();
 
-        if entry.header().size()? == 0
-            || !(entry.header().entry_type().is_file() || entry.header().entry_type().is_contiguous())
-        {
+        if !(is_directory || entry_type.is_file() || entry_type.is_contiguous()) {
             continue;
         }
 
         let name = sanitize_path(&String::from_utf8_lossy(&entry.path_bytes()));
-        let Some(target) = safe_join(staging, &name) else {
+        let target = safe_join(staging, &name);
+        let hollow = is_directory || entry.header().size()? == 0;
+
+        let Some(target) = target else {
+            if hollow {
+                continue;
+            }
+
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("refusing to extract tar entry with unsafe path: {name}"),
@@ -915,6 +1004,19 @@ fn extract(archive: &Path, staging: &Path, options: RestoreOptions) -> io::Resul
         }
 
         let mode = if options.preserve_perms { Some(entry.header().mode()?) } else { None };
+
+        if is_directory {
+            create_directory(&target, mode)?;
+
+            directories.push(ExtractedDirectory {
+                path: target,
+                mtime: options.preserve_mtime.then(|| entry.header().as_old().mtime),
+                name,
+            });
+
+            continue;
+        }
+
         // Read only when it is used: a header whose mtime this reader cannot parse still restores
         // without it, as the TypeScript restore with `preserveMtime` off does.
         let mtime = options.preserve_mtime.then(|| entry.header().as_old().mtime);
@@ -934,7 +1036,95 @@ fn extract(archive: &Path, staging: &Path, options: RestoreOptions) -> io::Resul
     // The whole stream, as `decompressBuffer` reads it: damage after the last entry fails too.
     io::copy(&mut tar.into_inner(), &mut io::sink())?;
 
+    // After every member is in place, deepest first: a directory's own mtime is not touched by what is made inside it
+    // afterwards. (An archive written by this module only has empty directories, which hold nothing.)
+    directories.sort_by_key(|directory| std::cmp::Reverse(directory.path.components().count()));
+
+    for directory in &directories {
+        if let Some(field) = directory.mtime {
+            let time = parse_mtime_field(&field).and_then(system_time).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("{}: the mtime field is not a time", directory.name))
+            })?;
+
+            set_directory_mtime(&directory.path, time)?;
+        }
+    }
+
     Ok(())
+}
+
+/// Makes the directory `path` (its parent exists). With a mode the directory is made with it under the umask, as a
+/// file is; without one it gets the default. A directory that is already there is left as it is.
+fn create_directory(path: &Path, mode: Option<u32>) -> io::Result<()> {
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::DirBuilderExt;
+
+        let mut builder = fs::DirBuilder::new();
+
+        if let Some(mode) = mode {
+            builder.mode(mode);
+        }
+
+        builder
+    };
+    // The mode of a directory has no meaning elsewhere.
+    #[cfg(not(unix))]
+    let builder = {
+        let _ = mode;
+
+        fs::DirBuilder::new()
+    };
+
+    match builder.create(path) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists && path.is_dir() => Ok(()),
+        other => other,
+    }
+}
+
+/// Sets the modification time (and the access time) of a directory, which needs no read permission on it on Unix.
+#[cfg(unix)]
+fn set_directory_mtime(path: &Path, time: SystemTime) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let (seconds, nanos) = match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => (i64::try_from(after.as_secs()).unwrap_or(i64::MAX), after.subsec_nanos()),
+        Err(before) => {
+            let before = before.duration();
+            let whole = i64::try_from(before.as_secs()).unwrap_or(i64::MAX);
+
+            match before.subsec_nanos() {
+                0 => (-whole, 0),
+                fraction => (-whole - 1, 1_000_000_000 - fraction),
+            }
+        }
+    };
+    let stamp = libc::timespec { tv_sec: seconds as libc::time_t, tv_nsec: nanos as _ };
+    let times = [stamp, stamp];
+    let name = CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other)?;
+
+    // SAFETY: `name` is a NUL-terminated path and `times` holds the two timespecs the call reads.
+    if unsafe { libc::utimensat(libc::AT_FDCWD, name.as_ptr(), times.as_ptr(), 0) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// A handle opened for its attributes only, which is how a directory is opened on Windows.
+#[cfg(not(unix))]
+fn set_directory_mtime(path: &Path, time: SystemTime) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+
+    OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?
+        .set_times(FileTimes::new().set_accessed(time).set_modified(time))
 }
 
 #[cfg(unix)]
@@ -1044,6 +1234,62 @@ fn safe_join(destination: &Path, name: &str) -> Option<PathBuf> {
     joined.starts_with(destination).then_some(joined)
 }
 
+/// The rename of the extracted tree next to its destination. A directory is moved to another parent, which on Unix
+/// writes its `..` entry and so needs write permission on the directory itself: an extracted output that is a
+/// directory without the owner's write bit (an empty one can be) gets it for the move and has its mode back after.
+/// The move may also stamp the directory, so the mtime it had is set again.
+fn move_tree(
+    from: &Path,
+    to: &Path,
+    preserve_mtime: bool,
+    rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let Ok(metadata) = fs::symlink_metadata(from) else { return rename(from, to) };
+
+    if !metadata.is_dir() {
+        return rename(from, to);
+    }
+
+    let writable = make_owner_writable(from, &metadata);
+    let moved = rename(from, to);
+
+    if moved.is_err() {
+        if writable {
+            let _ = fs::set_permissions(from, metadata.permissions());
+        }
+
+        return moved;
+    }
+
+    // The tree is in place; what follows only puts back what the move touched, so a failure of it is not one of the restore.
+    if writable {
+        let _ = fs::set_permissions(to, metadata.permissions());
+    }
+
+    if preserve_mtime {
+        if let Ok(modified) = metadata.modified() {
+            let _ = set_directory_mtime(to, modified);
+        }
+    }
+
+    Ok(())
+}
+
+/// Adds the owner's write bit to the directory `path`, and says whether it had to. Always `false` outside Unix.
+#[cfg(unix)]
+fn make_owner_writable(path: &Path, metadata: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mode = metadata.permissions().mode();
+
+    mode & 0o200 == 0 && fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o200)).is_ok()
+}
+
+#[cfg(not(unix))]
+fn make_owner_writable(_: &Path, _: &fs::Metadata) -> bool {
+    false
+}
+
 /// `cp -r` with the mode, and the mtime when asked: the pre-position across file systems.
 fn copy_tree(from: &Path, to: &Path, preserve_mtime: bool) -> io::Result<()> {
     let metadata = fs::symlink_metadata(from)?;
@@ -1055,6 +1301,16 @@ fn copy_tree(from: &Path, to: &Path, preserve_mtime: bool) -> io::Result<()> {
             let child = child?;
 
             copy_tree(&child.path(), &to.join(child.file_name()), preserve_mtime)?;
+        }
+
+        // After the children, which a directory without the owner's write bit would refuse, and which stamp it.
+        #[cfg(unix)]
+        fs::set_permissions(to, metadata.permissions())?;
+
+        if preserve_mtime {
+            if let Ok(modified) = metadata.modified() {
+                set_directory_mtime(to, modified)?;
+            }
         }
 
         return Ok(());
@@ -1495,24 +1751,87 @@ mod tests {
         assert!(names(&entry).is_empty());
     }
 
+    /// The name and the type of each member of a stored archive, in archive order: `file` or `directory`.
+    fn archive_members(entry: &Path) -> Vec<(String, &'static str)> {
+        let decoder = brotli::Decompressor::new(File::open(entry.join(ARCHIVE_FILE)).unwrap(), 4096);
+        let mut archive = tar::Archive::new(decoder);
+
+        archive
+            .entries()
+            .unwrap()
+            .map(|item| {
+                let item = item.unwrap();
+                let kind = if item.header().entry_type().is_dir() { "directory" } else { "file" };
+
+                (String::from_utf8_lossy(&item.path_bytes()).into_owned(), kind)
+            })
+            .collect()
+    }
+
     #[test]
-    fn symlinks_special_files_and_empty_directories_are_not_archived() {
+    fn symlinks_and_special_files_are_not_archived_and_a_directory_with_nothing_in_it_is() {
         let Fixture { workspace, entry, cleanup: _cleanup } = fixture("kinds");
 
         put(&workspace, "dist/real.txt", "real");
         fs::create_dir_all(workspace.join("dist/empty/deeper")).unwrap();
+        fs::create_dir_all(workspace.join("dist/only-a-link")).unwrap();
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink("real.txt", workspace.join("dist/link")).unwrap();
             std::os::unix::fs::symlink("nowhere", workspace.join("dist/dangling")).unwrap();
             std::os::unix::fs::symlink("real.txt", workspace.join("top-link")).unwrap();
+            std::os::unix::fs::symlink("../real.txt", workspace.join("dist/only-a-link/link")).unwrap();
         }
 
         store(&workspace, &entry, &["dist", "top-link"]).unwrap();
 
-        let stored: Vec<String> = archive_entries(&entry).into_iter().map(|e| e.0).collect();
+        // Only `empty/deeper` has nothing in it. `empty` holds a directory and `only-a-link` a link, so neither is a member.
+        let expected = if cfg!(unix) {
+            vec![("dist/empty/deeper", "directory"), ("dist/real.txt", "file")]
+        } else {
+            vec![("dist/empty/deeper", "directory"), ("dist/only-a-link", "directory"), ("dist/real.txt", "file")]
+        };
+        let expected: Vec<(String, &str)> = expected.into_iter().map(|(name, kind)| (name.to_owned(), kind)).collect();
 
-        assert_eq!(stored, ["dist/real.txt"]);
+        assert_eq!(archive_members(&entry), expected);
+    }
+
+    #[test]
+    fn a_directory_member_is_a_typeflag_5_entry_of_size_0_and_the_manifest_does_not_change() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("member-format");
+
+        fs::create_dir_all(workspace.join("dist/empty")).unwrap();
+        put(&workspace, "dist/zero", "");
+        chmod(&workspace.join("dist/empty"), 0o750);
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        let decoder = brotli::Decompressor::new(File::open(entry.join(ARCHIVE_FILE)).unwrap(), 4096);
+        let mut archive = tar::Archive::new(decoder);
+        let members: Vec<(Vec<u8>, u8, u64, u32)> = archive
+            .entries()
+            .unwrap()
+            .map(|item| {
+                let item = item.unwrap();
+
+                (
+                    item.path_bytes().into_owned(),
+                    item.header().entry_type().as_byte(),
+                    item.header().size().unwrap(),
+                    item.header().mode().unwrap(),
+                )
+            })
+            .collect();
+
+        assert_eq!(members[0].0, b"dist/empty");
+        assert_eq!((members[0].1, members[0].2), (b'5', 0));
+        assert_eq!(
+            members[1],
+            (b"dist/zero".to_vec(), b'0', 0, mode_bits(&fs::metadata(workspace.join("dist/zero")).unwrap()))
+        );
+        #[cfg(unix)]
+        assert_eq!(members[0].3, 0o750);
+        // The sidecar is the same JSON array of paths as before: a reader that does not know the member still reads it.
+        assert_eq!(fs::read_to_string(entry.join(MANIFEST_FILE)).unwrap(), r#"["dist"]"#);
     }
 
     #[cfg(unix)]
@@ -1579,38 +1898,207 @@ mod tests {
     }
 
     #[test]
-    fn empty_files_are_stored_but_not_restored() {
+    fn empty_files_are_stored_and_restored() {
         let Fixture { workspace, entry, cleanup: _cleanup } = fixture("empty-file");
 
         put(&workspace, "dist/zero", "");
+        put(&workspace, "dist/.nojekyll", "");
+        put(&workspace, "dist/nested/py.typed", "");
         put(&workspace, "dist/full", "x");
         store(&workspace, &entry, &["dist"]).unwrap();
 
-        assert_eq!(archive_entries(&entry).len(), 2);
+        assert_eq!(archive_entries(&entry).len(), 4);
+
+        let before = tree(&workspace);
 
         fs::remove_dir_all(workspace.join("dist")).unwrap();
         restore(&workspace, &entry).unwrap();
 
-        assert_eq!(
-            tree(&workspace.join("dist")),
-            [format!("full {:o} 1", mode_bits(&fs::metadata(workspace.join("dist/full")).unwrap()))]
-        );
+        assert_eq!(tree(&workspace), before);
+        assert!(before.iter().any(|line| line.starts_with("dist/.nojekyll ") && line.ends_with(" 0")), "{before:?}");
+        assert_no_leftovers(workspace.parent().unwrap());
     }
 
     #[test]
+    fn a_directory_of_only_empty_files_restores() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("only-empty-files");
+
+        put(&workspace, "dist/.nojekyll", "");
+        put(&workspace, "dist/.gitkeep", "");
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        let before = tree(&workspace);
+
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(before.len(), 3);
+        assert_eq!(tree(&workspace), before);
+    }
+
+    #[test]
+    fn nested_empty_directories_are_stored_and_restored() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("empty-directories");
+
+        put(&workspace, "dist/a.js", "a");
+        fs::create_dir_all(workspace.join("dist/empty")).unwrap();
+        fs::create_dir_all(workspace.join("dist/deep/er/est")).unwrap();
+        fs::create_dir_all(workspace.join("dist/sub/also-empty")).unwrap();
+        put(&workspace, "dist/sub/b.js", "b");
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        assert_eq!(
+            archive_members(&entry),
+            [
+                ("dist/a.js", "file"),
+                ("dist/deep/er/est", "directory"),
+                ("dist/empty", "directory"),
+                ("dist/sub/also-empty", "directory"),
+                ("dist/sub/b.js", "file"),
+            ]
+            .map(|(name, kind)| (name.to_owned(), kind))
+        );
+
+        let before = tree(&workspace);
+
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(tree(&workspace), before);
+        assert!(before.contains(&"dist/deep/er/est/".to_owned()), "{before:?}");
+        assert_no_leftovers(workspace.parent().unwrap());
+    }
+
+    #[test]
+    fn an_output_that_is_an_empty_directory_restores() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("empty-root");
+
+        fs::create_dir_all(workspace.join("out/dist")).unwrap();
+
+        assert_eq!(store(&workspace, &entry, &["out/dist"]), Some(paths(&["out/dist"])));
+
+        fs::remove_dir_all(workspace.join("out")).unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(tree(&workspace), ["out/", "out/dist/"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_mode_and_mtime_of_empty_files_and_directories_are_restored() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("empty-attributes");
+
+        put(&workspace, "dist/ro-empty", "");
+        put(&workspace, "dist/exec-empty", "");
+        fs::create_dir_all(workspace.join("dist/locked")).unwrap();
+        fs::create_dir_all(workspace.join("dist/open/inner")).unwrap();
+        chmod(&workspace.join("dist/ro-empty"), 0o444);
+        chmod(&workspace.join("dist/exec-empty"), 0o755);
+
+        let file_time = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+        let directory_time = UNIX_EPOCH + Duration::from_secs(1_650_000_000);
+
+        File::open(workspace.join("dist/ro-empty"))
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(file_time))
+            .unwrap();
+        set_directory_mtime(&workspace.join("dist/open/inner"), directory_time).unwrap();
+        set_directory_mtime(&workspace.join("dist/locked"), directory_time).unwrap();
+        chmod(&workspace.join("dist/open/inner"), 0o750);
+        chmod(&workspace.join("dist/locked"), 0o500);
+        store(&workspace, &entry, &["dist"]).unwrap();
+        chmod(&workspace.join("dist/locked"), 0o755);
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        // A directory is made under the umask, as a file is.
+        let mask = umask_bits();
+        let metadata = |path: &str| fs::metadata(workspace.join(path)).unwrap();
+
+        assert_eq!(mode_bits(&metadata("dist/ro-empty")), 0o444);
+        assert_eq!(mode_bits(&metadata("dist/exec-empty")), 0o755);
+        assert_eq!(metadata("dist/ro-empty").modified().unwrap(), file_time);
+        assert_eq!(mode_bits(&metadata("dist/open/inner")), 0o750 & !mask);
+        assert_eq!(metadata("dist/open/inner").modified().unwrap(), directory_time);
+        assert_eq!(mode_bits(&metadata("dist/locked")), 0o500 & !mask);
+        assert_eq!(metadata("dist/locked").modified().unwrap(), directory_time);
+
+        // Without the options a directory is the default one, with a fresh time, as a file is.
+        chmod(&workspace.join("dist/locked"), 0o755);
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        restore_outputs(&workspace, &entry, RestoreOptions { preserve_mtime: false, preserve_perms: false }).unwrap();
+
+        assert_eq!(mode_bits(&metadata("dist/open/inner")), 0o777 & !mask);
+        assert_eq!(mode_bits(&metadata("dist/locked")), 0o777 & !mask);
+        assert_ne!(metadata("dist/open/inner").modified().unwrap(), directory_time);
+    }
+
+    /// An empty directory without the owner's write bit, as an output itself and inside one, survives the rename into
+    /// place (a directory moved to another parent is written to) with its mode and its mtime.
+    #[cfg(unix)]
+    #[test]
+    fn an_empty_directory_that_is_read_only_restores_nested_and_as_the_output_itself() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("read-only-empty");
+        let time = UNIX_EPOCH + Duration::from_secs(1_650_000_000);
+
+        fs::create_dir_all(workspace.join("dist/frozen")).unwrap();
+        fs::create_dir_all(workspace.join("lone")).unwrap();
+        put(&workspace, "dist/a", "a");
+        set_directory_mtime(&workspace.join("dist/frozen"), time).unwrap();
+        set_directory_mtime(&workspace.join("lone"), time).unwrap();
+        chmod(&workspace.join("dist/frozen"), 0o555);
+        chmod(&workspace.join("lone"), 0o555);
+        store(&workspace, &entry, &["dist", "lone"]).unwrap();
+
+        for path in ["dist/frozen", "lone"] {
+            chmod(&workspace.join(path), 0o755);
+        }
+
+        fs::remove_dir_all(workspace.join("dist")).unwrap();
+        fs::remove_dir_all(workspace.join("lone")).unwrap();
+        restore(&workspace, &entry).unwrap();
+
+        for path in ["dist/frozen", "lone"] {
+            let metadata = fs::metadata(workspace.join(path)).unwrap();
+
+            assert_eq!(mode_bits(&metadata), 0o555 & !umask_bits(), "{path}");
+            assert_eq!(metadata.modified().unwrap(), time, "{path}");
+        }
+
+        // Over the read-only trees of the first restore: they are replaced and nothing is left behind.
+        restore(&workspace, &entry).unwrap();
+        assert_no_leftovers(workspace.parent().unwrap());
+        assert_eq!(mode_bits(&fs::metadata(workspace.join("lone")).unwrap()), 0o555 & !umask_bits());
+
+        for path in ["dist/frozen", "lone"] {
+            chmod(&workspace.join(path), 0o755);
+        }
+    }
+
+    /// The bits of a mode the umask removes.
+    #[cfg(unix)]
+    fn umask_bits() -> u32 {
+        let scratch = Scratch::new("umask-dir");
+        let probe = scratch.0.join("probe");
+
+        fs::DirBuilder::new().create(&probe).unwrap();
+
+        !mode_bits(&fs::metadata(probe).unwrap()) & 0o777
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn an_output_with_nothing_to_extract_fails_and_leaves_the_tree() {
-        // A 0-byte file, a directory with no file in it and a symlink all leave the archive with
-        // nothing the extraction writes, so the swap finds no source.
-        let outputs: &[&str] = if cfg!(unix) { &["zero", "hollow", "link"] } else { &["zero", "hollow"] };
+        // A symlink, and a directory with nothing but a symlink in it, leave the archive with nothing the extraction
+        // writes, so the swap finds no source. (A 0-byte file and a directory with nothing in it are members, and restore.)
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("only-links");
 
-        for &output in outputs {
-            let Fixture { workspace, entry, cleanup: _cleanup } = fixture("only-empty");
+        put(&workspace, "zero", "");
+        fs::create_dir_all(workspace.join("links")).unwrap();
+        std::os::unix::fs::symlink("zero", workspace.join("link")).unwrap();
+        std::os::unix::fs::symlink("../zero", workspace.join("links/link")).unwrap();
 
-            put(&workspace, "zero", "");
-            fs::create_dir_all(workspace.join("hollow/inner")).unwrap();
-            #[cfg(unix)]
-            std::os::unix::fs::symlink("zero", workspace.join("link")).unwrap();
-
+        for output in ["link", "links"] {
             assert_eq!(store(&workspace, &entry, &[output]), Some(paths(&[output])), "{output}");
 
             let before = tree(&workspace);
@@ -1619,6 +2107,31 @@ mod tests {
             assert_eq!(tree(&workspace), before, "{output}");
             assert_no_leftovers(workspace.parent().unwrap());
         }
+    }
+
+    #[test]
+    fn an_output_of_only_empty_items_restores() {
+        for output in ["zero", "hollow"] {
+            let Fixture { workspace, entry, cleanup: _cleanup } = fixture("only-empty-items");
+
+            put(&workspace, "zero", "");
+            fs::create_dir_all(workspace.join("hollow")).unwrap();
+
+            assert_eq!(store(&workspace, &entry, &[output]), Some(paths(&[output])), "{output}");
+
+            let before = tree(&workspace);
+
+            fs::remove_dir_all(workspace.join("hollow")).unwrap();
+            fs::remove_file(workspace.join("zero")).unwrap();
+            restore(&workspace, &entry).unwrap();
+
+            assert_eq!(tree(&workspace), tree_of(&before, output), "{output}");
+        }
+    }
+
+    /// The lines of a [`tree`] listing that belong to `output`.
+    fn tree_of(lines: &[String], output: &str) -> Vec<String> {
+        lines.iter().filter(|line| line.starts_with(output)).cloned().collect()
     }
 
     #[test]
@@ -2147,12 +2660,21 @@ mod tests {
 
         put(&workspace, "dist/a", "a");
         put(&workspace, "dist/sub/b", "b");
+        put(&workspace, "dist/zero", "");
+        fs::create_dir_all(workspace.join("dist/hollow")).unwrap();
 
         let past = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
 
         File::open(workspace.join("dist/sub/b")).unwrap().set_times(FileTimes::new().set_modified(past)).unwrap();
         chmod(&workspace.join("dist/a"), 0o755);
+        #[cfg(unix)]
+        {
+            set_directory_mtime(&workspace.join("dist/hollow"), past).unwrap();
+            chmod(&workspace.join("dist/hollow"), 0o500);
+        }
         store(&workspace, &entry, &["dist"]).unwrap();
+        #[cfg(unix)]
+        chmod(&workspace.join("dist/hollow"), 0o755);
 
         let before = tree(&workspace);
 
@@ -2174,6 +2696,15 @@ mod tests {
         assert_eq!(crossed.get(), 1);
         assert_eq!(tree(&workspace), before);
         assert_eq!(fs::metadata(workspace.join("dist/sub/b")).unwrap().modified().unwrap(), past);
+        // The copy gives an empty directory its mode and its time too, after what it holds (nothing) is copied.
+        #[cfg(unix)]
+        {
+            let hollow = fs::metadata(workspace.join("dist/hollow")).unwrap();
+
+            assert_eq!(mode_bits(&hollow), 0o500 & !umask_bits());
+            assert_eq!(hollow.modified().unwrap(), past);
+            chmod(&workspace.join("dist/hollow"), 0o755);
+        }
         assert_no_leftovers(workspace.parent().unwrap());
     }
 
@@ -2885,23 +3416,63 @@ mod tests {
         assert_no_leftovers(&cleanup.0);
     }
 
-    /// Open question, not a decision: a literal directory output is swapped whole, so what the archive
-    /// does not hold is deleted, an empty marker file included (empty files are never restored).
+    /// A literal directory output is swapped whole, so what the archive does not hold is deleted. The archive holds
+    /// every file, empty marker files included, and every directory with nothing in it.
     #[test]
-    fn a_literal_directory_swap_deletes_files_the_archive_does_not_hold() {
+    fn a_literal_directory_swap_keeps_the_empty_marker_files_and_removes_what_the_archive_does_not_hold() {
         let Fixture { workspace, entry, cleanup: _cleanup } = fixture("literal-directory");
 
         put(&workspace, "dist/a.js", "a");
         put(&workspace, "dist/.nojekyll", "");
         put(&workspace, "dist/.gitkeep", "");
+        fs::create_dir_all(workspace.join("dist/cache")).unwrap();
         store(&workspace, &entry, &["dist"]).unwrap();
+
+        let stored = tree(&workspace);
 
         // A clean checkout has the marker files (they are tracked) and a file the build did not make.
         put(&workspace, "dist/a.js", "stale");
         put(&workspace, "dist/other.txt", "kept by the user");
+        fs::remove_file(workspace.join("dist/.gitkeep")).unwrap();
+        fs::remove_dir(workspace.join("dist/cache")).unwrap();
 
         restore(&workspace, &entry).unwrap();
 
-        assert_eq!(tree(&workspace), ["dist/", "dist/a.js 644 1"]);
+        assert_eq!(tree(&workspace), stored);
+        assert_eq!(stored, ["dist/", "dist/.gitkeep 644 0", "dist/.nojekyll 644 0", "dist/a.js 644 1", "dist/cache/"]);
+    }
+
+    /// What the archive cannot hold, a symlink, is still removed by the swap of the directory it is in.
+    #[cfg(unix)]
+    #[test]
+    fn a_literal_directory_swap_still_deletes_a_symlink_the_archive_does_not_hold() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("literal-directory-link");
+
+        put(&workspace, "dist/a.js", "a");
+        put(&workspace, "dist/.nojekyll", "");
+        store(&workspace, &entry, &["dist"]).unwrap();
+
+        std::os::unix::fs::symlink("a.js", workspace.join("dist/link")).unwrap();
+        fs::create_dir_all(workspace.join("dist/only-a-link")).unwrap();
+        std::os::unix::fs::symlink("../a.js", workspace.join("dist/only-a-link/link")).unwrap();
+
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(tree(&workspace), ["dist/", "dist/.nojekyll 644 0", "dist/a.js 644 1"]);
+    }
+
+    /// An entry written before empty files and directories were restored (no directory member; the empty file is a
+    /// 0-byte member, as it always was) restores as it did, plus the empty files it holds. A restore of an entry
+    /// that holds only an empty file used to fail and now restores it.
+    #[test]
+    fn an_entry_without_directory_members_restores_as_it_did_and_now_with_its_empty_files() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("old-entry");
+
+        write_raw_archive(&entry, &[("dist/a.js", b"a"), ("dist/.nojekyll", b""), ("lone", b"")]);
+        write_manifest(&entry, r#"["dist","lone"]"#);
+        put(&workspace, "dist/stale", "x");
+        restore(&workspace, &entry).unwrap();
+
+        assert_eq!(tree(&workspace), ["dist/", "dist/.nojekyll 644 0", "dist/a.js 644 1", "lone 644 0"]);
     }
 }
