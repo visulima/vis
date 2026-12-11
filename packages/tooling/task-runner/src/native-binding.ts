@@ -203,7 +203,7 @@ interface NativeBindings {
         fingerprint: string | undefined,
         workspaceRoot: string,
         outputPaths: string[],
-    ) => Promise<string | null>;
+    ) => Promise<{ code?: string; dest?: string; errno?: number; message: string; path?: string; syscall?: string } | null>;
     /** The hash `.task-index.json` holds for `taskId`, or `null`. */
     cacheReadTaskIndex: (cacheDirectory: string, taskId: string) => Promise<string | null>;
     /** `Cache.restoreOutputs`: whether the entry's outputs are in place (or it has none). */

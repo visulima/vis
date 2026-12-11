@@ -431,7 +431,10 @@ class Cache {
             );
 
             if (failure !== null) {
-                throw new Error(failure);
+                const { message, ...fields } = failure;
+
+                // With the properties Node puts on a file system error: `code`, `errno`, `syscall`, `path` and `dest`.
+                throw Object.assign(new Error(message), fields);
             }
         } catch (error) {
             // Best-effort caching stays non-throwing, but surface the

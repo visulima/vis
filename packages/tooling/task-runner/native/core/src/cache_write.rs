@@ -47,6 +47,16 @@ impl CacheWriteError {
             Self::Outputs(error) => error.to_string(),
         }
     }
+
+    /// The properties of the Node error a file system failure is, for a caller that rebuilds it; `None` otherwise.
+    pub fn node_fields(&self) -> Option<crate::node_error::Fields> {
+        match self {
+            Self::Io { operation, path, from, source } => {
+                Some(crate::node_error::fields(source, operation, path, from.as_deref()))
+            }
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for CacheWriteError {

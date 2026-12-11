@@ -21,10 +21,9 @@ export declare function cachePrune(cacheDir: string, nowMs: number, maxAgeMs: nu
 /**
  * Stores a task under `<cacheDir>/<hash>/`: exit code, terminal output, the fingerprint JSON when given, and the
  * resolved `outputPaths` of `workspaceRoot` archived, staged in a temporary directory and swapped into place.
- * Resolves `null` once written, or the reason it was not (without a `cache write failed:` prefix). A replaced entry
- * is removed in the background.
+ * Resolves `null` once written, or why it was not. A replaced entry is removed in the background.
  */
-export declare function cachePut(cacheDir: string, hash: string, code: number, terminalOutput: string, fingerprint: string | undefined | null, workspaceRoot: string, outputPaths: Array<string>): Promise<string | null>;
+export declare function cachePut(cacheDir: string, hash: string, code: number, terminalOutput: string, fingerprint: string | undefined | null, workspaceRoot: string, outputPaths: Array<string>): Promise<CacheWriteFailure | null>;
 
 /** The hash the task index of `cacheDir` holds for `taskId`, or `null`. */
 export declare function cacheReadTaskIndex(cacheDir: string, taskId: string): Promise<string | null>;
@@ -742,6 +741,19 @@ export declare function startConcurrent(
 
 /** The stat of each path (links followed), or `null` for one that cannot be stat'ed, in the order of `paths`. */
 export declare function statFiles(paths: Array<string>): Promise<Array<NativeFileStat | undefined | null>>;
+
+/**
+ * Why `cachePut` wrote nothing: the message (without a `cache write failed:` prefix) and, for a file system failure,
+ * the properties of the Node error it is.
+ */
+export interface CacheWriteFailure {
+    message: string;
+    code?: string;
+    errno?: number;
+    syscall?: string;
+    path?: string;
+    dest?: string;
+}
 
 /** What `Cache.get` reads from an entry directory. */
 export interface StoredEntry {

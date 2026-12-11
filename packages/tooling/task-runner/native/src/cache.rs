@@ -11,10 +11,21 @@ fn blocking_error(error: tokio::task::JoinError) -> Error {
     Error::new(Status::GenericFailure, error.to_string())
 }
 
+/// Why `cachePut` wrote nothing: the message (without a `cache write failed:` prefix) and, for a file system failure,
+/// the properties of the Node error it is.
+#[napi(object, object_from_js = false)]
+pub struct CacheWriteFailure {
+    pub message: String,
+    pub code: Option<String>,
+    pub errno: Option<i32>,
+    pub syscall: Option<String>,
+    pub path: Option<String>,
+    pub dest: Option<String>,
+}
+
 /// Stores a task under `<cacheDir>/<hash>/`: exit code, terminal output, the fingerprint JSON when given, and the
 /// resolved `outputPaths` of `workspaceRoot` archived, staged in a temporary directory and swapped into place.
-/// Resolves `null` once written, or the reason it was not (without a `cache write failed:` prefix). A replaced entry
-/// is removed in the background.
+/// Resolves `null` once written, or why it was not. A replaced entry is removed in the background.
 #[napi]
 pub async fn cache_put(
     cache_dir: String,
@@ -24,7 +35,7 @@ pub async fn cache_put(
     fingerprint: Option<String>,
     workspace_root: String,
     output_paths: Vec<String>,
-) -> Result<Option<String>> {
+) -> Result<Option<CacheWriteFailure>> {
     tokio::task::spawn_blocking(move || {
         let workspace_root = PathBuf::from(workspace_root);
         let contents = core::EntryContents {
@@ -34,7 +45,18 @@ pub async fn cache_put(
             outputs: Some((workspace_root.as_path(), output_paths.as_slice())),
         };
 
-        core::put_entry(Path::new(&cache_dir), &hash, &contents).err().map(|error| error.detail())
+        core::put_entry(Path::new(&cache_dir), &hash, &contents).err().map(|error| {
+            let fields = error.node_fields().unwrap_or_default();
+
+            CacheWriteFailure {
+                message: error.detail(),
+                code: fields.code.map(str::to_owned),
+                errno: fields.errno,
+                syscall: (!fields.syscall.is_empty()).then_some(fields.syscall),
+                path: fields.path,
+                dest: fields.dest,
+            }
+        })
     })
     .await
     .map_err(blocking_error)
