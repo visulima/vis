@@ -19,9 +19,13 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliDecompressSync } from "node:zlib";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+// The addon loader is not an export of the package (the probes are not part of its API), so the suite reaches it by path.
+// eslint-disable-next-line import/no-relative-packages
+import { nativeRunGlobNodeProven, nativeRunOutputsForm } from "../../../task-runner/index.js";
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
 
 /**
@@ -30,9 +34,11 @@ import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
  * holds the native binary to it. A run in which every task hits the cache, under a config that reads as plain
  * `outputs` (and `description`), is answered natively, and its case asserts that the binary's stdout, stderr, exit
  * code, summary and tree (contents, modes, mtimes, leftover swap paths) equal Node's from the same starting state.
- * Every other shape is handed over, and its case asserts that: the fallback stub prints a marker and the workspace is
- * left exactly as it was, so the suite cannot pass by comparing Node with Node. A run with a task that misses and a
- * declared output stays Node's until the native run can store outputs.
+ * So is a run whose tasks miss, for the output forms the binary resolves as Node does (`nativeRunOutputsForm`, and for a
+ * glob a Node whose `fs.glob` it follows): the entry it stores has the same files, the same manifest and an archive with
+ * the same content (the mtimes in its headers are the times the task wrote the files), and Node restores it. Every
+ * other shape is handed over, and its case asserts that: the fallback stub prints a marker and the workspace is left
+ * exactly as it was, so the suite cannot pass by comparing Node with Node.
  *
  * Some answers depend on the Node version that runs the CLI (`fs.glob` and symbolic links): those cases name the
  * versions they were seen on and accept either known answer on a version in between.
@@ -283,8 +289,14 @@ const readsNpmConfig = ((): boolean => {
 /** The reason the binary gives for a static `vis.config` with a `tasks` entry it does not read. */
 const CONFIG_REASON = "a vis.config with a setting that can change a cached run";
 
-/** The reason it gives for a run that misses (or takes a flag) under a config it does read. */
-const MISS_REASON = "a run with declared task outputs that does not hit the cache for every task, or takes a flag";
+/** The reason it gives for an output it cannot resolve as Node does (or that reaches into another project). */
+const FORM_REASON = "a declared task output the binary cannot resolve as Node does";
+
+/** The reason it gives for a glob output on a Node whose `fs.glob` it does not follow. */
+const GLOB_NODE_REASON = "a glob among the declared task outputs on a Node the binary does not follow";
+
+/** The reason it gives for a hit that restores outputs in a run that is not only hits, or takes a flag. */
+const BESIDE_MISS_REASON = "a cache hit that restores outputs in a run that is not only hits, or that takes a flag";
 
 /** The reason it gives for a hit it cannot restore as Node does. */
 const RESTORE_REASON = "a cache hit whose outputs the binary cannot restore as Node does";
@@ -306,6 +318,68 @@ const configIsRead = (root: string): boolean => {
         && Object.keys(task).every((key) => key === "outputs" || key === "description")
         && (task.outputs ?? []).every((output) => typeof output === "string" && output !== "" && !output.startsWith("!"))
     );
+};
+
+/** The outputs of `tasks.build` in the `vis.config.ts` written by `configOf`, `{projectRoot}` and `{projectName}` expanded for `project`. */
+const outputsOf = (root: string, project = "p1"): string[] => {
+    const found = /\{ tasks: \{ build: (.*) \} \};/s.exec(readFileSync(join(root, "vis.config.ts"), "utf8"));
+    const task = JSON.parse(found?.[1] ?? "null") as { outputs?: string[] } | null;
+
+    return (task?.outputs ?? []).map((output) => output.replaceAll("{projectRoot}", `packages/${project}`).replaceAll("{projectName}", project));
+};
+
+/** The names before the first one with a glob character, as `static_prefix` of the resolver reads them. */
+const staticPrefix = (text: string): string => {
+    const parts: string[] = [];
+
+    for (const part of text.split("/")) {
+        if (part === "" || part === ".") {
+            continue;
+        }
+
+        if (/[*?[\]{}]/.test(part)) {
+            break;
+        }
+
+        parts.push(part);
+    }
+
+    return parts.join("/");
+};
+
+/**
+ * What the binary does with a run of `root` that misses: `undefined` when it runs the tasks and stores their outputs
+ * itself, else the reason it hands the run over for. This mirrors `settle_outputs` and the Node check of `miss.rs`.
+ */
+const missVerdict = (root: string): string | undefined => {
+    if (!configIsRead(root)) {
+        return CONFIG_REASON;
+    }
+
+    const projects = readdirSync(join(root, "packages")).toSorted();
+    let hasGlob = false;
+
+    for (const project of projects) {
+        const outputs = outputsOf(root, project);
+        const form = nativeRunOutputsForm(outputs);
+
+        if (!form.supported) {
+            return FORM_REASON;
+        }
+
+        hasGlob ||= form.hasGlob;
+
+        for (const output of outputs) {
+            const prefix = staticPrefix(output);
+
+            // Never from the workspace root (it reaches the cache and `.vis`), and in a run of several tasks never outside the project.
+            if (prefix === "" || prefix === ".vis" || prefix.startsWith("node_modules") || (projects.length > 1 && !prefix.startsWith(`packages/${project}/`))) {
+                return FORM_REASON;
+            }
+        }
+    }
+
+    return hasGlob && !nativeRunGlobNodeProven(process.version) ? GLOB_NODE_REASON : undefined;
 };
 
 // In CI the reasons are asserted anyway, so a runner where the binary hands every run over for the npm reason fails.
@@ -379,7 +453,7 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
      * The binary hands `vis run build` to Node before any task starts: the stub answers, and the workspace (its
      * outputs, its cache, its summary, the run log) is left exactly as it was.
      */
-    const expectHandedOver = (root: string, reason = configIsRead(root) ? MISS_REASON : CONFIG_REASON, args = ["run", "build"]): void => {
+    const expectHandedOver = (root: string, reason = configIsRead(root) ? (missVerdict(root) ?? FORM_REASON) : CONFIG_REASON, args = ["run", "build"]): void => {
         const before = snapshot(root);
 
         takeDeclines();
@@ -448,7 +522,8 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             for (const item of readdirSync(join(root, relative)).toSorted()) {
                 const path = relative === "" ? item : `${relative}/${item}`;
 
-                if (path === ".vis") {
+                // The restore keeps its lock files in `.outputs-locks` beside the cache entries: bookkeeping like `.vis`.
+                if (path === ".vis" || item === ".outputs-locks") {
                     continue;
                 }
 
@@ -521,20 +596,150 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
         }
     };
 
+    /** A nanosecond clock reading (`date +%s%N`), which a task that writes new content each run writes differently on each side. */
+    const maskStamps = (text: string): string => text.replaceAll(/\b\d{19}\b/g, "STAMP");
+
+    /** The files of a tree with their modes and contents (no mtimes: a run that stores writes its own), but for `.vis` and `node_modules`, which are compared on their own. */
+    const workspaceFiles = (root: string): string[] =>
+        readdirSync(root)
+            .filter((name) => name !== ".vis" && name !== "node_modules")
+            .toSorted()
+            .flatMap((name) => tree(root, name))
+            .map((line) => maskStamps(line));
+
     /**
-     * Runs `build` with Node `times` times in `root`, after the binary handed the fresh workspace over (a miss reaches
-     * Node), and the binary again once the last run stored its entry: a hit is native where the binary reads the
-     * config, and still Node's where it does not. A last run that stored no entry is a miss again.
+     * The tar bytes of an archive with the checksum and the mtime of each header zeroed: two runs write the files at
+     * different times, so those two fields are the only part of the archive that may differ.
+     */
+    const normaliseTar = (compressed: Buffer): string => {
+        const tar = brotliDecompressSync(compressed);
+        const parts: Buffer[] = [];
+        let offset = 0;
+
+        while (offset + 512 <= tar.length) {
+            const header = Buffer.from(tar.subarray(offset, offset + 512));
+
+            if (header.every((byte) => byte === 0)) {
+                parts.push(header);
+                offset += 512;
+
+                continue;
+            }
+
+            const size = Number.parseInt(header.toString("utf8", 124, 135).replace(/\0.*$/, "").trim() || "0", 8);
+
+            header.fill(0, 136, 156);
+            parts.push(header, tar.subarray(offset + 512, offset + 512 + Math.ceil(size / 512) * 512));
+            offset += 512 + Math.ceil(size / 512) * 512;
+        }
+
+        return maskStamps(Buffer.concat(parts).toString("latin1"));
+    };
+
+    /** Each committed entry with its files: text as it is, an archive by its normalised content. */
+    const entryState = (root: string): { files: [string, string][]; name: string }[] =>
+        entries(root).map(({ files, name }) => {
+            return {
+                files: files.map((file): [string, string] => {
+                    const bytes = readFileSync(join(cacheDirectory(root), name, file));
+
+                    return [file, file === "outputs.tar.br" ? normaliseTar(bytes) : bytes.toString("utf8")];
+                }),
+                name,
+            };
+        });
+
+    /**
+     * The same invocation through Node and through the binary, each in a copy of `root`, for a run that misses (or takes
+     * `--no-cache`): the binary runs the task itself and stores its outputs. Its stdout, stderr, exit code, summary, the
+     * files the run left and the entry it stored (every file, the archive by content) equal Node's, no swap path is left,
+     * and Node hits the entry the binary stored, restoring what it holds to the tree Node's own entry gives. `root` is
+     * left as it was found.
+     */
+    const expectNativeMissEqualsNode = (root: string, args = ["run", "build"]): void => {
+        counter += 1;
+
+        const nodeRoot = join(paths.scratch, `miss-node-${String(counter)}`);
+        const nativeRoot = join(paths.scratch, `miss-native-${String(counter)}`);
+
+        copyTree(root, nodeRoot);
+        copyTree(root, nativeRoot);
+
+        const node = runNode(nodeRoot, args);
+
+        takeDeclines();
+
+        const native = capture(binary as string, args, { cwd: nativeRoot, env: nativeEnvironment() });
+        const declines = takeDeclines();
+
+        expect(declines).toBe("");
+        expect(native.stdout).not.toContain(marker);
+
+        const text = (value: string, directory: string): string => mask(value.replaceAll(directory, "ROOT"));
+
+        expect(text(native.stdout, nativeRoot)).toBe(text(node.stdout, nodeRoot));
+        expect(text(native.stderr, nativeRoot)).toBe(text(node.stderr, nodeRoot));
+        expect(native.status).toBe(node.status);
+        expect(normaliseSummary(readSummaryText(nativeRoot))).toBe(normaliseSummary(readSummaryText(nodeRoot)));
+        expect(entryState(nativeRoot)).toStrictEqual(entryState(nodeRoot));
+        expect(workspaceFiles(nativeRoot)).toStrictEqual(workspaceFiles(nodeRoot));
+        expect(leftovers(nativeRoot).filter((path) => !path.includes(".trash-"))).toStrictEqual(leftovers(nodeRoot).filter((path) => !path.includes(".trash-")));
+
+        // Node restores what each side stored: every path of the manifest is removed, and Node's next run hits.
+        const afterRestore = (directory: string): { after: string[]; statuses: (string | undefined)[] } | undefined => {
+            const manifests = entries(directory).flatMap((entry) => entry.manifest ?? []);
+
+            if (manifests.length === 0) {
+                return undefined;
+            }
+
+            for (const path of manifests) {
+                rmSync(join(directory, path), { force: true, recursive: true });
+            }
+
+            const hit = runNode(directory);
+
+            return { after: workspaceFiles(directory), statuses: [hit.task?.cacheStatus] };
+        };
+
+        const restored = afterRestore(nativeRoot);
+
+        expect(restored).toStrictEqual(afterRestore(nodeRoot));
+
+        if (restored !== undefined) {
+            expect(restored.statuses).toStrictEqual(["HIT"]);
+        }
+
+        removeTree(nodeRoot);
+        removeTree(nativeRoot);
+    };
+
+    /** A run that misses: native where the binary stores the outputs as Node does, else Node's, handed over before the task starts. */
+    const expectMiss = (root: string, args = ["run", "build"]): void => {
+        const verdict = missVerdict(root);
+
+        if (verdict === undefined) {
+            expectNativeMissEqualsNode(root, args);
+        } else {
+            expectHandedOver(root, verdict, args);
+        }
+    };
+
+    /**
+     * Runs `build` with Node `times` times in `root`, after the binary answered the fresh workspace (a miss: natively
+     * for the forms it stores, else it handed it to Node), and the binary again once the last run stored its entry: a
+     * hit is native where the binary reads the config, and still Node's where it does not. A last run that stored no
+     * entry is a miss again.
      */
     const runNodeTimes = (root: string, times: number, endsInHit = true) => {
-        expectHandedOver(root);
+        expectMiss(root);
 
         const results = Array.from({ length: times }, () => runNode(root));
 
         if (endsInHit) {
             expectHit(root);
         } else {
-            expectHandedOver(root);
+            expectMiss(root);
         }
 
         return results;
@@ -945,8 +1150,8 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             runNode(root, ["run", "build", "--parallel=2"]);
             rmSync(join(root, "packages/p1/dist"), { recursive: true });
             rmSync(join(root, "packages/p2/dist"), { recursive: true });
-            // With a flag the run is the miss path's, which stores no outputs yet; without one it is a run of hits.
-            expectHandedOver(root, MISS_REASON, ["run", "build", "--parallel=2"]);
+            // With a flag the run is the miss path's, where a hit that restores outputs is Node's (Node restores it beside tasks that run); without one it is a run of hits.
+            expectHandedOver(root, BESIDE_MISS_REASON, ["run", "build", "--parallel=2"]);
             expectNativeEqualsNode(root, ["run", "build"], true);
 
             const hit = runNode(root, ["run", "build", "--parallel=2"]);
@@ -1110,12 +1315,12 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             expectNativeEqualsNode(root);
         });
 
-        it("hands over `--no-cache`, which only the miss path takes, and answers `--parallel` for the one task", () => {
+        it("runs and stores again for `--no-cache` over an entry that holds outputs, and answers `--parallel` for the one task", () => {
             expect.hasAssertions();
 
             const root = stored(["{projectRoot}/dist/**"]);
 
-            expectHandedOver(root, MISS_REASON, ["run", "build", "--no-cache"]);
+            expectMiss(root, ["run", "build", "--no-cache"]);
             expectNativeEqualsNode(root, ["run", "build", "--parallel=2"]);
         });
 

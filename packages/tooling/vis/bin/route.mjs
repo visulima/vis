@@ -272,9 +272,10 @@ const RUN_NATIVE_FLAG = /^--no-cache$|^--parallel=/;
 // context (or piped outside CI, off Windows) off a terminal, with none of the variables above, from a workspace root.
 // The binary re-checks everything and hands to Node, before printing anything, a run it cannot answer: one whose tasks
 // do not all hit, unless it can run the ones that miss (unix only, and for several tasks only where no project depends
-// on another; a run of several hits over projects that depend on each other is handed over on every platform). So off
-// Windows the run may be native without a task cache, and with `--no-cache` and `--parallel=<n>` after the target.
-// Windows is answered for a run of
+// on another; a run of several hits over projects that depend on each other is handed over on every platform) and store
+// the outputs they declare (the forms and the Node versions `miss.rs` accepts; the binary reads the config, which this
+// check does not). So off Windows the run may be native without a task cache, and with `--no-cache` and `--parallel=<n>`
+// after the target. Windows is answered for a run of
 // hits alone, with no flag: the binary's output there was compared with the Node CLI's on Windows
 // (`tests/windows_node_parity.rs`), and what it cannot reproduce there (a toolchain pin, a task order the file system
 // decides) it hands back like any other miss.

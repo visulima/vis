@@ -137,6 +137,35 @@ pub fn native_run_write_outputs(
     }
 }
 
+/// The workspace-relative paths `resolveOutputs(workspace_root, outputs)` returns, as the native `vis run` resolves a
+/// task's outputs after it ran; `null` when one of the outputs is a form it leaves to Node (nothing is read then).
+#[napi(catch_unwind)]
+pub fn native_run_resolve_outputs(workspace_root: String, outputs: Vec<String>) -> Option<Vec<String>> {
+    core::resolve_outputs(std::path::Path::new(&workspace_root), &outputs)
+}
+
+/// Whether the native `vis run` resolves `outputs` itself (`true`) or leaves a run that declares them to Node, and
+/// whether one of them is a glob, which also needs a Node whose `fs.glob` it follows.
+#[napi(object)]
+pub struct NativeRunOutputsForm {
+    pub supported: bool,
+    pub has_glob: bool,
+}
+
+#[napi(catch_unwind)]
+pub fn native_run_outputs_form(outputs: Vec<String>) -> NativeRunOutputsForm {
+    match core::outputs_form(&outputs) {
+        Some(form) => NativeRunOutputsForm { supported: true, has_glob: form.has_glob },
+        None => NativeRunOutputsForm { supported: false, has_glob: false },
+    }
+}
+
+/// Whether `version` (`process.version`) is a Node whose `fs.glob` the native glob resolver follows.
+#[napi(catch_unwind)]
+pub fn native_run_glob_node_proven(version: String) -> bool {
+    core::glob_behaviour_proven(&version)
+}
+
 /// The answer of `native_run_restore_outputs`: `restored` is what `Cache.restoreOutputs`
 /// returns, and `error` says why it is `false`.
 #[napi(object)]

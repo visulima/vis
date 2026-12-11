@@ -556,6 +556,26 @@ export interface NativeRunTaskKeys {
     notReproducible?: string;
 }
 
+/** Whether `version` (`process.version`) is a Node whose `fs.glob` the native glob resolver follows. */
+export declare function nativeRunGlobNodeProven(version: string): boolean;
+
+/**
+ * Whether the native `vis run` resolves `outputs` itself (`true`) or leaves a run that declares them to Node, and
+ * whether one of them is a glob, which also needs a Node whose `fs.glob` it follows.
+ */
+export interface NativeRunOutputsForm {
+    supported: boolean;
+    hasGlob: boolean;
+}
+
+export declare function nativeRunOutputsForm(outputs: Array<string>): NativeRunOutputsForm;
+
+/**
+ * The workspace-relative paths `resolveOutputs(workspace_root, outputs)` returns, as the native `vis run` resolves a
+ * task's outputs after it ran; `null` when one of the outputs is a form it leaves to Node (nothing is read then).
+ */
+export declare function nativeRunResolveOutputs(workspaceRoot: string, outputs: Array<string>): Array<string> | null;
+
 /**
  * Writes the cache entry of a task without outputs to `cache_dir` as `Cache.put` would, and
  * returns the failure message (`cache write failed: ...`), or `null` once it is written and
