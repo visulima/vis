@@ -213,37 +213,71 @@ const collectProjectFacts = (initialTasks: Task[], options: CreateTaskGraphOptio
     }
 
     const existing = [...names].filter((name) => Boolean(workspace.projects[name]));
-    const dependsOnOf = (projectName: string, targetName: string): (string | TargetDependencyConfig)[] =>
-        workspace.projects[projectName]?.targets?.[targetName]?.dependsOn ?? targetDefaults?.[targetName]?.dependsOn ?? [];
+
+    // The projects that can answer each target name, so the facts cover only the pairs a target or a `tasks` default
+    // exists for: a narrow run in a workspace where every target depends on a differently named one stays linear. A
+    // name only a non-enumerable inherited property answers (`constructor`, a custom prototype) checks every project.
+    const answering = new Map<string, string[]>();
+    const everyProject: string[] = [];
+
+    for (const projectName of existing) {
+        const targets = workspace.projects[projectName]?.targets;
+
+        if (!targets) {
+            continue;
+        }
+
+        const prototype = Object.getPrototypeOf(targets) as unknown;
+
+        if (prototype !== Object.prototype && prototype !== null) {
+            everyProject.push(projectName);
+
+            continue;
+        }
+
+        for (const targetName of Object.getOwnPropertyNames(targets)) {
+            const list = answering.get(targetName);
+
+            if (list) {
+                list.push(projectName);
+            } else {
+                answering.set(targetName, [projectName]);
+            }
+        }
+    }
+
+    const projectsFor = (targetName: string): string[] =>
+        targetDefaults?.[targetName] !== undefined || targetName in Object.prototype
+            ? existing
+            : [...(answering.get(targetName) ?? []), ...everyProject];
     const targetNames = new Set(initialTasks.map((task) => task.target.target));
-    const rules = new Map<string, NativeDependsOnRule[]>();
+    const facts = new Map<string, NativeTargetFacts[]>();
 
     for (const targetName of targetNames) {
-        for (const projectName of existing) {
-            const projectRules = dependsOnOf(projectName, targetName).map((dep) => toNativeRule(dep));
+        for (const projectName of projectsFor(targetName)) {
+            const project = workspace.projects[projectName];
+            const dependsOn = (project?.targets?.[targetName]?.dependsOn ?? targetDefaults?.[targetName]?.dependsOn ?? []).map((dep) => toNativeRule(dep));
+            const has = projectHasTarget(project, targetName, targetDefaults);
 
-            rules.set(`${projectName}\0${targetName}`, projectRules);
-
-            for (const rule of projectRules) {
+            for (const rule of dependsOn) {
                 targetNames.add(rule.target);
+            }
+
+            if (has || dependsOn.length > 0) {
+                const list = facts.get(projectName);
+
+                if (list) {
+                    list.push({ dependsOn, has, name: targetName });
+                } else {
+                    facts.set(projectName, [{ dependsOn, has, name: targetName }]);
+                }
             }
         }
     }
 
     return [...names].map((name) => {
         const project = workspace.projects[name];
-        const targets: NativeTargetFacts[] = [];
-
-        if (project) {
-            for (const targetName of targetNames) {
-                const has = projectHasTarget(project, targetName, targetDefaults);
-                const dependsOn = rules.get(`${name}\0${targetName}`) ?? [];
-
-                if (has || dependsOn.length > 0) {
-                    targets.push({ dependsOn, has, name: targetName });
-                }
-            }
-        }
+        const targets = facts.get(name) ?? [];
 
         return { exists: Boolean(project), name, own: Object.hasOwn(workspace.projects, name), targets };
     });

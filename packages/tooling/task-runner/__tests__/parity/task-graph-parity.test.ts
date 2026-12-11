@@ -174,6 +174,37 @@ describe("task graph parity with the TypeScript implementation", () => {
         expect(seen.forwarded).toBeGreaterThan(0);
     });
 
+    it("finds the targets a project only answers through a prototype or a non-enumerable property", () => {
+        expect.hasAssertions();
+
+        const inherited = Object.create({ build: { command: "inherited", dependsOn: ["prepare-b"] } }) as Record<string, TargetConfiguration>;
+        const hidden: Record<string, TargetConfiguration> = { "prepare-b": { command: "prepare" } };
+
+        Object.defineProperty(hidden, "build", { enumerable: false, value: { command: "hidden", dependsOn: ["prepare-b", "^build"] } });
+
+        const workspace = {
+            projects: {
+                a: { name: "a", root: "packages/a", targets: { build: { command: "build", dependsOn: ["prepare-a", "^build", { projects: "*", target: "toString" }] }, "prepare-a": { command: "prepare" } } },
+                b: { name: "b", root: "packages/b", targets: hidden },
+                c: { name: "c", root: "packages/c", targets: inherited },
+                d: { name: "d", root: "packages/d", targets: Object.create(null) as Record<string, TargetConfiguration> },
+            },
+            version: 2,
+        } as WorkspaceConfiguration;
+        const dependencies: ProjectGraph["dependencies"] = {
+            a: [{ source: "a", target: "b", type: "static" }, { source: "a", target: "c", type: "static" }],
+            b: [{ source: "b", target: "d", type: "static" }],
+        };
+        const fixture: Fixture = {
+            options: { projectGraph: { dependencies, nodes: {} }, targetDefaults: Object.create(null) as Fixture["options"]["targetDefaults"], workspace },
+            seeds: ["build", "constructor"].map((target) => ({ id: `a:${target}`, overrides: {}, projectRoot: "packages/a", target: { project: "a", target } } as Task)),
+        };
+        const native = build(createTaskGraph, fixture);
+
+        expect(native).toStrictEqual(build(legacyCreateTaskGraph, fixture));
+        expect(native.taskOrder).toStrictEqual(expect.arrayContaining(["b:build", "b:prepare-b", "c:build"]));
+    });
+
     it("answers the graph queries the same way", () => {
         expect.hasAssertions();
 
