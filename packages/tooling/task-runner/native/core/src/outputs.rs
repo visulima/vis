@@ -570,7 +570,9 @@ fn failed(step: &str, detail: impl fmt::Display) -> RestoreError {
 ///   is removed and the old tree is moved back; a `.restoring-<id>` is removed. A destination that exists
 ///   with its `.restoring-<id>` still beside it was made by someone else: nothing there is touched and the
 ///   journal stays. So does the journal of a destination an earlier journal of the same pass already
-///   restored, and one whose move back failed.
+///   restored, and one whose move back failed;
+/// - **rolled back** (a restore that failed, was undone in its own process, and could not move a backup
+///   back): the backup is moved back into a destination that is missing, and nothing is removed.
 ///
 /// A journal is acted on only when it names what a restore of this workspace writes (see `is_trustworthy`).
 ///
@@ -817,14 +819,14 @@ fn restore_locked(
         remove_tree(&swap.backup);
     }
 
-    // The journal goes when nothing it names is left; a kept backup keeps it, so that the next restore moves the backup back.
+    // The journal goes when nothing it names is left. A kept backup keeps it, so that the next restore moves the backup
+    // back; after a failure it is marked rolled back, because the prepared tree is gone by now and nothing else says
+    // that a destination which exists later was not made by the swap.
     if let Some(journal) = &run.journal {
-        if run
-            .swaps
-            .iter()
-            .all(|swap| fs::symlink_metadata(&swap.backup).is_err() && fs::symlink_metadata(&swap.prepared).is_err())
-        {
+        if run.swaps.iter().all(|swap| !exists(&swap.backup) && !exists(&swap.prepared)) {
             journal.remove();
+        } else if result.is_err() {
+            let _ = fs::rename(journal.pending(), journal.rolled_back());
         }
     }
 
@@ -961,9 +963,15 @@ impl JournalFile {
         self.dir.join(format!("{JOURNAL_PREFIX}{}.committed", self.id))
     }
 
+    /// A swap that failed and was rolled back, except for a backup that could not be moved back.
+    fn rolled_back(&self) -> PathBuf {
+        self.dir.join(format!("{JOURNAL_PREFIX}{}.rolledback", self.id))
+    }
+
     fn remove(&self) {
         let _ = fs::remove_file(self.pending());
         let _ = fs::remove_file(self.committed());
+        let _ = fs::remove_file(self.rolled_back());
     }
 }
 
@@ -1051,23 +1059,24 @@ fn read_journal(path: &Path) -> Option<Journal> {
 /// (see "Recovery" on [`restore_outputs`]). A journal whose other lock files are held, by an owner that is alive, is left.
 fn recover(dir: &Path, workspace_root: &Path, held: &Held) {
     let Ok(listing) = fs::read_dir(dir) else { return };
-    let mut found: Vec<(Journal, bool, PathBuf)> = Vec::new();
+    let mut found: Vec<(Journal, JournalState, PathBuf)> = Vec::new();
 
     for child in listing.flatten() {
         let path = child.path();
         let name = child.file_name();
         let Some(name) = name.to_str().filter(|name| name.starts_with(JOURNAL_PREFIX)) else { continue };
-        let committed = name.ends_with(".committed");
-
-        if !committed && !name.ends_with(".json") {
-            continue;
-        }
+        let state = match name.rsplit('.').next() {
+            Some("json") => JournalState::Pending,
+            Some("committed") => JournalState::Committed,
+            Some("rolledback") => JournalState::RolledBack,
+            _ => continue,
+        };
 
         let id = name.trim_start_matches(JOURNAL_PREFIX).split('.').next().unwrap_or_default();
 
         if let Some(journal) = read_journal(&path).filter(|journal| is_trustworthy(journal, id, workspace_root)) {
             if journal.buckets.iter().any(|index| held.holds(&lock_file("dest", *index))) {
-                found.push((journal, committed, path));
+                found.push((journal, state, path));
             }
         }
     }
@@ -1077,7 +1086,7 @@ fn recover(dir: &Path, workspace_root: &Path, held: &Held) {
 
     let mut restored: HashSet<PathBuf> = HashSet::new();
 
-    for (journal, committed, path) in &found {
+    for (journal, state, path) in &found {
         let mut taken = Vec::new();
         let mut free = true;
 
@@ -1105,7 +1114,12 @@ fn recover(dir: &Path, workspace_root: &Path, held: &Held) {
         let mut resolved = true;
 
         for swap in &journal.swaps {
-            resolved &= if *committed { finish(swap) } else { undo(swap, &mut restored) };
+            resolved &= match state {
+                JournalState::Committed => finish(swap),
+                JournalState::Pending | JournalState::RolledBack => {
+                    undo(swap, *state == JournalState::RolledBack, &mut restored)
+                }
+            };
         }
 
         if resolved {
@@ -1141,6 +1155,17 @@ fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
+/// Where a swap the journal records had got to.
+#[derive(Clone, Copy, PartialEq)]
+enum JournalState {
+    /// Written before the first rename: the swap may be half way through.
+    Pending,
+    /// Every destination was installed: the old trees are garbage.
+    Committed,
+    /// The swap failed and was undone in its own process; only a backup it could not move back is left.
+    RolledBack,
+}
+
 /// A committed swap: its old tree is garbage.
 fn finish(swap: &JournalSwap) -> bool {
     remove_tree(&swap.backup);
@@ -1149,18 +1174,20 @@ fn finish(swap: &JournalSwap) -> bool {
     !exists(&swap.backup) && !exists(&swap.prepared)
 }
 
-/// An uncommitted swap, one destination of it: the old tree comes back. `false` when something stays
-/// that the journal still has to account for.
-fn undo(swap: &JournalSwap, restored: &mut HashSet<PathBuf>) -> bool {
+/// An uncommitted swap, one destination of it: the old tree comes back. After a `rolled_back` swap that only
+/// happens into a missing destination, since the swap's own tree is gone and one that exists is someone else's.
+/// `false` when something stays that the journal still has to account for.
+fn undo(swap: &JournalSwap, rolled_back: bool, restored: &mut HashSet<PathBuf>) -> bool {
     if exists(&swap.backup) {
         if restored.contains(&swap.destination) {
             return false;
         }
 
         if exists(&swap.destination) {
-            // The prepared tree is gone only when the swap installed it. One that is still there means this
-            // destination was made by someone else after the kill: it stays, and so does the old tree.
-            if exists(&swap.prepared) {
+            // A swap that was killed has installed this destination when its prepared tree is gone. One that is
+            // still there, or a swap that was rolled back (which removed it), means someone else made this
+            // destination: it stays, and so does the old tree.
+            if rolled_back || exists(&swap.prepared) {
                 return false;
             }
 
@@ -3559,6 +3586,41 @@ mod tests {
         assert_eq!(fs::read_to_string(workspace.join("a/dist/f")).unwrap(), "old");
         assert_no_leftovers(&cleanup.0);
         assert_eq!(journals(&entry), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_destination_made_after_a_failed_rollback_is_not_replaced_by_the_kept_backup() {
+        let Fixture { workspace, entry, cleanup: _cleanup } = fixture("rollback-kept-then-rebuilt");
+
+        put(&workspace, "a/dist/f", "new");
+        store(&workspace, &entry, &["a/dist"]).unwrap();
+        put(&workspace, "a/dist/f", "old");
+
+        // The install fails, and so does moving the backup back: the prepared tree is gone, the backup is kept.
+        let outcome = restore_with(&workspace, &entry, RestoreOptions::default(), &|from, to| {
+            if from.to_string_lossy().contains(".restoring-") || from.to_string_lossy().contains(".old-") {
+                return Err(io::Error::other("injected"));
+            }
+
+            fs::rename(from, to)
+        });
+
+        assert!(outcome.is_err());
+
+        // The same state as a kill after the install, except that this one is known to be a rollback: a build
+        // makes the destination again, and no later restore may take it for the swap's own tree.
+        put(&workspace, "a/dist/rebuilt", "built after the failed restore");
+        corrupt_archive(&entry);
+
+        assert!(restore(&workspace, &entry).is_err());
+        assert_eq!(fs::read_to_string(workspace.join("a/dist/rebuilt")).unwrap(), "built after the failed restore");
+
+        let kept: Vec<String> =
+            names(&workspace.join("a")).into_iter().filter(|name| name.starts_with("dist.old-")).collect();
+
+        assert_eq!(kept.len(), 1);
+        assert_eq!(fs::read_to_string(workspace.join("a").join(&kept[0]).join("f")).unwrap(), "old");
+        assert_eq!(journals(&entry).len(), 1);
     }
 
     #[test]
