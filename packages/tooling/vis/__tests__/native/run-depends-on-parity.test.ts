@@ -41,6 +41,7 @@ const { version } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "
 const CONFIG_REASON = "a vis.config with a setting that can change a cached run";
 
 /** The reason for a run of several tasks that misses the cache or takes a flag when projects depend on each other. */
+const HIT_DEPENDENCIES_REASON = "a run of several cached tasks in a workspace whose projects depend on each other";
 const MISS_DEPENDENCIES_REASON = "a run of several tasks that misses the cache or takes a flag, in a workspace whose projects depend on each other";
 
 /** The reason for a run that declares outputs and does not hit for every task, or takes a flag (checked before the edges). */
@@ -476,19 +477,9 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
 
     const runLog = (root: string): string[] => (existsSync(join(root, "runs.log")) ? readFileSync(join(root, "runs.log"), "utf8").split("\n").filter(Boolean) : []);
 
-    /**
-     * A run of hits that the binary answers today, in a workspace whose project edges do not decide the order (a cycle:
-     * both projects have the same depth): status 0, no decline, and the lines equal Node's as a set, since tasks that run
-     * side by side end in no fixed order.
-     */
-    const expectAnswersHits = (root: string): void => {
-        const node = runNode(copyTree(root));
-        const native = runNative(copyTree(root), ["run", "build"]);
-
-        expect(native.declines).toBe("");
-        expect(native.status).toBe(0);
-        expect(native.stdout).not.toContain(marker);
-        expect(mask(native.stdout).split("\n").toSorted()).toStrictEqual(node.stdout.split("\n").toSorted());
+    /** A run of hits over project edges: handed over before any task starts, whatever the shape of the edges. */
+    const expectHandsHitsOver = (root: string): void => {
+        expectHandedOver(root, ["run", "build"], HIT_DEPENDENCIES_REASON);
     };
 
     const CHAIN = { a: project("a"), b: project("b", ["a"]), c: project("c", ["b"]) };
@@ -568,7 +559,8 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expectHandedOverWithFlags(root, MISS_DEPENDENCIES_REASON);
             runNode(root);
 
-            // Every task hits: with no flag the binary answers (see the next case); each flag hands the run over.
+            // Every task hits: with no flag the run is handed over for the project edges (see the next case); each flag
+            // hands it over for the miss path's reason.
             for (const flags of FLAG_VARIANTS.slice(1)) {
                 expectHandedOver(root, ["run", "build", ...flags], MISS_DEPENDENCIES_REASON);
             }
@@ -578,11 +570,9 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expectHandedOver(root, ["run", "build"], MISS_DEPENDENCIES_REASON);
         });
 
-        // KNOWN DIVERGENCE, pinned as it is today and not loosened to a set. The plan says `projects_are_independent` keeps
-        // project edges out of the native run; on unix it only gates the miss path. A run of hits is answered natively in
-        // project order, where Node starts the deepest project first. The change that ports the scheduler's order flips the
-        // binary's lines below to Node's.
-        it("answers a run of hits in project order, where Node starts the deepest project first", () => {
+        // Node starts the deepest project first, which the binary's fixed order for a run of hits (project order) does not
+        // follow, so a run of several cached tasks over project edges is Node's, on every platform.
+        it("hands a run of hits over, where Node starts the deepest project first", () => {
             expect.hasAssertions();
 
             const root = workspace(FIVE);
@@ -590,17 +580,9 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             runNode(root);
 
             const node = runNode(copyTree(root));
-            const native = runNative(copyTree(root), ["run", "build"]);
-            const nativeEvents = eventsOf(mask(native.stdout));
 
-            expect(native.declines).toBe("");
-            expect(native.status).toBe(0);
-            expect(native.stdout).not.toContain(marker);
-            expect(firstBatch(nativeEvents)).toStrictEqual(["a:build", "b:build", "c:build"]);
-            expect(startOrder(nativeEvents)).toStrictEqual(["a:build", "b:build", "c:build", "d:build", "e:build"]);
             expect(startOrder(node.events)).toStrictEqual(["e:build", "d:build", "c:build", "b:build", "a:build"]);
-            // The same tasks end with the same marks; only the order differs.
-            expect(endSet(nativeEvents)).toStrictEqual(endSet(node.events));
+            expectHandsHitsOver(root);
         });
 
         it("keeps a project-edge cycle on devDependencies out of the task graph in Node, and hands a miss over", () => {
@@ -618,7 +600,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(startOrder(node.events)).toStrictEqual(["a:build", "b:build"]);
 
             expectHandedOver(root, ["run", "build", "--parallel=1"], MISS_DEPENDENCIES_REASON);
-            expectAnswersHits(root);
+            expectHandsHitsOver(root);
         });
     });
 
@@ -1286,7 +1268,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(startOrder(run.events)).toStrictEqual(["a:build", "b:build"]);
 
             expectHandedOver(root, ["run", "build", "--parallel=1"], MISS_DEPENDENCIES_REASON);
-            expectAnswersHits(root);
+            expectHandsHitsOver(root);
         });
     });
 
@@ -1384,7 +1366,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(runLog(root)).toStrictEqual(["a", "b"]);
         });
 
-        it("answers a run of hits with project edges and plain outputs natively, in project order, and hands every other state over", () => {
+        it("hands a run of hits with project edges and plain outputs over, and every other state with it", () => {
             expect.hasAssertions();
 
             // Outputs without dependsOn read as plain `outputs`, which the binary answers on a hit (see the outputs suite).
@@ -1402,15 +1384,10 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expectHandedOver(root, ["run", "build", "--parallel=1"], OUTPUTS_REASON);
 
             const node = runNode(copyTree(root));
-            const native = runNative(copyTree(root), ["run", "build"]);
-            const nativeEvents = eventsOf(mask(native.stdout));
 
-            // KNOWN DIVERGENCE (see the first describe): the same order difference as without outputs.
-            expect(native.declines).toBe("");
-            expect(native.status).toBe(0);
-            expect(startOrder(nativeEvents)).toStrictEqual(["a:build", "b:build"]);
+            // The same order difference as without outputs: the hit is handed over for the project edges.
             expect(startOrder(node.events)).toStrictEqual(["b:build", "a:build"]);
-            expect(endSet(nativeEvents)).toStrictEqual(endSet(node.events));
+            expectHandsHitsOver(root);
         });
     });
 });
