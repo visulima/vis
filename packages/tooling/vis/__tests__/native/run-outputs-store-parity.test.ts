@@ -669,6 +669,38 @@ describe.skipIf(!runnable)("vis run, tasks that miss under declared outputs: nat
             expect(entries(nativeRoot)).toHaveLength(2);
         });
 
+        it("starts the next task as soon as one has ended and its entry is written, with no wait between them", () => {
+            expect.hasAssertions();
+
+            // 25 trivial tasks one after the other. A task that ends with exit 1 stores no entry, one that ends with exit 0 does;
+            // the scheduler must wake for the stored entry as it does for the end of a task, so the second run costs only the
+            // writing of its entries more than the first. A wait of one poll (10 ms) after each task shows as 250 ms and more.
+            const names = Array.from({ length: 25 }, (_, index) => `t${String(index).padStart(2, "0")}`);
+            const roots = {
+                failing: workspace(Object.fromEntries(names.map((name) => [name, "exit 1"])), { "vis.config.ts": configOf(["{projectRoot}/dist"]) }),
+                stored: workspace(Object.fromEntries(names.map((name) => [name, "true"])), { "vis.config.ts": configOf(["{projectRoot}/dist"]) }),
+            };
+            // The fastest of three runs of a fresh copy, so one slow start does not decide.
+            const fastest = (root: string): number => {
+                const times = Array.from({ length: 3 }, () => {
+                    const directory = copy(root);
+                    const started = performance.now();
+                    const native = runNative(directory, ["run", "build", "--parallel=1"]);
+                    const elapsed = performance.now() - started;
+
+                    expect(native.stdout).not.toContain(marker);
+
+                    return elapsed;
+                });
+
+                return Math.min(...times);
+            };
+            const failing = fastest(roots.failing);
+            const stored = fastest(roots.stored);
+
+            expect(stored).toBeLessThan(failing + 300);
+        });
+
         it("restores the outputs of a task that starts after the first batch and finds its entry, like Node", () => {
             expect.hasAssertions();
 

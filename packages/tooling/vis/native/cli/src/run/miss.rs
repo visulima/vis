@@ -706,6 +706,13 @@ fn print(stream: &mut impl Write, text: &str) {
     let _ = stream.write_all(text.as_bytes()).and_then(|()| stream.flush());
 }
 
+/// What reaches the scheduler: a task that ended, or the entry of one that ended being written. One channel carries
+/// both, so the scheduler wakes for either at once and never polls for one while it waits for the other.
+enum Event {
+    Ran(usize, Ran),
+    Stored(usize, Stored),
+}
+
 /// A task the runtime thread starts.
 struct Start {
     index: usize,
@@ -715,12 +722,15 @@ struct Start {
 /// Starts the thread that runs the tasks, each through a runner of its own as the Node executor starts each task
 /// (`runConcurrently` with one command), and sends back what each did with its index. The thread keeps running the
 /// tasks while this one hashes, writes and prints, as the runner of the Node addon keeps reading a task's pipes while
-/// the Node thread is busy. `None` when the runtime or the thread cannot be made.
-fn start_runner_thread(done: std_mpsc::Sender<(usize, Ran)>) -> Option<mpsc::UnboundedSender<Start>> {
+/// the Node thread is busy. The thread is returned too: it only ends with the process, so one that has finished is one
+/// that died. `None` when the runtime or the thread cannot be made.
+fn start_runner_thread(
+    done: std_mpsc::Sender<Event>,
+) -> Option<(mpsc::UnboundedSender<Start>, std::thread::JoinHandle<()>)> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
     let (starter, mut starts) = mpsc::unbounded_channel::<Start>();
 
-    std::thread::Builder::new()
+    let thread = std::thread::Builder::new()
         .name("vis-run-tasks".to_owned())
         .spawn(move || {
             runtime.block_on(async move {
@@ -733,7 +743,7 @@ fn start_runner_thread(done: std_mpsc::Sender<(usize, Ran)>) -> Option<mpsc::Unb
                         // lost runtime thread does.
                         match tokio::spawn(run_task(start.config)).await {
                             Ok(ran) => {
-                                let _ = done.send((start.index, ran));
+                                let _ = done.send(Event::Ran(start.index, ran));
                             }
                             Err(_) => exit(1),
                         }
@@ -746,7 +756,7 @@ fn start_runner_thread(done: std_mpsc::Sender<(usize, Ran)>) -> Option<mpsc::Unb
         })
         .ok()?;
 
-    Some(starter)
+    Some((starter, thread))
 }
 
 /// The command a task runs with: its script under `/bin/sh`, in its project directory, with its own environment.
@@ -923,7 +933,7 @@ impl StoreJob {
 
 /// Records what task `index` did once it ended, and starts the writing of its entry when it exited 0 and no signal has
 /// come. Node does the same work for each task as its own promise, so another task that ends meanwhile is taken up and
-/// its slot filled; the writing runs on a thread of its own and its result comes back on `stored`, while the slot of
+/// its slot filled; the writing runs on a thread of its own and its result comes back on `events`, while the slot of
 /// the task stays taken until then. The output of the task is returned when it is over, `None` when it waits for that
 /// result in `progress.parked`.
 fn end_run(
@@ -931,7 +941,7 @@ fn end_run(
     index: usize,
     ran: Ran,
     progress: &mut Progress,
-    stored: &std_mpsc::Sender<(usize, Stored)>,
+    events: &std_mpsc::Sender<Event>,
 ) -> Option<Ran> {
     let (started, clock) = progress.started[index];
     let text = lossy(&ran.output);
@@ -960,7 +970,7 @@ fn end_run(
     };
     // The job is taken by whoever runs it: the thread, or this one when no thread can be made.
     let slot = Arc::new(Mutex::new(Some(job)));
-    let (worker_slot, sender) = (Arc::clone(&slot), stored.clone());
+    let (worker_slot, sender) = (Arc::clone(&slot), events.clone());
 
     progress.parked[index] = Some(ran);
 
@@ -971,7 +981,7 @@ fn end_run(
             // A panic in the writing must still answer, or the run would wait for it for ever.
             let result = catch_unwind(AssertUnwindSafe(|| job.run())).unwrap_or_default();
 
-            let _ = sender.send((index, result));
+            let _ = sender.send(Event::Stored(index, result));
         }
     });
 
@@ -979,7 +989,7 @@ fn end_run(
         let job = slot.lock().ok().and_then(|mut slot| slot.take());
 
         if let Some(job) = job {
-            let _ = stored.send((index, job.run()));
+            let _ = events.send(Event::Stored(index, job.run()));
         }
     }
 
@@ -1029,9 +1039,8 @@ fn finish_run(
 /// Only the runtime, its thread and the signal handlers are set up before the header: a failure there still hands the
 /// run to Node, as nothing has been printed.
 pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
-    let (done_sender, done) = std_mpsc::channel();
-    let (stored_sender, stored) = std_mpsc::channel::<(usize, Stored)>();
-    let Some(starter) = start_runner_thread(done_sender) else { super::leave_to_node(raw_args) };
+    let (events_sender, events) = std_mpsc::channel();
+    let Some((starter, runner)) = start_runner_thread(events_sender.clone()) else { super::leave_to_node(raw_args) };
 
     if !catch_signals() {
         release_signals();
@@ -1106,23 +1115,28 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
             break;
         }
 
-        // The entries written meanwhile: their tasks are over.
-        while let Ok((index, result)) = stored.try_recv() {
-            let Some(ran) = progress.parked[index].take() else { continue };
-
-            running -= 1;
-            finish_run(&mut plan, index, ran, result, &mut progress, &mut stdout, &mut stderr);
-        }
-
-        match done.recv_timeout(SIGNAL_POLL) {
-            Ok((index, ran)) => {
-                if let Some(ran) = end_run(&mut plan, index, ran, &mut progress, &stored_sender) {
+        match events.recv_timeout(SIGNAL_POLL) {
+            Ok(Event::Ran(index, ran)) => {
+                if let Some(ran) = end_run(&mut plan, index, ran, &mut progress, &events_sender) {
                     running -= 1;
                     finish_run(&mut plan, index, ran, Stored::default(), &mut progress, &mut stdout, &mut stderr);
                 }
             }
-            Err(std_mpsc::RecvTimeoutError::Timeout) => {}
-            // The runtime thread is gone (it panicked): the tasks it ran cannot be told about any more.
+            // The entry of a task is written: the task is over.
+            Ok(Event::Stored(index, result)) => {
+                if let Some(ran) = progress.parked[index].take() {
+                    running -= 1;
+                    finish_run(&mut plan, index, ran, result, &mut progress, &mut stdout, &mut stderr);
+                }
+            }
+            // Nothing came within the poll: a signal is looked at at the top of the loop, and the runtime thread, which
+            // only ends with the process, is still there (it panicked if not: the tasks it ran cannot be told about).
+            Err(std_mpsc::RecvTimeoutError::Timeout) => {
+                if runner.is_finished() {
+                    exit(1);
+                }
+            }
+            // This function holds a sender itself, so the channel does not close.
             Err(std_mpsc::RecvTimeoutError::Disconnected) => exit(1),
         }
     }
