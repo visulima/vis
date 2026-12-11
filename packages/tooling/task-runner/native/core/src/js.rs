@@ -41,7 +41,38 @@ pub fn json_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
 
     out.push('"');
+    push_escaped(&mut out, text);
+    out.push('"');
 
+    out
+}
+
+/// `json_string` of WTF-8, the bytes serde_json gives a string it decodes as bytes: a lone surrogate is written as the
+/// `\udxxx` escape `JSON.stringify` writes for it.
+pub fn json_string_wtf8(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() + 2);
+    let mut rest = bytes;
+
+    out.push('"');
+
+    // In WTF-8 a surrogate is the three bytes `ED A0..BF xx`; a UTF-8 sequence starting with `ED` continues with
+    // `80..9F`, so everything between two surrogates is UTF-8.
+    while let Some(at) = rest.windows(3).position(|window| window[0] == 0xED && window[1] >= 0xA0) {
+        push_escaped(&mut out, &String::from_utf8_lossy(&rest[..at]));
+
+        let unit = 0xD000 | (u32::from(rest[at + 1] & 0x3F) << 6) | u32::from(rest[at + 2] & 0x3F);
+
+        out.push_str(&format!("\\u{unit:04x}"));
+        rest = &rest[at + 3..];
+    }
+
+    push_escaped(&mut out, &String::from_utf8_lossy(rest));
+    out.push('"');
+
+    out
+}
+
+fn push_escaped(out: &mut String, text: &str) {
     for c in text.chars() {
         match c {
             '"' => out.push_str("\\\""),
@@ -55,10 +86,6 @@ pub fn json_string(text: &str) -> String {
             c => out.push(c),
         }
     }
-
-    out.push('"');
-
-    out
 }
 
 #[cfg(test)]

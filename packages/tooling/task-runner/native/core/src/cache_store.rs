@@ -14,7 +14,7 @@ use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 
 use crate::cache_write::unique_id;
 use crate::file_batch::mtime_ms;
-use crate::js::{json_string, parse_int};
+use crate::js::{json_string, json_string_wtf8, parse_int};
 
 /// What a complete entry stored. Text files are decoded as `readFile(…, "utf8")` decodes them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,9 +49,14 @@ const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The hash the task index of `cache_dir` holds for `task_id`, `None` when it holds none or cannot be read.
 pub fn read_task_index(cache_dir: &Path, task_id: &str) -> Option<String> {
-    let index: serde_json::Value = serde_json::from_str(&read_text(&cache_dir.join(TASK_INDEX))?).ok()?;
+    let JsValue::Object(members) = serde_json::from_str(&read_text(&cache_dir.join(TASK_INDEX))?).ok()? else {
+        return None;
+    };
 
-    index.get(task_id)?.as_str().filter(|hash| !hash.is_empty()).map(str::to_owned)
+    match members.into_iter().find(|(key, _)| key == task_id.as_bytes())? {
+        (_, JsValue::String(hash)) if !hash.is_empty() => Some(hash),
+        _ => None,
+    }
 }
 
 /// Why the index was not written.
@@ -129,11 +134,11 @@ fn update_index(cache_dir: &Path, task_id: &str, hash: &str) -> Result<(), TaskI
         _ => Vec::new(),
     };
 
-    match members.iter_mut().find(|(key, _)| key == task_id) {
+    match members.iter_mut().find(|(key, _)| key == task_id.as_bytes()) {
         Some((_, value)) => *value = JsValue::String(hash.to_owned()),
         // Assigning `__proto__` sets the prototype, which a string cannot be: the object stays as it was.
         None if task_id == "__proto__" => {}
-        None => members.push((task_id.to_owned(), JsValue::String(hash.to_owned()))),
+        None => members.push((task_id.as_bytes().to_vec(), JsValue::String(hash.to_owned()))),
     }
 
     let json = JsValue::Object(members).stringify();
@@ -150,14 +155,42 @@ fn update_index(cache_dir: &Path, task_id: &str, hash: &str) -> Result<(), TaskI
 }
 
 /// A JSON value as `JSON.parse` builds it: an object keeps its members in source order, a repeated key its first
-/// position and its last value.
+/// position and its last value. A key is WTF-8: the former TypeScript wrote a task id holding a lone surrogate as
+/// `"\ud800"`, which a `String` cannot hold, and such a key is kept as it was rather than the index read as empty.
 enum JsValue {
     Null,
     Bool(bool),
     Number(serde_json::Number),
     String(String),
     Array(Vec<JsValue>),
-    Object(Vec<(String, JsValue)>),
+    Object(Vec<(Vec<u8>, JsValue)>),
+}
+
+/// An object key, decoded as bytes, which is how serde_json accepts a lone surrogate (as WTF-8).
+struct JsKey(Vec<u8>);
+
+impl<'de> Deserialize<'de> for JsKey {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Bytes;
+
+        impl Visitor<'_> for Bytes {
+            type Value = JsKey;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a JSON string")
+            }
+
+            fn visit_bytes<E>(self, value: &[u8]) -> Result<JsKey, E> {
+                Ok(JsKey(value.to_vec()))
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<JsKey, E> {
+                Ok(JsKey(value.as_bytes().to_vec()))
+            }
+        }
+
+        deserializer.deserialize_bytes(Bytes)
+    }
 }
 
 impl<'de> Deserialize<'de> for JsValue {
@@ -210,10 +243,10 @@ impl<'de> Deserialize<'de> for JsValue {
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<JsValue, A::Error> {
-                let mut members: Vec<(String, JsValue)> = Vec::new();
-                let mut positions: HashMap<String, usize> = HashMap::default();
+                let mut members: Vec<(Vec<u8>, JsValue)> = Vec::new();
+                let mut positions: HashMap<Vec<u8>, usize> = HashMap::default();
 
-                while let Some((key, value)) = map.next_entry::<String, JsValue>()? {
+                while let Some((JsKey(key), value)) = map.next_entry::<JsKey, JsValue>()? {
                     match positions.get(&key) {
                         Some(&position) => members[position].1 = value,
                         None => {
@@ -241,11 +274,13 @@ impl JsValue {
             Self::String(text) => json_string(&text),
             Self::Array(items) => format!("[{}]", items.into_iter().map(Self::stringify).collect::<Vec<_>>().join(",")),
             Self::Object(mut members) => {
-                members.sort_by_key(|(key, _)| array_index(key).map_or((1, 0), |index| (0, index)));
+                members.sort_by_key(|(key, _)| {
+                    std::str::from_utf8(key).ok().and_then(array_index).map_or((1, 0), |index| (0, index))
+                });
 
                 let members: Vec<String> = members
                     .into_iter()
-                    .map(|(key, value)| format!("{}:{}", json_string(&key), value.stringify()))
+                    .map(|(key, value)| format!("{}:{}", json_string_wtf8(&key), value.stringify()))
                     .collect();
 
                 format!("{{{}}}", members.join(","))
@@ -387,6 +422,25 @@ mod tests {
         assert_eq!(fs::read_to_string(dir.join(TASK_INDEX)).unwrap(), r#"{"2":"y","10":"x","b":"3","a":"5","c":"4"}"#);
         assert_eq!(read_task_index(&dir, "a").as_deref(), Some("5"));
         assert_eq!(read_task_index(&dir, "missing"), None);
+    }
+
+    /// What the former TypeScript wrote for a task id with a lone surrogate, which a Rust string cannot hold.
+    #[test]
+    fn a_lone_surrogate_in_the_task_index_keeps_the_other_mappings() {
+        let dir = scratch("surrogate");
+
+        fs::write(dir.join(TASK_INDEX), r#"{"p:\ud800":"1","p:\ud83d\ude00":"2","p:build":"3"}"#).unwrap();
+
+        assert_eq!(read_task_index(&dir, "p:build").as_deref(), Some("3"));
+        assert_eq!(read_task_index(&dir, "p:\u{1f600}").as_deref(), Some("2"));
+
+        write_task_index(&dir, "p:test", "4").unwrap();
+
+        assert_eq!(
+            fs::read_to_string(dir.join(TASK_INDEX)).unwrap(),
+            r#"{"p:\ud800":"1","p:😀":"2","p:build":"3","p:test":"4"}"#
+        );
+        assert_eq!(read_task_index(&dir, "p:build").as_deref(), Some("3"));
         assert!(!dir.join(TASK_INDEX_LOCK).exists());
     }
 
