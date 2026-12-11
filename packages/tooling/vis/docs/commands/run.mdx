@@ -657,10 +657,33 @@ export default {
 - `outputs` is a list of plain strings. `{projectRoot}` and `{projectName}` are replaced as Node replaces them, and the expanded text is what the cache key covers: the list is sorted by UTF-16 code unit and otherwise taken as written, so a trailing `/`, a leading `./`, a repeated entry and an absolute path each give another key. `last-summary.json` lists them as declared. A glob or a literal path is kept as written; only the entries the cache entry holds are restored, so a file in `dist` that is not in the cached tree stays when the output is a glob (`dist/**`) and goes when it is the directory itself (`dist`).
 - Each task's outputs are restored in Node between the start line and the end line of its task, and the native run prints both after the restores, so nothing it prints tells the two apart. The swap and the rollback are the ones Node uses: the new tree is staged next to the old one, the old one is moved aside, the new one is moved in, and any failure puts every old tree back. The mode and the mtime (to the second) are restored. No line is printed for a restore.
 - A restore that fails is not an error, in Node or here: the tree stays as it was, the task is not run, the cached output is replayed, and the output and the summary read as for a restore that worked. A failed restore of a path that is a literal empty directory or a link (which the archive cannot hold) leaves the empty parent directory it made, as Node does.
-- Any other key in a `tasks` entry (`command`, `inputs`, `cache`, `dependsOn`, `hashMode`, `outputs` entries other than plain strings such as a negative `!x`, `{ auto: true }` or `@inherit`) and any other key next to `tasks` than the inert ones are Node's, as is a `project.json` target with outputs. `--no-cache`, a run in which any task misses and `--parallel=<n>` for several tasks are Node's too, because a task that runs would store its outputs.
+- Any other key in a `tasks` entry (`command`, `inputs`, `cache`, `dependsOn`, `hashMode`, `outputs` entries other than plain strings such as a negative `!x`, `{ auto: true }` or `@inherit`) and any other key next to `tasks` than the inert ones are Node's, as is a `project.json` target with outputs. A task that misses stores its outputs natively too (see [Storing outputs](#storing-outputs)); a run in which a task misses (or that takes a flag) beside a hit that has outputs to restore is Node's, because Node restores them beside the task that runs.
 - Before the first restore, the executable settles what it cannot show to be what Node does, and hands the run to Node when it does not hold: an entry whose manifest is not a list of plain paths below the workspace root, a path that reaches the cache directory or `.vis`, and, for a run of several tasks, a path outside its own project (a restore could then change the key of a task that starts later, or race another restore) or one project directory inside another.
 - A restore of a read-only directory differs from Node's: Node swaps the tree and cannot delete the old read-only copy, which it leaves next to the output as `<path>.old-<id>`; the executable restores the same tree and leaves nothing behind.
 - Windows hands every config with outputs to Node, and a restore across file systems is not exercised on either side.
+
+### Storing outputs
+
+A task that misses and exits 0 stores the files its `outputs` name in the cache entry, as Node does: the exit code and the output, then `outputs.tar.br` (the files, with their mode and mtime) and `outputs-manifest.json` (the paths they were stored under). Node reads what the executable stores and the executable reads what Node stores. The files are listed after the task ended and after the check for inputs the task changed; an output the task did not create stores nothing, and the entry is still written (a later hit then restores nothing). A task that exits non-zero, that a signal stops, or that changed its own inputs stores no outputs and no entry. Outputs that lie inside one another (`dist` and `dist/sub`) and repeated spellings of one path (`dist`, `./dist`, `dist/`) are stored once, under the outer path, as in Node.
+
+Each output is resolved as `resolveOutputs` resolves it: a text without `*`, `?`, `[`, `]`, `{` or `}` is a path, kept whole when it exists (a file, a directory with its dotfiles, or a link to either); any other text is a glob, listed by `fs.glob`'s own algorithm and kept for its regular files (a link, a dangling link and an empty directory are never listed). The executable repeats that algorithm, so a `*` that skips a name with a dot, a `**` that does not enter a dot directory or a link, a link walked only where the pattern names it, and the case folding of the platform (macOS matches wildcards without regard to case) come out the same. It answers these forms:
+
+- literal paths, with `{projectRoot}` and `{projectName}` expanded, a leading `./`, a trailing `/` or a repeated `/`;
+- globs made of names, `*`, `?`, `**`, classes of single characters and ranges (`[ab]`, `[a-z]`, `[!a]`, `[^a]`), and brace groups with a comma that are not nested (`{a,b}`, `*.{js,ts}`), written with `/` (a `.` first segment, as `./dist/**` for a project at the root, is read too);
+- on macOS and Windows, a segment with a wildcard, `?` or a class holds ASCII only.
+
+Every other form is Node's, and the run is handed over before the first task starts: an absolute path, a `..` segment, `\` escapes, extended globs (`+(a|b)`, `@(a)`, `!(a)`, `*(a)`), parentheses, POSIX classes (`[[:alpha:]]`), a class with a `[`, a reversed range or a lone `-`, brace sequences (`{1..3}`), nested braces, a brace with one alternative or an empty one, a trailing `/` after a glob, an empty segment at either end, and a negation, `{ auto: true }` or `@inherit` (which the config gate already leaves to Node). So is an output whose leading names reach the workspace root (`**`, `*/dist`, `.`), the cache directory or `.vis`, and, in a run of several tasks, one that is not inside its own task's project directory, or a run in which one project directory is inside another (the store lists the files after the task ended, while other tasks may still be writing).
+
+A glob lists different files on different Node versions, so the executable follows the behaviour of Node 24.22 and later 24.x, and 26.12 and later 26.x (the versions it was compared with, on macOS arm64), and hands a run with a glob among its outputs to Node on any other version before the first task starts. A literal output does not depend on the version. Measured with a table of about 200 forms on a tree with dotfiles, links, a link cycle, non-ASCII names and case variants:
+
+| Node | `resolveOutputs` against the executable |
+| --- | --- |
+| 24.22.1, 26.12.0 | equal for every form the executable answers |
+| 22.23.2, 22.23.4, 24.16.0, 24.19.0 | `**/*`, `dist/**/*` and `dist/**/x/*` also list the files under a link to a directory (and follow a link back to a parent); the executable does not |
+| 22.14.0, 23.11.1 | `fs.glob` throws on a walk that meets a link (the entry is lost with `cache write failed`), and lists nothing for `**/.*` |
+| 22.15 to 22.22, 24.20, 24.21, 25.x, 26.0 to 26.11, 27 and later | not measured: handed over |
+
+Windows hands every task that misses to Node, as before. The links and names of a tree on Linux were not compared with Node for this change, and a file name that is not valid UTF-8 is left out of a glob's listing where Node reads it with replacement characters.
 
 ## A run of tasks that miss
 
@@ -675,7 +698,8 @@ What is timing, in Node as here: with more than one task in flight, each task's 
 Everything that decides the run is checked before the first task starts, because a run cannot be handed to Node once a task has started. The run stays with Node in these cases:
 
 - the run has several tasks and a project depends on another;
-- a cache entry cannot be replayed exactly (one with outputs, which only a run of hits restores, or a stored failure);
+- a cache entry cannot be replayed exactly (a stored failure, or one with outputs for a task that declares none), or a hit restores outputs in a run with a task that runs or a flag (Node restores them beside the task that runs; only a run of hits restores);
+- a task declares an output the executable does not resolve as Node does, or a glob while the Node that would run the task is not one whose `fs.glob` it follows (see [Storing outputs](#storing-outputs));
 - the task ids sort differently from the root collation (a locale with a collation of its own, such as `da` or `cs`), or two ids compare equal;
 - an npm `script-shell` setting, or a setting that moves npm's config files, may be set (in a variable or an `.npmrc`);
 - the environment holds something Node would hand a task differently;
