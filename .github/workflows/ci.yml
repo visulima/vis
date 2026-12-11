@@ -96,6 +96,24 @@ jobs:
 
                   pnpm run test:affected
 
+            # The native output resolver answers glob outputs on Node 24 from 24.22 and on Node 26 from 26.12, and
+            # its parity test compares it with the `fs.glob` of the Node that runs it. The job runs on Node 24, so
+            # this runs the same test once more on Node 26: a change of `fs.glob` inside that range shows up here.
+            - name: "Set up Node 26 for the output resolver parity"
+              uses: "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" # v7.1.0
+              with:
+                  node-version: "26"
+                  package-manager-cache: false
+
+            - name: "Output resolver parity on Node 26"
+              timeout-minutes: 10
+              working-directory: "packages/tooling/task-runner"
+              run: |
+                  set -euo pipefail
+
+                  node --version
+                  pnpm exec vitest run __tests__/unit/native-run-resolve-outputs-parity.test.ts
+
             # The hand-overs to Node that the vis parity suites hit, counted per command and reason: the open
             # parity debt is the `P` rows. It is empty when the vis suites did not run (not affected, or served
             # from the Nx cache). Fails when a log line has no valid kind or no reason.
