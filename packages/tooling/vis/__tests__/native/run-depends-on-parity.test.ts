@@ -40,12 +40,11 @@ const { version } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "
 /** The reason for a static `vis.config` with a `tasks` entry the binary does not read (anything but `outputs` and `description`). */
 const CONFIG_REASON = "a vis.config with a setting that can change a cached run";
 
-/** The reason for a run of several tasks that misses the cache or takes a flag when projects depend on each other. */
+/** The reason for a run of several cached tasks when projects depend on each other. */
 const HIT_DEPENDENCIES_REASON = "a run of several cached tasks in a workspace whose projects depend on each other";
-const MISS_DEPENDENCIES_REASON = "a run of several tasks that misses the cache or takes a flag, in a workspace whose projects depend on each other";
 
-/** The reason for a run that declares outputs and does not hit for every task, or takes a flag (checked before the edges). */
-const OUTPUTS_REASON = "a run with declared task outputs that does not hit the cache for every task, or takes a flag";
+/** The reason for a run of several tasks that misses the cache or takes a flag when projects depend on each other. */
+const MISS_DEPENDENCIES_REASON = "a run of several tasks that misses the cache or takes a flag, in a workspace whose projects depend on each other";
 
 const write = (root: string, file: string, content: string): void => {
     mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -1372,8 +1371,8 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             // Outputs without dependsOn read as plain `outputs`, which the binary answers on a hit (see the outputs suite).
             const root = workspace({ a: { scripts: { build: WRITES_DIST("a") } }, b: { deps: ["a"], scripts: { build: WRITES_DIST("b") } } }, config({ build: { outputs: ["{projectRoot}/dist/**"] } }));
 
-            // A miss, or a flag, is the outputs reason: it is checked before the project edges.
-            expectHandedOverWithFlags(root, OUTPUTS_REASON);
+            // A miss, or a flag, is the miss path's reason for the project edges.
+            expectHandedOverWithFlags(root, MISS_DEPENDENCIES_REASON);
 
             const miss = runNode(root);
 
@@ -1381,7 +1380,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             // Node starts the project that depends on another first: b before a.
             expect(startOrder(miss.events)).toStrictEqual(["b:build", "a:build"]);
 
-            expectHandedOver(root, ["run", "build", "--parallel=1"], OUTPUTS_REASON);
+            expectHandedOver(root, ["run", "build", "--parallel=1"], MISS_DEPENDENCIES_REASON);
 
             const node = runNode(copyTree(root));
 
