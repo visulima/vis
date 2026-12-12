@@ -124,12 +124,22 @@ const snapshot = (root: string, relative = ""): string[] => {
 
 const home = mkdtempSync(join(tmpdir(), "vis-run-home-"));
 
-/** An environment built from scratch: a CI runner's colour variables must not leak into either side. */
+/**
+ * An environment built from scratch: a CI runner's colour variables must not leak into either side. On macOS it keeps the
+ * text encoding variable the Node runtime would otherwise rewrite: without it the binary hands every run that starts a
+ * task to Node on that platform only, which would hide what it does with such a run elsewhere.
+ */
 const baseEnvironment = (extra: Record<string, string> = {}, ci = true): Record<string, string> => {
     const env: Record<string, string> = { HOME: home, PATH: process.env["PATH"] ?? "" };
 
     if (ci) {
         env["CI"] = "1";
+    }
+
+    const encoding = process.env["__CF_USER_TEXT_ENCODING"];
+
+    if (encoding !== undefined) {
+        env["__CF_USER_TEXT_ENCODING"] = encoding;
     }
 
     return { ...env, ...extra };
@@ -160,7 +170,8 @@ const runLauncher = (cwd: string, args: string[], stub: string, env: Record<stri
 const mask = (text: string): string =>
     text
         .replaceAll(/section_(start|end):\d+:/g, "section_$1:T:")
-        .replaceAll(/\(\d+ ms\)/g, "(N ms)")
+        // A task that runs on a slow machine takes a second or more, which prints as `1 s 20 ms`.
+        .replaceAll(/\(\d+ (?:h|ms|[ms])(?: \d+ (?:h|ms|[ms]))?\)/g, "(N ms)")
         .replaceAll(/Took \d+ (?:ms|s|min|h)(?: \d+ (?:ms|s|min|h))*/g, "Took N ms")
         .replaceAll(/· \d+\.\ds/g, "· Ns");
 
@@ -581,7 +592,30 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         delegated("an entry's output is not UTF-8", (root) => {
             writeFileSync(join(entryOf(root, 1), "terminalOutput"), Buffer.from([0xff, 0xfe, 0x41]));
         });
-        delegated("the task cache directory is missing", (root) => {
+        // A run that starts tasks in a workspace whose projects depend on nothing is the binary's own (`miss.rs`, compared
+        // with Node in `run-miss-parity.test.ts`): it must answer these as Node does and not hand them over.
+        const answeredLikeNode = (label: string, setup: (root: string) => void, args = ["run", "build"]): void => {
+            it(`answers like Node when ${label}`, () => {
+                expect.hasAssertions();
+
+                const nodeRoot = fresh(answering.root);
+                const root = fresh(answering.root);
+
+                setup(nodeRoot);
+                setup(root);
+
+                const node = runNode(nodeRoot, args);
+                const native = runNative(root, args, paths.stub);
+
+                expect(native.stdout).not.toContain(marker);
+                expect(native.status).toBe(node.status);
+                expect(native.stderr).toBe(node.stderr);
+                expect(lines(native.stdout).toSorted()).toStrictEqual(lines(node.stdout).toSorted());
+                expect(normaliseSummary(readSummary(root))).toBe(normaliseSummary(readSummary(nodeRoot)));
+            });
+        };
+
+        answeredLikeNode("the task cache directory is missing", (root) => {
             rmSync(join(root, "node_modules/.cache"), { force: true, recursive: true });
         });
         delegated("a project sets cache: false", (root) => {
@@ -644,8 +678,8 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         delegated("only CONTINUOUS_INTEGRATION is set", () => undefined, baseEnvironment({ CONTINUOUS_INTEGRATION: "1" }, false));
         delegated("CI is empty", () => undefined, baseEnvironment({ CI: "" }, false));
         delegated("CI is false", () => undefined, baseEnvironment({ CI: "false" }, false));
-        delegated("a flag is given", () => undefined, undefined, ["run", "build", "--no-cache"]);
-        delegated("--parallel is given", () => undefined, undefined, ["run", "build", "--parallel=2"]);
+        answeredLikeNode("--no-cache is given", () => undefined, ["run", "build", "--no-cache"]);
+        answeredLikeNode("--parallel is given", () => undefined, ["run", "build", "--parallel=2"]);
         delegated("two targets are given", () => undefined, undefined, ["run", "build", "test"]);
         delegated("a filter is given", () => undefined, undefined, ["run", "build", "--filter=p1"]);
         delegated("the target is a selector", () => undefined, undefined, ["run", "p1:build"]);

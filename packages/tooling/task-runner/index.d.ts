@@ -35,6 +35,12 @@ export declare function cacheReadTaskIndex(cacheDir: string, taskId: string): Pr
 export declare function cacheRestoreOutputs(workspaceRoot: string, entryDir: string, preserveMtime?: boolean | undefined | null, preservePerms?: boolean | undefined | null): Promise<boolean>;
 
 /**
+ * `cacheRestoreOutputs` that says why a restore failed, so that a caller can treat a lock that was not available
+ * (the outputs may be half way through another restore) differently from an entry or a swap that failed.
+ */
+export declare function cacheRestoreOutputsDetailed(workspaceRoot: string, entryDir: string, preserveMtime?: boolean | undefined | null, preservePerms?: boolean | undefined | null): Promise<RestoreOutcome>;
+
+/**
  * Maps `taskId` to `hash` in the task index of `cacheDir`, under the cross-process index lock. Rejects when the
  * index cannot be written or the lock is not acquired within 10 s.
  */
@@ -813,3 +819,18 @@ export declare function trackWithSeccomp(
     options?: SeccompSpawnOptions | undefined | null,
     onStarted?: ((pid: number) => void) | undefined | null,
 ): Promise<SeccompTrackingResult>;
+
+/** What `cacheRestoreOutputsDetailed` answers: that the outputs are in place, or where the restore failed. */
+export interface RestoreOutcome {
+  /** `"restored"` or `"failed"`. */
+  status: string
+  /**
+   * For a failure, `"lock"` (nothing was read or written: a lock was not available), `"entry"` (the entry or its
+   * manifest cannot be used) or `"workspace"` (the workspace was written to and rolled back).
+   */
+  stage?: string
+  /** For a failure, whether another restore held a lock for too long. */
+  busy?: boolean
+  /** For a failure, the text a notice gives for it. */
+  message?: string
+}

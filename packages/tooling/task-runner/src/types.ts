@@ -1493,6 +1493,12 @@ export interface LifeCycleInterface {
     printEmptyFingerprintWarning?: (task: Task, reason: string) => void;
 
     /**
+     * Called after a task that hit the cache ran instead, because the restore of its cached outputs could not take
+     * its locks: the entry is not stored over. `reason` says which lock problem it was.
+     */
+    printRestoreSkipped?: (task: Task, reason: string) => void;
+
+    /**
      * Called when caching is skipped because the task modified one or
      * more of its own tracked inputs. `modifiedFiles` lists the
      * workspace-relative paths that changed between pre- and

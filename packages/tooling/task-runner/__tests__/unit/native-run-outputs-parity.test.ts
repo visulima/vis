@@ -7,8 +7,12 @@
  * `.restore-`, `.restoring-`, `.old-` or `.failed-` path anywhere.
  *
  * The TypeScript side is the reference, and where it does something the source does not make
- * obvious the case says so (0-byte files, empty directories and symlinks are never restored;
- * a path over 100 bytes is stored cut short; an entry named `../x` is sanitised, not refused).
+ * obvious the case says so (symlinks are never restored; a path over 100 bytes is stored cut
+ * short; an entry named `../x` is sanitised, not refused). The TypeScript restorer is the former
+ * reader, which restores no 0-byte file and no empty directory, and the TypeScript writer
+ * archives no empty directory; the Rust side restores both (`emptyItems` in a case says what each
+ * combination leaves), so an entry the Rust writer made is restored by the former reader as it
+ * always was, minus the empty items.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -161,6 +165,7 @@ interface ArchiveEntry {
     name: string;
     sha: string;
     size: number;
+    type: string;
 }
 
 /** The entries of an `outputs.tar.br`, read with the reader `Cache.restoreOutputs` uses. */
@@ -172,6 +177,7 @@ const archiveEntries = (entryDirectory: string): ArchiveEntry[] =>
             name: entry.name,
             sha: sha(Buffer.from(entry.data ?? new Uint8Array())),
             size: entry.size,
+            type: entry.type,
         };
     });
 
@@ -185,6 +191,14 @@ interface Options {
 interface Case {
     /** Source workspace. */
     build: (workspace: string) => void;
+
+    /**
+     * What differs by `&lt;writer>/&lt;restorer>` once empty files and empty directories are in the tree: the paths left and
+     * whether the restore answers `true`, instead of `paths` and `restored`. The trees of different combinations are
+     * then not compared with each other, and the archives are compared without their directory members (the
+     * TypeScript writer has none).
+     */
+    emptyItems?: Partial<Record<`${Kind}/${Kind}`, { paths: string[]; restored?: boolean; untouched?: boolean }>>;
     /** The restored tree has an mtime of its own and is compared without it. */
     ignoreMtime?: boolean;
     /** The manifest both writers store; `null`: nothing is stored. */
@@ -320,7 +334,7 @@ const run = async (case_: Case): Promise<Run> => {
     return { entries, outcomes, stored, storeLeaves, untouched };
 };
 
-const check = async (case_: Case): Promise<void> => {
+const check = async (case_: Case): Promise<Run["outcomes"]> => {
     const { entries, outcomes, stored, storeLeaves, untouched } = await run(case_);
     // A backup TypeScript could not remove is a swap path in its tree; the trees are compared without it.
     const withoutSwaps = (lines: string[]): string[] => lines.filter((line) => !SWAP_MARKS.some((mark) => (line.split(SEPARATOR)[0] as string).includes(mark)));
@@ -338,8 +352,9 @@ const check = async (case_: Case): Promise<void> => {
 
     for (const [name, outcome] of Object.entries(outcomes)) {
         const restorer = name.split("/")[1];
+        const differs = case_.emptyItems?.[name as `${Kind}/${Kind}`];
 
-        expect(outcome.restored, `${name} restored`).toBe(case_.restored);
+        expect(outcome.restored, `${name} restored`).toBe(differs?.restored ?? case_.restored);
 
         // The Rust restorer leaves no swap path; the TypeScript one leaves what the case says.
         if (restorer === "rust" || !case_.typescriptRestoreLeaves) {
@@ -348,27 +363,37 @@ const check = async (case_: Case): Promise<void> => {
             expect(outcome.leaves.length, `${name} leftovers`).toBeGreaterThan(0);
         }
 
-        if (case_.untouched) {
+        if (differs?.untouched ?? case_.untouched) {
             expect(outcome.tree, `${name} untouched`).toStrictEqual(untouched);
         }
 
-        if (case_.paths) {
-            expect(pathsOf(withoutSwaps(outcome.tree)), `${name} paths`).toStrictEqual(case_.paths);
+        const paths = differs?.paths ?? case_.paths;
+
+        if (paths) {
+            expect(pathsOf(withoutSwaps(outcome.tree)), `${name} paths`).toStrictEqual(paths);
         }
     }
 
-    // Either restorer, same entry: the same tree.
-    expect(normalise(outcomes["typescript/rust"].tree)).toStrictEqual(normalise(outcomes["typescript/typescript"].tree));
-    expect(normalise(outcomes["rust/rust"].tree)).toStrictEqual(normalise(outcomes["rust/typescript"].tree));
+    if (case_.emptyItems === undefined) {
+        // Either restorer, same entry: the same tree.
+        expect(normalise(outcomes["typescript/rust"].tree)).toStrictEqual(normalise(outcomes["typescript/typescript"].tree));
+        expect(normalise(outcomes["rust/rust"].tree)).toStrictEqual(normalise(outcomes["rust/typescript"].tree));
+    }
 
     if (!case_.writersDiffer) {
-        // Either writer, same restorer: the same tree, and the same files in the archive.
-        expect(normalise(outcomes["rust/typescript"].tree)).toStrictEqual(normalise(outcomes["typescript/typescript"].tree));
+        if (case_.emptyItems === undefined) {
+            // Either writer, same restorer: the same tree, and the same files in the archive.
+            expect(normalise(outcomes["rust/typescript"].tree)).toStrictEqual(normalise(outcomes["typescript/typescript"].tree));
+        }
 
         if (entries.typescript !== undefined && entries.rust !== undefined && existsSync(join(entries.typescript, ARCHIVE)) && case_.mutate === undefined) {
-            expect(archiveEntries(entries.rust)).toStrictEqual(archiveEntries(entries.typescript));
+            const withoutDirectories = (list: ArchiveEntry[]): ArchiveEntry[] => list.filter((entry) => entry.type !== "directory");
+
+            expect(withoutDirectories(archiveEntries(entries.rust))).toStrictEqual(archiveEntries(entries.typescript));
         }
     }
+
+    return outcomes;
 };
 
 /** Bytes brotli cannot shrink much, the same on every call. */
@@ -745,40 +770,54 @@ describe.skipIf(isWindows)("outputs, stored by one side and restored by the othe
         });
     });
 
-    it("a 0-byte file is archived but never restored", async () => {
+    it("a 0-byte file is archived by both writers, and restored by the Rust restorer only (the former reader skips it)", async () => {
         expect.hasAssertions();
 
-        await check({
+        const outcomes = await check({
             build: (workspace) => {
                 put(workspace, "dist/zero.txt", "");
+                put(workspace, "dist/.nojekyll", "", { mode: 0o600 });
                 put(workspace, "dist/full.txt", "full");
+            },
+            emptyItems: {
+                "rust/rust": { paths: ["dist/", "dist/.nojekyll", "dist/full.txt", "dist/zero.txt"] },
+                "rust/typescript": { paths: ["dist/", "dist/full.txt"] },
+                "typescript/rust": { paths: ["dist/", "dist/.nojekyll", "dist/full.txt", "dist/zero.txt"] },
+                "typescript/typescript": { paths: ["dist/", "dist/full.txt"] },
             },
             manifest: ["dist"],
             outputs: ["dist"],
-            paths: ["dist/", "dist/full.txt"],
             restored: true,
         });
+
+        // The same files, with the same mode and mtime, whichever writer made the entry.
+        expect(outcomes["rust/rust"].tree).toStrictEqual(outcomes["typescript/rust"].tree);
+        expect(outcomes["rust/rust"].tree.some((line) => line.startsWith(`dist/.nojekyll${SEPARATOR}f 600 `))).toBe(true);
     });
 
-    it("an output that is only a 0-byte file fails its restore and leaves the existing file", async () => {
+    it("an output that is only a 0-byte file: the Rust restorer restores it, the former reader fails and leaves the existing file", async () => {
         expect.hasAssertions();
 
         await check({
             build: (workspace) => {
                 put(workspace, "marker", "");
             },
+            emptyItems: {
+                "rust/rust": { paths: ["marker"] },
+                "rust/typescript": { paths: ["marker"], restored: false, untouched: true },
+                "typescript/rust": { paths: ["marker"] },
+                "typescript/typescript": { paths: ["marker"], restored: false, untouched: true },
+            },
             manifest: ["marker"],
             outputs: ["marker"],
-            paths: ["marker"],
             prepare: (workspace) => {
                 put(workspace, "marker", "existing");
             },
-            restored: false,
-            untouched: true,
+            restored: true,
         });
     });
 
-    it("an empty directory is dropped, and an output that is only empty directories fails its restore", async () => {
+    it("an empty directory is archived by the Rust writer and restored by the Rust restorer; the former reader skips its member", async () => {
         expect.hasAssertions();
 
         await check({
@@ -786,23 +825,34 @@ describe.skipIf(isWindows)("outputs, stored by one side and restored by the othe
                 put(workspace, "dist/file.txt", "f");
                 mkdirSync(join(workspace, "dist/empty/deeper"), { recursive: true });
             },
+            emptyItems: {
+                "rust/rust": { paths: ["dist/", "dist/empty/", "dist/empty/deeper/", "dist/file.txt"] },
+                "rust/typescript": { paths: ["dist/", "dist/file.txt"] },
+                "typescript/rust": { paths: ["dist/", "dist/file.txt"] },
+                "typescript/typescript": { paths: ["dist/", "dist/file.txt"] },
+            },
             manifest: ["dist"],
             outputs: ["dist"],
-            paths: ["dist/", "dist/file.txt"],
             restored: true,
         });
 
+        // An output of nothing else: restored by Rust from its own entry, an error with the tree untouched otherwise.
         await check({
             build: (workspace) => {
                 mkdirSync(join(workspace, "hollow/inner"), { recursive: true });
+            },
+            emptyItems: {
+                "rust/rust": { paths: ["hollow/", "hollow/inner/"] },
+                "rust/typescript": { paths: ["hollow/", "hollow/old.txt"], restored: false, untouched: true },
+                "typescript/rust": { paths: ["hollow/", "hollow/old.txt"], restored: false, untouched: true },
+                "typescript/typescript": { paths: ["hollow/", "hollow/old.txt"], restored: false, untouched: true },
             },
             manifest: ["hollow"],
             outputs: ["hollow"],
             prepare: (workspace) => {
                 put(workspace, "hollow/old.txt", "old");
             },
-            restored: false,
-            untouched: true,
+            restored: true,
         });
     });
 

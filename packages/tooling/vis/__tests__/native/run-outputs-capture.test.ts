@@ -1031,7 +1031,8 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
 
         /**
          * Ways to change a stored entry: the restore fails (the tree is kept, the status is kept-existing), or it
-         * succeeds with nothing to do (no archive, or an empty manifest). Neither shows in the output or the summary.
+         * succeeds with nothing to do (no archive, or an empty manifest). Neither shows in the output or the summary. A
+         * restore that cannot take its locks is the exception: it runs the task (see `run-outputs-restore-lock.test.ts`).
          */
         const broken: [string, (entry: string) => void, boolean?][] = [
             ["fails on a corrupted archive", (entry) => { writeFileSync(join(entry, "outputs.tar.br"), "garbage"); }],
@@ -1068,9 +1069,8 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             expect(leftovers(root)).toStrictEqual([]);
         });
 
-        /** Literal outputs whose manifest names a path the archive cannot hold: every later hit fails its restore. */
+        /** Literal outputs whose manifest names a path the archive cannot hold (a link): every later hit fails its restore. */
         const unrestorable: [string, string, string][] = [
-            ["an empty directory", "mkdir -p dist/empty", "{projectRoot}/dist/empty"],
             ["a symbolic link to a file", "mkdir -p dist && echo a > dist/a.js && ln -sf a.js dist/l.js", "{projectRoot}/dist/l.js"],
             ["a directory that holds only a symbolic link", "mkdir -p dist/links && echo a > dist/a.js && ln -sf ../a.js dist/links/l.js", "{projectRoot}/dist/links"],
         ];
@@ -1094,6 +1094,29 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             }
 
             expect(runCount(root)).toBe(1);
+            expect(leftovers(root)).toStrictEqual([]);
+        });
+
+        it("restores the empty files and empty directories of a literal directory, and keeps the empty directory that is the output itself", () => {
+            expect.hasAssertions();
+
+            const script = "mkdir -p dist/cache dist/sub empty && echo a > dist/a.js && : > dist/.nojekyll && : > dist/sub/py.typed && ln -sf a.js dist/l.js";
+            const root = single(script, { outputs: ["{projectRoot}/dist", "{projectRoot}/empty"] });
+
+            runNode(root);
+            rmSync(join(root, "packages/p1/dist"), { recursive: true });
+            rmSync(join(root, "packages/p1/empty"), { recursive: true });
+
+            // The binary restores the hit itself (no decline) to the tree Node gives, which the checks below spell out.
+            expectNativeEqualsNode(root);
+            expect(runNode(root).task?.cacheStatus).toBe("HIT");
+            expect(tree(root, "packages/p1/dist")).toStrictEqual([
+                "packages/p1/dist/.nojekyll 644 ",
+                "packages/p1/dist/a.js 644 a",
+                "packages/p1/dist/cache/",
+                "packages/p1/dist/sub/py.typed 644 ",
+            ]);
+            expect(tree(root, "packages/p1/empty")).toStrictEqual(["packages/p1/empty/"]);
             expect(leftovers(root)).toStrictEqual([]);
         });
 

@@ -391,6 +391,9 @@ describe.skipIf(!runnable)("vis run, tasks that miss under declared outputs: nat
         expect(declines).toContain(reason);
     };
 
+    /** Empty marker files, empty directories and a directory of files side by side. */
+    const MARKERS = "mkdir -p dist/sub dist/cache && echo a > dist/a.js && : > dist/.nojekyll && : > dist/.gitkeep && : > dist/sub/py.typed && : > dist/sub/.keep && echo ok";
+
     const SCRIPT = "mkdir -p dist/sub && echo a > dist/a.js && echo b > dist/sub/b.js && echo h > dist/.h && echo ok";
 
     describe.skipIf(!globsAreAnswered)("globs, on a Node whose fs.glob the binary follows", () => {
@@ -450,11 +453,10 @@ describe.skipIf(!runnable)("vis run, tasks that miss under declared outputs: nat
             expect(entries(nativeRoot)[0]?.manifest).toStrictEqual(["packages/p1/dist"]);
         });
 
-        it("stores a literal that is an empty directory, a link or a directory of links, though no later hit can restore it, like Node", () => {
+        it("stores a literal that is a link or a directory of links, though no later hit can restore it, like Node", () => {
             expect.hasAssertions();
 
             for (const [script, output] of [
-                ["mkdir -p dist/empty", "{projectRoot}/dist/empty"],
                 ["mkdir -p dist && echo a > dist/a.js && ln -sf a.js dist/l.js", "{projectRoot}/dist/l.js"],
                 ["mkdir -p dist/links && echo a > dist/a.js && ln -sf ../a.js dist/links/l.js", "{projectRoot}/dist/links"],
             ] as const) {
@@ -462,6 +464,48 @@ describe.skipIf(!runnable)("vis run, tasks that miss under declared outputs: nat
 
                 expect(entries(nativeRoot)[0]?.manifest).toStrictEqual([output.replace("{projectRoot}", "packages/p1")]);
             }
+        });
+
+        it("stores a literal that is an empty directory, and a hit restores it, like Node", () => {
+            expect.hasAssertions();
+
+            const { nativeRoot, nodeRoot } = expectParity(single("mkdir -p dist/empty", ["{projectRoot}/dist/empty"]));
+
+            expect(entries(nativeRoot)[0]?.manifest).toStrictEqual(["packages/p1/dist/empty"]);
+            expect(tree(nativeRoot, "packages/p1/dist")).toStrictEqual(["packages/p1/dist/empty/"]);
+            expect(tree(nodeRoot, "packages/p1/dist")).toStrictEqual(["packages/p1/dist/empty/"]);
+        });
+
+        it("stores the empty files and empty directories of a literal directory and a hit brings them back, like Node", () => {
+            expect.hasAssertions();
+
+            const { first, nativeRoot, nodeRoot } = expectParity(single(MARKERS, ["{projectRoot}/dist"]));
+            const expected = [
+                "packages/p1/dist/.gitkeep 644 ",
+                "packages/p1/dist/.nojekyll 644 ",
+                "packages/p1/dist/a.js 644 a",
+                "packages/p1/dist/cache/",
+                "packages/p1/dist/sub/.keep 644 ",
+                "packages/p1/dist/sub/py.typed 644 ",
+            ];
+
+            expect(first?.cacheStatus).toBe("MISS");
+            // After the hit each tree is what the task made: the markers are back (the swap would have removed them).
+            expect(tree(nativeRoot, "packages/p1/dist")).toStrictEqual(expected);
+            expect(tree(nodeRoot, "packages/p1/dist")).toStrictEqual(expected);
+        });
+
+        it.skipIf(!globsAreAnswered)("stores an empty file a glob lists and restores it, and lists no empty directory, like Node", () => {
+            expect.hasAssertions();
+
+            const { nativeRoot, nodeRoot } = expectParity(single(MARKERS, ["{projectRoot}/dist/**"]));
+            const manifest = entries(nativeRoot)[0]?.manifest ?? [];
+
+            expect(manifest).toContain("packages/p1/dist/sub/py.typed");
+            expect(manifest.some((path) => path.includes("/cache"))).toBe(false);
+            // The listed files are removed and restored one by one: the empty one is back.
+            expect(tree(nativeRoot, "packages/p1/dist/sub")).toContain("packages/p1/dist/sub/py.typed 644 ");
+            expect(tree(nodeRoot, "packages/p1/dist/sub")).toContain("packages/p1/dist/sub/py.typed 644 ");
         });
     });
 
