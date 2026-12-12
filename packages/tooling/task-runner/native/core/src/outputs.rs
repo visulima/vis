@@ -89,10 +89,11 @@
 //!   "dist/types/a.d.ts"]` is `["dist"]`, and a manifest that holds both restores.
 //!
 //! Where this module is stricter on purpose: a manifest path that is absolute or contains `..`
-//! is refused (the TypeScript side would join it into the cache entry's directory). A restore never writes outside the
+//! is refused (the TypeScript side would join it into the cache entry's directory). A restore does not write outside the
 //! workspace through a link either: when a directory above an output is a symbolic link (a junction on Windows) that
 //! leads out of the workspace, or one that cannot be resolved, the whole restore is refused before anything is
-//! created, moved or removed. A link that leads to another directory of the workspace is followed as it always was.
+//! created, moved or removed (a link made after that check, while the swap runs, is not looked at again). A link that
+//! leads to another directory of the workspace is followed as it always was.
 //! Removing a replaced or discarded tree makes a read-only directory writable first, so a
 //! read-only old output never leaves an `.old-` path behind. An existing destination is found
 //! with `symlink_metadata`, so a dangling symlink there is backed up and put back by a rollback,
@@ -570,7 +571,8 @@ pub enum RestoreStage {
     Lock,
     /// The entry or its manifest cannot be used. Only the entry's own staging directory was written.
     Entry,
-    /// The workspace was written to, at least its parent directories, and a rollback ran.
+    /// A swap step failed: the workspace was written to, at least its parent directories, and a rollback ran. Also a
+    /// restore refused before anything was written, because a link above an output leaves the workspace.
     Workspace,
 }
 
@@ -647,8 +649,9 @@ fn lock_unusable(dir: &Path, detail: impl fmt::Display) -> RestoreError {
 ///    No manifest, or one that is not an array of strings, is a failure; a path that is empty,
 ///    the workspace root, absolute or with `..` is too, before anything moves.
 ///    Every destination's parent is then resolved: a link on the way that leads outside the workspace root, or
-///    that cannot be resolved, fails the restore as a workspace failure (not [`RestoreError::is_busy`]) before any
-///    lock past the entry's, directory or move, so no output of the entry is restored.
+///    that cannot be resolved, fails the restore as a workspace failure (not [`RestoreError::is_busy`]) after the
+///    destination locks and before any directory or move, so no output of the entry is restored. A link made after
+///    that check, while the swap runs, is not looked at again.
 /// 3. For each path, in sorted order: the extracted tree is moved to `<path>.restoring-<id>`
 ///    (a copy when it is on another file system), an existing `<path>` is moved to
 ///    `<path>.old-<id>`, and the new tree is moved to `<path>`.
@@ -1044,21 +1047,6 @@ fn swap(
         });
     }
 
-    // Every destination is checked before the first lock, directory or move: a refusal changes nothing.
-    let root = fs::canonicalize(workspace_root).ok();
-
-    for swap in swaps.iter() {
-        if let (Some(root), Some(parent)) = (&root, swap.destination.parent()) {
-            if let Err(reason) = check_parent(root, parent) {
-                return Err(failed(
-                    RestoreStage::Workspace,
-                    "workspace",
-                    format!("{} {reason}; nothing was restored", swap.destination.display()),
-                ));
-            }
-        }
-    }
-
     // One lock file per bucket the destinations fall into, in index order and each once, so that two
     // restores that share destinations cannot wait on each other. Nothing has moved yet.
     let mut buckets: Vec<usize> = swaps.iter().map(|swap| bucket(&swap.destination)).collect();
@@ -1078,6 +1066,28 @@ fn swap(
                     RestoreStage::Entry,
                     "manifest",
                     "names a destination that was not locked: the entry changed since the locks were taken",
+                ));
+            }
+        }
+    }
+
+    // Every destination is checked after the locks (which can take a while to get) and before the first directory or
+    // move: a refusal changes nothing, and the window for a link made after the check is the swap itself.
+    let Ok(root) = fs::canonicalize(workspace_root) else {
+        return Err(failed(
+            RestoreStage::Workspace,
+            "workspace",
+            format!("{} cannot be resolved; nothing was restored", workspace_root.display()),
+        ));
+    };
+
+    for swap in swaps.iter() {
+        if let Some(parent) = swap.destination.parent() {
+            if let Err(reason) = check_parent(&root, parent) {
+                return Err(failed(
+                    RestoreStage::Workspace,
+                    "workspace",
+                    format!("{} {reason}; nothing was restored", swap.destination.display()),
                 ));
             }
         }
@@ -4205,7 +4215,7 @@ mod tests {
         let error = restore(&fixture.workspace, &fixture.entry).unwrap_err();
 
         assert!(!error.is_busy(), "{error}");
-        assert!(error.to_string().contains("workspace"), "{error}");
+        assert_eq!(error.stage(), RestoreStage::Workspace, "{error}");
         assert_eq!(scratch_tree(fixture), before);
         assert_no_leftovers(&fixture.cleanup.0);
     }
@@ -4303,6 +4313,53 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_parent_link_loop_is_refused_and_changes_nothing() {
+        let fixture = linked_fixture("loop-parent", &["pkg/dist"]);
+
+        std::os::unix::fs::symlink(fixture.workspace.join("pkg"), fixture.workspace.join("pkg")).unwrap();
+
+        assert_refused(&fixture);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_output_itself_is_swapped_and_a_parent_link_inside_the_workspace_is_followed() {
+        let fixture = linked_fixture("link-at-output", &["pkg/dist"]);
+        let real = fixture.workspace.join("real");
+        let elsewhere = fixture.cleanup.0.join("elsewhere");
+
+        fs::create_dir_all(real.join("sub")).unwrap();
+        fs::create_dir_all(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&real, fixture.workspace.join("pkg")).unwrap();
+        // The output is a link out of the workspace: it is replaced, never followed.
+        std::os::unix::fs::symlink(&elsewhere, real.join("dist")).unwrap();
+
+        restore(&fixture.workspace, &fixture.entry).unwrap();
+
+        assert_eq!(fs::read_to_string(real.join("dist/f")).unwrap(), "new");
+        assert!(!fs::symlink_metadata(real.join("dist")).unwrap().is_symlink());
+        assert!(names(&elsewhere).is_empty());
+        assert_no_leftovers(&fixture.cleanup.0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_workspace_reached_through_a_link_still_receives_the_restore() {
+        let fixture = linked_fixture("linked-root", &["pkg/dist"]);
+        let through = fixture.cleanup.0.join("through");
+
+        std::os::unix::fs::symlink(&fixture.workspace, &through).unwrap();
+        put(&fixture.workspace, "pkg/keep", "x");
+        fs::remove_dir_all(fixture.workspace.join("pkg")).unwrap();
+
+        restore(&through, &fixture.entry).unwrap();
+
+        assert_eq!(fs::read_to_string(fixture.workspace.join("pkg/dist/f")).unwrap(), "new");
+        assert_no_leftovers(&fixture.cleanup.0);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_refused_output_stops_the_whole_restore_before_the_first_change() {
         // `pkg/dist` sorts after `a/dist`: the first output is fine, the second escapes.
         let fixture = fixture("refuse-all");
@@ -4366,6 +4423,7 @@ mod tests {
         let error = restore(&workspace, &entry).unwrap_err();
 
         assert!(!error.is_busy(), "{error}");
+        assert_eq!(error.stage(), RestoreStage::Workspace, "{error}");
         assert!(names(&outside).is_empty());
         assert_no_leftovers(&cleanup.0);
     }
