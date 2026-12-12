@@ -96,7 +96,7 @@
 //! where a restore that follows links would replace it with no way back.
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, FileTimes, OpenOptions};
@@ -978,7 +978,6 @@ fn extract(archive: &Path, staging: &Path, options: RestoreOptions) -> io::Resul
     let decoder = brotli::Decompressor::new(File::open(archive)?, BROTLI_BUFFER);
     let mut tar = tar::Archive::new(decoder);
     let mut directories: Vec<ExtractedDirectory> = Vec::new();
-    let mut written: HashSet<PathBuf> = HashSet::new();
 
     for entry in tar.entries()? {
         let mut entry = entry?;
@@ -1008,13 +1007,6 @@ fn extract(archive: &Path, staging: &Path, options: RestoreOptions) -> io::Resul
             fs::create_dir_all(parent)?;
         }
 
-        // A 0-byte member naming a path an earlier member wrote leaves it as it is, so data wins whichever comes first
-        // (a data member after an empty one truncates and fills it, and the reader before empty files were restored
-        // skipped every 0-byte member).
-        if hollow && !is_directory && written.contains(&target) {
-            continue;
-        }
-
         let mode = if options.preserve_perms { Some(entry.header().mode()?) } else { None };
 
         if is_directory {
@@ -1032,9 +1024,16 @@ fn extract(archive: &Path, staging: &Path, options: RestoreOptions) -> io::Resul
         // Read only when it is used: a header whose mtime this reader cannot parse still restores
         // without it, as the TypeScript restore with `preserveMtime` off does.
         let mtime = options.preserve_mtime.then(|| entry.header().as_old().mtime);
-        let mut file = create_file(&target, mode)?;
+        // A 0-byte member never truncates: a path an earlier member wrote (under the same name, or one the volume treats
+        // as the same file, such as `Foo` and `foo` on a case-insensitive one) keeps its data, so data wins whichever
+        // comes first (a data member after an empty one truncates and fills it, and the reader before empty files were
+        // restored skipped every 0-byte member).
+        let mut file = match create_file(&target, mode, hollow) {
+            Ok(file) => file,
+            Err(error) if hollow && error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        };
 
-        written.insert(target);
         io::copy(&mut entry, &mut file)?;
 
         if let Some(field) = mtime {
@@ -1142,12 +1141,16 @@ fn set_directory_mtime(path: &Path, time: SystemTime) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn create_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
+fn create_file(path: &Path, mode: Option<u32>, exclusive: bool) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
 
     let mut options = OpenOptions::new();
 
-    options.write(true).create(true).truncate(true);
+    if exclusive {
+        options.write(true).create_new(true);
+    } else {
+        options.write(true).create(true).truncate(true);
+    }
 
     if let Some(mode) = mode {
         options.mode(mode);
@@ -1158,14 +1161,18 @@ fn create_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
 
 /// A mode without the owner's write bit makes a read-only file, as Node's `writeFile` with that mode does on Windows.
 #[cfg(not(unix))]
-fn create_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
+fn create_file(path: &Path, mode: Option<u32>, exclusive: bool) -> io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
 
     const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
 
     let mut options = OpenOptions::new();
 
-    options.write(true).create(true).truncate(true);
+    if exclusive {
+        options.write(true).create_new(true);
+    } else {
+        options.write(true).create(true).truncate(true);
+    }
 
     if mode.is_some_and(|mode| mode & 0o200 == 0) {
         options.attributes(FILE_ATTRIBUTE_READONLY);
