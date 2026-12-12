@@ -895,9 +895,23 @@ class TaskOrchestrator {
      * input does, so that it sits just before the task's line wherever the tasks run side by side.
      */
     async #runInsteadOfRestore(task: Task, skipped: RestoreSkipped, run: () => Promise<TaskResult>): Promise<TaskResult> {
+        // The wait for the lock can outlast an interrupt: a cancelled run starts nothing.
+        if (this.#aborted) {
+            const cancelled: TaskResult = { code: 0, endTime: Date.now(), startTime: Date.now(), status: "skipped", task, terminalOutput: "Cancelled while waiting for a cache restore." };
+
+            this.#results.set(task.id, cancelled);
+
+            return cancelled;
+        }
+
         const result = await run();
 
-        this.#lifeCycle.printRestoreSkipped?.(task, skipped.restoreSkipped);
+        // A renderer or plugin throwing here must not turn the finished task into a failure.
+        try {
+            this.#lifeCycle.printRestoreSkipped?.(task, skipped.restoreSkipped);
+        } catch {
+            // ignore
+        }
 
         return result;
     }

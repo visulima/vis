@@ -28,7 +28,9 @@ const binary = resolveNativeBinary(packageRoot);
 const nodeEntry = join(packageRoot, "dist", "bin.js");
 const marker = "NATIVE-DELEGATED";
 const { version } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { version: string };
-const runnable = Boolean(binary) && process.platform !== "win32" && existsSync(nodeEntry);
+// A helper process holds the locks (see `hold`), and it is a python script: without python3 the suite is skipped, not red.
+const hasPython = spawnSync("python3", ["-I", "-c", "pass"], { stdio: "ignore" }).status === 0;
+const runnable = Boolean(binary) && process.platform !== "win32" && existsSync(nodeEntry) && hasPython;
 
 const LOCKED_REASON = "a cache hit whose outputs cannot be restored because a lock is not available";
 

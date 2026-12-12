@@ -59,7 +59,7 @@ describe("a cache hit whose restore cannot take its locks", () => {
         await rm(workspaceRoot, { force: true, recursive: true });
     });
 
-    const run = async (cache: Cache, executor: TaskExecutor, options: { autoFingerprint?: boolean; satisfied?: boolean } = {}) => {
+    const run = async (cache: Cache, executor: TaskExecutor, options: { autoFingerprint?: boolean; satisfied?: boolean; throwingNotice?: boolean } = {}) => {
         const subject: Task = { ...task(), ...(options.satisfied ? { satisfied: true } : {}) };
         const taskGraph: TaskGraph = { dependencies: { [subject.id]: [] }, roots: [subject.id], tasks: { [subject.id]: subject } };
         const projectGraph: ProjectGraph = {
@@ -71,6 +71,10 @@ describe("a cache hit whose restore cannot take its locks", () => {
 
         lifeCycle.printRestoreSkipped = (skippedTask, reason) => {
             skipped.push([skippedTask.id, reason]);
+
+            if (options.throwingNotice) {
+                throw new Error("renderer failed");
+            }
         };
 
         const orchestrator = new TaskOrchestrator({
@@ -135,6 +139,24 @@ describe("a cache hit whose restore cannot take its locks", () => {
 
         expect(again).not.toHaveBeenCalled();
         expect(second.result?.status).toBe("local-cache");
+    });
+
+    it("keeps the result of the task when the notice throws", async () => {
+        expect.hasAssertions();
+
+        const cache = new ScriptedCache({ workspaceRoot });
+
+        await seed(cache);
+
+        cache.outcome = { busy: true, message: "another restore of these outputs holds a lock", stage: "lock", status: "failed" };
+
+        const executor = executions();
+        const { result, skipped } = await run(cache, executor, { throwingNotice: true });
+
+        expect(executor).toHaveBeenCalledTimes(1);
+        expect(skipped).toHaveLength(1);
+        expect(result?.status).toBe("success");
+        expect(result?.terminalOutput).toBe("built");
     });
 
     it.each<[string, RestoreOutcome]>([
