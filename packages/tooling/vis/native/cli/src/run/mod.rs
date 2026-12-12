@@ -175,6 +175,9 @@ struct Finished {
     terminal_output: String,
     /// The inputs a task that ran changed while it ran, in the order of its key; its entry was not written.
     self_modified: Vec<String>,
+    /// Why a task that hit the cache ran instead: its cached outputs could not be restored for want of a lock. Its entry
+    /// was not written.
+    restore_skipped: Option<String>,
     started: SystemTime,
     ended: SystemTime,
     milliseconds: u64,
@@ -255,6 +258,7 @@ fn look_up_all(keyer: &TaskKeyer, cache: &Path) -> Option<Vec<Finished>> {
                 code: entry.code,
                 terminal_output: entry.terminal_output,
                 self_modified: Vec::new(),
+                restore_skipped: None,
                 started: lookup_started,
                 ended: SystemTime::now(),
                 milliseconds: lookup_clock.elapsed().as_millis() as u64,
@@ -554,7 +558,7 @@ fn plan_run(
     }
 
     // What no key decides is settled first: a run it hands to Node then reads no project's files.
-    let prepared = miss::prepare(gates, keyer, invocation.slots)?;
+    let prepared = miss::prepare(gates, keyer, invocation.slots, invocation.no_cache)?;
     let tasks = classify_all(keyer, &gates.cache, invocation.no_cache)?;
     let context = miss::Context {
         gates,
@@ -624,14 +628,18 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     };
 
     // The service registry Node makes on every run is made first, then the outputs are restored (the one step with an
-    // effect that cannot be handed back, which `Restores::plan` settled everything for). The summary comes after: if it
-    // cannot be written, Node reports that (on stderr) and this run has printed nothing.
+    // effect that cannot be handed back, which `Restores::plan` settled everything for, the locks of every restore
+    // included: they are held from there to the end of the restores). The summary comes after: if it cannot be written,
+    // Node reports that (on stderr) and this run has printed nothing.
     if !make_service_registry(services.as_deref()) {
         leave_to_node(raw_args);
     }
 
     restores.run(&mut answer);
+    drop(restores);
 
+    // The one hand-over after a restore: `Restores::plan` has checked that the summary can be written, so this only
+    // fails when the disk does so in between.
     if write_summary(&answer).is_none() {
         leave_to_node(raw_args);
     }

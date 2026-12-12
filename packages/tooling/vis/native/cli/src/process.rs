@@ -146,12 +146,18 @@ pub(crate) mod reason {
     /// a path outside its own project or projects inside each other, where one restore could change another task's
     /// key or race it. A parity gap.
     pub(crate) const RUN_OUTPUTS_RESTORE: &str = "a cache hit whose outputs the binary cannot restore as Node does";
+    /// A hit whose outputs cannot be restored for want of a lock: another restore holds one, or the lock files cannot be
+    /// made or taken. Node waits for the lock and, when it stays unavailable, runs the task instead of reporting a hit
+    /// whose outputs are missing, which the binary does not do before the first restore. A parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_OUTPUTS_LOCKED: &str =
+        "a cache hit whose outputs cannot be restored because a lock is not available";
     /// An environment the binary cannot hand the task as Node would: a variable that is not text, no `PATH` or
     /// `VIS_VERSION`, or a macOS text encoding variable the Node runtime rewrites. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_MISS_ENVIRONMENT: &str = "an environment the binary cannot hand a task the way Node does";
-    /// A task id or input path the cache notice would print in characters whose width the binary does not know. A
-    /// parity gap.
+    /// A task id, input path or cache directory the notices of a run that misses would print in characters whose width the
+    /// binary does not know. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_MISS_INPUT_PATHS: &str = "a task id or input path with characters the binary does not lay out";
     /// A cache directory or a `.vis` directory the binary cannot create or write: Node prints its own warning. A parity
@@ -383,6 +389,7 @@ mod kind_tests {
             RUN_OUTPUTS_FORM => Kind::Parity,
             RUN_OUTPUTS_GLOB_NODE => Kind::Parity,
             RUN_OUTPUTS_RESTORE => Kind::Parity,
+            RUN_OUTPUTS_LOCKED => Kind::Parity,
             RUN_MISS_ORDER => Kind::Parity,
             RUN_MISS_PLATFORM => Kind::Parity,
             RUN_MISS_SCRIPT_SHELL => Kind::Parity,

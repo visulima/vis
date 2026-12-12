@@ -333,6 +333,10 @@ export const createDynamicOutputRenderer = (options: DynamicOutputOptions): Dyna
             queueNotice(task.id, `ⓘ caching skipped — ${reason}\n`);
         },
 
+        printRestoreSkipped(task: Task, reason: string): void {
+            queueNotice(task.id, `ⓘ cache restore skipped — ${reason}; running the task\n`);
+        },
+
         printSelfModifyingSkip(task: Task, modifiedFiles: string[]): void {
             queueNotice(task.id, `ⓘ caching skipped — task modified its own input${modifiedFiles.length === 1 ? "" : "s"} (${modifiedFiles.join(", ")})\n`);
         },

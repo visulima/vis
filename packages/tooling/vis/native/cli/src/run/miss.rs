@@ -174,7 +174,7 @@ fn start_order(ids: &[&str]) -> Option<Vec<usize>> {
 /// Settles what the run of the tasks of `keyer` needs that no key decides: the start order, the shell, each task's
 /// script, directory and environment, and that the summary can be written. `None` sends the run to Node, naming the
 /// reason where it is one of the shapes this path does not answer.
-pub(super) fn prepare(gates: &Gates, keyer: &TaskKeyer, slots: Option<usize>) -> Option<Prepared> {
+pub(super) fn prepare(gates: &Gates, keyer: &TaskKeyer, slots: Option<usize>, no_cache: bool) -> Option<Prepared> {
     if !cfg!(unix) {
         return decline(reason::RUN_MISS_PLATFORM);
     }
@@ -186,6 +186,18 @@ pub(super) fn prepare(gates: &Gates, keyer: &TaskKeyer, slots: Option<usize>) ->
 
     // The notice of a task that changes its own inputs names it, wrapped where the renderer wraps it.
     if !ids.iter().all(|id| fits_one_column(id)) {
+        return decline(reason::RUN_MISS_INPUT_PATHS);
+    }
+
+    // So is the notice of a restore that cannot use its locks, which names the lock directory in the cache. Only a task
+    // that starts after the first batch is looked up again and restored here (a hit with outputs in the first batch is
+    // Node's), so a run that starts every task at once, or looks nothing up, cannot print it.
+    let later_batch = !no_cache && ids.len() > slots.unwrap_or(DEFAULT_SLOTS);
+
+    if later_batch
+        && keyer.tasks().iter().any(|task| !task.outputs.is_empty())
+        && !fits_one_column(&gates.cache.to_string_lossy())
+    {
         return decline(reason::RUN_MISS_INPUT_PATHS);
     }
 
@@ -369,6 +381,7 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
             code: 0,
             terminal_output: String::new(),
             self_modified: Vec::new(),
+            restore_skipped: None,
             started: now,
             ended: now,
             milliseconds: 0,
@@ -706,11 +719,14 @@ fn print(stream: &mut impl Write, text: &str) {
     let _ = stream.write_all(text.as_bytes()).and_then(|()| stream.flush());
 }
 
-/// What reaches the scheduler: a task that ended, or the entry of one that ended being written. One channel carries
-/// both, so the scheduler wakes for either at once and never polls for one while it waits for the other.
+/// What reaches the scheduler: a task that ended, the entry of one that ended being written, or the outputs of a late
+/// hit being restored. One channel carries all of them, so the scheduler wakes for any at once and never polls for one
+/// while it waits for another.
 enum Event {
     Ran(usize, Ran),
     Stored(usize, Stored),
+    /// The outputs of a late hit are restored, or the restore could not take its locks.
+    Restored(usize, CacheEntry, Result<(), task_runner_core::RestoreError>),
 }
 
 /// A task the runtime thread starts.
@@ -823,37 +839,76 @@ fn look_up_again(plan: &mut Plan, index: usize, progress: &mut Progress) -> Opti
     }
 }
 
-/// Restores the outputs of the entry a task that started after the first batch hit, between its start line and its end
-/// line as Node does (`#applyCachedResult`). The first batch is looked up before anything starts and a hit that holds
-/// outputs there is Node's; a later one cannot be handed over, because earlier tasks have run. A restore that fails
-/// leaves the tree and the cached output is replayed, as in Node. A manifest that is not plain paths this run may
-/// write (the cache, `.vis`, another project's tree) is not restored at all, which is the one place this differs from
-/// Node, whose restore would write there.
-fn restore_late_outputs(plan: &Plan, index: usize) {
+/// The restore of the outputs of the entry a task that started after the first batch hit, between its start line and its
+/// end line as Node does (`#applyCachedResult`): `None` when it restores nothing. The first batch is looked up before
+/// anything starts and a hit that holds outputs there is Node's; a later one cannot be handed over, because earlier tasks
+/// have run. A manifest that is not plain paths this run may write (the cache, `.vis`, another project's tree) is not
+/// restored at all, which is the one place this differs from Node, whose restore would write there.
+fn late_restore(plan: &Plan, index: usize) -> Option<(PathBuf, PathBuf)> {
     if plan.tasks[index].outputs.is_empty() {
-        return;
+        return None;
     }
 
     let entry = plan.cache.join(&plan.answer.tasks[index].key.hash);
 
     if !entry.join(OUTPUTS_ARCHIVE_FILE).exists() {
-        return;
+        return None;
     }
 
     let project = (plan.tasks.len() > 1).then_some(plan.tasks[index].project_root.as_str());
     let allowed = |path: &str| output_is_allowed(&plan.root, &plan.cache, project, path);
 
-    if super::restore::manifest_is_allowed(&entry, allowed) {
-        let _ = restore_outputs(&plan.root, &entry, RestoreOptions::default());
+    super::restore::manifest_is_allowed(&entry, allowed).then(|| (plan.root.clone(), entry))
+}
+
+/// Runs the restore [`late_restore`] named, waiting for a lock another restore holds as Node does. A restore that fails
+/// leaves the tree and the cached output is replayed, as in Node, but for a failure to take a lock (another restore held
+/// one past the wait, or the lock files cannot be used): that is no hit, and the error is returned for the scheduler to
+/// run the task.
+fn restore_entry(root: &Path, entry: &Path) -> Result<(), task_runner_core::RestoreError> {
+    match restore_outputs(root, entry, RestoreOptions::default()) {
+        Err(error) if error.stage() == task_runner_core::RestoreStage::Lock => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Restores the outputs of a late hit on a thread of its own and sends the result to the scheduler. When no thread can
+/// be made the restore runs here, which only delays the scheduler as the restore of a task always did.
+fn restore_in_thread(
+    index: usize,
+    entry: CacheEntry,
+    root: PathBuf,
+    directory: PathBuf,
+    events: &std_mpsc::Sender<Event>,
+) {
+    let slot = Arc::new(Mutex::new(Some((entry, root, directory))));
+    let (worker_slot, sender) = (Arc::clone(&slot), events.clone());
+
+    let spawned = std::thread::Builder::new().name("vis-run-restore".to_owned()).spawn(move || {
+        let job = worker_slot.lock().ok().and_then(|mut slot| slot.take());
+
+        if let Some((entry, root, directory)) = job {
+            // A panic in the restore must still answer, or the run would wait for it for ever.
+            let restored = catch_unwind(AssertUnwindSafe(|| restore_entry(&root, &directory))).unwrap_or(Ok(()));
+
+            let _ = sender.send(Event::Restored(index, entry, restored));
+        }
+    });
+
+    if spawned.is_err() {
+        let job = slot.lock().ok().and_then(|mut slot| slot.take());
+
+        if let Some((entry, root, directory)) = job {
+            let restored = restore_entry(&root, &directory);
+
+            let _ = events.send(Event::Restored(index, entry, restored));
+        }
     }
 }
 
 /// Records the hit of task `index` and prints it, as the static renderer prints a task its lookup answered.
 fn finish_hit(plan: &mut Plan, index: usize, entry: CacheEntry, progress: &mut Progress, stdout: &mut impl Write) {
     let (started, clock) = progress.started[index];
-
-    restore_late_outputs(plan, index);
-
     let task = &mut plan.answer.tasks[index];
 
     task.status = Status::Hit;
@@ -1104,8 +1159,15 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
             first_batch = false;
 
             for (index, entry) in hits {
-                running -= 1;
-                finish_hit(&mut plan, index, entry, &mut progress, &mut stdout);
+                match late_restore(&plan, index) {
+                    None => {
+                        running -= 1;
+                        finish_hit(&mut plan, index, entry, &mut progress, &mut stdout);
+                    }
+                    // The restore waits for a lock another restore holds, as Node's does, and runs beside the tasks that
+                    // run, so that the waits of several hits do not add up. Its event ends the hit, or starts the task.
+                    Some((root, directory)) => restore_in_thread(index, entry, root, directory, &events_sender),
+                }
             }
 
             continue;
@@ -1122,6 +1184,23 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
                     finish_run(&mut plan, index, ran, Stored::default(), &mut progress, &mut stdout, &mut stderr);
                 }
             }
+            // The outputs of a late hit are restored: the hit is over. A lock that stayed out of reach makes this no hit: the
+            // task runs, and its entry is not written over.
+            Ok(Event::Restored(index, entry, restored)) => match restored {
+                Ok(()) => {
+                    running -= 1;
+                    finish_hit(&mut plan, index, entry, &mut progress, &mut stdout);
+                }
+                Err(error) => {
+                    progress.storable[index] = false;
+                    plan.answer.tasks[index].restore_skipped = Some(error.reason());
+
+                    let config = command_of(&mut plan.tasks[index], &plan.answer.tasks[index].key.id);
+
+                    // The thread only ends with the process.
+                    let _ = starter.send(Start { index, config });
+                }
+            },
             // The entry of a task is written: the task is over.
             Ok(Event::Stored(index, result)) => {
                 if let Some(ran) = progress.parked[index].take() {
@@ -1532,6 +1611,7 @@ mod tests {
             code,
             terminal_output: String::new(),
             self_modified: Vec::new(),
+            restore_skipped: None,
             started: now,
             ended: now,
             milliseconds: 0,
