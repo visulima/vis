@@ -144,8 +144,8 @@ Local file-based cache with LRU eviction.
 
 - `get(hash)` - Retrieve cached result
 - `put(hash, output, outputs, code, fingerprint?)` - Store result
-- `restoreOutputs(hash, outputs)` - Restore build artifacts; `true` when they are in place
-- `restoreOutputsDetailed(hash, outputs)` - The same restore, answering where a failed one failed: `lock` (a restore lock was held or unusable, and the workspace was not touched; when a destination lock failed, the archive had already been extracted into `.restore-<id>` inside the entry and was removed again), `entry` (the entry or its manifest is unusable) or `workspace` (a swap step failed and was rolled back). The orchestrator runs a task whose hit fails at `lock` instead of replaying it, and stores nothing for it
+- `restoreOutputs(hash, outputs)` - Restore build artifacts; `true` when they are in place. Nothing is restored through a directory above an output that is a symbolic link leading outside the workspace root or that cannot be resolved: the restore is refused with the workspace untouched. A link that leads to another directory inside the workspace is followed
+- `restoreOutputsDetailed(hash, outputs)` - The same restore, answering where a failed one failed: `lock` (a restore lock was held or unusable, and the workspace was not touched; when a destination lock failed, the archive had already been extracted into `.restore-<id>` inside the entry and was removed again), `entry` (the entry or its manifest is unusable) or `workspace` (a swap step failed and was rolled back, or a link above an output leaves the workspace and nothing was written). The orchestrator runs a task whose hit fails at `lock` instead of replaying it, and stores nothing for it
 - `clear()` - Clear entire cache
 
 ### `RemoteCache`
