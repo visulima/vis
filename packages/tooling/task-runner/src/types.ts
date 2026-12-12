@@ -1493,17 +1493,17 @@ export interface LifeCycleInterface {
     printEmptyFingerprintWarning?: (task: Task, reason: string) => void;
 
     /**
-     * Called after a task that hit the cache ran instead, because the restore of its cached outputs could not take
-     * its locks: the entry is not stored over. `reason` says which lock problem it was.
-     */
-    printRestoreSkipped?: (task: Task, reason: string) => void;
-
-    /**
      * Called for a task whose cache hit was replayed although its outputs were not restored, because the restore was
      * refused before anything was written: a directory above an output is a link that leaves the workspace (or cannot be
      * resolved), or the workspace root cannot be resolved. The task did not run. `reason` says which output and why.
      */
     printRestoreRefused?: (task: Task, reason: string) => void;
+
+    /**
+     * Called after a task that hit the cache ran instead, because the restore of its cached outputs could not take
+     * its locks: the entry is not stored over. `reason` says which lock problem it was.
+     */
+    printRestoreSkipped?: (task: Task, reason: string) => void;
 
     /**
      * Called when caching is skipped because the task modified one or
