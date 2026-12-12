@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync as nodeWriteFileSync } from "node:fs";
 import { join } from "@visulima/path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { isUserError } from "../../../src/errors/vis-user-error";
 import type { GitExec, GitRunner } from "../../../src/util/git/subtree";
 import {
     assertCleanWorktree,
@@ -60,6 +61,17 @@ describe(runGit, () => {
     });
 });
 
+/** Whether `run` throws an error the CLI prints as its message only (no stack). */
+const userErrorOf = (run: () => void): boolean => {
+    try {
+        run();
+    } catch (error) {
+        return isUserError(error);
+    }
+
+    return false;
+};
+
 describe(assertGitRepo, () => {
     it("passes inside a work tree", () => {
         expect.assertions(1);
@@ -71,8 +83,8 @@ describe(assertGitRepo, () => {
         }).not.toThrow();
     });
 
-    it("throws outside a work tree", () => {
-        expect.assertions(1);
+    it("throws outside a work tree, as an error that prints its message only", () => {
+        expect.assertions(2);
 
         const { runner } = makeRunner(() => {
             return { status: 128, stderr: "", stdout: "" };
@@ -81,6 +93,11 @@ describe(assertGitRepo, () => {
         expect(() => {
             assertGitRepo("/ws", runner);
         }).toThrow(/Not a git repository/u);
+        expect(
+            userErrorOf(() => {
+                assertGitRepo("/ws", runner);
+            }),
+        ).toBe(true);
     });
 });
 
@@ -96,8 +113,8 @@ describe(isWorktreeClean, () => {
         }).not.toThrow();
     });
 
-    it("is dirty when status --porcelain reports changes", () => {
-        expect.assertions(2);
+    it("is dirty when status --porcelain reports changes, and says so as an error that prints its message only", () => {
+        expect.assertions(3);
 
         const { runner } = makeRunner(() => ok(" M file.ts"));
 
@@ -105,6 +122,11 @@ describe(isWorktreeClean, () => {
         expect(() => {
             assertCleanWorktree("/ws", runner);
         }).toThrow(/uncommitted changes/u);
+        expect(
+            userErrorOf(() => {
+                assertCleanWorktree("/ws", runner);
+            }),
+        ).toBe(true);
     });
 });
 

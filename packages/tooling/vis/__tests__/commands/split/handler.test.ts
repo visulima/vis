@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import splitExecute, { resolvePackageDirectory } from "../../../src/commands/split/handler";
 import type { VisProjectConfiguration } from "../../../src/config/workspace";
+import { isUserError } from "../../../src/errors/vis-user-error";
 
 const projects = (entries: Record<string, string>): Record<string, VisProjectConfiguration> => {
     const out: Record<string, VisProjectConfiguration> = {};
@@ -46,14 +47,16 @@ const runExecute = async (argument: string[], options: Record<string, unknown>):
 
 describe("split handler validation", () => {
     it("throws when no package argument is given", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         await expect(runExecute([], {})).rejects.toThrow(/Missing <package>/u);
+        await expect(runExecute([], {})).rejects.toSatisfy(isUserError);
     });
 
     it("throws when --output is missing and not a dry run", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         await expect(runExecute(["@scope/foo"], { dryRun: false })).rejects.toThrow(/Missing --output/u);
+        await expect(runExecute(["@scope/foo"], { dryRun: false })).rejects.toSatisfy(isUserError);
     });
 });
