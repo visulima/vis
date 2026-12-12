@@ -920,7 +920,8 @@ class TaskOrchestrator {
      * Applies a hit: restores the entry's outputs and records the cached result. A restore that fails because a lock
      * was not available (see {@link Cache.restoreOutputsDetailed}) is not a hit: the outputs may be half way through
      * another restore, so the caller runs the task instead. Any other failure leaves the tree as it was and the hit
-     * stands (`local-cache-kept-existing`).
+     * stands (`local-cache-kept-existing`); a restore refused for a link that leaves the workspace also says so with a
+     * notice.
      */
     async #applyCachedResult(task: Task, cachedResult: CachedResult, startTime: number, hashSource?: TaskResult["hashSource"]): Promise<RestoreSkipped | TaskResult> {
         // A satisfied task's outputs are already on disk from the run that produced them.
@@ -931,6 +932,16 @@ class TaskOrchestrator {
         }
 
         const status: TaskStatus = outcome?.status === "restored" ? "local-cache" : "local-cache-kept-existing";
+
+        // The hit is replayed, but its outputs are not in place: say so, as the notice of a task that ran instead does. A
+        // renderer or plugin throwing here must not turn the hit into a failure.
+        if (outcome?.status === "failed" && outcome.refused) {
+            try {
+                this.#lifeCycle.printRestoreRefused?.(task, outcome.message);
+            } catch {
+                // ignore
+            }
+        }
 
         const result: TaskResult = {
             code: cachedResult.code,

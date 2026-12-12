@@ -333,6 +333,10 @@ export const createDynamicOutputRenderer = (options: DynamicOutputOptions): Dyna
             queueNotice(task.id, `ⓘ caching skipped — ${reason}\n`);
         },
 
+        printRestoreRefused(task: Task, reason: string): void {
+            queueNotice(task.id, `ⓘ cache restore refused — ${reason}; the outputs were not restored\n`);
+        },
+
         printRestoreSkipped(task: Task, reason: string): void {
             queueNotice(task.id, `ⓘ cache restore skipped — ${reason}; running the task\n`);
         },

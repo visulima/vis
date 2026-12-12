@@ -101,6 +101,12 @@ class CompositeLifeCycle implements LifeCycleInterface {
         }
     }
 
+    public printRestoreRefused(task: Task, reason: string): void {
+        for (const lc of this.#lifeCycles) {
+            lc.printRestoreRefused?.(task, reason);
+        }
+    }
+
     public printSelfModifyingSkip(task: Task, modifiedFiles: string[]): void {
         for (const lc of this.#lifeCycles) {
             lc.printSelfModifyingSkip?.(task, modifiedFiles);

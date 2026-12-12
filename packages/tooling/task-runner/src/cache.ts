@@ -20,7 +20,7 @@ import { uniqueId } from "./utils";
 /** What {@link Cache.restoreOutputsDetailed} answers: the outputs are in place, or where the restore failed. */
 type RestoreOutcome
     = | { status: "restored" }
-        | { busy: boolean; message: string; stage: "entry" | "lock" | "workspace"; status: "failed" };
+        | { busy: boolean; message: string; refused: boolean; stage: "entry" | "lock" | "workspace"; status: "failed" };
 
 /**
  * Represents a cached task result.
@@ -477,11 +477,12 @@ class Cache {
      *   directory inside the entry, and removed again.
      * - `entry`: the entry or its manifest cannot be used. The workspace was not touched.
      * - `workspace`: a swap step failed, so the workspace was written to and the swap was rolled back; or the restore was
-     *   refused before anything was written, because a directory above an output is a link that leaves the workspace.
+     *   refused before anything was written, because a directory above an output is a link that leaves the workspace
+     *   (`refused` is `true`, and `message` says which output and why: a text for a notice).
      */
     public async restoreOutputsDetailed(hash: string, _outputs?: OutputSpec[], options?: ExtractOptions): Promise<RestoreOutcome> {
         if (this.#disabled) {
-            return { busy: false, message: "the cache is disabled", stage: "entry", status: "failed" };
+            return { busy: false, message: "the cache is disabled", refused: false, stage: "entry", status: "failed" };
         }
 
         const outcome = await (loadNativeBindings() as NativeBindings).cacheRestoreOutputsDetailed(
@@ -497,7 +498,7 @@ class Cache {
 
         const stage = outcome.stage === "lock" || outcome.stage === "workspace" ? outcome.stage : "entry";
 
-        return { busy: outcome.busy === true, message: outcome.message ?? "the outputs could not be restored", stage, status: "failed" };
+        return { busy: outcome.busy === true, message: outcome.message ?? "the outputs could not be restored", refused: outcome.refused === true, stage, status: "failed" };
     }
 
     /**

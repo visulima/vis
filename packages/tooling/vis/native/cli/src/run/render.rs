@@ -243,17 +243,23 @@ impl Answer {
         )
     }
 
-    /// What the renderer prints when `task` ends: the notice of a restore that was skipped for a lock, the notice of an
-    /// input the task changed itself, the line of the task, and its output (`endTasks`, then
-    /// `printTaskTerminalOutput`). A failure's output is printed as it is:
-    /// the source-mapped error frame Node prints for an output that holds a JavaScript error and its stack is not
-    /// reproduced.
+    /// What the renderer prints when `task` ends: the notice of a restore that was skipped for a lock or refused for a
+    /// link that leaves the workspace, the notice of an input the task changed itself, the line of the task, and its
+    /// output (`endTasks`, then `printTaskTerminalOutput`). A failure's output is printed as it is: the source-mapped
+    /// error frame Node prints for an output that holds a JavaScript error and its stack is not reproduced.
     pub(super) fn finished(&self, task: &Finished) -> String {
         let look = self.look;
         let mut out = String::new();
 
         if let Some(reason) = &task.restore_skipped {
             let message = format!("{}: cache restore skipped \u{2014} {reason}; running the task", task.key.id);
+
+            out.push_str(&notice(&message, look.colour));
+        }
+
+        if let Some(reason) = &task.restore_refused {
+            let message =
+                format!("{}: cache restore refused \u{2014} {reason}; the outputs were not restored", task.key.id);
 
             out.push_str(&notice(&message, look.colour));
         }

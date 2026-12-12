@@ -67,7 +67,16 @@ describe("a cache hit whose restore cannot take its locks", () => {
             nodes: { app: { data: { root: "packages/app" }, name: "app", type: "application" } },
         };
         const skipped: [string, string][] = [];
+        const refused: [string, string][] = [];
         const lifeCycle = new EmptyLifeCycle();
+
+        lifeCycle.printRestoreRefused = (refusedTask, reason) => {
+            refused.push([refusedTask.id, reason]);
+
+            if (options.throwingNotice) {
+                throw new Error("renderer failed");
+            }
+        };
 
         lifeCycle.printRestoreSkipped = (skippedTask, reason) => {
             skipped.push([skippedTask.id, reason]);
@@ -89,7 +98,7 @@ describe("a cache hit whose restore cannot take its locks", () => {
         });
         const results = await orchestrator.run();
 
-        return { result: results.get(subject.id), skipped };
+        return { refused, result: results.get(subject.id), skipped };
     };
 
     const executions = () => {
@@ -119,7 +128,7 @@ describe("a cache hit whose restore cannot take its locks", () => {
 
         await seed(cache);
 
-        cache.outcome = { busy: true, message: "another restore of these outputs holds a lock", stage: "lock", status: "failed" };
+        cache.outcome = { busy: true, message: "another restore of these outputs holds a lock", refused: false, stage: "lock", status: "failed" };
 
         const executor = executions();
         const { result, skipped } = await run(cache, executor);
@@ -148,7 +157,7 @@ describe("a cache hit whose restore cannot take its locks", () => {
 
         await seed(cache);
 
-        cache.outcome = { busy: true, message: "another restore of these outputs holds a lock", stage: "lock", status: "failed" };
+        cache.outcome = { busy: true, message: "another restore of these outputs holds a lock", refused: false, stage: "lock", status: "failed" };
 
         const executor = executions();
         const { result, skipped } = await run(cache, executor, { throwingNotice: true });
@@ -160,8 +169,8 @@ describe("a cache hit whose restore cannot take its locks", () => {
     });
 
     it.each<[string, RestoreOutcome]>([
-        ["entry", { busy: false, message: "the entry is unusable", stage: "entry", status: "failed" }],
-        ["workspace", { busy: false, message: "a swap step failed", stage: "workspace", status: "failed" }],
+        ["entry", { busy: false, message: "the entry is unusable", refused: false, stage: "entry", status: "failed" }],
+        ["workspace", { busy: false, message: "a swap step failed", refused: false, stage: "workspace", status: "failed" }],
     ])("keeps the hit when the failure is of the %s class", async (_stage, outcome) => {
         expect.hasAssertions();
 
@@ -172,13 +181,55 @@ describe("a cache hit whose restore cannot take its locks", () => {
         cache.outcome = outcome;
 
         const executor = executions();
-        const { result, skipped } = await run(cache, executor);
+        const { refused, result, skipped } = await run(cache, executor);
 
         expect(executor).not.toHaveBeenCalled();
         expect(result?.status).toBe("local-cache-kept-existing");
         expect(result?.terminalOutput).toBe("built");
         expect(skipped).toStrictEqual([]);
+        // Only a refusal says anything: an entry or a swap that failed keeps the hit silently.
+        expect(refused).toStrictEqual([]);
         expect(cache.puts).toBe(0);
+    });
+
+    it("replays the hit and says that its outputs were not restored when the restore was refused", async () => {
+        expect.hasAssertions();
+
+        const cache = new ScriptedCache({ workspaceRoot });
+
+        await seed(cache);
+
+        const reason = "packages/app/dist is reached through packages/app, which leads outside the workspace to /outside";
+
+        cache.outcome = { busy: false, message: reason, refused: true, stage: "workspace", status: "failed" };
+
+        const executor = executions();
+        const { refused, result, skipped } = await run(cache, executor);
+
+        expect(executor).not.toHaveBeenCalled();
+        expect(result?.status).toBe("local-cache-kept-existing");
+        expect(result?.terminalOutput).toBe("built");
+        expect(refused).toStrictEqual([["app:build", reason]]);
+        expect(skipped).toStrictEqual([]);
+        expect(cache.puts).toBe(0);
+    });
+
+    it("keeps the hit when the notice of a refused restore throws", async () => {
+        expect.hasAssertions();
+
+        const cache = new ScriptedCache({ workspaceRoot });
+
+        await seed(cache);
+
+        cache.outcome = { busy: false, message: "a link leaves the workspace", refused: true, stage: "workspace", status: "failed" };
+
+        const executor = executions();
+        const { refused, result } = await run(cache, executor, { throwingNotice: true });
+
+        expect(executor).not.toHaveBeenCalled();
+        expect(refused).toHaveLength(1);
+        expect(result?.status).toBe("local-cache-kept-existing");
+        expect(result?.terminalOutput).toBe("built");
     });
 
     it("does not restore for a satisfied task, and does not run it", async () => {
@@ -188,7 +239,7 @@ describe("a cache hit whose restore cannot take its locks", () => {
 
         await seed(cache);
 
-        cache.outcome = { busy: true, message: "a lock", stage: "lock", status: "failed" };
+        cache.outcome = { busy: true, message: "a lock", refused: false, stage: "lock", status: "failed" };
 
         const executor = executions();
         const { result, skipped } = await run(cache, executor, { satisfied: true });
@@ -206,7 +257,7 @@ describe("a cache hit whose restore cannot take its locks", () => {
 
         await seed(cache, { autoFingerprint: true });
 
-        cache.outcome = { busy: true, message: "another restore of these outputs holds a lock", stage: "lock", status: "failed" };
+        cache.outcome = { busy: true, message: "another restore of these outputs holds a lock", refused: false, stage: "lock", status: "failed" };
 
         const executor = executions();
         const { result, skipped } = await run(cache, executor, { autoFingerprint: true });

@@ -194,14 +194,16 @@ impl Restores {
     /// Restores each task's outputs, in project order, and adds the time it took to the task and to the run: Node ends a
     /// task's line after its restore. A task's end moves by what its own restore took, so its span and its duration
     /// agree, and the run's end by what all of them took, because the restores run one after the other. A restore
-    /// that fails changes nothing the output or the summary shows: the locks are held, so it cannot fail for want of
-    /// one, and the entry or swap failures it can have are Node's own kept-existing.
+    /// that fails changes nothing the summary shows: the locks are held, so it cannot fail for want of one, and the
+    /// entry or swap failures it can have are Node's own kept-existing. One that is refused for a link above an output
+    /// that leaves the workspace is the same, with a notice before the task's line.
     pub(super) fn run(&self, answer: &mut Answer) {
         let mut total = Duration::ZERO;
 
-        for ((index, _), took) in self.items.iter().zip(self.restore_each(|_| {})) {
+        for ((index, _), (took, refused)) in self.items.iter().zip(self.restore_each(|_| {})) {
             let task = &mut answer.tasks[*index];
 
+            task.restore_refused = refused;
             task.milliseconds += took.as_millis() as u64;
             task.ended += took;
             total += took;
@@ -213,9 +215,10 @@ impl Restores {
 }
 
 impl Restores {
-    /// Restores every entry in turn under the locks taken by the check, and how long each took. `after_each` is called
-    /// with the position of an entry once it is restored, which is how a test looks at the locks between two restores.
-    fn restore_each(&self, mut after_each: impl FnMut(usize)) -> Vec<Duration> {
+    /// Restores every entry in turn under the locks taken by the check, how long each took, and why one was refused (a
+    /// link above its outputs leaves the workspace). `after_each` is called with the position of an entry once it is
+    /// restored, which is how a test looks at the locks between two restores.
+    fn restore_each(&self, mut after_each: impl FnMut(usize)) -> Vec<(Duration, Option<String>)> {
         debug_assert!(self.locks.is_some() || self.items.is_empty(), "the check takes the locks of every restore");
 
         self.items
@@ -226,15 +229,16 @@ impl Restores {
 
                 // Without the locks (the check did not take them) the restore takes its own, as `restore_outputs` does, rather
                 // than leaving the tree as it was and reporting a hit.
-                let _ = match &self.locks {
+                let restored = match &self.locks {
                     Some(locks) => restore_outputs_locked(&self.root, entry, RestoreOptions::default(), locks),
                     None => restore_outputs(&self.root, entry, RestoreOptions::default()),
                 };
                 let took = began.elapsed();
+                let refused = restored.err().filter(|error| error.is_refused()).map(|error| error.reason());
 
                 after_each(position);
 
-                took
+                (took, refused)
             })
             .collect()
     }
@@ -496,6 +500,7 @@ mod tests {
                 terminal_output: String::new(),
                 self_modified: Vec::new(),
                 restore_skipped: None,
+                restore_refused: None,
                 started: now,
                 ended: now,
                 milliseconds: 0,

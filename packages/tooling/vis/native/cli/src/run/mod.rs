@@ -178,6 +178,9 @@ struct Finished {
     /// Why a task that hit the cache ran instead: its cached outputs could not be restored for want of a lock. Its entry
     /// was not written.
     restore_skipped: Option<String>,
+    /// Why a task that hit the cache had its outputs left as they were: the restore was refused because a link above an
+    /// output leaves the workspace. The hit is replayed all the same.
+    restore_refused: Option<String>,
     started: SystemTime,
     ended: SystemTime,
     milliseconds: u64,
@@ -259,6 +262,7 @@ fn look_up_all(keyer: &TaskKeyer, cache: &Path) -> Option<Vec<Finished>> {
                 terminal_output: entry.terminal_output,
                 self_modified: Vec::new(),
                 restore_skipped: None,
+                restore_refused: None,
                 started: lookup_started,
                 ended: SystemTime::now(),
                 milliseconds: lookup_clock.elapsed().as_millis() as u64,

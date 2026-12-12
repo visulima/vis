@@ -233,6 +233,11 @@ export class StaticOutputLifeCycle implements LifeCycleInterface {
     }
 
     // fallow-ignore-next-line unused-class-member -- public TUI store/life-cycle method driven by the React TUI components
+    public printRestoreRefused(task: Task, reason: string): void {
+        this.#printCacheNotice(`${task.id}: cache restore refused — ${reason}; the outputs were not restored`);
+    }
+
+    // fallow-ignore-next-line unused-class-member -- public TUI store/life-cycle method driven by the React TUI components
     public printDeclaredFallback(task: Task): void {
         // Quiet hides output for successful tasks, and a fallback run always succeeds.
         if (resolveTaskOutputStyle(task, this.#outputStyle) === "quiet") {
