@@ -1,3 +1,29 @@
+## @visulima/task-runner [4.0.0-next.7](https://github.com/visulima/vis/compare/@visulima/task-runner@4.0.0-next.6...@visulima/task-runner@4.0.0-next.7) (2026-12-12)
+
+### Features
+
+* **task-runner:** expose the outputs writer and restorer to the test suite ([1b70e6c](https://github.com/visulima/vis/commit/1b70e6c6e5e2a4ee66a7f5b0bfd12994dcb86a8e))
+* **task-runner:** key a native run task on its declared outputs ([5ac01a6](https://github.com/visulima/vis/commit/5ac01a69b3819eae100951107f0d9ff8f0747a56))
+* **task-runner:** store and restore a task's outputs in the cache entry layout ([b76ac10](https://github.com/visulima/vis/commit/b76ac10240ac05a74c012b20d7e7d630d2a3642b))
+* **vis:** store a miss's outputs in the native vis run ([#378](https://github.com/visulima/vis/issues/378)) ([fab5770](https://github.com/visulima/vis/commit/fab57708122f7159f5b68cb930c15f2e9cb04490))
+
+### Bug Fixes
+
+* **task-runner:** lock output restores per destination ([#376](https://github.com/visulima/vis/issues/376)) ([93a7e20](https://github.com/visulima/vis/commit/93a7e201cc9e186e24a44cf80950baf5dc673ba3))
+* **task-runner:** outputs archive handles pre-1970 mtimes, overlapping paths and links at a destination ([cc67672](https://github.com/visulima/vis/commit/cc67672d9cf906cb78179327c0f3d09f957ef95e))
+
+### Performance Improvements
+
+* **task-runner:** move task-graph, file hashing, affected detection, the local cache and the CAS to Rust ([#373](https://github.com/visulima/vis/issues/373)) ([af97c78](https://github.com/visulima/vis/commit/af97c78c4cb448afde48fd0842566c4a893f3470))
+
+### Tests
+
+* **task-runner:** inline the single-use fixture helper in the outputs suite ([ad7e8f9](https://github.com/visulima/vis/commit/ad7e8f9348c7a49b50b4c13614ad53181693b324))
+* **task-runner:** key the sub-second mtime case on the Node version, not the platform ([8c4aa33](https://github.com/visulima/vis/commit/8c4aa33745dba882d38fda562dcd560d5ee22a6f))
+* **task-runner:** pin sub-second mtimes, nested outputs and the suite's platform limits ([82e4d2b](https://github.com/visulima/vis/commit/82e4d2bc08fbcee34e9f39432cc92151080f51d2))
+* **task-runner:** prove the outputs archive reads both ways ([52281c7](https://github.com/visulima/vis/commit/52281c721e2bfa015ba6432f3ce1b5e08ba3c987))
+* **vis:** hold the native `vis run` to Node for hits that restore outputs ([ecd77ce](https://github.com/visulima/vis/commit/ecd77ce81bcbbbade633aef178d65a1d62610a94))
+
 ## @visulima/task-runner [4.0.0-next.6](https://github.com/visulima/vis/compare/@visulima/task-runner@4.0.0-next.5...@visulima/task-runner@4.0.0-next.6) (2026-12-05)
 
 ### Bug Fixes
