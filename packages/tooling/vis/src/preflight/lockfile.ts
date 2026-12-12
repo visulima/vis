@@ -80,7 +80,12 @@ export interface LockfilePreflightResult {
  *    aube analogue of pnpm's `.modules.yaml`). When aube runs against an
  *    existing pnpm workspace it preserves the pnpm marker too, but the
  *    aube-specific one is the source of truth for freshness.
- *  - pnpm writes `node_modules/.modules.yaml` on every install.
+ *  - pnpm writes `node_modules/.modules.yaml` and `node_modules/.pnpm/lock.yaml`
+ *    when an install changes the tree. An install with nothing to do
+ *    ("Lockfile is up to date") leaves both alone but still rewrites
+ *    `node_modules/.pnpm-workspace-state-v1.json` (pnpm 10+), so that file
+ *    is what lets the suggested `pnpm install` clear a lockfile that was
+ *    only re-stamped (a rebase or branch switch with unchanged content).
  *  - npm 7+ mirrors the lockfile to `node_modules/.package-lock.json`.
  *  - yarn classic writes `.yarn-integrity`; yarn berry writes
  *    `.yarn-state.yml` (or `.yarn/install-state.gz` in PnP mode).
@@ -91,7 +96,7 @@ const INSTALL_MARKERS: Record<LockfilePackageManager, string[]> = {
     aube: ["node_modules/.aube-state", "node_modules/.modules.yaml"],
     bun: ["node_modules/.bun-tag"],
     npm: ["node_modules/.package-lock.json"],
-    pnpm: ["node_modules/.modules.yaml", "node_modules/.pnpm/lock.yaml"],
+    pnpm: ["node_modules/.modules.yaml", "node_modules/.pnpm/lock.yaml", "node_modules/.pnpm-workspace-state-v1.json"],
     yarn: ["node_modules/.yarn-integrity", "node_modules/.yarn-state.yml", ".yarn/install-state.gz"],
 };
 

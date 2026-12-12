@@ -196,6 +196,18 @@ describe(buildBaselineSet, () => {
         expect(set.has(legacyFingerprint(finding))).toBe(true);
     });
 
+    it("indexes a masked entry under its stored fingerprint, not under its mask", () => {
+        expect.assertions(3);
+
+        const real = sampleFinding();
+        const masked = { ...sampleFinding({ match: "tok*****lue", secret: "tok*****lue" }), fingerprint: fingerprint(real) };
+        const set = buildBaselineSet([masked]);
+
+        expect(set.has(fingerprint(real))).toBe(true);
+        expect(set.has(fingerprint(masked))).toBe(false);
+        expect(set.has(legacyFingerprint(masked))).toBe(true);
+    });
+
     it("skips non-finding entries", () => {
         expect.assertions(1);
 

@@ -513,6 +513,7 @@ const runRelease = async ({ fs, logger, options, workspaceRoot }: Toolbox<Consol
             try {
                 const rebases = await pushBranchWithRebase({ cwd, runner }, currentBranch, {
                     author: ctx.config.gitUser,
+                    packageManager: ctx.pm.id,
                     retries: sourceTags && source !== undefined ? (pushRetries ?? 3) : 0,
                     source: source ?? "HEAD",
                     // Same as the version step: regenerate, then verify (throws,
@@ -528,7 +529,7 @@ const runRelease = async ({ fs, logger, options, workspaceRoot }: Toolbox<Consol
             } catch (error) {
                 const { hint } = error as { hint?: string };
 
-                logger.error(`Failed to push the version commit, nothing was published: ${(error as Error).message}${hint ? ` ${hint}` : ""}`);
+                logger.error(`Failed to push the version commit, so this wave published nothing: ${(error as Error).message}${hint ? ` ${hint}` : ""}`);
                 process.exitCode = 1;
 
                 return;

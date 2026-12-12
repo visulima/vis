@@ -149,6 +149,54 @@ describe("generateWorkflowFiles — GitHub", () => {
 
         expect(files.find((f) => f.path === ".github/workflows/vis-release-check.yml")).toBeUndefined();
     });
+    it("builds in a job that holds no publish or push credentials", () => {
+        expect.hasAssertions();
+
+        const files = generateWorkflowFiles({}, { branches: ["main"], packageManager: "pnpm", provider: "github", useOidc: false });
+        const release = files.find((f) => f.path === ".github/workflows/vis-release.yml")!.content;
+        const build = release.slice(release.indexOf("    build:"), release.indexOf("    release:"));
+
+        expect(build).toContain("pnpm install --frozen-lockfile\n");
+        expect(build).toContain("pnpm run build");
+        expect(build).not.toMatch(/id-token|contents: write|secrets\.|NPM_TOKEN/u);
+        expect(release).toMatch(/^permissions:\n {4}contents: read\n/mu);
+    });
+
+    it.each([
+        ["pnpm", "pnpm install --frozen-lockfile --ignore-scripts"],
+        ["npm", "npm ci --ignore-scripts"],
+        ["yarn", "yarn install --immutable --mode=skip-build"],
+        ["bun", "bun install --frozen-lockfile --ignore-scripts"],
+    ] as const)("installs without lifecycle scripts in the %s release job", (packageManager, install) => {
+        expect.hasAssertions();
+
+        const files = generateWorkflowFiles({}, { branches: ["main"], packageManager, provider: "github" });
+        const release = files.find((f) => f.path === ".github/workflows/vis-release.yml")!.content;
+        const releaseJob = release.slice(release.indexOf("    release:"));
+
+        expect(releaseJob).toContain(`- run: ${install}\n`);
+        expect(releaseJob).not.toContain("run build");
+        expect(releaseJob.indexOf(install)).toBeLessThan(releaseJob.indexOf("vis release ci release"));
+        // Only dist/ output is unpacked, after the archive is checked, before the release runs.
+        expect(releaseJob.indexOf('tar -xzf "$ARCHIVE"')).toBeGreaterThan(releaseJob.indexOf("download-artifact"));
+        expect(releaseJob.indexOf('tar -xzf "$ARCHIVE"')).toBeLessThan(releaseJob.indexOf("vis release ci release"));
+    });
+
+    it("pins every action to a commit", () => {
+        expect.hasAssertions();
+
+        for (const packageManager of ["pnpm", "bun"] as const) {
+            for (const file of generateWorkflowFiles({}, { branches: ["main"], packageManager, provider: "github" })) {
+                const uses = file.content.match(/uses: \S+/gu) ?? [];
+
+                expect(uses.length).toBeGreaterThan(0);
+
+                for (const use of uses) {
+                    expect(use).toMatch(/@[\da-f]{40}$/u);
+                }
+            }
+        }
+    });
 });
 
 describe("generateWorkflowFiles — GitLab", () => {
