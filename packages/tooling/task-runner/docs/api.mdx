@@ -144,7 +144,7 @@ Local file-based cache with LRU eviction.
 
 - `get(hash)` - Retrieve cached result
 - `put(hash, output, outputs, code, fingerprint?)` - Store result
-- `restoreOutputs(hash, outputs)` - Restore build artifacts
+- `restoreOutputs(hash, outputs)` - Restore build artifacts. Resolves `false`, with the workspace untouched, when the entry or a swap step fails, and also when a directory above a restored path is a symbolic link that leads outside the workspace root or cannot be resolved: nothing is restored through it. A link that leads to another directory inside the workspace is followed.
 - `clear()` - Clear entire cache
 
 ### `RemoteCache`

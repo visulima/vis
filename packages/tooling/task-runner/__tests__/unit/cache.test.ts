@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, readlink, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -213,6 +213,36 @@ describe(Cache, () => {
 
             expect(restored).toBe(false);
             await expect(readFile(join(workspaceRoot, "packages", "a", "keep.ts"), "utf8")).resolves.toBe("keep");
+        });
+
+        it.skipIf(process.platform === "win32")("refuses a restore through a parent link that leaves the workspace and changes nothing", async () => {
+            expect.assertions(5);
+
+            await mkdir(join(workspaceRoot, "packages", "a", "dist"), { recursive: true });
+            await writeFile(join(workspaceRoot, "packages", "a", "dist", "x.js"), "built");
+            await mkdir(join(workspaceRoot, "other", "dist"), { recursive: true });
+            await writeFile(join(workspaceRoot, "other", "dist", "y.js"), "built-other");
+            await cache.put("linked", "built", ["other/dist", "packages/a/dist"], 0);
+
+            const outside = await createTemporaryDirectory();
+
+            try {
+                await writeFile(join(outside, "keep.txt"), "outside");
+                await rm(join(workspaceRoot, "packages", "a"), { force: true, recursive: true });
+                await rm(join(workspaceRoot, "other", "dist"), { force: true, recursive: true });
+                await symlink(outside, join(workspaceRoot, "packages", "a"));
+
+                const restored = await cache.restoreOutputs("linked", ["other/dist", "packages/a/dist"]);
+
+                expect(restored).toBe(false);
+                // The directory outside the workspace is as it was, and the output that was fine was not restored either.
+                await expect(readdir(outside)).resolves.toStrictEqual(["keep.txt"]);
+                await expect(stat(join(workspaceRoot, "other"))).resolves.toBeDefined();
+                await expect(readdir(join(workspaceRoot, "other"))).resolves.toStrictEqual([]);
+                await expect(readlink(join(workspaceRoot, "packages", "a"))).resolves.toBe(outside);
+            } finally {
+                await rm(outside, { force: true, recursive: true });
+            }
         });
 
         it("should return true when no outputs to restore", async () => {

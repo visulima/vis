@@ -13,6 +13,7 @@ import {
     realpathSync,
     rmSync,
     statSync,
+    symlinkSync,
     utimesSync,
     writeFileSync,
 } from "node:fs";
@@ -1322,6 +1323,51 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
 
             expectMiss(root, ["run", "build", "--no-cache"]);
             expectNativeEqualsNode(root, ["run", "build", "--parallel=2"]);
+        });
+
+        /** Every file under `directory` with its content, links not followed, for a directory outside the workspace. */
+        const outsideState = (directory: string): string[] => tree(directory, ".");
+
+        it("refuses a restore through a parent link that leaves the workspace, in Node and in the binary alike, and keeps everything as it was", () => {
+            expect.hasAssertions();
+
+            // `dist` is excluded from the default inputs, so making it a link leaves the key alone.
+            const { root } = stored(["{projectRoot}/dist/sub"]);
+            const outside = realpathSync(mkdtempSync(join(paths.scratch, "outside-")));
+
+            write(outside, "keep.txt", "outside");
+            rmSync(join(root, "packages/p1/dist"), { recursive: true });
+            symlinkSync(outside, join(root, "packages/p1/dist"));
+
+            const before = outsideState(outside);
+            const linked = tree(root, "packages/p1/dist");
+
+            // The binary answers the hit itself, with a tree, summary and output equal to Node's.
+            expectNativeEqualsNode(root);
+            expect(outsideState(outside)).toStrictEqual(before);
+
+            const node = runNode(root);
+
+            expect(node.task?.cacheStatus).toBe("HIT");
+            expect(node.stderr).toBe("");
+            expect(runCount(root)).toBe(1);
+            // Neither side wrote through the link: the outside directory, the link and the workspace are as they were.
+            expect(outsideState(outside)).toStrictEqual(before);
+            expect(tree(root, "packages/p1/dist")).toStrictEqual(linked);
+            expect(isLink(join(root, "packages/p1/dist"))).toBe(true);
+            expect(leftovers(root)).toStrictEqual([]);
+            expect(leftovers(outside)).toStrictEqual([]);
+
+            // A link that stays inside the workspace is still followed, by Node and by the binary.
+            const inside = stored(["{projectRoot}/dist/sub"]).root;
+
+            rmSync(join(inside, "packages/p1/dist"), { recursive: true });
+            mkdirSync(join(inside, "packages/p1/real"));
+            symlinkSync("real", join(inside, "packages/p1/dist"));
+            expectNativeEqualsNode(inside);
+            expect(runNode(inside).task?.cacheStatus).toBe("HIT");
+            expect(tree(inside, "packages/p1/real")).toStrictEqual(["packages/p1/real/sub/b.js 644 b"]);
+            expect(leftovers(inside)).toStrictEqual([]);
         });
 
         it("hands over a hit whose entry names a path the binary does not restore, with nothing restored", () => {
