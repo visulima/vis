@@ -2,6 +2,7 @@ import type { CommandExecute, Toolbox } from "@visulima/cerebro";
 import { dim } from "@visulima/colorize";
 import { join } from "@visulima/path";
 
+import { VisUserError } from "../../errors/vis-user-error";
 import { assertCleanWorktree, assertGitRepo, subtreeAdd } from "../../util/git/subtree";
 import { normalizeWorkspacePath as normalize } from "../../util/utils";
 import { ensureWorkspaceMembership } from "../../util/workspace-register";
@@ -19,11 +20,11 @@ const execute: CommandExecute<Toolbox<Console, ImportOptions>> = async ({ argume
     const source = argument[0];
 
     if (!source) {
-        throw new Error("Missing <source>. Pass a git repository URL or local path to import.");
+        throw new VisUserError("Missing <source>. Pass a git repository URL or local path to import.");
     }
 
     if (!options.prefix) {
-        throw new Error("Missing --prefix <dir>. Pass the target directory in the monorepo (e.g. packages/tooling/foo).");
+        throw new VisUserError("Missing --prefix <dir>. Pass the target directory in the monorepo (e.g. packages/tooling/foo).");
     }
 
     const wsRoot = workspaceRoot ?? runtimeProcess.cwd;
@@ -43,7 +44,7 @@ const execute: CommandExecute<Toolbox<Console, ImportOptions>> = async ({ argume
     };
 
     if (await canAccess(join(wsRoot, prefix))) {
-        throw new Error(`Target "${prefix}" already exists. git subtree add requires a non-existent prefix.`);
+        throw new VisUserError(`Target "${prefix}" already exists. git subtree add requires a non-existent prefix.`);
     }
 
     if (options.dryRun) {

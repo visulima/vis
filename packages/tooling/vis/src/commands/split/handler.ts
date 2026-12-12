@@ -4,6 +4,7 @@ import { isAbsolute, join } from "@visulima/path";
 
 import type { VisProjectConfiguration } from "../../config/workspace";
 import { discoverWorkspace } from "../../config/workspace";
+import { VisUserError } from "../../errors/vis-user-error";
 import {
     addRemote,
     assertCleanWorktree,
@@ -70,11 +71,11 @@ const execute: CommandExecute<Toolbox<Console, SplitOptions>> = async ({
     const requested = argument[0];
 
     if (!requested) {
-        throw new Error("Missing <package>. Pass a project name or a workspace-relative path.");
+        throw new VisUserError("Missing <package>. Pass a project name or a workspace-relative path.");
     }
 
     if (!options.dryRun && !options.output) {
-        throw new Error("Missing --output <dir>. Pass the destination directory for the new repo (or use --dry-run).");
+        throw new VisUserError("Missing --output <dir>. Pass the destination directory for the new repo (or use --dry-run).");
     }
 
     const wsRoot = workspaceRoot ?? runtimeProcess.cwd;
@@ -98,7 +99,7 @@ const execute: CommandExecute<Toolbox<Console, SplitOptions>> = async ({
     if (!resolved) {
         const known = Object.keys(workspace.projects).sort().join(", ");
 
-        throw new Error(`Unknown package "${requested}". Known projects: ${known || "(none)"}.`);
+        throw new VisUserError(`Unknown package "${requested}". Known projects: ${known || "(none)"}.`);
     }
 
     const { pkgName, relativeDir } = resolved;
@@ -137,7 +138,7 @@ const execute: CommandExecute<Toolbox<Console, SplitOptions>> = async ({
         const entries = await fs.readdir(destination);
 
         if (entries.length > 0 && !options.force) {
-            throw new Error(`${destination} is not empty. Re-run with --force to use it anyway.`);
+            throw new VisUserError(`${destination} is not empty. Re-run with --force to use it anyway.`);
         }
     } else {
         await fs.mkdir(destination, { recursive: true });

@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
 
+import { VisUserError } from "../../errors/vis-user-error";
+
 /**
  * Built-in `git subtree` helpers used by `vis split` / `vis import`.
  *
@@ -63,7 +65,7 @@ export const assertGitRepo = (cwd: string, runner: GitRunner = defaultGitRunner)
     const exec = runner(["rev-parse", "--is-inside-work-tree"], cwd);
 
     if (exec.status !== 0 || exec.stdout.trim() !== "true") {
-        throw new Error(`Not a git repository: ${cwd}. Run inside a git working tree.`);
+        throw new VisUserError(`Not a git repository: ${cwd}. Run inside a git working tree.`);
     }
 };
 
@@ -73,7 +75,7 @@ export const isWorktreeClean = (cwd: string, runner: GitRunner = defaultGitRunne
 /** Throw when the working tree has uncommitted changes. */
 export const assertCleanWorktree = (cwd: string, runner: GitRunner = defaultGitRunner): void => {
     if (!isWorktreeClean(cwd, runner)) {
-        throw new Error("Working tree has uncommitted changes. Commit or stash them before running this command.");
+        throw new VisUserError("Working tree has uncommitted changes. Commit or stash them before running this command.");
     }
 };
 

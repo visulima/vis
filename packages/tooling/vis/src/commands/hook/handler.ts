@@ -138,11 +138,11 @@ const executeMigrate = (hooksDirectory: string, dryRun: boolean, logger: HookLog
     const prekConfig = detectPrekConfig(root);
 
     if (huskyDirectory && prekConfig) {
-        throw new Error(`Found both husky (${huskyDirectory}/) and prek (${prekConfig}). Migrate one at a time — rename or remove one before retrying.`);
+        throw new VisUserError(`Found both husky (${huskyDirectory}/) and prek (${prekConfig}). Migrate one at a time — rename or remove one before retrying.`);
     }
 
     if (!huskyDirectory && !prekConfig) {
-        throw new Error("No husky (.husky/) or prek (.pre-commit-config.yaml / prek.toml) configuration found to migrate.");
+        throw new VisUserError("No husky (.husky/) or prek (.pre-commit-config.yaml / prek.toml) configuration found to migrate.");
     }
 
     if (dryRun) {
@@ -154,7 +154,7 @@ const executeMigrate = (hooksDirectory: string, dryRun: boolean, logger: HookLog
         : migrateFromPrek(root, hooksDirectory, logger, { dryRun, useEditorconfig });
 
     if (result.isError) {
-        throw new Error(result.message);
+        throw new VisUserError(result.message);
     }
 
     if (result.message) {
@@ -171,14 +171,14 @@ pnpm exec vis secrets --staged --quiet || exit 1
 
 const executeAdd = (what: string | undefined, hooksDirectory: string, logger: HookLogger): void => {
     if (what !== "secrets") {
-        throw new Error(`Unknown hook add target "${String(what)}". Currently supported: "secrets".`);
+        throw new VisUserError(`Unknown hook add target "${String(what)}". Currently supported: "secrets".`);
     }
 
     const root = cwd();
     const hookPath = join(root, hooksDirectory, "pre-commit");
 
     if (!isAccessibleSync(join(root, hooksDirectory))) {
-        throw new Error(`Hooks directory ${hooksDirectory}/ does not exist. Run \`vis hook install\` first.`);
+        throw new VisUserError(`Hooks directory ${hooksDirectory}/ does not exist. Run \`vis hook install\` first.`);
     }
 
     if (isAccessibleSync(hookPath)) {
