@@ -1540,6 +1540,57 @@ mod tests {
     }
 
     #[test]
+    fn a_literal_directory_stores_its_empty_files_and_empty_directories_and_a_restore_brings_them_back() {
+        let root = scratch("store-empty-items");
+        let cache = root.join("cache");
+
+        write_file(&root, "packages/p/dist/a.js", "a");
+        write_file(&root, "packages/p/dist/.nojekyll", "");
+        write_file(&root, "packages/p/dist/sub/py.typed", "");
+        fs::create_dir_all(root.join("packages/p/dist/cache/deeper")).expect("empty directories");
+        stored(&root, &cache, &["packages/p/dist"]);
+
+        assert_eq!(manifest(&cache), Some(vec!["packages/p/dist".to_owned()]));
+
+        // A workspace whose `dist` holds a stale file and none of the markers: the swap replaces it whole.
+        let other = scratch("store-empty-items-restore");
+
+        write_file(&other, "packages/p/dist/stale.js", "stale");
+        restore_outputs(&other, &cache.join(HASH), RestoreOptions::default()).expect("restored");
+
+        let dist = other.join("packages/p/dist");
+
+        assert_eq!(fs::read_to_string(dist.join("a.js")).expect("a"), "a");
+        assert_eq!(fs::metadata(dist.join(".nojekyll")).expect(".nojekyll").len(), 0);
+        assert_eq!(fs::metadata(dist.join("sub/py.typed")).expect("py.typed").len(), 0);
+        assert!(dist.join("cache/deeper").is_dir());
+        assert!(!dist.join("stale.js").exists());
+    }
+
+    #[test]
+    fn a_glob_stores_an_empty_file_it_lists_and_no_empty_directory() {
+        let root = scratch("store-empty-glob");
+        let cache = root.join("cache");
+
+        write_file(&root, "packages/p/dist/a.js", "a");
+        write_file(&root, "packages/p/dist/py.typed", "");
+        fs::create_dir_all(root.join("packages/p/dist/hollow")).expect("empty directory");
+        stored(&root, &cache, &["packages/p/dist/**"]);
+
+        assert_eq!(
+            manifest(&cache),
+            Some(vec!["packages/p/dist/a.js".to_owned(), "packages/p/dist/py.typed".to_owned()])
+        );
+
+        let other = scratch("store-empty-glob-restore");
+
+        restore_outputs(&other, &cache.join(HASH), RestoreOptions::default()).expect("restored");
+
+        assert_eq!(fs::metadata(other.join("packages/p/dist/py.typed")).expect("py.typed").len(), 0);
+        assert!(!other.join("packages/p/dist/hollow").exists());
+    }
+
+    #[test]
     fn an_output_the_task_did_not_create_stores_nothing_but_the_entry() {
         let root = scratch("store-missing");
         let cache = root.join("cache");
