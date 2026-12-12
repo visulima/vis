@@ -1,3 +1,49 @@
+## @visulima/vis [8.0.0-next.13](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.12...@visulima/vis@8.0.0-next.13) (2026-12-12)
+
+### Features
+
+* **task-runner:** store and restore a task's outputs in the cache entry layout ([b76ac10](https://github.com/visulima/vis/commit/b76ac10240ac05a74c012b20d7e7d630d2a3642b))
+* **vis:** restore a cache hit's outputs in the native `vis run` ([bc48db8](https://github.com/visulima/vis/commit/bc48db87e0b664c9cc561e71c9e21fb20fc1c87d))
+* **vis:** run several tasks that miss the cache in the native `vis run` ([#360](https://github.com/visulima/vis/issues/360)) ([ec07f51](https://github.com/visulima/vis/commit/ec07f51d2d2f103aab288b470bb20e8216a4c71a))
+* **vis:** store a miss's outputs in the native vis run ([#378](https://github.com/visulima/vis/issues/378)) ([fab5770](https://github.com/visulima/vis/commit/fab57708122f7159f5b68cb930c15f2e9cb04490))
+
+### Bug Fixes
+
+* **task-runner:** lock output restores per destination ([#376](https://github.com/visulima/vis/issues/376)) ([93a7e20](https://github.com/visulima/vis/commit/93a7e201cc9e186e24a44cf80950baf5dc673ba3))
+* **vis:** hand a run of cached tasks over when projects depend on each other ([bc54b19](https://github.com/visulima/vis/commit/bc54b19a555c74519453c1c1c0a48735943e9527))
+* **vis:** leave a lockfile the manager may write to Node's check ([1a44909](https://github.com/visulima/vis/commit/1a44909cbafd46154578af2b840f9b7bf5f90c8b))
+* **vis:** wait for pending output before the CLI exits ([#358](https://github.com/visulima/vis/issues/358)) ([4678b26](https://github.com/visulima/vis/commit/4678b2625e860f1b6593ce9373275bf3e6c00c8b))
+
+### Performance Improvements
+
+* **task-runner:** move task-graph, file hashing, affected detection, the local cache and the CAS to Rust ([#373](https://github.com/visulima/vis/issues/373)) ([af97c78](https://github.com/visulima/vis/commit/af97c78c4cb448afde48fd0842566c4a893f3470))
+* **vis:** check the lockfile natively around `vis install` ([575b9e9](https://github.com/visulima/vis/commit/575b9e943fbe09b76ab2be79be325713278414ff))
+
+### Documentation
+
+* **vis:** describe the outputs a native cached `vis run` restores ([2a0cb11](https://github.com/visulima/vis/commit/2a0cb11de9ffec40a1e6b6dbc889318ec50af84c))
+* **vis:** say why a lockfile the manager may write goes to Node ([4e36baa](https://github.com/visulima/vis/commit/4e36baa74df7aff73dc2bcab0736d9807317c960))
+
+### Tests
+
+* **vis:** answer a tasks block like Node, restore modes and four projects ([f970a1e](https://github.com/visulima/vis/commit/f970a1efc86ea92819dc8b3819a3fa8d836f19e4))
+* **vis:** capture how the Node run handles task dependencies ([#377](https://github.com/visulima/vis/issues/377)) ([93e814b](https://github.com/visulima/vis/commit/93e814b9b2ae7f9f30c1925fd6138513c8a6eb6b))
+* **vis:** capture how the Node run orders, keys and cascades tasks with dependencies ([0845eef](https://github.com/visulima/vis/commit/0845eef86a82e17563a6290623a17cd6dd865ac1))
+* **vis:** compare hit tasks by id in the four-project outputs case ([6e79a69](https://github.com/visulima/vis/commit/6e79a69657f93a91fba71be39665942a4f701262))
+* **vis:** compare hit tasks by id in the four-project outputs case ([#375](https://github.com/visulima/vis/issues/375)) ([4efcd44](https://github.com/visulima/vis/commit/4efcd44e78f449fa80431457a93217848af6c8b1))
+* **vis:** expect the native answer for a cache-less run, a flag and --parallel on every platform ([#387](https://github.com/visulima/vis/issues/387)) ([b947215](https://github.com/visulima/vis/commit/b9472158b85312bbcf32a9cdd5236d83fa5a3594))
+* **vis:** expect the project-edge reason for a cached-outputs run that misses ([#383](https://github.com/visulima/vis/issues/383)) ([3fd2346](https://github.com/visulima/vis/commit/3fd2346c6d22a9d1c3d1c26cb77ce5f2ee9a1dd5))
+* **vis:** harden the dependsOn capture suite against review findings ([2ffee42](https://github.com/visulima/vis/commit/2ffee42b4a19b85379e48dbb278d55732dd82362))
+* **vis:** hold the native `vis run` to Node for hits that restore outputs ([ecd77ce](https://github.com/visulima/vis/commit/ecd77ce81bcbbbade633aef178d65a1d62610a94))
+* **vis:** make the native run parity suites hold on Linux ([7a149bf](https://github.com/visulima/vis/commit/7a149bfa5d8f94000d3e8499b732a98246c9f506))
+* **vis:** pin literal brace and token names in outputs, assert hand-over reasons in CI ([0b795b8](https://github.com/visulima/vis/commit/0b795b8ba43d87c213c73687fdddfe287eead8e7))
+* **vis:** record what `vis run` does with declared task outputs ([d6e7588](https://github.com/visulima/vis/commit/d6e7588eb0fd3f094e53778c07e1f875d4a24c9b))
+
+
+### Dependencies
+
+* **@visulima/task-runner:** upgraded to 4.0.0-next.7
+
 ## @visulima/vis [8.0.0-next.12](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.11...@visulima/vis@8.0.0-next.12) (2026-12-05)
 
 ### Features
