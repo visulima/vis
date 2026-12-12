@@ -382,6 +382,7 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
             terminal_output: String::new(),
             self_modified: Vec::new(),
             restore_skipped: None,
+            restore_refused: None,
             started: now,
             ended: now,
             milliseconds: 0,
@@ -726,7 +727,7 @@ enum Event {
     Ran(usize, Ran),
     Stored(usize, Stored),
     /// The outputs of a late hit are restored, or the restore could not take its locks.
-    Restored(usize, CacheEntry, Result<(), task_runner_core::RestoreError>),
+    Restored(usize, CacheEntry, Result<Option<String>, task_runner_core::RestoreError>),
 }
 
 /// A task the runtime thread starts.
@@ -861,14 +862,27 @@ fn late_restore(plan: &Plan, index: usize) -> Option<(PathBuf, PathBuf)> {
     super::restore::manifest_is_allowed(&entry, allowed).then(|| (plan.root.clone(), entry))
 }
 
+/// Why Node's restore of the entry of a late hit that [`late_restore`] does not restore would be refused: a link above one
+/// of its outputs leaves the workspace. Node prints a notice for it, and the hit is replayed with the tree as it is, so
+/// the binary does the same. An entry the binary does not restore for another reason (a path it may not write) says
+/// nothing, which is the difference [`late_restore`] describes.
+fn late_refusal(plan: &Plan, index: usize) -> Option<String> {
+    if plan.tasks[index].outputs.is_empty() {
+        return None;
+    }
+
+    task_runner_core::restore_refusal(&plan.root, &plan.cache.join(&plan.answer.tasks[index].key.hash))
+}
+
 /// Runs the restore [`late_restore`] named, waiting for a lock another restore holds as Node does. A restore that fails
 /// leaves the tree and the cached output is replayed, as in Node, but for a failure to take a lock (another restore held
 /// one past the wait, or the lock files cannot be used): that is no hit, and the error is returned for the scheduler to
-/// run the task.
-fn restore_entry(root: &Path, entry: &Path) -> Result<(), task_runner_core::RestoreError> {
+/// run the task. A restore refused for a link that leaves the workspace is replayed with the reason, for the notice.
+fn restore_entry(root: &Path, entry: &Path) -> Result<Option<String>, task_runner_core::RestoreError> {
     match restore_outputs(root, entry, RestoreOptions::default()) {
         Err(error) if error.stage() == task_runner_core::RestoreStage::Lock => Err(error),
-        _ => Ok(()),
+        Err(error) if error.is_refused() => Ok(Some(error.reason())),
+        _ => Ok(None),
     }
 }
 
@@ -889,7 +903,7 @@ fn restore_in_thread(
 
         if let Some((entry, root, directory)) = job {
             // A panic in the restore must still answer, or the run would wait for it for ever.
-            let restored = catch_unwind(AssertUnwindSafe(|| restore_entry(&root, &directory))).unwrap_or(Ok(()));
+            let restored = catch_unwind(AssertUnwindSafe(|| restore_entry(&root, &directory))).unwrap_or(Ok(None));
 
             let _ = sender.send(Event::Restored(index, entry, restored));
         }
@@ -1162,6 +1176,7 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
                 match late_restore(&plan, index) {
                     None => {
                         running -= 1;
+                        plan.answer.tasks[index].restore_refused = late_refusal(&plan, index);
                         finish_hit(&mut plan, index, entry, &mut progress, &mut stdout);
                     }
                     // The restore waits for a lock another restore holds, as Node's does, and runs beside the tasks that
@@ -1187,8 +1202,9 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
             // The outputs of a late hit are restored: the hit is over. A lock that stayed out of reach makes this no hit: the
             // task runs, and its entry is not written over.
             Ok(Event::Restored(index, entry, restored)) => match restored {
-                Ok(()) => {
+                Ok(refused) => {
                     running -= 1;
+                    plan.answer.tasks[index].restore_refused = refused;
                     finish_hit(&mut plan, index, entry, &mut progress, &mut stdout);
                 }
                 Err(error) => {
@@ -1663,6 +1679,7 @@ mod tests {
             terminal_output: String::new(),
             self_modified: Vec::new(),
             restore_skipped: None,
+            restore_refused: None,
             started: now,
             ended: now,
             milliseconds: 0,

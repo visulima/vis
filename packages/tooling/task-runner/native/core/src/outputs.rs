@@ -586,6 +586,8 @@ pub struct RestoreError {
     busy: bool,
     /// For a lock that cannot be used, the lock directory: what a user has to fix.
     lock_dir: Option<String>,
+    /// For a restore refused before anything was written, why: the text a notice gives for it.
+    refusal: Option<String>,
 }
 
 impl RestoreError {
@@ -600,9 +602,21 @@ impl RestoreError {
         self.busy
     }
 
+    /// The restore was refused before anything was written, because a link above an output leaves the workspace or
+    /// cannot be resolved. The workspace is as it was. A caller that replays the hit anyway tells the user that the
+    /// outputs were not restored.
+    pub fn is_refused(&self) -> bool {
+        self.refusal.is_some()
+    }
+
     /// The text a notice gives for the failure. A lock failure has one fixed text per kind, so that the run that waited
-    /// for the lock and the run that only looked at it say the same thing; any other stage gives its message.
+    /// for the lock and the run that only looked at it say the same thing; a refusal gives its own text, any other
+    /// stage its message.
     pub fn reason(&self) -> String {
+        if let Some(refusal) = &self.refusal {
+            return refusal.clone();
+        }
+
         match (self.stage, self.busy) {
             (RestoreStage::Lock, true) => "another restore of these outputs holds a lock".to_owned(),
             (RestoreStage::Lock, false) => match &self.lock_dir {
@@ -623,7 +637,18 @@ impl fmt::Display for RestoreError {
 impl std::error::Error for RestoreError {}
 
 fn failed(stage: RestoreStage, step: &str, detail: impl fmt::Display) -> RestoreError {
-    RestoreError { message: format!("{step}: {detail}"), stage, busy: false, lock_dir: None }
+    RestoreError { message: format!("{step}: {detail}"), stage, busy: false, lock_dir: None, refusal: None }
+}
+
+/// A restore refused before anything was written: `detail` says which output and why.
+fn refused(detail: impl fmt::Display) -> RestoreError {
+    RestoreError {
+        message: format!("workspace: {detail}; nothing was restored"),
+        stage: RestoreStage::Workspace,
+        busy: false,
+        lock_dir: None,
+        refusal: Some(detail.to_string()),
+    }
 }
 
 /// A lock in `dir` that cannot be made, opened or taken.
@@ -633,6 +658,7 @@ fn lock_unusable(dir: &Path, detail: impl fmt::Display) -> RestoreError {
         stage: RestoreStage::Lock,
         busy: false,
         lock_dir: Some(dir.display().to_string()),
+        refusal: None,
     }
 }
 
@@ -817,6 +843,7 @@ fn acquire(dir: &Path, name: &str, deadline: Instant, timeout: Duration) -> Resu
                         ),
                         busy: true,
                         lock_dir: None,
+                        refusal: None,
                     });
                 }
 
@@ -1073,25 +1100,7 @@ fn swap(
 
     // Every destination is checked after the locks (which can take a while to get) and before the first directory or
     // move: a refusal changes nothing, and the window for a link made after the check is the swap itself.
-    let Ok(root) = fs::canonicalize(workspace_root) else {
-        return Err(failed(
-            RestoreStage::Workspace,
-            "workspace",
-            format!("{} cannot be resolved; nothing was restored", workspace_root.display()),
-        ));
-    };
-
-    for swap in swaps.iter() {
-        if let Some(parent) = swap.destination.parent() {
-            if let Err(reason) = check_parent(&root, parent) {
-                return Err(failed(
-                    RestoreStage::Workspace,
-                    "workspace",
-                    format!("{} {reason}; nothing was restored", swap.destination.display()),
-                ));
-            }
-        }
-    }
+    check_destinations(workspace_root, swaps.iter().map(|swap| swap.destination.as_path()))?;
 
     // Pre-position: next to the destination, so that the install is a rename inside one directory.
     for swap in swaps.iter() {
@@ -1149,12 +1158,65 @@ fn swap(
     Ok(())
 }
 
+/// Refuses the restore of `destinations` when a link above one of them leaves the workspace or cannot be resolved (see
+/// [`check_parent`]), or when the workspace root cannot be resolved. Nothing is created or changed.
+fn check_destinations<'a>(
+    workspace_root: &Path,
+    destinations: impl Iterator<Item = &'a Path>,
+) -> Result<(), RestoreError> {
+    let Ok(root) = fs::canonicalize(workspace_root) else {
+        return Err(refused(format!("the workspace root {} cannot be resolved", workspace_root.display())));
+    };
+
+    for destination in destinations {
+        if let Some(parent) = destination.parent() {
+            if let Err(reason) = check_parent(&root, workspace_root, parent) {
+                return Err(refused(format!("{} {reason}", shown(workspace_root, destination))));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Why the restore of the entry in `entry_dir` into `workspace_root` would be refused for a link above an output (the
+/// text of [`RestoreError::reason`]), looked at now and without a lock, an extraction or a write; `None` when it would
+/// not be, or when the entry has nothing to restore or a manifest the restore reports itself. For a caller that does not
+/// restore an entry itself and tells the user what the restore would have said.
+pub fn restore_refusal(workspace_root: &Path, entry_dir: &Path) -> Option<String> {
+    fs::metadata(entry_dir.join(ARCHIVE_FILE)).ok()?;
+
+    let manifest = read_manifest(entry_dir).ok()?;
+
+    if manifest.iter().any(|entry| path_parts(entry).is_none()) {
+        return None;
+    }
+
+    let destinations: Vec<PathBuf> = non_overlapping(&manifest)
+        .into_iter()
+        .filter_map(|index| {
+            let mut destination = workspace_root.to_path_buf();
+
+            destination.extend(path_parts(&manifest[index])?);
+
+            destination.starts_with(workspace_root).then_some(destination)
+        })
+        .collect();
+
+    check_destinations(workspace_root, destinations.iter().map(PathBuf::as_path)).err().map(|error| error.reason())
+}
+
+/// `path` as a notice names it: relative to the workspace when it is inside it, as it is otherwise.
+fn shown(workspace_root: &Path, path: &Path) -> String {
+    path.strip_prefix(workspace_root).unwrap_or(path).display().to_string()
+}
+
 /// Whether the directory above a destination, and so every link on the way to it, stays inside `root` (the canonical
 /// workspace root). A link that leads to another directory of the workspace is followed as it always was; one that
 /// leads out of it, or cannot be resolved (dangling, or a loop), is refused. The destination itself is not looked at:
 /// a link there is swapped, not followed. The deepest part of `parent` that exists decides, because what is missing is
 /// made as plain directories. Nothing is created or changed here.
-fn check_parent(root: &Path, parent: &Path) -> Result<(), String> {
+fn check_parent(root: &Path, workspace_root: &Path, parent: &Path) -> Result<(), String> {
     let mut existing = parent;
 
     loop {
@@ -1163,13 +1225,16 @@ fn check_parent(root: &Path, parent: &Path) -> Result<(), String> {
             Ok(resolved) => {
                 return Err(format!(
                     "is reached through {}, which leads outside the workspace to {}",
-                    existing.display(),
+                    shown(workspace_root, existing),
                     resolved.display()
                 ));
             }
             // Something is there that does not resolve: a dangling link or a loop. Where it leads is not known.
             Err(error) if fs::symlink_metadata(existing).is_ok() => {
-                return Err(format!("is reached through {}, which cannot be resolved ({error})", existing.display()));
+                return Err(format!(
+                    "is reached through {}, which cannot be resolved ({error})",
+                    shown(workspace_root, existing)
+                ));
             }
             Err(_) => match existing.parent() {
                 Some(above) => existing = above,
@@ -3807,6 +3872,8 @@ mod tests {
             fs::rename(from, to)
         });
 
+        // A swap step that failed was rolled back, which is not a refusal.
+        assert!(!outcome.as_ref().unwrap_err().is_refused());
         assert_eq!(stage_of(outcome), RestoreStage::Workspace);
 
         // A file where a parent directory goes.
@@ -4215,7 +4282,11 @@ mod tests {
         let error = restore(&fixture.workspace, &fixture.entry).unwrap_err();
 
         assert!(!error.is_busy(), "{error}");
+        assert!(error.is_refused(), "{error}");
         assert_eq!(error.stage(), RestoreStage::Workspace, "{error}");
+        // The notice text names the output and why, without the error's own prefix.
+        assert!(error.reason().contains("pkg") || error.reason().contains("a/mid"), "{}", error.reason());
+        assert!(!error.reason().starts_with("outputs restore failed"), "{}", error.reason());
         assert_eq!(scratch_tree(fixture), before);
         assert_no_leftovers(&fixture.cleanup.0);
     }
@@ -4233,6 +4304,34 @@ mod tests {
             assert_refused(&fixture);
             assert_eq!(names(&outside), ["keep"]);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_refusal_of_an_entry_is_known_without_restoring_it() {
+        let fixture = linked_fixture("refusal-known", &["pkg/dist"]);
+
+        assert_eq!(restore_refusal(&fixture.workspace, &fixture.entry), None);
+
+        let outside = fixture.cleanup.0.join("outside");
+
+        fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, fixture.workspace.join("pkg")).unwrap();
+
+        let before = scratch_tree(&fixture);
+        let reason = restore_refusal(&fixture.workspace, &fixture.entry).expect("refused");
+
+        assert!(
+            reason.starts_with("pkg/dist is reached through pkg, which leads outside the workspace to "),
+            "{reason}"
+        );
+        // The same text the restore gives, and nothing was written to know it.
+        assert_eq!(restore(&fixture.workspace, &fixture.entry).unwrap_err().reason(), reason);
+        assert_eq!(scratch_tree(&fixture), before);
+
+        // No archive, nothing to restore: nothing to refuse.
+        fs::remove_file(fixture.entry.join(ARCHIVE_FILE)).unwrap();
+        assert_eq!(restore_refusal(&fixture.workspace, &fixture.entry), None);
     }
 
     #[cfg(unix)]

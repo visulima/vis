@@ -193,6 +193,7 @@ interface NativeImportSpecifier {
 interface NativeRestoreOutcome {
     busy?: boolean;
     message?: string;
+    refused?: boolean;
     stage?: string;
     status: string;
 }

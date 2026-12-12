@@ -1499,6 +1499,13 @@ export interface LifeCycleInterface {
     printRestoreSkipped?: (task: Task, reason: string) => void;
 
     /**
+     * Called for a task whose cache hit was replayed although its outputs were not restored, because the restore was
+     * refused before anything was written: a directory above an output is a link that leaves the workspace (or cannot be
+     * resolved). The task did not run. `reason` says which output and why.
+     */
+    printRestoreRefused?: (task: Task, reason: string) => void;
+
+    /**
      * Called when caching is skipped because the task modified one or
      * more of its own tracked inputs. `modifiedFiles` lists the
      * workspace-relative paths that changed between pre- and

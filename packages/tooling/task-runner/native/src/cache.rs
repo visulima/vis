@@ -95,6 +95,9 @@ pub struct RestoreOutcome {
     pub stage: Option<String>,
     /// For a failure, whether another restore held a lock for too long.
     pub busy: Option<bool>,
+    /// For a failure, whether the restore was refused before anything was written, because a link above an output
+    /// leaves the workspace or cannot be resolved. `message` then says which output and why.
+    pub refused: Option<bool>,
     /// For a failure, the text a notice gives for it.
     pub message: Option<String>,
 }
@@ -115,7 +118,9 @@ pub async fn cache_restore_outputs_detailed(
 
     tokio::task::spawn_blocking(move || {
         match core::restore_outputs(Path::new(&workspace_root), Path::new(&entry_dir), options) {
-            Ok(()) => RestoreOutcome { status: "restored".to_owned(), stage: None, busy: None, message: None },
+            Ok(()) => {
+                RestoreOutcome { status: "restored".to_owned(), stage: None, busy: None, refused: None, message: None }
+            }
             Err(error) => RestoreOutcome {
                 status: "failed".to_owned(),
                 stage: Some(
@@ -127,6 +132,7 @@ pub async fn cache_restore_outputs_detailed(
                     .to_owned(),
                 ),
                 busy: Some(error.is_busy()),
+                refused: Some(error.is_refused()),
                 message: Some(error.reason()),
             },
         }

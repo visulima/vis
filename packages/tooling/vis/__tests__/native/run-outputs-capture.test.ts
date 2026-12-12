@@ -1373,6 +1373,9 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
 
             expect(node.task?.cacheStatus).toBe("HIT");
             expect(node.stderr).toBe("");
+            // The hit is replayed, and a notice before the task's line says its outputs were not restored; the binary printed
+            // the same one (the comparison above).
+            expect(node.stdout).toMatch(/p1:build: cache restore refused — \s*packages\/p1\/dist\/sub is reached through\s+packages\/p1\/dist, which leads outside the workspace to[\s\S]+?outside-\S+; the outputs were not restored\n/u);
             expect(runCount(root)).toBe(1);
             // Neither side wrote through the link: the outside directory, the link and the workspace are as they were.
             expect(outsideState(outside)).toStrictEqual(before);
@@ -1388,7 +1391,10 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             mkdirSync(join(inside, "packages/p1/real"));
             symlinkSync("real", join(inside, "packages/p1/dist"));
             expectNativeEqualsNode(inside);
-            expect(runNode(inside).task?.cacheStatus).toBe("HIT");
+            const followed = runNode(inside);
+
+            expect(followed.task?.cacheStatus).toBe("HIT");
+            expect(followed.stdout).not.toContain("cache restore refused");
             expect(tree(inside, "packages/p1/real")).toStrictEqual(["packages/p1/real/sub/b.js 644 b"]);
             expect(leftovers(inside)).toStrictEqual([]);
         });

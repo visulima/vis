@@ -402,10 +402,13 @@ describe.skipIf(!runnable)("a hit whose restore cannot take its locks runs the t
     ];
 
     /** The two-task late-batch workspace: `p1` writes into `p2`, so `p2` is keyed anew after `p1` ended (`--parallel=1`), under a key that has an entry. */
-    const lateWorkspace = (): { args: string[]; lateKey: string; root: string } => {
+    const lateWorkspace = (output = "dist", linkTo?: string): { args: string[]; lateKey: string; root: string } => {
+        // With `linkTo`, `p1` also makes `packages/p2/dist` a link to it while it runs, so that the plan that is made before
+        // the run sees no link and the restore of the late hit of `p2` does.
+        const link = linkTo === undefined ? "" : ` && rm -rf "$INIT_CWD/packages/p2/dist" && ln -s "${linkTo}" "$INIT_CWD/packages/p2/dist"`;
         const root = workspace(
-            { p1: `mkdir -p dist && echo p1 > dist/p1.js && echo x > "$INIT_CWD/packages/p2/src/extra.ts" && ${RUN_LOG}`, p2: SCRIPT("p2") },
-            { "vis.config.ts": configOf(["{projectRoot}/dist"]) },
+            { p1: `mkdir -p ${output} && echo p1 > ${output}/p1.js && echo x > "$INIT_CWD/packages/p2/src/extra.ts"${link} && ${RUN_LOG}`, p2: SCRIPT("p2", output) },
+            { "vis.config.ts": configOf([`{projectRoot}/${output}`]) },
         );
         const args = ["run", "build", "--parallel=1"];
 
@@ -551,6 +554,43 @@ describe.skipIf(!runnable)("a hit whose restore cannot take its locks runs the t
             expect(printed(native.stdout, nativeRoot)).toBe(printed(node.stdout, nodeRoot));
             expect(normaliseSummary(readSummaryText(nativeRoot))).toBe(normaliseSummary(readSummaryText(nodeRoot)));
             expect(tree(nativeRoot, "packages/p2/dist")).toStrictEqual(["packages/p2/dist/p2.js p2"]);
+        });
+    });
+
+    describe("a hit after the first batch whose outputs lie below a link that leaves the workspace", () => {
+        it("replays the hit with a notice that says its outputs were not restored, as Node does, and writes nothing through the link", () => {
+            expect.hasAssertions();
+
+            const outside = realpathSync(mkdtempSync(join(paths.scratch, "outside-")));
+
+            writeFileSync(join(outside, "keep.txt"), "outside");
+
+            // `dist` is excluded from the default inputs, so the link leaves the key alone.
+            const { args, lateKey, root } = lateWorkspace("dist/sub", outside);
+            const before = readdirSync(outside).toSorted();
+            const nodeRoot = copyOf(root);
+            const nativeRoot = copyOf(root);
+            const node = runNode(nodeRoot, args);
+            const native = runBinary(nativeRoot, args, "stub");
+
+            expect(node.status).toBe(0);
+            expect(taskOf(nodeRoot, "p2:build")).toMatchObject({ cacheStatus: "HIT", hash: lateKey });
+            expect(squeezed(node.stdout)).toContain(
+                squeezed("ⓘ p2:build: cache restore refused — packages/p2/dist/sub is reached through packages/p2/dist, which leads outside the workspace to"),
+            );
+            expect(squeezed(node.stdout)).toContain(squeezed("; the outputs were not restored"));
+            expect(node.stdout.indexOf("ⓘ p2:build")).toBeLessThan(node.stdout.indexOf("✓  p2:build"));
+            // Only `p1` ran.
+            expect(runCount(nodeRoot)).toBe(1);
+
+            // The binary answers it itself, with Node's output and summary.
+            expect(native.declines).toBe("");
+            expect(native.stdout).not.toContain(marker);
+            expect(native.status).toBe(0);
+            expect(runCount(nativeRoot)).toBe(1);
+            expect(printed(native.stdout, nativeRoot)).toBe(printed(node.stdout, nodeRoot));
+            expect(normaliseSummary(readSummaryText(nativeRoot))).toBe(normaliseSummary(readSummaryText(nodeRoot)));
+            expect(readdirSync(outside).toSorted()).toStrictEqual(before);
         });
     });
 
