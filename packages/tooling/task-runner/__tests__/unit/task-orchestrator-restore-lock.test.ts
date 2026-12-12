@@ -199,7 +199,7 @@ describe("a cache hit whose restore cannot take its locks", () => {
 
         await seed(cache);
 
-        const reason = "/ws/packages/app/dist is reached through /ws/packages/app, which leads outside the workspace to /outside";
+        const reason = "packages/app/dist is reached through packages/app, which leads outside the workspace to /outside";
 
         cache.outcome = { busy: false, message: reason, refused: true, stage: "workspace", status: "failed" };
 

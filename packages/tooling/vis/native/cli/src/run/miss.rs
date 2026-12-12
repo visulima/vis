@@ -865,7 +865,9 @@ fn late_restore(plan: &Plan, index: usize) -> Option<(PathBuf, PathBuf)> {
 /// Why Node's restore of the entry of a late hit that [`late_restore`] does not restore would be refused: a link above one
 /// of its outputs leaves the workspace. Node prints a notice for it, and the hit is replayed with the tree as it is, so
 /// the binary does the same. An entry the binary does not restore for another reason (a path it may not write) says
-/// nothing, which is the difference [`late_restore`] describes.
+/// nothing, which is the difference [`late_restore`] describes. The entry is not locked or extracted to know it, so an
+/// entry whose archive is unusable, or whose lock another restore holds, says the same as one that is only refused
+/// (Node's restore says nothing, or runs the task, for those).
 fn late_refusal(plan: &Plan, index: usize) -> Option<String> {
     if plan.tasks[index].outputs.is_empty() {
         return None;

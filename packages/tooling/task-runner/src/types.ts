@@ -1501,7 +1501,7 @@ export interface LifeCycleInterface {
     /**
      * Called for a task whose cache hit was replayed although its outputs were not restored, because the restore was
      * refused before anything was written: a directory above an output is a link that leaves the workspace (or cannot be
-     * resolved). The task did not run. `reason` says which output and why.
+     * resolved), or the workspace root cannot be resolved. The task did not run. `reason` says which output and why.
      */
     printRestoreRefused?: (task: Task, reason: string) => void;
 

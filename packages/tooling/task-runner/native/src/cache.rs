@@ -96,7 +96,8 @@ pub struct RestoreOutcome {
     /// For a failure, whether another restore held a lock for too long.
     pub busy: Option<bool>,
     /// For a failure, whether the restore was refused before anything was written, because a link above an output
-    /// leaves the workspace or cannot be resolved. `message` then says which output and why.
+    /// leaves the workspace or cannot be resolved, or the workspace root cannot be resolved. `message` then says which
+    /// output and why.
     pub refused: Option<bool>,
     /// For a failure, the text a notice gives for it.
     pub message: Option<String>,

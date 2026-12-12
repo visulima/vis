@@ -245,10 +245,8 @@ impl Answer {
 
     /// What the renderer prints when `task` ends: the notice of a restore that was skipped for a lock or refused for a
     /// link that leaves the workspace, the notice of an input the task changed itself, the line of the task, and its
-    /// output (`endTasks`, then
-    /// `printTaskTerminalOutput`). A failure's output is printed as it is:
-    /// the source-mapped error frame Node prints for an output that holds a JavaScript error and its stack is not
-    /// reproduced.
+    /// output (`endTasks`, then `printTaskTerminalOutput`). A failure's output is printed as it is: the source-mapped
+    /// error frame Node prints for an output that holds a JavaScript error and its stack is not reproduced.
     pub(super) fn finished(&self, task: &Finished) -> String {
         let look = self.look;
         let mut out = String::new();

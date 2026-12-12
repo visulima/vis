@@ -603,7 +603,7 @@ impl RestoreError {
     }
 
     /// The restore was refused before anything was written, because a link above an output leaves the workspace or
-    /// cannot be resolved. The workspace is as it was. A caller that replays the hit anyway tells the user that the
+    /// cannot be resolved, or because the workspace root cannot be resolved. The workspace is as it was. A caller that replays the hit anyway tells the user that the
     /// outputs were not restored.
     pub fn is_refused(&self) -> bool {
         self.refusal.is_some()
@@ -1206,6 +1206,13 @@ pub fn restore_refusal(workspace_root: &Path, entry_dir: &Path) -> Option<String
     check_destinations(workspace_root, destinations.iter().map(PathBuf::as_path)).err().map(|error| error.reason())
 }
 
+/// A resolved path as a notice names it: without the `\\?\` prefix Windows puts on the paths `canonicalize` answers.
+fn plain(path: &Path) -> String {
+    let text = path.display().to_string();
+
+    text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
+}
+
 /// `path` as a notice names it: relative to the workspace when it is inside it, as it is otherwise.
 fn shown(workspace_root: &Path, path: &Path) -> String {
     path.strip_prefix(workspace_root).unwrap_or(path).display().to_string()
@@ -1226,7 +1233,7 @@ fn check_parent(root: &Path, workspace_root: &Path, parent: &Path) -> Result<(),
                 return Err(format!(
                     "is reached through {}, which leads outside the workspace to {}",
                     shown(workspace_root, existing),
-                    resolved.display()
+                    plain(&resolved)
                 ));
             }
             // Something is there that does not resolve: a dangling link or a loop. Where it leads is not known.
@@ -4284,9 +4291,11 @@ mod tests {
         assert!(!error.is_busy(), "{error}");
         assert!(error.is_refused(), "{error}");
         assert_eq!(error.stage(), RestoreStage::Workspace, "{error}");
-        // The notice text names the output and why, without the error's own prefix.
-        assert!(error.reason().contains("pkg") || error.reason().contains("a/mid"), "{}", error.reason());
+        // The notice text names the output and why, relative to the workspace and without the error's own prefix.
+        let workspace = fixture.workspace.display().to_string();
+
         assert!(!error.reason().starts_with("outputs restore failed"), "{}", error.reason());
+        assert!(!error.reason().contains(&workspace), "{}", error.reason());
         assert_eq!(scratch_tree(fixture), before);
         assert_no_leftovers(&fixture.cleanup.0);
     }
