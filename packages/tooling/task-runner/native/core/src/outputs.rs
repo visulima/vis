@@ -89,8 +89,12 @@
 //!   "dist/types/a.d.ts"]` is `["dist"]`, and a manifest that holds both restores.
 //!
 //! Where this module is stricter on purpose: a manifest path that is absolute or contains `..`
-//! is refused (the TypeScript side would join it into the cache entry's directory), and
-//! removing a replaced or discarded tree makes a read-only directory writable first, so a
+//! is refused (the TypeScript side would join it into the cache entry's directory). A restore does not write outside the
+//! workspace through a link either: when a directory above an output is a symbolic link (a junction on Windows) that
+//! leads out of the workspace, or one that cannot be resolved, the whole restore is refused before anything is
+//! created, moved or removed (a link made after that check, while the swap runs, is not looked at again). A link that
+//! leads to another directory of the workspace is followed as it always was.
+//! Removing a replaced or discarded tree makes a read-only directory writable first, so a
 //! read-only old output never leaves an `.old-` path behind. An existing destination is found
 //! with `symlink_metadata`, so a dangling symlink there is backed up and put back by a rollback,
 //! where a restore that follows links would replace it with no way back.
@@ -567,7 +571,8 @@ pub enum RestoreStage {
     Lock,
     /// The entry or its manifest cannot be used. Only the entry's own staging directory was written.
     Entry,
-    /// The workspace was written to, at least its parent directories, and a rollback ran.
+    /// A swap step failed: the workspace was written to, at least its parent directories, and a rollback ran. Also a
+    /// restore refused before anything was written, because a link above an output leaves the workspace.
     Workspace,
 }
 
@@ -643,6 +648,10 @@ fn lock_unusable(dir: &Path, detail: impl fmt::Display) -> RestoreError {
 ///    directory (which for `packages/x/dist` is `packages`, with every sibling in it).
 ///    No manifest, or one that is not an array of strings, is a failure; a path that is empty,
 ///    the workspace root, absolute or with `..` is too, before anything moves.
+///    Every destination's parent is then resolved: a link on the way that leads outside the workspace root, or
+///    that cannot be resolved, fails the restore as a workspace failure (not [`RestoreError::is_busy`]) after the
+///    destination locks and before any directory or move, so no output of the entry is restored. A link made after
+///    that check, while the swap runs, is not looked at again.
 /// 3. For each path, in sorted order: the extracted tree is moved to `<path>.restoring-<id>`
 ///    (a copy when it is on another file system), an existing `<path>` is moved to
 ///    `<path>.old-<id>`, and the new tree is moved to `<path>`.
@@ -1062,6 +1071,28 @@ fn swap(
         }
     }
 
+    // Every destination is checked after the locks (which can take a while to get) and before the first directory or
+    // move: a refusal changes nothing, and the window for a link made after the check is the swap itself.
+    let Ok(root) = fs::canonicalize(workspace_root) else {
+        return Err(failed(
+            RestoreStage::Workspace,
+            "workspace",
+            format!("{} cannot be resolved; nothing was restored", workspace_root.display()),
+        ));
+    };
+
+    for swap in swaps.iter() {
+        if let Some(parent) = swap.destination.parent() {
+            if let Err(reason) = check_parent(&root, parent) {
+                return Err(failed(
+                    RestoreStage::Workspace,
+                    "workspace",
+                    format!("{} {reason}; nothing was restored", swap.destination.display()),
+                ));
+            }
+        }
+    }
+
     // Pre-position: next to the destination, so that the install is a rename inside one directory.
     for swap in swaps.iter() {
         let mut extracted = staging.to_path_buf();
@@ -1116,6 +1147,36 @@ fn swap(
     }
 
     Ok(())
+}
+
+/// Whether the directory above a destination, and so every link on the way to it, stays inside `root` (the canonical
+/// workspace root). A link that leads to another directory of the workspace is followed as it always was; one that
+/// leads out of it, or cannot be resolved (dangling, or a loop), is refused. The destination itself is not looked at:
+/// a link there is swapped, not followed. The deepest part of `parent` that exists decides, because what is missing is
+/// made as plain directories. Nothing is created or changed here.
+fn check_parent(root: &Path, parent: &Path) -> Result<(), String> {
+    let mut existing = parent;
+
+    loop {
+        match fs::canonicalize(existing) {
+            Ok(resolved) if resolved.starts_with(root) => return Ok(()),
+            Ok(resolved) => {
+                return Err(format!(
+                    "is reached through {}, which leads outside the workspace to {}",
+                    existing.display(),
+                    resolved.display()
+                ));
+            }
+            // Something is there that does not resolve: a dangling link or a loop. Where it leads is not known.
+            Err(error) if fs::symlink_metadata(existing).is_ok() => {
+                return Err(format!("is reached through {}, which cannot be resolved ({error})", existing.display()));
+            }
+            Err(_) => match existing.parent() {
+                Some(above) => existing = above,
+                None => return Ok(()),
+            },
+        }
+    }
 }
 
 /// Undoes the steps in order using renames only: a tree that was installed goes aside and the
@@ -4099,8 +4160,9 @@ mod tests {
         assert!(!alive.status.success());
     }
 
-    /// Open question, not a decision: both restorers follow a symlink that is a parent of an output.
-    /// Kept so that a change to it is deliberate (it would change the TypeScript restore too).
+    /// A link that is a parent of an output and leads to another directory of the workspace is followed: the
+    /// restore lands where the link points, and the link stays. One that leads out of the workspace is refused
+    /// (see `a_restore_through_a_parent_link_that_leaves_the_workspace_is_refused_and_changes_nothing`).
     #[cfg(unix)]
     #[test]
     fn a_symlinked_parent_inside_the_workspace_receives_the_restore() {
@@ -4109,17 +4171,260 @@ mod tests {
         put(&workspace, "pkg/dist/f", "new");
         store(&workspace, &entry, &["pkg/dist"]).unwrap();
 
-        let outside = cleanup.0.join("outside");
+        let inside = workspace.join("real");
 
-        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(&inside).unwrap();
         fs::remove_dir_all(workspace.join("pkg")).unwrap();
-        std::os::unix::fs::symlink(&outside, workspace.join("pkg")).unwrap();
+        std::os::unix::fs::symlink(&inside, workspace.join("pkg")).unwrap();
 
         restore(&workspace, &entry).unwrap();
 
-        // The files landed outside the workspace, through the link.
-        assert_eq!(fs::read_to_string(outside.join("dist/f")).unwrap(), "new");
+        // The files landed in the directory the link points at, which is inside the workspace.
+        assert_eq!(fs::read_to_string(inside.join("dist/f")).unwrap(), "new");
         assert!(fs::symlink_metadata(workspace.join("pkg")).unwrap().is_symlink());
+        assert_no_leftovers(&cleanup.0);
+    }
+
+    /// A cache entry of `outputs` (from `pkg/dist`, `pkg/a.txt` and `safe/dist`) with `pkg` removed again, for a test to
+    /// put a link in its place, and `safe/dist` holding other content.
+    #[cfg(unix)]
+    fn linked_fixture(name: &str, outputs: &[&str]) -> Fixture {
+        let fixture = fixture(name);
+
+        put(&fixture.workspace, "pkg/dist/f", "new");
+        put(&fixture.workspace, "pkg/a.txt", "file");
+        put(&fixture.workspace, "safe/dist/g", "safe-new");
+        store(&fixture.workspace, &fixture.entry, outputs).unwrap();
+        fs::remove_dir_all(fixture.workspace.join("pkg")).unwrap();
+        put(&fixture.workspace, "safe/dist/g", "safe-old");
+
+        fixture
+    }
+
+    /// The tree under the scratch directory (workspace, entry and anything outside), but for the lock files the
+    /// restore keeps beside the cache entries.
+    #[cfg(unix)]
+    fn scratch_tree(fixture: &Fixture) -> Vec<String> {
+        tree(&fixture.cleanup.0).into_iter().filter(|line| !line.starts_with(LOCK_DIR)).collect()
+    }
+
+    /// The restore is refused: the error is not a lock one, and no path anywhere under the scratch directory changed.
+    #[cfg(unix)]
+    fn assert_refused(fixture: &Fixture) {
+        let before = scratch_tree(fixture);
+        let error = restore(&fixture.workspace, &fixture.entry).unwrap_err();
+
+        assert!(!error.is_busy(), "{error}");
+        assert_eq!(error.stage(), RestoreStage::Workspace, "{error}");
+        assert_eq!(scratch_tree(fixture), before);
+        assert_no_leftovers(&fixture.cleanup.0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_through_a_parent_link_that_leaves_the_workspace_is_refused_and_changes_nothing() {
+        for outputs in [&["pkg/dist"][..], &["pkg/a.txt"][..], &["pkg/dist", "pkg/a.txt"][..]] {
+            let fixture = linked_fixture("escaping-parent", outputs);
+            let outside = fixture.cleanup.0.join("outside");
+
+            put(&fixture.cleanup.0, "outside/keep", "kept");
+            std::os::unix::fs::symlink(&outside, fixture.workspace.join("pkg")).unwrap();
+
+            assert_refused(&fixture);
+            assert_eq!(names(&outside), ["keep"]);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_nested_parent_link_that_leaves_the_workspace_is_refused() {
+        let fixture = fixture("escaping-nested");
+
+        put(&fixture.workspace, "a/mid/deeper/dist/f", "new");
+        store(&fixture.workspace, &fixture.entry, &["a/mid/deeper/dist"]).unwrap();
+        fs::remove_dir_all(fixture.workspace.join("a/mid")).unwrap();
+
+        // The link is in the middle of the path: `a/mid -> outside`, and the output is `a/mid/deeper/dist`.
+        let outside = fixture.cleanup.0.join("outside");
+
+        fs::create_dir_all(outside.join("deeper")).unwrap();
+        std::os::unix::fs::symlink(&outside, fixture.workspace.join("a/mid")).unwrap();
+
+        assert_refused(&fixture);
+        assert_eq!(names(&outside), ["deeper"]);
+        assert!(names(&outside.join("deeper")).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_parent_link_with_dot_dot_that_escapes_is_refused() {
+        let fixture = linked_fixture("escaping-relative", &["pkg/dist"]);
+        let outside = fixture.cleanup.0.join("outside");
+
+        fs::create_dir_all(&outside).unwrap();
+        // `ws/pkg -> ../outside`: relative, and it climbs out of the workspace.
+        std::os::unix::fs::symlink("../outside", fixture.workspace.join("pkg")).unwrap();
+
+        assert_refused(&fixture);
+        assert!(names(&outside).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_parent_link_with_dot_dot_that_stays_inside_still_receives_the_restore() {
+        let fixture = linked_fixture("relative-inside", &["pkg/dist"]);
+
+        fs::create_dir_all(fixture.workspace.join("other/target")).unwrap();
+        // `ws/pkg -> other/../other/target`: a `..` in a relative link that stays inside the workspace.
+        std::os::unix::fs::symlink("other/../other/target", fixture.workspace.join("pkg")).unwrap();
+
+        restore(&fixture.workspace, &fixture.entry).unwrap();
+
+        assert_eq!(fs::read_to_string(fixture.workspace.join("other/target/dist/f")).unwrap(), "new");
+        assert_no_leftovers(&fixture.cleanup.0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_sibling_inside_the_workspace_still_receives_the_restore() {
+        let fixture = linked_fixture("sibling", &["pkg/dist", "pkg/a.txt"]);
+        let sibling = fixture.workspace.join("sibling");
+
+        fs::create_dir_all(&sibling).unwrap();
+        std::os::unix::fs::symlink(&sibling, fixture.workspace.join("pkg")).unwrap();
+
+        restore(&fixture.workspace, &fixture.entry).unwrap();
+
+        assert_eq!(fs::read_to_string(sibling.join("dist/f")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(sibling.join("a.txt")).unwrap(), "file");
+        assert_no_leftovers(&fixture.cleanup.0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_parent_link_is_refused_and_changes_nothing() {
+        let fixture = linked_fixture("dangling-parent", &["pkg/dist"]);
+
+        std::os::unix::fs::symlink(fixture.cleanup.0.join("missing"), fixture.workspace.join("pkg")).unwrap();
+
+        assert_refused(&fixture);
+        assert!(!fixture.cleanup.0.join("missing").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_parent_link_loop_is_refused_and_changes_nothing() {
+        let fixture = linked_fixture("loop-parent", &["pkg/dist"]);
+
+        std::os::unix::fs::symlink(fixture.workspace.join("pkg"), fixture.workspace.join("pkg")).unwrap();
+
+        assert_refused(&fixture);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_output_itself_is_swapped_and_a_parent_link_inside_the_workspace_is_followed() {
+        let fixture = linked_fixture("link-at-output", &["pkg/dist"]);
+        let real = fixture.workspace.join("real");
+        let elsewhere = fixture.cleanup.0.join("elsewhere");
+
+        fs::create_dir_all(real.join("sub")).unwrap();
+        fs::create_dir_all(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&real, fixture.workspace.join("pkg")).unwrap();
+        // The output is a link out of the workspace: it is replaced, never followed.
+        std::os::unix::fs::symlink(&elsewhere, real.join("dist")).unwrap();
+
+        restore(&fixture.workspace, &fixture.entry).unwrap();
+
+        assert_eq!(fs::read_to_string(real.join("dist/f")).unwrap(), "new");
+        assert!(!fs::symlink_metadata(real.join("dist")).unwrap().is_symlink());
+        assert!(names(&elsewhere).is_empty());
+        assert_no_leftovers(&fixture.cleanup.0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_workspace_reached_through_a_link_still_receives_the_restore() {
+        let fixture = linked_fixture("linked-root", &["pkg/dist"]);
+        let through = fixture.cleanup.0.join("through");
+
+        std::os::unix::fs::symlink(&fixture.workspace, &through).unwrap();
+        put(&fixture.workspace, "pkg/keep", "x");
+        fs::remove_dir_all(fixture.workspace.join("pkg")).unwrap();
+
+        restore(&through, &fixture.entry).unwrap();
+
+        assert_eq!(fs::read_to_string(fixture.workspace.join("pkg/dist/f")).unwrap(), "new");
+        assert_no_leftovers(&fixture.cleanup.0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_output_stops_the_whole_restore_before_the_first_change() {
+        // `pkg/dist` sorts after `a/dist`: the first output is fine, the second escapes.
+        let fixture = fixture("refuse-all");
+
+        put(&fixture.workspace, "a/dist/f", "a-new");
+        put(&fixture.workspace, "pkg/dist/f", "new");
+        store(&fixture.workspace, &fixture.entry, &["a/dist", "pkg/dist"]).unwrap();
+        fs::remove_dir_all(fixture.workspace.join("a")).unwrap();
+        fs::remove_dir_all(fixture.workspace.join("pkg")).unwrap();
+
+        let outside = fixture.cleanup.0.join("outside");
+
+        fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, fixture.workspace.join("pkg")).unwrap();
+
+        assert_refused(&fixture);
+        // Not even the parent of the first output was created.
+        assert!(!fixture.workspace.join("a").exists());
+        assert!(names(&outside).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_old_tree_survives_a_refused_restore() {
+        let fixture = linked_fixture("refuse-keeps-old", &["safe/dist", "pkg/dist"]);
+
+        std::os::unix::fs::symlink(fixture.cleanup.0.join("outside"), fixture.workspace.join("pkg")).unwrap();
+        fs::create_dir_all(fixture.cleanup.0.join("outside")).unwrap();
+
+        assert_refused(&fixture);
+        assert_eq!(fs::read_to_string(fixture.workspace.join("safe/dist/g")).unwrap(), "safe-old");
+    }
+
+    /// Windows: a directory symlink needs a privilege a runner may lack, and a junction does not. A target that
+    /// cannot be linked skips the case rather than failing it.
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_or_symlink_parent_that_leaves_the_workspace_is_refused() {
+        let Fixture { workspace, entry, cleanup } = fixture("windows-link");
+
+        put(&workspace, "pkg/dist/f", "new");
+        store(&workspace, &entry, &["pkg/dist"]).unwrap();
+        fs::remove_dir_all(workspace.join("pkg")).unwrap();
+
+        let outside = cleanup.0.join("outside");
+
+        fs::create_dir_all(&outside).unwrap();
+
+        let junction = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(workspace.join("pkg"))
+            .arg(&outside)
+            .output()
+            .unwrap();
+
+        if !junction.status.success() && std::os::windows::fs::symlink_dir(&outside, workspace.join("pkg")).is_err() {
+            eprintln!("skipped: neither a junction nor a directory symlink could be made here");
+            return;
+        }
+
+        let error = restore(&workspace, &entry).unwrap_err();
+
+        assert!(!error.is_busy(), "{error}");
+        assert_eq!(error.stage(), RestoreStage::Workspace, "{error}");
+        assert!(names(&outside).is_empty());
         assert_no_leftovers(&cleanup.0);
     }
 

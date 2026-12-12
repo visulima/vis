@@ -476,7 +476,8 @@ class Cache {
      *   When a destination lock is the one that failed, the archive was already extracted into a `.restore-` staging
      *   directory inside the entry, and removed again.
      * - `entry`: the entry or its manifest cannot be used. The workspace was not touched.
-     * - `workspace`: the workspace was written to and the swap was rolled back.
+     * - `workspace`: a swap step failed, so the workspace was written to and the swap was rolled back; or the restore was
+     *   refused before anything was written, because a directory above an output is a link that leaves the workspace.
      */
     public async restoreOutputsDetailed(hash: string, _outputs?: OutputSpec[], options?: ExtractOptions): Promise<RestoreOutcome> {
         if (this.#disabled) {
