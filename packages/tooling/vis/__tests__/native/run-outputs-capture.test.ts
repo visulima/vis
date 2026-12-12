@@ -1355,7 +1355,7 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             expect.hasAssertions();
 
             // `dist` is excluded from the default inputs, so making it a link leaves the key alone.
-            const { root } = stored(["{projectRoot}/dist/sub"]);
+            const root = stored(["{projectRoot}/dist/sub"]);
             const outside = realpathSync(mkdtempSync(join(paths.scratch, "outside-")));
 
             write(outside, "keep.txt", "outside");
@@ -1382,7 +1382,7 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             expect(leftovers(outside)).toStrictEqual([]);
 
             // A link that stays inside the workspace is still followed, by Node and by the binary.
-            const inside = stored(["{projectRoot}/dist/sub"]).root;
+            const inside = stored(["{projectRoot}/dist/sub"]);
 
             rmSync(join(inside, "packages/p1/dist"), { recursive: true });
             mkdirSync(join(inside, "packages/p1/real"));
