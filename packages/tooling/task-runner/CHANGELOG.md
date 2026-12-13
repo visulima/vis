@@ -1,3 +1,21 @@
+## @visulima/task-runner [4.0.0-next.8](https://github.com/visulima/vis/compare/@visulima/task-runner@4.0.0-next.7...@visulima/task-runner@4.0.0-next.8) (2026-12-13)
+
+### Features
+
+* **task-runner, vis:** say that a refused restore left the outputs as they were ([#389](https://github.com/visulima/vis/issues/389)) ([8783339](https://github.com/visulima/vis/commit/878333937744609a13a600c44053db39b934abb0))
+* **task-runner:** archive empty files and empty directories of an output ([a46ac4e](https://github.com/visulima/vis/commit/a46ac4e83d327908dc46af20b1eb8c15985d3d4f))
+
+### Bug Fixes
+
+* **task-runner, vis:** refuse a restore through a parent link that leaves the workspace ([#388](https://github.com/visulima/vis/issues/388)) ([398735c](https://github.com/visulima/vis/commit/398735c15073653a2d05357e38fb535d0badb6b2))
+* **task-runner, vis:** run a task whose cache hit cannot take its restore locks ([#384](https://github.com/visulima/vis/issues/384)) ([c7dbc3a](https://github.com/visulima/vis/commit/c7dbc3a39ace6889b7d954d748f661cffe3acb85))
+* **task-runner:** harden the restore of empty files and directories ([8ad2c71](https://github.com/visulima/vis/commit/8ad2c718843043f18c607f2a728cb1283108631e))
+* **task-runner:** never let an empty output file truncate another member of the archive ([50ecb0b](https://github.com/visulima/vis/commit/50ecb0b3310b2189b238d196463ea11051c9fd93))
+
+### Styles
+
+* **task-runner:** satisfy the lint rules in the empty-item tests ([e3556e5](https://github.com/visulima/vis/commit/e3556e523da8445409bf26fdc39a89934bf4adc5))
+
 ## @visulima/task-runner [4.0.0-next.7](https://github.com/visulima/vis/compare/@visulima/task-runner@4.0.0-next.6...@visulima/task-runner@4.0.0-next.7) (2026-12-12)
 
 ### Features
