@@ -20,7 +20,9 @@ const isFinding = (value: unknown): value is Finding => {
  * fingerprint — the same dual-indexing the on-disk loader uses — so a
  * `Finding[]` baseline suppresses identically whether it came from a file or
  * was passed inline. `secret` is treated as optional (older / redacted
- * findings) and falls back to an empty string for the content hash.
+ * findings) and falls back to an empty string for the content hash. An entry
+ * written masked carries the content hash of its real value as `fingerprint`;
+ * that is indexed instead, so the mask itself suppresses nothing.
  */
 export const buildBaselineSet = (findings: ReadonlyArray<Finding>): Set<string> => {
     const set = new Set<string>();
@@ -35,7 +37,9 @@ export const buildBaselineSet = (findings: ReadonlyArray<Finding>): Set<string> 
             secret: typeof entry.secret === "string" ? entry.secret : "",
         };
 
-        set.add(fingerprint(withSecret));
+        const { fingerprint: stored } = entry as { fingerprint?: unknown };
+
+        set.add(typeof stored === "string" ? stored : fingerprint(withSecret));
         set.add(legacyFingerprint(entry));
     }
 

@@ -171,6 +171,26 @@ describe("vis secrets --stdin", () => {
             expect(files(await run({ stdin: ".env" }, { chunks: [SECRET_LINE], cwd }))).toStrictEqual(["packages/app/.env"]);
         }, 60_000);
 
+        it("counts a baselined piped finding as unchanged in the baseline diff", async () => {
+            expect.assertions(2);
+
+            const [finding] = await run({ stdin: "config/.env" }, { chunks: [SECRET_LINE] });
+            const baseline = join(root, ".secrets-baseline.json");
+
+            writeFileSync(baseline, JSON.stringify([finding]));
+
+            const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+            process.exitCode = undefined;
+            await invoke({ baseline, format: "text", quiet: false, stdin: "config/.env" }, { chunks: [SECRET_LINE] });
+
+            // eslint-disable-next-line no-control-regex -- strip the ANSI colours of the diff line
+            const output = stderr.mock.calls.map(([chunk]) => String(chunk)).join("").replaceAll(/\u001B\[[\d;]*m/g, "");
+
+            expect(output).toContain("+0 new · 1 unchanged · -0 resolved");
+            expect(process.exitCode).toBeUndefined();
+        });
+
         it.each(["config/.env", "./config/.env", "sub/../config/.env"])("matches a root-relative baseline entry for %s", async (filename) => {
             expect.assertions(2);
 

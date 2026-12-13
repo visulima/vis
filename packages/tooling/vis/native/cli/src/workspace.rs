@@ -316,7 +316,7 @@ fn workspace_patterns(root: &Path) -> Option<Vec<String>> {
 }
 
 /// Port of `readWorkspaceYamlPatterns`: a line scanner, not a YAML parser. It reads the
-/// `- ` entries under a bare `packages:` line and stops at the next non-comment line.
+/// `- ` entries under a `packages:` line (bare or quoted key) and stops at the next non-comment line.
 pub(crate) fn yaml_packages(text: &str) -> Vec<String> {
     let mut patterns = Vec::new();
     let mut in_packages = false;
@@ -324,7 +324,7 @@ pub(crate) fn yaml_packages(text: &str) -> Vec<String> {
     for line in text.split('\n') {
         let trimmed = line.trim();
 
-        if trimmed == "packages:" {
+        if is_packages_key(trimmed) {
             in_packages = true;
             continue;
         }
@@ -339,6 +339,11 @@ pub(crate) fn yaml_packages(text: &str) -> Vec<String> {
     }
 
     patterns
+}
+
+/// `PACKAGES_KEY_RE`: the `packages:` key, bare or quoted, which YAML reads the same.
+fn is_packages_key(line: &str) -> bool {
+    matches!(line, "packages:" | "\"packages\":" | "'packages':")
 }
 
 /// The JS `replaceAll(/^['"]|['"]$/g, "")`: drops one leading and one trailing quote.
@@ -666,6 +671,8 @@ mod tests {
         assert!(yaml_packages("packages: [\"a/*\"]\n").is_empty());
         assert!(yaml_packages("packages: # trailing\n  - a/*\n").is_empty());
         assert!(yaml_packages("name: x\n").is_empty());
+        assert_eq!(yaml_packages("\"packages\":\n  - \"apps/*\"\n"), vec!["apps/*"]);
+        assert_eq!(yaml_packages("'packages':\n  - apps/*\n"), vec!["apps/*"]);
     }
 
     #[test]

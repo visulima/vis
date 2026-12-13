@@ -128,8 +128,30 @@ const normaliseEntry = (entry: Finding): Finding => {
 
 const maskEntry = (entry: Finding): Finding => maskFinding(normaliseEntry(entry));
 
-/** The keys a baseline entry suppresses under, as the scanner indexes a baseline file. */
-const entryKeys = (entry: Finding): string[] => [fingerprint(normaliseEntry(entry)), legacyFingerprint(entry), fingerprint(maskEntry(entry))];
+/** The content hash of its real value that a masked entry carries. */
+const storedFingerprint = (entry: Finding): string | undefined => {
+    const { fingerprint: stored } = entry as { fingerprint?: unknown };
+
+    return typeof stored === "string" ? stored : undefined;
+};
+
+/** The content hash of an entry's real value: stored on a masked entry, computed on any other. */
+const exactFingerprint = (entry: Finding): string => storedFingerprint(entry) ?? fingerprint(normaliseEntry(entry));
+
+const hasStoredFingerprint = (entry: Finding): boolean => storedFingerprint(entry) !== undefined;
+
+/**
+ * The keys a baseline entry suppresses under, as the scanner indexes a baseline file. An
+ * entry with a stored fingerprint matches its real value only, never another value that
+ * masks the same way.
+ */
+const entryKeys = (entry: Finding): string[] => {
+    if (hasStoredFingerprint(entry)) {
+        return [exactFingerprint(entry), legacyFingerprint(entry)];
+    }
+
+    return [fingerprint(normaliseEntry(entry)), legacyFingerprint(entry), fingerprint(maskEntry(entry))];
+};
 
 export interface BaselineDiff {
     fresh: Finding[];
@@ -162,20 +184,52 @@ export interface WriteBaselineOptions {
 /** Identity of a baseline entry regardless of masking, so a real-value entry and its masked rescan are one. */
 const maskedFingerprint = (entry: Finding): string => fingerprint(maskEntry(entry));
 
-/** Whether an entry's secret is already a mask. A real value can only be told apart from another by its real fingerprint. */
+/**
+ * Whether an entry's secret is a mask with no stored fingerprint behind it. A real value can
+ * only be told apart from another by its real fingerprint.
+ */
 const isMaskedEntry = (entry: Finding): boolean => {
+    if (hasStoredFingerprint(entry)) {
+        return false;
+    }
+
     const secret = asString(entry.secret);
 
     return maskEntry(entry).secret === secret;
 };
 
 /**
+ * An entry as it is written to disk: `match` and `secret` (and those of composite
+ * `requiredFindings`) masked, so a committed baseline never holds a real value. The
+ * content hash of the real value goes along as `fingerprint`, so the entry still
+ * matches that value only. An entry that was already a mask has no real value to
+ * hash and keeps matching by its mask. Fields the entry does not have stay absent.
+ */
+const scrubEntry = (entry: Finding): Finding => {
+    const scrubbed: Finding & { fingerprint?: string } = maskEntry(entry);
+
+    if (!isMaskedEntry(entry)) {
+        scrubbed.fingerprint = exactFingerprint(entry);
+    }
+
+    if (typeof entry.match !== "string") {
+        delete (scrubbed as Partial<Finding>).match;
+    }
+
+    if (typeof entry.secret !== "string") {
+        delete (scrubbed as Partial<Finding>).secret;
+    }
+
+    return scrubbed;
+};
+
+/**
  * Write `findings` to `baselinePath` with paths relative to `root`. By default
  * merges with any existing baseline (so prior triage decisions for files not
  * rescanned this run are preserved; an existing entry wins over a rescan of
- * the same finding). Pass `replace: true` to overwrite. The file is always
- * written 0600: whether an entry still holds a real value cannot be told from
- * its text.
+ * the same finding). Pass `replace: true` to overwrite. Every entry is written
+ * masked, whatever `redact` says, and an existing entry that still holds a real
+ * value is masked on the way through. The file is written 0600 all the same.
  */
 export const writeBaseline = (findings: Finding[], baselinePath: string, root: string, options: WriteBaselineOptions = {}): number => {
     const incoming = findings.map((f) => toRelativeFinding(f, root));
@@ -200,7 +254,7 @@ export const writeBaseline = (findings: Finding[], baselinePath: string, root: s
         // Two real values are the same entry only when their real fingerprints are;
         // a mask stands for any real value it could have come from.
         for (const f of [...existing, ...incoming]) {
-            const realKey = fingerprint(normaliseEntry(f));
+            const realKey = exactFingerprint(f);
             const maskedKey = maskedFingerprint(f);
             const masked = isMaskedEntry(f);
 
@@ -219,7 +273,22 @@ export const writeBaseline = (findings: Finding[], baselinePath: string, root: s
         }
     }
 
-    writeReportFileSync(baselinePath, `${JSON.stringify(final, null, 4)}\n`, true);
+    // Merge first (it tells real values apart by their real fingerprints), mask
+    // after, then drop entries that masking made identical.
+    const seen = new Set<string>();
+    const scrubbed = final.map((entry) => scrubEntry(entry)).filter((entry) => {
+        const key = JSON.stringify(entry);
 
-    return final.length;
+        if (seen.has(key)) {
+            return false;
+        }
+
+        seen.add(key);
+
+        return true;
+    });
+
+    writeReportFileSync(baselinePath, `${JSON.stringify(scrubbed, null, 4)}\n`, true);
+
+    return scrubbed.length;
 };

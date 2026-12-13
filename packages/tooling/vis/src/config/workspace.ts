@@ -70,6 +70,7 @@ const TRAILING_SLASH_RE = /\/+$/;
 const DOUBLE_GLOB_SUFFIX_RE = /\/\*\*$/;
 const NESTED_GLOB_SUFFIX_RE = /\/\*\/\*$/;
 const QUOTES_RE = /^['"]|['"]$/g;
+const PACKAGES_KEY_RE = /^(?:packages|"packages"|'packages'):$/;
 const NODE_MODULES_RE = /node_modules/;
 const DOT_GIT_RE = /\.git/;
 
@@ -695,7 +696,7 @@ const readWorkspaceYamlPatterns = (workspaceRoot: string, fileName: string): str
     for (const line of content.split("\n")) {
         const trimmed = line.trim();
 
-        if (trimmed === "packages:") {
+        if (PACKAGES_KEY_RE.test(trimmed)) {
             inPackages = true;
             continue;
         }

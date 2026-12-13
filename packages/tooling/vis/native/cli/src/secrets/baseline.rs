@@ -32,7 +32,8 @@ pub(super) fn baseline_keys(finding: &Finding) -> [String; 3] {
 }
 
 /// The suppression set of a baseline file: each entry under its content hash and its line-based
-/// form. A missing file is an empty baseline. A file Node would complain about (unreadable, not
+/// form. A masked entry carries the content hash of its real value as `fingerprint`, used instead
+/// of hashing the mask. A missing file is an empty baseline. A file Node would complain about (unreadable, not
 /// JSON, not an array) is `None`: Node prints its own diagnostic for it.
 pub(super) fn load_baseline(path: &Path) -> Option<HashSet<String>> {
     if !path.exists() {
@@ -53,9 +54,10 @@ pub(super) fn load_baseline(path: &Path) -> Option<HashSet<String>> {
         ) else {
             continue;
         };
-        let secret = entry.get("secret").and_then(Value::as_str).unwrap_or("");
-
-        set.insert(fingerprint(secret, rule_id, file));
+        match entry.get("fingerprint").and_then(Value::as_str) {
+            Some(stored) => set.insert(stored.to_owned()),
+            None => set.insert(fingerprint(entry.get("secret").and_then(Value::as_str).unwrap_or(""), rule_id, file)),
+        };
         set.insert(legacy_fingerprint(file, rule_id, &js_number(line.as_f64()?)));
     }
 
