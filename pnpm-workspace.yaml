@@ -168,7 +168,7 @@ catalogs:
     '@sveltejs/adapter-auto': ^7.0.1
     '@sveltejs/kit': ^3.0.0
     '@total-typescript/ts-reset': ^0.6.1
-    '@tsconfig/node22': ^22.0.5
+    '@tsconfig/node24': ^24.0.0
     '@vercel/blob': 2.8.0
     '@visulima/boxen': 6.0.0
     '@visulima/colorize': 3.0.0
