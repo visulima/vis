@@ -35,7 +35,7 @@ importers:
         specifier: ^4.21.2
         version: 4.22.3(supports-color@7.2.0)
       lodash:
-        specifier: ^4.17.23
+        specifier: ^4.18.1
         version: 4.18.1
       react:
         specifier: 18.3.1
