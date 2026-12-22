@@ -83,7 +83,7 @@
         "test:watch": "vitest"
     },
     "dependencies": {
-        "ignore": "^7.0.12"
+        "ignore": "^7.0.18"
     },
     "devDependencies": {
         "@anolilab/eslint-config": "catalog:lint",
@@ -93,7 +93,7 @@
         "@arethetypeswrong/cli": "catalog:dev",
         "@aws-sdk/client-sts": "3.1152.0",
         "@azure/storage-blob": "12.34.0",
-        "@grpc/grpc-js": "1.14.6",
+        "@grpc/grpc-js": "1.14.7",
         "@napi-rs/cli": "catalog:dev",
         "@secretlint/secretlint-rule-preset-recommend": "catalog:lint",
         "@semantic-release/exec": "catalog:dev",
