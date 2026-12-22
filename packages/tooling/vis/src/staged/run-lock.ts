@@ -23,7 +23,7 @@ interface NativeRunLockApi {
 }
 
 export interface RunLock {
-    /** Lets go of the lock. Safe to call twice, and a no-op when the run goes on without one. */
+    /** Lets go of the lock. Safe to call twice (the addon's handle is), and a no-op when the run goes on without one. */
     release: () => void;
     /** A line to show, when the run goes on without the lock. */
     readonly warning?: string;
@@ -85,14 +85,9 @@ export const acquireRunLock = async (gitDirectory: string, options: AcquireRunLo
         }
 
         if (attempt.status === "acquired") {
-            let released = false;
-
             return {
                 release: () => {
-                    if (!released) {
-                        released = true;
-                        attempt.release();
-                    }
+                    attempt.release();
                 },
             };
         }

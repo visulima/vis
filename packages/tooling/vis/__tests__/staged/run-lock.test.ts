@@ -64,7 +64,7 @@ describe("acquireRunLock — failing open and waiting", () => {
         lock.release();
         lock.release();
 
-        // The handle is released once, however often the run asks.
+        // Only the handle that holds the lock is released.
         expect(vi.mocked(tryAcquireRunLock).mock.results.filter((result) => result.value.release.mock.calls.length > 0)).toHaveLength(1);
     });
 
