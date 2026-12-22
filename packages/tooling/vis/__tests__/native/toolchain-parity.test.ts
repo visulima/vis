@@ -10,7 +10,7 @@ import { DestructiveSuite } from "./destructive-parity-harness";
 import { binary, nodeEntry } from "./workspace-parity-harness";
 
 /**
- * `vis toolchain detect` and `vis toolchain which <tool>` exist twice: the Node handlers (`src/commands/toolchain/handler.ts`,
+ * `vis toolchain detect` and `vis toolchain which &lt;tool>` exist twice: the Node handlers (`src/commands/toolchain/handler.ts`,
  * with `src/runtime/toolchain.ts`) and the native path (`native/cli/src/toolchain_cmd.rs`). Both read the environment only: `PATH`,
  * `NVM_DIR`, `package.json` and the config files of the version managers. So every case runs both sides on identical throwaway
  * workspaces, with a `PATH` that holds only the stub tools of the case, and compares stdout, stderr, the exit status AND the whole
@@ -60,10 +60,10 @@ const stubDirectory = (files: Record<string, Stub> = {}): string => {
 /** A tool that answers `--version`. */
 const tool = (version = "1.2.3"): string => `#!/bin/sh\necho ${version}\n`;
 
-/** A manager: `--version` and `which <alias>` for the aliases it knows (an answer of `""` prints nothing, which a manager does for an unknown tool). */
+/** A manager: `--version` and `which &lt;alias>` for the aliases it knows (an answer of `""` prints nothing, which a manager does for an unknown tool). */
 const manager = (answers: Record<string, string> = {}, extra = ""): string => {
     const cases = Object.entries(answers)
-        .map(([alias, answer]) => `      ${alias}) ${answer === "" ? ":" : `printf '%s\\n' '${answer}'`} ;;`)
+        .map(([alias, answer]) => `      ${alias}) ${answer === "" ? ":" : String.raw`printf '%s\n' '${answer}'`} ;;`)
         .join("\n");
 
     return `#!/bin/sh\n${extra}case "$1" in\n  --version) echo 1.2.3 ;;\n  which) case "$2" in\n${cases}\n      *) exit 1 ;;\n  esac ;;\n  *) exit 1 ;;\nesac\n`;
@@ -120,7 +120,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("prefers an installed manager that has a config file here", () => {
             expect.hasAssertions();
 
-            expect(detect({ ".tool-versions": "nodejs 22.0.0\n" }, onPath(stubDirectory({ mise: tool(), asdf: tool() })))).toBe("asdf\n");
+            expect(detect({ ".tool-versions": "nodejs 22.0.0\n" }, onPath(stubDirectory({ asdf: tool(), mise: tool() })))).toBe("asdf\n");
             expect(detect({ ".mise.toml": "[tools]\n" }, onPath(stubDirectory({ asdf: tool(), mise: tool() })))).toBe("mise\n");
             expect(detect({ ".config/mise.toml": "[tools]\n" }, onPath(stubDirectory({ asdf: tool(), mise: tool() })))).toBe("mise\n");
             expect(detect({ "mise.toml": "[tools]\n" }, onPath(stubDirectory({ asdf: tool(), mise: tool() })))).toBe("mise\n");
@@ -168,7 +168,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(detect(files, onPath(stubDirectory({ pnpm: tool() })))).toBe("none\n");
             expect(detect(files, onPath(stubDirectory({ yarn: tool() })))).toBe("none\n");
             expect(detect(files, onPath(stubDirectory({ npm: tool() })))).toBe("corepack\n");
-            expect(detect(files, onPath(stubDirectory({ pnpm: tool(), corepack: tool() })))).toBe("corepack\n");
+            expect(detect(files, onPath(stubDirectory({ corepack: tool(), pnpm: tool() })))).toBe("corepack\n");
         });
 
         // `isOnPath` of Node checks that a file exists (`accessSync(path, F_OK)`), and so does the binary: the executable bit is not read.
@@ -272,7 +272,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("names every known tool", () => {
             expect.hasAssertions();
 
-            const directory = stubDirectory({ aube: tool(), bun: tool(), go: tool(), node: tool(), npm: tool(), pnpm: tool(), python: tool(), rustc: tool(), ruby: tool(), yarn: tool() });
+            const directory = stubDirectory({ aube: tool(), bun: tool(), go: tool(), node: tool(), npm: tool(), pnpm: tool(), python: tool(), ruby: tool(), rustc: tool(), yarn: tool() });
 
             for (const name of ["aube", "bun", "go", "node", "npm", "pnpm", "python", "ruby", "rust", "yarn"]) {
                 expect(which(name, {}, onPath(directory)).status).toBe(0);
