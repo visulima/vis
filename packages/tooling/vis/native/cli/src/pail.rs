@@ -227,8 +227,18 @@ pub(crate) fn environment_decides_width() -> bool {
     }
 }
 
-/// pail's width: `COLUMNS` when set (it must parse, and be wide enough), else 80. `None` when the width could come
-/// from somewhere else (see [`environment_decides_width`]).
+/// The width a `COLUMNS` value names, in the one form every reader of it agrees on: decimal digits only, no leading zero
+/// and no white space, and no more than a signed 16-bit number holds. pail asks `tput cols` for the width unless `LINES`
+/// is set too, and `tput` reads the value its own way: `0120` is 80 there, a trailing space or a value above 32767 is not
+/// the number it looks like. A value in any other form is left to Node.
+fn columns_value(text: &str) -> Option<usize> {
+    let plain = !text.starts_with('0') && !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+
+    plain.then(|| text.parse().ok()).flatten().filter(|&width| width <= 32767)
+}
+
+/// pail's width: `COLUMNS` when set (it must be a plain number, and wide enough), else 80. `None` when the width could
+/// come from somewhere else (see [`environment_decides_width`]).
 pub(crate) fn pail_width() -> Option<usize> {
     if !environment_decides_width() {
         return None;
@@ -236,7 +246,7 @@ pub(crate) fn pail_width() -> Option<usize> {
 
     match env::var("COLUMNS") {
         Err(env::VarError::NotPresent) => Some(DEFAULT_WIDTH),
-        Ok(text) => text.trim().parse::<usize>().ok().filter(|&width| width >= MIN_WIDTH),
+        Ok(text) => columns_value(&text).filter(|&width| width >= MIN_WIDTH),
         Err(env::VarError::NotUnicode(_)) => None,
     }
 }
@@ -333,10 +343,38 @@ pub(crate) fn clock() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{wrap, Layout, Level};
+    use super::{columns_value, wrap, Layout, Level};
 
     const PLAIN: Layout = Layout { width: 80, colour: false };
     const COLOUR: Layout = Layout { width: 80, colour: true };
+
+    #[test]
+    fn a_columns_value_is_read_only_in_the_plain_form_every_reader_agrees_on() {
+        for (text, width) in
+            [("80", Some(80)), ("40", Some(40)), ("120", Some(120)), ("200", Some(200)), ("32767", Some(32767))]
+        {
+            assert_eq!(columns_value(text), width, "COLUMNS={text:?}");
+        }
+
+        // A leading zero, white space, a sign, an exponent, a value above 32767 and nothing at all.
+        for text in [
+            "0120",
+            "080",
+            "0",
+            " 100",
+            "100 ",
+            "+100",
+            "1e2",
+            "100.0",
+            "32768",
+            "65535",
+            "70000",
+            "99999999999999999999",
+            "",
+        ] {
+            assert_eq!(columns_value(text), None, "COLUMNS={text:?}");
+        }
+    }
 
     #[test]
     fn a_long_path_breaks_after_the_label_and_keeps_its_space() {

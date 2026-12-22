@@ -9,8 +9,8 @@
 //! output, the `--cache-dir`-less form (which needs `@visulima/find-cache-dir`'s lookup and its
 //! `mkdir`), any config or Deno file, a working directory that is not the workspace root (see
 //! [`native_root_is_cwd`]), and any manifest or state file this module cannot read with the same
-//! result as JavaScript all go to Node via [`crate::process::delegate`]. `sync`, `prune` and `bloom sync`
-//! are never native: they touch the network or delete files.
+//! result as JavaScript all go to Node via [`crate::process::delegate`]. `sync` and `bloom sync` are never
+//! native: they touch the network. `prune` has its own module (`advisories_prune.rs`).
 
 use std::ffi::OsString;
 use std::fs;
