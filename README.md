@@ -48,7 +48,7 @@ The native binding for your platform is installed automatically through `optiona
 
 ## Development
 
-Requirements: Node.js `^22.14.0 || >=24.10.0`, pnpm `11.28.2`, and a stable Rust toolchain (`rust-toolchain.toml` pins the channel).
+Requirements: Node.js `^22.24.0 || ^24.24.0 || >=26.15.0`, pnpm `12.30.1`, and a stable Rust toolchain (`rust-toolchain.toml` pins the channel).
 
 ```bash
 pnpm install
