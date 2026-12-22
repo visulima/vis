@@ -143,6 +143,10 @@ static ROUTES: &[Route] = &[
     answers(&["migrate", "lint-staged"], crate::migrate::lint_staged::run),
     #[cfg(unix)]
     answers(&["migrate", "nano-staged"], crate::migrate::nano_staged::run),
+    #[cfg(unix)]
+    answers(&["docker", "init"], crate::docker_init::run),
+    #[cfg(unix)]
+    answers(&["docker", "prune"], crate::docker_prune::run),
 ];
 
 /// Who takes an invocation.
@@ -297,6 +301,8 @@ mod tests {
         &["migrate", "kingfisher"],
         &["migrate", "lint-staged"],
         &["migrate", "nano-staged"],
+        &["docker", "init"],
+        &["docker", "prune"],
     ];
 
     #[cfg(unix)]

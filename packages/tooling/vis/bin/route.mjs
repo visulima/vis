@@ -2053,6 +2053,64 @@ const shimStatusMayRunNatively = (platform, environment, args, cwd, interactive,
     return outputSettingsAreDefault(environment) && args.length === 2;
 };
 
+// Whether `vis docker init` and `vis docker prune` can pass the binary's native gate (`plan` in `docker_init.rs` and
+// `docker_prune.rs`): a unix CI run off a terminal with none of the output settings, and only the flags the binary reads.
+// `init`: `--dry-run` and `--force` once each, `--focus` and `--node` once each with a value (`--name value` or `--name=value`),
+// and one positional path. `prune`: `--context` once, with a value. A value is non-empty and does not start with a dash.
+// The binary re-checks everything, including the workspace root, the config, the values and the files, so this only skips the
+// extra process for a call it would delegate anyway. `scaffold` and `lint` stay in Node, and so does Windows.
+const DOCKER_VALUE_FLAGS = { init: ["--focus", "--node"], prune: ["--context"] };
+const DOCKER_BOOLEAN_FLAGS = { init: ["--dry-run", "--force"], prune: [] };
+
+const dockerFlagsAreNative = (subcommand, flags) => {
+    const seen = new Set();
+    let positional = false;
+
+    for (let index = 0; index < flags.length; index += 1) {
+        const token = flags[index];
+        const equals = token.indexOf("=");
+        const name = equals === -1 ? token : token.slice(0, equals);
+
+        if (DOCKER_BOOLEAN_FLAGS[subcommand].includes(name) && equals === -1 && !seen.has(name)) {
+            seen.add(name);
+
+            continue;
+        }
+
+        if (DOCKER_VALUE_FLAGS[subcommand].includes(name) && !seen.has(name)) {
+            seen.add(name);
+
+            if (equals === -1) {
+                index += 1;
+            }
+
+            const value = equals === -1 ? flags[index] : token.slice(equals + 1);
+
+            if (value === undefined || value === "" || value.startsWith("-")) {
+                return false;
+            }
+
+            continue;
+        }
+
+        if (subcommand !== "init" || token.startsWith("-") || positional) {
+            return false;
+        }
+
+        positional = true;
+    }
+
+    return true;
+};
+
+const dockerMayRunNatively = (subcommand, platform, environment, args, interactive) => {
+    if (platform === "win32" || interactive || !inCi(environment) || nodeWarnsAboutColour(environment) || !outputSettingsAreDefault(environment)) {
+        return false;
+    }
+
+    return dockerFlagsAreNative(subcommand, args.slice(2));
+};
+
 // Whether `vis migrate verify` can pass the binary's native gate (`answer` in `migrate/verify.rs`): exactly `migrate verify`, at the root of a pnpm workspace in a CI
 // context off a terminal. The handler prints through the plain `console` of the cerebro toolbox, not through pail, so the colour, the `TERM` and the width of the
 // environment change nothing in its output; only the Node runtime's own colour warning does. The binary re-checks everything, including the config and the
@@ -2245,6 +2303,17 @@ const NATIVE_SHAPE_GATES = new Map([
     // The dependency-policy lints: the selectors, `--quiet` and `--format`.
     ["deps", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => depsMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     ["dlx", ({ args, environment, platform }) => helpOrNative(args, () => dlxMayRunNatively(platform, environment, args))],
+    // `docker init` (the Dockerfile template) and `docker prune`; `scaffold` and `lint` are Node's.
+    [
+        "docker",
+        ({ args, environment, interactive, platform, subcommand }) => {
+            if (subcommand !== "init" && subcommand !== "prune") {
+                return undefined;
+            }
+
+            return helpOrNative(args, () => dockerMayRunNatively(subcommand, platform, environment, args, interactive));
+        },
+    ],
     // The ASCII, DOT and JSON graph; `html`, `--output` and the interactive viewer stay in Node.
     ["graph", ({ args, environment, interactive, platform }) => helpOrNative(args, () => graphMayRunNatively(platform, environment, args, interactive))],
     // `hook list`, `hook validate` (which the binary answers only when it has nothing to report), `hook install` and `hook uninstall` (one checkout, nothing else
