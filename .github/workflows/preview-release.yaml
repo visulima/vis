@@ -1,17 +1,20 @@
 name: "Preview Release"
 
 on: # yamllint disable-line rule:truthy
-    pull_request:
-        branches:
-            - "main"
+    # Called by build-native.yml for pull requests to main, once its binaries are built.
+    workflow_call: # yamllint disable-line rule:empty-values
+        inputs:
+            native-run-id:
+                description: "Build Native run to take the binaries from."
+                required: true
+                type: "string"
 
 permissions:
     contents: "read" # to fetch code (actions/checkout)
 
-# Preview builds wait on Build Native and can run for many minutes; a new push
-# to the same PR should supersede the in-flight preview rather than stack on it.
+# A new push to the same PR should supersede the in-flight preview rather than stack on it.
 concurrency:
-    group: "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+    group: "preview-release-${{ github.event.pull_request.number || github.ref }}"
     cancel-in-progress: true
 
 env:
@@ -25,10 +28,7 @@ jobs:
         # false) or write the PR comment, so they'd only fail.
         if: "github.repository == 'visulima/vis' && github.event.pull_request.head.repo.full_name == github.repository"
         runs-on: "ubuntu-latest"
-        # Wait-for-Build-Native can burn up to 55 min when runner queues
-        # back up; the publish step is fast (~3 min). 75 absorbs both
-        # with cushion.
-        timeout-minutes: 115
+        timeout-minutes: 30
         permissions:
             # pkg-pr-new publish only writes a PR comment — it does not push commits.
             contents: "read"
@@ -69,19 +69,13 @@ jobs:
                   run-signatures-audit: false
                   run-npm-audit: false
 
-            # Publish only after every target of this commit's Build Native run has
-            # finished, with the same loaders, binaries and sidecars a release ships.
+            # Publish with the same loaders, binaries and sidecars a release ships.
             # Any missing artifact fails the job; a preview with a missing binary would
             # be a broken package.
-            - name: "Wait for Build Native"
-              uses: "./.github/actions/wait-for-native-build"
-              with:
-                  ref: "${{ github.event.pull_request.head.sha }}"
-                  github-token: "${{ secrets.GITHUB_TOKEN }}"
-
             - name: "Native release artifacts"
               uses: "./.github/actions/native-release-artifacts"
               with:
+                  run-id: "${{ inputs.native-run-id }}"
                   ref: "${{ github.event.pull_request.head.sha }}"
                   github-token: "${{ secrets.GITHUB_TOKEN }}"
 

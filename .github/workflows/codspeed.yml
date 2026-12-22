@@ -36,26 +36,34 @@ jobs:
       uses: "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
       with:
         fetch-depth: 0
-    - name: Wait for Build Native
-      uses: ./.github/actions/wait-for-native-build
-      with:
-        ref: ${{ github.event.pull_request.head.sha || github.sha }}
-        github-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Wait for Tests and Preview Release
+    # Scheduling courtesy only: the benches should not take runners from the tests, which are
+    # part of the Build Native workflow. After two hours they queue like any other job.
+    - name: Let Build Native finish first
+      if: github.event_name != 'workflow_dispatch'
       shell: bash
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         REF: ${{ github.event.pull_request.head.sha || github.sha }}
         REPO: ${{ github.repository }}
-        EVENT: ${{ github.event_name }}
-      run: "set -euo pipefail\ncase \"$EVENT\" in\n    pull_request) workflows=(\"CI\" \"Preview Release\") ;;\n    push) workflows=(\"CI\") ;;\n    *) echo \"Nothing to wait for on ${EVENT}\"; exit 0 ;;\n\
-        esac\nstarted=$(date +%s)\nwhile :; do\n    # Transient API errors (token blips) just mean \"poll again\".\n    runs=$(gh api -X GET \"repos/${REPO}/actions/runs\" -f head_sha=\"$REF\" --paginate\
-        \ --jq '.workflow_runs[] | [.name, .id, .status, (.conclusion // \"\")] | @tsv' 2>/dev/null || true)\n    pending=0\n    missing=()\n    for name in \"${workflows[@]}\"; do\n        latest=$(printf\
-        \ '%s\\n' \"$runs\" | awk -F'\\t' -v n=\"$name\" '$1 == n' | sort -t$'\\t' -k2,2n | tail -n 1)\n        if [ -z \"$latest\" ]; then\n            missing+=(\"$name\")\n        elif [ \"$(cut -f3\
-        \ <<<\"$latest\")\" != \"completed\" ]; then\n            pending=$((pending + 1))\n        fi\n    done\n    elapsed=$(( $(date +%s) - started ))\n    if [ \"$pending\" -eq 0 ] && { [ \"${#missing[@]}\"\
-        \ -eq 0 ] || [ \"$elapsed\" -ge 600 ]; }; then\n        [ \"${#missing[@]}\" -eq 0 ] || echo \"Not waiting for workflow(s) that never started: ${missing[*]}\"\n        echo \"Tests / Preview Release\
-        \ finished; starting benchmarks\"\n        exit 0\n    fi\n    if [ \"$elapsed\" -ge 7200 ]; then\n        echo \"Timed out after 120 minutes waiting for Tests / Preview Release\"\n        exit\
-        \ 1\n    fi\n    echo \"Waiting: ${pending} running, missing: ${missing[*]:-none}\"\n    sleep 30\ndone\n"
+      run: |
+        set -euo pipefail
+        deadline=$(( $(date +%s) + 7200 ))
+        while [ "$(date +%s)" -lt "$deadline" ]; do
+            # Transient API errors (token blips) just mean "poll again".
+            status=$(gh api -X GET "repos/${REPO}/actions/workflows/build-native.yml/runs" -f head_sha="$REF" --jq '.workflow_runs | max_by(.id) | .status // ""' 2>/dev/null || true)
+            if [ "$status" = "completed" ]; then
+                echo "Build Native finished; starting benchmarks"
+                exit 0
+            fi
+            echo "Build Native: ${status:-not registered yet}"
+            sleep 60
+        done
+        echo "::notice::Build Native is still running after two hours; starting benchmarks anyway"
+    - name: Wait for Build Native
+      uses: ./.github/actions/wait-for-native-build
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        github-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Setup resources and environment
       uses: "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
       with:

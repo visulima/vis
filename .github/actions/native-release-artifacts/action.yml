@@ -13,6 +13,10 @@ inputs:
     ref:
         description: "Commit whose Build Native artifacts to use (its run must have finished)."
         required: true
+    run-id:
+        description: "Build Native run to download from. Jobs of that run pass their own github.run_id; others leave it empty and are matched by commit."
+        required: false
+        default: ""
     github-token:
         description: "Token for the artifact download (secrets.GITHUB_TOKEN)."
         required: true
@@ -31,7 +35,12 @@ runs:
           with:
               github_token: "${{ inputs.github-token }}"
               workflow: "build-native.yml"
-              commit: "${{ inputs.ref }}"
+              commit: "${{ inputs.run-id == '' && inputs.ref || '' }}"
+              run_id: "${{ inputs.run-id }}"
+              # The gate proves the artifacts exist. The run itself also carries Test,
+              # Preview Release and Install smoke, so it may still be going or have failed there.
+              workflow_conclusion: ""
+              search_artifacts: true
               name: "(bindings|loader)-(.+)"
               name_is_regexp: true
               path: "artifacts"
@@ -51,7 +60,12 @@ runs:
           with:
               github_token: "${{ inputs.github-token }}"
               workflow: "build-native.yml"
-              commit: "${{ inputs.ref }}"
+              commit: "${{ inputs.run-id == '' && inputs.ref || '' }}"
+              run_id: "${{ inputs.run-id }}"
+              # The gate proves the artifacts exist. The run itself also carries Test,
+              # Preview Release and Install smoke, so it may still be going or have failed there.
+              workflow_conclusion: ""
+              search_artifacts: true
               name: "(bindings|loader)-(.+)"
               name_is_regexp: true
               path: "artifacts"

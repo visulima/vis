@@ -42,6 +42,7 @@ jobs:
             tui: "${{ steps.changes.outputs.tui }}"
             vis: "${{ steps.changes.outputs.vis }}"
             secret-scanner: "${{ steps.changes.outputs.secret-scanner }}"
+            install-smoke: "${{ steps.changes.outputs.install-smoke }}"
             any-changed: "${{ steps.changes.outputs.task-runner == 'true' || steps.changes.outputs.tui == 'true' || steps.changes.outputs.vis == 'true' || steps.changes.outputs.secret-scanner == 'true' }}"
         steps:
             - name: "Harden Runner"
@@ -83,9 +84,25 @@ jobs:
                         - 'packages/tooling/secret-scanner/package.json'
                         - 'packages/tooling/secret-scanner/index.js'
                         - '.github/workflows/build-native.yml'
+                      install-smoke:
+                        - 'packages/tooling/vis/bin/**'
+                        - 'packages/tooling/vis/npm/**'
+                        - 'packages/tooling/vis/index.js'
+                        - 'packages/tooling/vis/package.json'
+                        - 'packages/tooling/vis/scripts/install-native.cjs'
+                        - 'packages/tooling/vis/scripts/install-smoke.mjs'
+                        - 'packages/tooling/vis/native/cli/**'
+                        - 'packages/tooling/vis/src/runtime/runtime-diagnostics.ts'
+                        - 'packages/tooling/vis/src/cache/doctor-cache.ts'
+                        - 'packages/tooling/vis-mcp/**'
+                        - '.github/actions/wait-for-native-build/**'
+                        - '.github/actions/native-release-artifacts/**'
+                        - '.github/actions/native-test-artifacts/**'
+                        - '.github/workflows/build-native.yml'
+                        - '.github/workflows/install-smoke.yml'
 
     # Build all changed packages per target, test inline on native-runnable targets.
-    # Always runs so that test.yml can download artifacts for every PR — caches
+    # Always runs so that the Test job can download artifacts for every PR — caches
     # prevent recompilation when native sources are unchanged.
     build:
         name: "Build native - ${{ matrix.settings.target }}"
@@ -136,7 +153,7 @@ jobs:
               uses: "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
 
             # --- Cache per package ---
-            # Caches always restore (keyed by source hash) so test.yml can download
+            # Caches always restore (keyed by source hash) so the Test job can download
             # the resulting artifacts even for PRs that don't touch native sources.
             - name: "Restore task-runner native build cache"
               id: "cache-task-runner"
@@ -589,3 +606,105 @@ jobs:
                   if [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" == "true" ]]; then
                     echo "One of the dependent jobs have failed. You may need to re-run it." && exit 1
                   fi
+
+    # The secret-scanner, task-runner, tui and vis suites load a compiled binding. This is
+    # a job of this workflow, not one that polls for it, because a polling job holds a
+    # runner that the native builds are queued for.
+    test:
+        name: "Test"
+        needs: "build-native-required-check"
+        runs-on: "ubuntu-24.04"
+        timeout-minutes: 45
+        permissions:
+            actions: "read" # nx-set-shas and the artifact download list workflow runs
+            contents: "read"
+        steps:
+            - name: "Checkout"
+              uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+              with:
+                  # Full history, so pnpm can compare the pull request against its base.
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - name: "Setup resources and environment"
+              uses: "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
+              with:
+                  node-version: "24.24.0"
+                  install-node-gyp: "true"
+                  cache-prefix: "vis"
+                  skip-playwright: "true"
+                  upgrade-npm-version: false
+                  # TODO: re-enable once pnpm/npm audit works with the unpublished workspace
+                  # binding packages — `@visulima/secret-scanner-binding-*` installs as the
+                  # placeholder `0.0.0-alpha.0`, which `npm audit signatures` looks up in the
+                  # registry and fails on with ETARGET. Every other workflow disables it the
+                  # same way (see build-native.yml, codspeed.yml, lint.yml).
+                  run-signatures-audit: false
+                  run-npm-audit: false
+
+            - name: "Derive appropriate SHAs for base and head for `nx affected` commands"
+              id: "setSHAs"
+              uses: "nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c" # v5.1.0
+
+            - name: "Restore Nx cache"
+              id: "nx-cache"
+              uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" # v6.1.0
+              with:
+                  path: ".nx/cache"
+                  key: "nx-test-${{ runner.os }}-${{ github.sha }}-${{ github.run_id }}"
+                  restore-keys: |
+                      nx-test-${{ runner.os }}-
+
+            # Runs the suites of the packages affected since the base commit, plus their dependents.
+            # On pushes to main the base is the last successful run, so unchanged packages are skipped.
+            - name: "Build affected packages"
+              run: "pnpm run build:affected:packages"
+
+            - name: "Download native build artifacts"
+              uses: "./.github/actions/native-test-artifacts"
+              with:
+                  ref: "${{ github.event.pull_request.head.sha || github.sha }}"
+                  run-id: "${{ github.run_id }}"
+                  github-token: "${{ secrets.GITHUB_TOKEN }}"
+
+            - name: "Run tests"
+              env:
+                  # The terminal suites assert on ANSI output and fail when the runner is not a TTY.
+                  FORCE_COLOR: "3"
+              run: |
+                  set -euo pipefail
+
+                  pnpm run test:affected
+
+            - name: "Save Nx cache"
+              if: "${{ !cancelled() }}"
+              uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" # v6.1.0
+              with:
+                  path: ".nx/cache"
+                  key: "${{ steps.nx-cache.outputs.cache-primary-key }}"
+
+    preview-release:
+        name: "Preview"
+        needs: "build-native-required-check"
+        if: "github.event_name == 'pull_request' && github.base_ref == 'main'"
+        permissions:
+            actions: "read"
+            checks: "write"
+            contents: "read"
+            issues: "write"
+            pull-requests: "write"
+        uses: "./.github/workflows/preview-release.yaml"
+        with:
+            native-run-id: "${{ github.run_id }}"
+
+    install-smoke:
+        name: "Smoke"
+        needs: ["files-changed", "build-native-required-check"]
+        if: "needs.files-changed.outputs.install-smoke == 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')"
+        permissions:
+            actions: "read"
+            checks: "read"
+            contents: "read"
+        uses: "./.github/workflows/install-smoke.yml"
+        with:
+            native-run-id: "${{ github.run_id }}"

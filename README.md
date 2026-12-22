@@ -61,7 +61,7 @@ FORCE_COLOR=3 pnpm -r run test
 - The terminal suites assert on ANSI output, so set `FORCE_COLOR` when running outside a TTY.
 - The `secret-scanner` binding test needs a release build, because the debug binary is too slow for its timeout.
 
-CI runs `build-native.yml` on pushes and pull requests to `main`. It compiles the bindings for every target, and the `ci.yml` test job downloads the host binding for the same commit.
+CI runs `build-native.yml` on pushes and pull requests to `main`. It compiles the bindings for every target, and its test job downloads the host binding built by the same run.
 
 ## Contributing
 
