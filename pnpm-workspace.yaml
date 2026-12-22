@@ -320,8 +320,8 @@ catalogs:
     '@babel/preset-react': ^8.0.1
     '@fuma-comment/react': 1.5.1
     '@mdx-js/react': ^3.1.1
-    '@radix-ui/react-presence': ^1.1.10
-    '@radix-ui/react-slot': ^1.5.0
+    '@radix-ui/react-presence': ^1.1.15
+    '@radix-ui/react-slot': ^1.5.4
     '@react-email/render': ^2.1.0
     '@react-three/fiber': 9.7.0
     '@solidjs/meta': ^0.29.4
@@ -343,7 +343,7 @@ catalogs:
     babel-plugin-react-compiler: 19.1.0-rc.3
     fumadocs-ui: 16.14.3
     motion: 13.1.0
-    radix-ui: ^1.6.7
+    radix-ui: ^1.9.1
     react: 19.2.6
     react-compiler-runtime: 19.1.0-rc.3
     react-dom: 19.2.6
