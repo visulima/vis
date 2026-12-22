@@ -213,10 +213,20 @@ export class Harness {
      * `expectParity` for a command that prints absolute paths of the workspace (`release status --json`): both sides run in the
      * very same directory, one after the other, with the fixture written again in between, so the paths agree byte for byte
      * without the root being replaced by a placeholder. `extra` may be a function of the root, for a variable that names a file in it.
+     * `prepare` runs on the tree before each side, for a state the files cannot describe (a changed file in the repository).
      * Returns the native run and the root.
      */
-    public expectParityInPlace(files: Files, args: string[], extra: Record<string, string> | ((root: string) => Record<string, string>) = {}, directory = ""): Result & { root: string } {
+    public expectParityInPlace(
+        files: Files,
+        args: string[],
+        extra: Record<string, string> | ((root: string) => Record<string, string>) = {},
+        directory = "",
+        prepare?: (root: string) => void,
+    ): Result & { root: string } {
         const root = this.materialize("node", files);
+
+        prepare?.(root);
+
         const environment = typeof extra === "function" ? extra(root) : extra;
         const masked = (outcome: Outcome): Outcome => {
             const { mask } = this;
@@ -227,6 +237,7 @@ export class Harness {
 
         rmSync(root, { force: true, recursive: true });
         this.place(root, files);
+        prepare?.(root);
 
         const native = this.runNative(args, join(root, directory), environment);
 
