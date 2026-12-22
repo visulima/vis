@@ -170,7 +170,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(outcome(suite.expectParity(["completion"], { extra }))).toStrictEqual(NOT_DETECTED);
         });
 
-        it("names no shell with an explicit but empty --shell the way Node does (Node's)", () => {
+        it("hands an empty --shell= to Node, which then names no shell", () => {
             expect.hasAssertions();
 
             expect(outcome(suite.expectDelegation(["completion", "--shell="]))).toStrictEqual(NOT_DETECTED);
