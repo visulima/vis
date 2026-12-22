@@ -324,9 +324,9 @@ node_os() {
 # index.json is sorted newest-first; the first entry whose "lts" is a
 # codename string (not the boolean false) is the latest LTS line.
 resolve_lts_major() {
-    curl -fsSL https://nodejs.org/dist/index.json 2>/dev/null \
-        | tr '}' '\n' \
-        | grep -m1 '"lts":"' \
+    local releases
+    releases="$(curl -fsSL https://nodejs.org/dist/index.json 2>/dev/null | tr '}' '\n')" || return 1
+    grep -m1 '"lts":"' <<<"$releases" \
         | sed -n 's/.*"version":"v\([0-9][0-9]*\)\..*/\1/p'
 }
 
