@@ -85,8 +85,9 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             const { native } = suite.sides(withAll());
             const before = tree(native.root);
 
-            suite.harness.runNative(absolute([])(native), native.workspace, { HOME: native.home });
+            const result = suite.harness.runNative(absolute([])(native), native.workspace, { HOME: native.home });
 
+            expect(result.status).toBe(0);
             expect(tree(native.root)).toStrictEqual(before);
         });
 

@@ -111,7 +111,7 @@ fn remove(path: &Path) -> bool {
     }
 }
 
-/// What a run prints and the files it removes, worked out before anything is removed; `None` to delegate.
+/// The request and layout of a run the binary answers, or `None` to delegate. Nothing is printed or removed here.
 fn plan(args: &[String]) -> Option<(Request, Layout)> {
     let request = parse(args)?;
 
