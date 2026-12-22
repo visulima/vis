@@ -406,21 +406,12 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(which("node", { ".prototools": 'node = "22"\n' }, onPath(stubDirectory()), { cwd: "packages/app" }).status).toBe(1);
         });
 
-        // pail asks `tput cols` for the width, so the stub directory holds a `tput`; without one Node prints in its default width.
-        it.each([...SHORT_COLOUR_ENVIRONMENTS, { COLUMNS: "200" }, { COLUMNS: "50", LINES: "24" }, { NODE_ENV: "production" }])("prints the same in %j", (environment) => {
+        // pail reads `COLUMNS` as the width only with `LINES` beside it; alone it asks `tput`, which a run may not have or may not get an answer from.
+        it.each([...SHORT_COLOUR_ENVIRONMENTS.filter((environment) => !("COLUMNS" in environment)), { COLUMNS: "200", LINES: "24" }, { COLUMNS: "50", LINES: "24" }, { LINES: "24" }, { NODE_ENV: "production" }])("prints the same in %j", (environment) => {
             expect.hasAssertions();
 
-            const tput = { tput: '#!/bin/sh\necho "${COLUMNS:-80}"\n' };
-
-            suite.expectParity(workspace(), ["which", "node"], { ...onPath(stubDirectory(tput)), ...environment });
-            suite.expectParity(workspace(), ["which", "node"], { ...onPath(stubDirectory({ ...tput, node: tool() })), ...environment });
-        });
-
-        it("prints in the default width on a PATH that has no tput, whatever LINES says", () => {
-            expect.hasAssertions();
-
-            suite.expectParity(workspace(), ["which", "node"], { ...onPath(stubDirectory()), LINES: "24" });
-            suite.expectParity(workspace(), ["which", "node"], onPath(stubDirectory()));
+            suite.expectParity(workspace(), ["which", "node"], { ...onPath(stubDirectory()), ...environment });
+            suite.expectParity(workspace(), ["which", "node"], { ...onPath(stubDirectory({ node: tool() })), ...environment });
         });
     });
 
@@ -455,10 +446,20 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("with a width Node may not read the way the binary does", () => {
             expect.hasAssertions();
 
-            // A width below the narrowest the binary lays out, and a COLUMNS that no `tput` is there to read.
-            decline(workspace(), ["which", "node"], { ...empty(), COLUMNS: "20" });
-            decline(workspace(), ["which", "node"], { ...empty(), COLUMNS: "50" });
-            decline(workspace(), ["which", "node"], { ...onPath(stubDirectory({ tput: "#!/bin/sh\necho 80\n" })), COLUMNS: "0120" });
+            const tput = onPath(stubDirectory({ tput: "#!/bin/sh\necho 80\n" }));
+
+            // `COLUMNS` without a `LINES` that holds a value is for `tput` to read, which may be missing or fail; below the narrowest width, or in a form `tput` reads its own way, it is Node's anyway.
+            for (const environment of [{ COLUMNS: "50" }, { COLUMNS: "50", LINES: "" }, { COLUMNS: "20", LINES: "24" }, { COLUMNS: "0120", LINES: "24" }]) {
+                decline(workspace(), ["which", "node"], { ...empty(), ...environment });
+                decline(workspace(), ["which", "node"], { ...tput, ...environment });
+            }
+        });
+
+        it("with a manager that is a script without an interpreter line", () => {
+            expect.hasAssertions();
+
+            // Whether the file runs at all depends on the platform's `exec`, which Node and the binary reach by different routes.
+            decline(workspace(), ["which", "node"], onPath(stubDirectory({ mise: "case \"$1\" in --version) echo 1.2.3 ;; which) echo /managed/node ;; esac\n", node: tool() })));
         });
 
         it("with the colour variables that make the Node runtime warn", () => {

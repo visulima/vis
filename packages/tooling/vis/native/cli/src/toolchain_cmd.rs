@@ -42,7 +42,7 @@ use crate::node_context::{
 use crate::output::{write_stdout, Output};
 use crate::pail::{Layout, Level};
 use crate::process::{delegate_because, Kind};
-use crate::toolchain::{on_path, probe, resolve_command, Probe};
+use crate::toolchain::{on_path, probe, Probe};
 use crate::vis_config::has_vis_config;
 
 /// The managers `findInstalledManagers` looks for, in its order (`MANAGER_ORDER`), which is also the preference order of
@@ -203,6 +203,31 @@ enum Found {
     Missing(Option<&'static str>),
 }
 
+/// Whether the manager is a program both sides start the same way: not an executable file that has neither a `#!` line nor
+/// the header of a binary, which libuv's `execvp` and Rust's spawn may hand to `/bin/sh` or refuse, depending on the platform.
+fn starts_alike(path: &Path) -> bool {
+    use std::io::Read;
+    use std::os::unix::fs::PermissionsExt;
+
+    let Ok(mut file) = std::fs::File::open(path) else { return true };
+    let Ok(metadata) = file.metadata() else { return true };
+
+    if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
+        return true;
+    }
+
+    let mut header = [0_u8; 4];
+
+    if file.read_exact(&mut header).is_err() {
+        return false;
+    }
+
+    header.starts_with(b"#!")
+        || header == *b"\x7fELF"
+        // Mach-O in both byte orders, and a universal binary.
+        || matches!(header, [0xfe, 0xed, 0xfa, 0xce | 0xcf] | [0xce | 0xcf, 0xfa, 0xed, 0xfe] | [0xca, 0xfe, 0xba, 0xbe])
+}
+
 /// `resolveToolBinary` or `findOnPathByAlias`, for a manager that may be asked. `None` when a manager answers in a way this
 /// cannot reproduce.
 fn locate(tool: &str, manager: Option<&Detected>) -> Option<Found> {
@@ -210,6 +235,10 @@ fn locate(tool: &str, manager: Option<&Detected>) -> Option<Found> {
 
     if let Some((manager, bin_path)) = manager.and_then(|manager| Some((manager, manager.bin_path.as_deref()?))) {
         if ASKED.contains(&manager.name) {
+            if !starts_alike(bin_path) {
+                return None;
+            }
+
             for alias in aliases {
                 match probe(bin_path, &["which", alias]) {
                     Probe::Answered(bytes) => {
@@ -269,12 +298,12 @@ fn preferred_manager(config: &Value) -> Option<Option<String>> {
 }
 
 /// The layout pail prints the error in, or `None` when Node's width may differ from what [`Layout::detect`] reads. pail
-/// takes `COLUMNS` as the width only when `LINES` is set too, or `tput cols` reports it; on a `PATH` that has no `tput`
-/// Node falls back to its default width, which [`Layout::detect`] (that assumes `tput`) does not know.
+/// takes `COLUMNS` as the width only when `LINES` is set (and not empty) too; otherwise it asks `tput cols`, which may
+/// be missing from `PATH` or fail for the `TERM`, and then Node uses its default width.
 fn layout(args: &[String]) -> Option<Layout> {
-    let asks_tput = env::var_os("COLUMNS").is_some() && env::var_os("LINES").is_none();
+    let lines_set = env::var_os("LINES").is_some_and(|value| !value.is_empty());
 
-    if asks_tput && resolve_command("tput").is_none() {
+    if env::var_os("COLUMNS").is_some() && !lines_set {
         return None;
     }
 
@@ -476,6 +505,33 @@ mod tests {
         assert_eq!(package_field(&root, "volta"), Some(false));
         std::fs::create_dir(root.join("package.json")).unwrap();
         assert_eq!(package_field(&root, "volta"), Some(false));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_manager_without_an_interpreter_line_is_not_asked() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = scratch("starts");
+        let write = |name: &str, content: &[u8], mode: u32| {
+            let path = root.join(name);
+
+            std::fs::write(&path, content).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+
+            path
+        };
+
+        assert!(starts_alike(&write("shebang", b"#!/bin/sh\n", 0o755)));
+        assert!(starts_alike(&write("elf", b"\x7fELF....", 0o755)));
+        assert!(starts_alike(&write("macho", &[0xcf, 0xfa, 0xed, 0xfe, 0], 0o755)));
+        assert!(!starts_alike(&write("bare", b"echo hi\n", 0o755)));
+        assert!(!starts_alike(&write("tiny", b"x", 0o755)));
+        // A file that cannot be run fails for both sides, and so does a directory or a missing path.
+        assert!(starts_alike(&write("plain", b"echo hi\n", 0o644)));
+        assert!(starts_alike(&root));
+        assert!(starts_alike(&root.join("missing")));
 
         let _ = std::fs::remove_dir_all(&root);
     }
