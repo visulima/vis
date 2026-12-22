@@ -67,6 +67,8 @@ mod http;
 mod ignore;
 #[cfg(unix)]
 mod implode;
+#[cfg(unix)]
+mod import;
 mod info;
 #[cfg(unix)]
 mod init;
@@ -115,6 +117,8 @@ mod sort_package_json;
 #[cfg(unix)]
 mod staged;
 mod status;
+#[cfg(unix)]
+mod subtree;
 mod summary;
 mod surface;
 mod table;
