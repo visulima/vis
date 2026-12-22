@@ -1013,7 +1013,7 @@ overrides:
   # unchanged from 7.3), so forcing it under google-auth-library's ^7 range is safe.
   gaxios: 8.1.0
   glob@>=10.2.0 <10.5.0: '>=10.5.0'
-  glob@>=11.0.0 <11.1.0: '>=11.1.0'
+  glob@>=11.0.0 <11.1.0: '>=14.0.9'
   # @googleapis/drive's transitive googleapis-common pins google-auth-library
   # ^10.1.0 → 10.6.2, a second copy alongside the catalog's 10.7.0. The two emit
   # nominally distinct OAuth2Client types (private `redirectUri`), breaking
