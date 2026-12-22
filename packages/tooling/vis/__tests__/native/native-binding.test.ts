@@ -36,7 +36,8 @@ describe("native addon integration", () => {
             // If this fails, bump NATIVE_BINDING_VERSION in native/src/lib.rs
             // together with this test. v7 dropped the exports with no production
             // caller and made the ingest progress callback receive (current, total).
-            expect(NATIVE_BINDING_VERSION).toBe(7);
+            // v8 added the `vis staged` run lock (`tryAcquireRunLock`).
+            expect(NATIVE_BINDING_VERSION).toBe(8);
         });
     });
 

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { acquireRunLock, busyMessage, runLockPath } from "../../src/staged/run-lock";
 import { SHORT_COLOUR_ENVIRONMENTS } from "./colour-environments";
 import { tree } from "./destructive-parity-harness";
 import { ISOLATED_GIT, NODE_FALLBACK } from "./hook-git-harness";
@@ -739,6 +740,75 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect.hasAssertions();
 
             delegation(plain, {}, { launcher: false });
+        });
+    });
+    describe("the run lock of the worktree", () => {
+        // The lock is held by this process (the runs below are spawned synchronously), through the same addon Node uses.
+        const held = async (root: string) => {
+            const lock = await acquireRunLock(join(root, ".git"));
+
+            if (lock.warning !== undefined) {
+                throw new Error(`the test needs the native addon (pnpm build:native): ${lock.warning}`);
+            }
+
+            return lock;
+        };
+
+        const lockMessage = (root: string) => `${busyMessage(runLockPath(join(root, ".git")))}\n`.replaceAll(root, "<ROOT>");
+
+        it.each([
+            ["a run on a git range", RANGE],
+            ["a quiet run on the index", QUIET],
+        ])("says that another run holds it, and exits 1, as Node does: %s", async (_name, args) => {
+            expect.hasAssertions();
+
+            const c: Case = { args, config: append };
+            const [nodeRoot, nativeRoot] = pairOf(c);
+            const holders = [await held(nodeRoot), await held(nativeRoot)];
+
+            try {
+                const node = harness.runNode(args, nodeRoot, environmentOf(c));
+                const native = harness.runNative(args, nativeRoot, environmentOf(c));
+
+                expect(native.status, `native stderr: ${native.stderr}`).not.toBe(70);
+                expect(outcome(native, nativeRoot)).toStrictEqual(outcome(node, nodeRoot));
+                expect(native.status).toBe(1);
+                expect(Harness.normalize(native.stderr, nativeRoot)).toBe(lockMessage(nativeRoot));
+                // Nothing ran, and nothing was backed up.
+                expect(git(nativeRoot, "stash", "list")).toBe("");
+                expect(git(nativeRoot, "status", "--porcelain=v1")).toBe("M  a.txt\n");
+            } finally {
+                for (const holder of holders) {
+                    holder.release();
+                }
+            }
+        });
+
+        it("lets go of the lock when it hands a run to Node, which takes it again", () => {
+            expect.hasAssertions();
+
+            // A partially staged file is Node's: the binary has taken the lock by then, and the `exec` must not keep it.
+            const outcomeOfRun = delegation({
+                args: [...QUIET],
+                committed: { "a.txt": "a\n", "o.md": "o\n" },
+                config: `{ "*.md": "true" }`,
+                staged: { "a.txt": "a\nb\n", "o.md": "o\nb\n" },
+                unstaged: { "o.md": "o\nb\nc\n" },
+            });
+
+            expect(outcomeOfRun.status).toBe(0);
+            expect(outcomeOfRun.stderr).not.toContain("vis staged");
+        });
+
+        it("does not mind the lock file a run leaves behind", () => {
+            expect.hasAssertions();
+
+            const c: Case = { args: RANGE, config: `{ "*.txt": "true" }` };
+            const [, nativeRoot] = pairOf(c);
+
+            expect(harness.runNative(RANGE, nativeRoot, environmentOf(c)).status).toBe(0);
+            expect(existsSync(join(nativeRoot, ".git", "vis-staged.lock"))).toBe(true);
+            expect(harness.runNative(RANGE, nativeRoot, environmentOf(c)).status).toBe(0);
         });
     });
 });

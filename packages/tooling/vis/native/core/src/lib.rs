@@ -11,3 +11,4 @@ pub mod detect;
 pub mod editorconfig;
 pub mod lockfiles;
 pub mod resolve;
+pub mod run_lock;
