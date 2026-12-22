@@ -2048,6 +2048,30 @@ const hookAddMayRunNatively = (platform, environment, args, interactive) => {
     return hookAddShapeIsNative(args.slice(2));
 };
 
+// Whether `vis toolchain detect` and `vis toolchain which <tool>` can pass the binary's native gate (`detect_plan` and `which_plan` in
+// `toolchain_cmd.rs`): a unix CI run off a terminal with none of the output settings and no colour warning from the Node runtime. `detect` takes
+// no argument; `which` takes one tool of `TOOLCHAIN_TOOLS`, typed in letters only (a missing or unknown tool is a plain `Error` in Node, so the
+// binary hands it over). The binary re-checks everything, including the workspace root, the config, `PATH` and `package.json`, so this only
+// skips the extra process for a call it would delegate anyway. `status`, `install` and `use` run managers and write files and stay in Node, and
+// so does Windows.
+const TOOLCHAIN_TOOLS = ["aube", "bun", "go", "node", "npm", "pnpm", "python", "ruby", "rust", "yarn"];
+
+const toolchainShapeIsNative = (subcommand, args) => {
+    if (subcommand === "detect") {
+        return args.length === 2;
+    }
+
+    return args.length === 3 && /^[a-z]+$/i.test(args[2]) && TOOLCHAIN_TOOLS.includes(args[2].toLowerCase());
+};
+
+const toolchainMayRunNatively = (subcommand, platform, environment, args, interactive) => {
+    if (platform === "win32" || interactive || !inCi(environment) || nodeWarnsAboutColour(environment) || !outputSettingsAreDefault(environment)) {
+        return false;
+    }
+
+    return toolchainShapeIsNative(subcommand, args);
+};
+
 // Whether `vis staged` can pass the binary's native gate (`args::parse` and `prepare` in `staged/`): the options it
 // reads (`--quiet`, `--verbose`, `--relative`, `--revert`, `--no-stash`, `--concurrent false|<n>`, `--diff <range>`), at
 // the root of a pnpm workspace in a CI context off a terminal, and a run that cannot end in the stack trace Node prints
@@ -2124,6 +2148,48 @@ const shimStatusMayRunNatively = (platform, environment, args, cwd, interactive,
     }
 
     return outputSettingsAreDefault(environment) && args.length === 2;
+};
+
+// Whether `vis version` (typed `version`, `v` or `V`) can pass the binary's native gate (`answer` in `version_command.rs`): the word alone, in a CI context
+// off a terminal at the root of a pnpm workspace, with none of the settings that change what Node prints. Unlike `--version` and `-V`, which cerebro answers
+// before any plugin runs, the command goes through the config loader, the upgrade check and the tips, so it needs the same context as the commands that
+// read the workspace; the binary re-checks it, including that there is no `vis.config`. Node prints a `VIS_VERSION` of the environment (the launcher gives the
+// binary the version of its own `package.json`), so a run that sets one stays in Node. The binary hands every argument after the word to Node, which rejects it.
+// Windows stays in Node.
+const versionMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) => {
+    if (platform === "win32" || interactive || !inCi(environment) || !cwdIsRoot(environment, cwd, holdsMarker) || nodeWarnsAboutColour(environment) || environment.VIS_VERSION) {
+        return false;
+    }
+
+    return outputSettingsAreDefault(environment) && args.length === 1;
+};
+
+// A shell as `requested_shell` in `completion.rs` takes it: a letter, then letters, digits, dashes and underscores, at most 32 characters.
+const COMPLETION_SHELL_WORD = /^[a-z][\w-]{0,31}$/i;
+
+// The shapes of `vis completion` the binary answers: no argument, one shell as a positional or `--shell=<shell>`, or `--shell <shell>`. `--runtime`, a second
+// argument and every other flag stay in Node.
+const completionShapeIsNative = (flags) => {
+    if (flags.length === 0) {
+        return true;
+    }
+
+    if (flags.length === 1) {
+        return COMPLETION_SHELL_WORD.test(flags[0].startsWith("--shell=") ? flags[0].slice("--shell=".length) : flags[0]);
+    }
+
+    return flags.length === 2 && flags[0] === "--shell" && COMPLETION_SHELL_WORD.test(flags[1]);
+};
+
+// Whether `vis completion` can pass the binary's native gate (`run` in `completion.rs`): a shell shape of `completionShapeIsNative`, in the same context as
+// `version`, bar the `VIS_VERSION` rule (the scripts do not print it). The scripts are `@bomb.sh/tab`'s output, embedded as they are. The binary re-checks the
+// context and the shell variables it reads (a value that is not ASCII goes to Node). Windows stays in Node.
+const completionMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) => {
+    if (platform === "win32" || interactive || !inCi(environment) || !cwdIsRoot(environment, cwd, holdsMarker) || nodeWarnsAboutColour(environment)) {
+        return false;
+    }
+
+    return outputSettingsAreDefault(environment) && completionShapeIsNative(args.slice(1));
 };
 
 // Whether `vis advisories prune` can pass the binary's native gate (`parse` and `plan` in `advisories_prune.rs`): `--db <path>` with `--force` and
@@ -2539,6 +2605,8 @@ const NATIVE_SHAPE_GATES = new Map([
     ["check", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => checkMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     // No flags, `--dry-run` and `--lockfile`; a terminal stdout stays in Node, where pail colours its output and the binary does not.
     ["clean", ({ args, environment, interactive, platform }) => helpOrNative(args, () => cleanMayRunNatively(platform, environment, args, interactive))],
+    // `completion`, `completion <shell>`, `completion --shell <shell>` and `completion --shell=<shell>`: the script `@bomb.sh/tab` generates, embedded.
+    ["completion", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => completionMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     // The dependency-policy lints: the selectors, `--quiet` and `--format`.
     ["deps", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => depsMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     ["dlx", ({ args, environment, platform }) => helpOrNative(args, () => dlxMayRunNatively(platform, environment, args))],
@@ -2707,9 +2775,24 @@ const NATIVE_SHAPE_GATES = new Map([
     ],
     // A task of a script-only workspace, answered when it exists; every error stays in Node.
     ["task-why", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => taskWhyMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
+    // `toolchain detect` and `toolchain which <tool>` (`toolchain_cmd.rs`); `status`, `install` and `use` are Node's.
+    [
+        "toolchain",
+        ({ args, environment, interactive, platform, subcommand }) => {
+            if (subcommand !== "detect" && subcommand !== "which") {
+                return undefined;
+            }
+
+            return helpOrNative(args, () => toolchainMayRunNatively(subcommand, platform, environment, args, interactive));
+        },
+    ],
     // The preview of the manager's own update: `<packages> --dry-run --no-catalog`.
     ["up", ({ args, environment, interactive, platform }) => helpOrNative(args, () => updateMayRunNatively(platform, environment, args, interactive))],
     ["update", ({ args, environment, interactive, platform }) => helpOrNative(args, () => updateMayRunNatively(platform, environment, args, interactive))],
+    // `version`, typed `version`, `v` or `V` (the name and its two aliases in cerebro): the word alone. `--version` and `-V` are `NATIVE_COMMANDS`.
+    ["V", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => versionMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
+    ["v", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => versionMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
+    ["version", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => versionMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     ["view", ({ args, environment, interactive, platform }) => helpOrNative(args, () => infoMayRunNatively(platform, environment, args, interactive))],
 ]);
 
@@ -2725,7 +2808,8 @@ const routesListingOrCompletionToNative = (args, command, subcommand) => {
 
     // `complete --` is the dynamic endpoint the generated completion scripts call on
     // every <TAB>; any other `complete` shape is not a native command, so it stays
-    // in-process (script generation is `vis completion --shell=<shell>`, Node's too).
+    // in-process. Script generation, `vis completion --shell=<shell>`, is its own command
+    // with its own gate (`completionMayRunNatively`).
     if (command === "complete") {
         return subcommand === "--";
     }

@@ -154,6 +154,15 @@ static ROUTES: &[Route] = &[
     answers(&["hook", "add"], crate::hook::add::run),
     #[cfg(unix)]
     answers(&["import"], crate::import::run),
+    // `version` is cerebro's own command, with the aliases `v` and `V`; `--version` and `-V` are `Dispatch::Version`.
+    answers(&["version"], crate::version_command::run),
+    answers(&["v"], crate::version_command::run),
+    answers(&["V"], crate::version_command::run),
+    answers(&["completion"], crate::completion::run),
+    #[cfg(unix)]
+    answers(&["toolchain", "detect"], crate::toolchain_cmd::detect),
+    #[cfg(unix)]
+    answers(&["toolchain", "which"], crate::toolchain_cmd::which),
 ];
 
 /// Who takes an invocation.
@@ -314,6 +323,12 @@ mod tests {
         &["advisories", "prune"],
         &["hook", "add"],
         &["import"],
+        &["version"],
+        &["v"],
+        &["V"],
+        &["completion"],
+        &["toolchain", "detect"],
+        &["toolchain", "which"],
     ];
 
     #[cfg(unix)]

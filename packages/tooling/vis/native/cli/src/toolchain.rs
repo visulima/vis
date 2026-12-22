@@ -177,7 +177,7 @@ fn read_pins(root: &Path) -> Option<BTreeMap<Tool, String>> {
 
 /// `isOnPath`: the first `PATH` entry that holds `binary` (any file that exists, executable or not), with the
 /// quote and space handling of Node's scan.
-fn on_path(binary: &str) -> Option<PathBuf> {
+pub(crate) fn on_path(binary: &str) -> Option<PathBuf> {
     let path = env::var("PATH").ok().filter(|path| !path.is_empty())?;
 
     for raw in path.split(':') {
@@ -255,21 +255,33 @@ fn stop(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-/// Runs `<binary> --version` in the working directory with nothing on stdin and stderr discarded, waits two
-/// seconds at most, and returns what it printed. `None` for a failure to start, a non-zero exit, a timeout, more
-/// than [`PROBE_OUTPUT_LIMIT`] bytes of output, or output that is not UTF-8.
-fn query_output(binary: &Path) -> Option<String> {
+/// What a probe of a binary came to.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) enum Probe {
+    /// The binary exited with status 0 and printed these bytes.
+    Answered(Vec<u8>),
+    /// The binary did not start or did not exit with status 0: `execFileSync` throws, and Node reads that as no answer.
+    Failed,
+    /// A run this cannot tell from Node's: it took longer than [`PROBE_TIMEOUT`] or printed more than
+    /// [`PROBE_OUTPUT_LIMIT`] bytes (Node holds up to a megabyte and waits for the pipe to close).
+    Undecided,
+}
+
+/// Runs `<binary> <args>` in the working directory with nothing on stdin and stderr discarded, and waits two seconds
+/// at most.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn probe(binary: &Path, args: &[&str]) -> Probe {
     let started = Instant::now();
     let mut command = Command::new(binary);
 
-    command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
 
     // Its own process group, so that a timeout can end the tool's descendants as well.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
 
-    let mut child = command.spawn().ok()?;
-    let stdout = child.stdout.take()?;
+    let Ok(mut child) = command.spawn() else { return Probe::Failed };
+    let Some(stdout) = child.stdout.take() else { return Probe::Undecided };
     let (sender, receiver) = std::sync::mpsc::channel();
 
     // The reader takes one byte past the limit and lets go of the pipe, so it never holds more than that.
@@ -288,7 +300,7 @@ fn query_output(binary: &Path) -> Option<String> {
                 if bytes.is_none() {
                     stop(&mut child);
 
-                    return None;
+                    return Probe::Undecided;
                 }
 
                 output = Some(bytes);
@@ -301,7 +313,7 @@ fn query_output(binary: &Path) -> Option<String> {
             _ => {
                 stop(&mut child);
 
-                return None;
+                return Probe::Undecided;
             }
         }
     };
@@ -317,13 +329,28 @@ fn query_output(binary: &Path) -> Option<String> {
                 Err(_) => {
                     stop(&mut child);
 
-                    return None;
+                    return Probe::Undecided;
                 }
             }
         }
     };
 
-    status.success().then_some(bytes).flatten().and_then(|bytes| String::from_utf8(bytes).ok())
+    // Too much output ends the reader and closes the pipe, so a tool that was writing may exit with a failure of its
+    // own making (SIGPIPE); the output decides before the status does.
+    match (status.success(), bytes) {
+        (_, None) => Probe::Undecided,
+        (false, Some(_)) => Probe::Failed,
+        (true, Some(bytes)) => Probe::Answered(bytes),
+    }
+}
+
+/// Runs `<binary> --version` (see [`probe`]) and returns what it printed. `None` for a failure to start, a non-zero
+/// exit, a timeout, more than [`PROBE_OUTPUT_LIMIT`] bytes of output, or output that is not UTF-8.
+fn query_output(binary: &Path) -> Option<String> {
+    match probe(binary, &["--version"]) {
+        Probe::Answered(bytes) => String::from_utf8(bytes).ok(),
+        Probe::Failed | Probe::Undecided => None,
+    }
 }
 
 /// What `<binary> --version` printed, keyed by the binary's file and the name it is invoked by. A multi-call binary
