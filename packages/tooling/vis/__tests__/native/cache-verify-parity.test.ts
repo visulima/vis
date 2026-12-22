@@ -109,8 +109,11 @@ const buildEntry = async (options: EntryOptions): Promise<Files> => {
 
 const without = (files: Files, path: string): Files => Object.fromEntries(Object.entries(files).filter(([name]) => name !== path));
 
-/** The workspace of a case: the entry, and the live files with their modes and times set on both sides. */
-const workspace = (entry: Files, live: Record<string, Source>): { fixture: Fixture; prepare: (side: Side) => void } => {
+/**
+ * The workspace of a case: the entry, and the live files with their modes and times set on both sides. `directories` are
+ * live paths that exist only because of a file inside them; their times are set too, as the clock differs per side.
+ */
+const workspace = (entry: Files, live: Record<string, Source>, directories: string[] = []): { fixture: Fixture; prepare: (side: Side) => void } => {
     const files: Files = { ...entry };
 
     for (const [path, source] of Object.entries(live)) {
@@ -121,21 +124,12 @@ const workspace = (entry: Files, live: Record<string, Source>): { fixture: Fixtu
         fixture: { workspace: files },
         prepare: (side) => {
             for (const [path, source] of Object.entries(live)) {
-                if (!existsSync(join(side.root, path))) {
-                    continue;
-                }
-
                 chmodSync(join(side.root, path), source.mode ?? 0o644);
                 utimesSync(join(side.root, path), source.mtime ?? SECOND, source.mtime ?? SECOND);
             }
 
-            // A live path that is a directory holds the file that made it one: its time is set too, as the clock differs per side.
-            for (const [path] of Object.entries(live)) {
-                for (let directory = dirname(path); directory !== "."; directory = dirname(directory)) {
-                    if (live[directory] === undefined && directory.endsWith(".sh")) {
-                        utimesSync(join(side.root, directory), SECOND, SECOND);
-                    }
-                }
+            for (const directory of directories) {
+                utimesSync(join(side.root, directory), SECOND, SECOND);
             }
         },
     };
@@ -310,10 +304,14 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("reports a missing live file, and a live path that is a directory", () => {
             expect.hasAssertions();
 
-            const built = workspace(entries["dist"], {
-                "packages/app/dist/a.js": file("export const a = 1;\n"),
-                "packages/app/dist/bin/run.sh/inner": file("x"),
-            });
+            const built = workspace(
+                entries["dist"],
+                {
+                    "packages/app/dist/a.js": file("export const a = 1;\n"),
+                    "packages/app/dist/bin/run.sh/inner": file("x"),
+                },
+                ["packages/app/dist/bin/run.sh"],
+            );
 
             for (const args of [[TASK], JSON_ARGS]) {
                 const result = expectParity(built, args);
