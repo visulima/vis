@@ -64,6 +64,7 @@
 ["--color","heal"] => surface
 ["--color","help"] => surface
 ["--color","hook"] => surface
+["--color","hook","add"] => surface
 ["--color","hook","install"] => surface
 ["--color","hook","list"] => surface
 ["--color","hook","run"] => surface
@@ -247,6 +248,7 @@
 ["--no-color","heal"] => surface
 ["--no-color","help"] => surface
 ["--no-color","hook"] => surface
+["--no-color","hook","add"] => surface
 ["--no-color","hook","install"] => surface
 ["--no-color","hook","list"] => surface
 ["--no-color","hook","run"] => surface
@@ -422,6 +424,7 @@
 ["--quiet","heal"] => surface
 ["--quiet","help"] => surface
 ["--quiet","hook"] => surface
+["--quiet","hook","add"] => surface
 ["--quiet","hook","install"] => surface
 ["--quiet","hook","list"] => surface
 ["--quiet","hook","run"] => surface
@@ -1768,6 +1771,36 @@
 ["hook","--version"] => surface
 ["hook","--version","--help"] => surface
 ["hook","-h"] => surface
+["hook","add"] => hook add
+["hook","add","--"] => hook add
+["hook","add","--","--help"] => hook add
+["hook","add","--format","json"] => hook add
+["hook","add","--help"] => surface
+["hook","add","--hooks-dir=ci/hooks","secrets"] => hook add
+["hook","add","--no-color","-h"] => surface
+["hook","add","--version"] => hook add
+["hook","add","--version","--help"] => surface
+["hook","add","-h"] => surface
+["hook","add","123"] => hook add
+["hook","add","bloom","status"] => hook add
+["hook","add","bloom","status","--help"] => surface
+["hook","add","list"] => hook add
+["hook","add","secrets"] => hook add
+["hook","add","secrets","--force"] => hook add
+["hook","add","secrets","--help"] => surface
+["hook","add","secrets","--hooks-dir"] => hook add
+["hook","add","secrets","--hooks-dir","../x"] => hook add
+["hook","add","secrets","--hooks-dir",".githooks"] => hook add
+["hook","add","secrets","--hooks-dir","/abs"] => hook add
+["hook","add","secrets","--hooks-dir","a","--hooks-dir","b"] => hook add
+["hook","add","secrets","--hooks-dir="] => hook add
+["hook","add","secrets","extra"] => hook add
+["hook","add","status","--help"] => surface
+["hook","add","target"] => hook add
+["hook","add","target","--help"] => surface
+["hook","add","target","other"] => hook add
+["hook","add","true"] => hook add
+["hook","add","unknown"] => hook add
 ["hook","bloom","status"] => surface
 ["hook","bloom","status","--help"] => surface
 ["hook","install"] => hook install

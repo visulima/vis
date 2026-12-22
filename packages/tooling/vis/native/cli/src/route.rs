@@ -150,6 +150,8 @@ static ROUTES: &[Route] = &[
     #[cfg(unix)]
     answers(&["docker", "prune"], crate::docker_prune::run),
     answers(&["advisories", "prune"], crate::advisories_prune::run),
+    #[cfg(unix)]
+    answers(&["hook", "add"], crate::hook::add::run),
 ];
 
 /// Who takes an invocation.
@@ -308,6 +310,7 @@ mod tests {
         &["docker", "init"],
         &["docker", "prune"],
         &["advisories", "prune"],
+        &["hook", "add"],
     ];
 
     #[cfg(unix)]

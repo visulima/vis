@@ -31,6 +31,8 @@
 //! Parity is pinned by `__tests__/native/hook-run-parity.test.ts`, which runs one
 //! table of scenarios through both runners and compares them.
 
+#[cfg(unix)]
+pub mod add;
 mod builtins;
 #[cfg(unix)]
 mod checkout;

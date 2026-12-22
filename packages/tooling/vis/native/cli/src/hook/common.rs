@@ -41,7 +41,7 @@ pub(super) fn parse(args: &[String], subcommand: &str) -> Option<String> {
 /// A relative path of plain segments that the argument parser keeps as the string it is: no segment is empty, `.`
 /// or `..` (the handler normalises the path it reads and prints the one it was given), and the value could not be
 /// read as a number, a boolean or a flag.
-fn is_plain_directory(value: &str) -> bool {
+pub(super) fn is_plain_directory(value: &str) -> bool {
     let first = value.chars().next();
     let starts_plain = first.is_some_and(|character| character.is_ascii_alphabetic() || character == '_')
         || (first == Some('.')

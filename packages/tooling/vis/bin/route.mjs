@@ -2012,6 +2012,42 @@ const hookMayRunNatively = (platform, environment, args, cwd, interactive, holds
     return outputSettingsAreDefault(environment) && hookShapeIsNative(args);
 };
 
+// Whether `vis hook add` can pass the binary's native gate (`parse` and `plan` in `hook/add.rs`): a unix CI run off a terminal with none of
+// the output settings, at most one plain target word (`secrets` or the user's typo of it, which the binary prints the message for) and at most
+// one `--hooks-dir` with a plain relative path, in either order. The binary re-checks everything, including the workspace root, the config and the hook file, so this only skips the extra
+// process for a call it would delegate anyway. Windows stays in Node.
+const HOOK_ADD_TARGET = /^[A-Z][\w-]*$/i;
+
+const hookAddTargetIsNative = (word) => HOOK_ADD_TARGET.test(word) && !HOOKS_DIRECTORY_RESERVED.has(word.toLowerCase());
+
+const hookAddShapeIsNative = (flags) => {
+    const directories = [];
+    const targets = [];
+
+    for (let index = 0; index < flags.length; index += 1) {
+        const token = flags[index];
+
+        if (token === "--hooks-dir") {
+            directories.push(flags[index + 1]);
+            index += 1;
+        } else if (token.startsWith("--hooks-dir=")) {
+            directories.push(token.slice("--hooks-dir=".length));
+        } else {
+            targets.push(token);
+        }
+    }
+
+    return directories.length <= 1 && directories.every((directory) => hooksDirectoryIsNative(directory)) && targets.length <= 1 && targets.every((word) => hookAddTargetIsNative(word));
+};
+
+const hookAddMayRunNatively = (platform, environment, args, interactive) => {
+    if (platform === "win32" || interactive || !inCi(environment) || nodeWarnsAboutColour(environment) || !outputSettingsAreDefault(environment)) {
+        return false;
+    }
+
+    return hookAddShapeIsNative(args.slice(2));
+};
+
 // Whether `vis staged` can pass the binary's native gate (`args::parse` and `prepare` in `staged/`): the options it
 // reads (`--quiet`, `--verbose`, `--relative`, `--revert`, `--no-stash`, `--concurrent false|<n>`, `--diff <range>`), at
 // the root of a pnpm workspace in a CI context off a terminal, and a run that cannot end in the stack trace Node prints
@@ -2412,10 +2448,14 @@ const NATIVE_SHAPE_GATES = new Map([
     ["graph", ({ args, environment, interactive, platform }) => helpOrNative(args, () => graphMayRunNatively(platform, environment, args, interactive))],
     // `hook list`, `hook validate` (which the binary answers only when it has nothing to report), `hook install` and `hook uninstall` (one checkout, nothing else
     // claiming the hooks; the binary hands the rest to Node before it writes anything); `hook run` is native for every shape (`alwaysNative`) and the other `hook`
-    // subcommands are Node's.
+    // subcommands are Node's. `hook add` (`hook/add.rs`) answers its two user mistakes, the notices and the one write of the hook file.
     [
         "hook",
         ({ args, cwd, environment, holdsMarker, interactive, platform, subcommand }) => {
+            if (subcommand === "add") {
+                return helpOrNative(args, () => hookAddMayRunNatively(platform, environment, args, interactive));
+            }
+
             if (subcommand !== "list" && subcommand !== "validate" && subcommand !== "install" && subcommand !== "uninstall") {
                 return undefined;
             }
