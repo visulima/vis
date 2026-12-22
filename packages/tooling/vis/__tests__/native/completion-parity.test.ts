@@ -100,7 +100,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
     });
 
     describe("a shell that is none", () => {
-        it.each(["nu", "Bash", "BASH", "pwsh", "power-shell", "true", "a_b", "x1", "powershell5", "a".repeat(32)])("is rejected on stderr, with no stack (%s)", (shell) => {
+        it.each(["nu", "Bash", "BASH", "pwsh", "power-shell", "true", "false", "null", "help", "version", "completion", "a_b", "x1", "powershell5", "a".repeat(32)])("is rejected on stderr, with no stack (%s)", (shell) => {
             expect.hasAssertions();
 
             const result = suite.expectParity(["completion", `--shell=${shell}`]);
