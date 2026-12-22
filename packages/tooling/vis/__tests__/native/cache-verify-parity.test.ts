@@ -244,6 +244,10 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         entries["empty-file"] = await buildEntry({ files: { "packages/app/dist/.nojekyll": file("") }, outputs: ["packages/app/dist"] });
         entries["no-outputs"] = await buildEntry({ files: {}, outputs: [] });
         entries["custom"] = await buildEntry({ files: dist, outputs: ["packages/app/dist"], prefix: "custom-cache" });
+        entries["format-characters"] = await buildEntry({
+            files: Object.fromEntries(["100%s.txt", "a%d.js", "{x}.js", "$1.js", "50%.js"].map((name) => [`packages/app/dist/${name}`, file(`${name}\n`)])),
+            outputs: ["packages/app/dist"],
+        });
         entries["non-ascii"] = await buildEntry({ files: { "packages/app/dist/a.js": file("a\n"), "packages/app/dist/caf\u00E9.js": file("x\n") }, outputs: ["packages/app/dist"] });
     });
 
@@ -417,6 +421,16 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect.hasAssertions();
 
             expect(expectParity(workspace(entries["dist"], dist), ["other:build", "--format", "json"]).status).toBe(1);
+        });
+
+        it("prints file names that hold format characters as they are", () => {
+            expect.hasAssertions();
+
+            const result = expectParity(workspace(entries["format-characters"], {}), [TASK]);
+
+            expect(result.stdout).toContain("[MISSING] packages/app/dist/100%s.txt");
+            expect(expectParity(workspace(entries["format-characters"], {}), JSON_ARGS).status).toBe(1);
+            expect(expectParity(none, ["100%s:{x}", "--format=table"]).stderr).toContain("100%s:{x}");
         });
 
         it("resolves the workspace from a project directory below the root", () => {
