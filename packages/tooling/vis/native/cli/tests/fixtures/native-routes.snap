@@ -49,6 +49,8 @@
 ["--color","discover-help"] => surface
 ["--color","dlx"] => surface
 ["--color","docker"] => surface
+["--color","docker","init"] => surface
+["--color","docker","prune"] => surface
 ["--color","doctor"] => surface
 ["--color","exec"] => surface
 ["--color","explain"] => surface
@@ -230,6 +232,8 @@
 ["--no-color","discover-help"] => surface
 ["--no-color","dlx"] => surface
 ["--no-color","docker"] => surface
+["--no-color","docker","init"] => surface
+["--no-color","docker","prune"] => surface
 ["--no-color","doctor"] => surface
 ["--no-color","exec"] => surface
 ["--no-color","explain"] => surface
@@ -403,6 +407,8 @@
 ["--quiet","discover-help"] => surface
 ["--quiet","dlx"] => surface
 ["--quiet","docker"] => surface
+["--quiet","docker","init"] => surface
+["--quiet","docker","prune"] => surface
 ["--quiet","doctor"] => surface
 ["--quiet","exec"] => surface
 ["--quiet","explain"] => surface
@@ -1481,7 +1487,57 @@
 ["docker","-h"] => surface
 ["docker","bloom","status"] => surface
 ["docker","bloom","status","--help"] => surface
+["docker","init"] => docker init
+["docker","init","--"] => docker init
+["docker","init","--","--help"] => docker init
+["docker","init","--dry-run"] => docker init
+["docker","init","--dry-run","--dry-run"] => docker init
+["docker","init","--focus"] => docker init
+["docker","init","--focus","a","Dockerfile.prod"] => docker init
+["docker","init","--focus="] => docker init
+["docker","init","--focus=a","--node=24","--force"] => docker init
+["docker","init","--force=false"] => docker init
+["docker","init","--format","json"] => docker init
+["docker","init","--help"] => surface
+["docker","init","--no-color","-h"] => surface
+["docker","init","--unknown"] => docker init
+["docker","init","--version"] => docker init
+["docker","init","--version","--help"] => surface
+["docker","init","-h"] => surface
+["docker","init","a","b"] => docker init
+["docker","init","bloom","status"] => docker init
+["docker","init","bloom","status","--help"] => surface
+["docker","init","list"] => docker init
+["docker","init","status","--help"] => surface
+["docker","init","target"] => docker init
+["docker","init","target","--help"] => surface
+["docker","init","target","other"] => docker init
+["docker","lint"] => surface
 ["docker","list"] => surface
+["docker","prune"] => docker prune
+["docker","prune","--"] => docker prune
+["docker","prune","--","--help"] => docker prune
+["docker","prune","--context"] => docker prune
+["docker","prune","--context","-x"] => docker prune
+["docker","prune","--context","ctx"] => docker prune
+["docker","prune","--context=/abs"] => docker prune
+["docker","prune","--context=ctx"] => docker prune
+["docker","prune","--dry-run"] => docker prune
+["docker","prune","--format","json"] => docker prune
+["docker","prune","--help"] => surface
+["docker","prune","--no-color","-h"] => surface
+["docker","prune","--version"] => docker prune
+["docker","prune","--version","--help"] => surface
+["docker","prune","-h"] => surface
+["docker","prune","bloom","status"] => docker prune
+["docker","prune","bloom","status","--help"] => surface
+["docker","prune","extra"] => docker prune
+["docker","prune","list"] => docker prune
+["docker","prune","status","--help"] => surface
+["docker","prune","target"] => docker prune
+["docker","prune","target","--help"] => surface
+["docker","prune","target","other"] => docker prune
+["docker","scaffold","--focus=a"] => surface
 ["docker","status","--help"] => surface
 ["docker","target"] => surface
 ["docker","target","--help"] => surface

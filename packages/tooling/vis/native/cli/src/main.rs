@@ -50,6 +50,12 @@ mod config_cache;
 mod config_workspace;
 mod deps;
 mod dlx;
+#[cfg(unix)]
+mod docker;
+#[cfg(unix)]
+mod docker_init;
+#[cfg(unix)]
+mod docker_prune;
 mod error;
 mod exec;
 mod fs_write;
