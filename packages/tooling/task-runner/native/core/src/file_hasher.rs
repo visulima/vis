@@ -86,8 +86,7 @@ pub fn hash_files_in_directory(dir: &str, workspace_root: &str) -> Result<Vec<Fi
     }
 
     let files: Vec<PathBuf> = WalkDir::new(dir_path)
-        // walkdir 3 has no descriptor limit by default; deep trees could exhaust it
-        // and, since errors are skipped below, silently drop files from the hash.
+        // Same descriptor limit as collect_files.
         .max_open(10)
         .into_iter()
         .filter_entry(|entry| {
