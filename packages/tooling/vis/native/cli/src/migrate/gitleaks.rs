@@ -154,7 +154,7 @@ fn migrate_baseline(context: &Context, plan: &mut Plan, baseline: Option<&Baseli
 /// `rewriteScripts`.
 fn rewrite_scripts(context: &Context, plan: &mut Plan, config: Option<&str>) -> Result<(), Declined> {
     let Some(mut manifest) = read_manifest(&context.root)? else { return Ok(()) };
-    let replacement = config.map_or_else(|| "vis secrets".to_owned(), |name| format!("vis secrets --config {name}"));
+    let replacement = config.map_or_else(|| "vis secrets".to_owned(), |name| format!("vis secrets --rules-config {name}"));
     let mut changed = false;
 
     if let Some(scripts) = object_field(&mut manifest.doc, "scripts", "a package.json whose scripts are not an object")?
@@ -212,7 +212,7 @@ fn rewrite_scripts(context: &Context, plan: &mut Plan, config: Option<&str>) -> 
 /// `rewriteHooks`.
 fn rewrite_hooks(context: &Context, plan: &mut Plan, config: Option<&str>) -> Result<(), Declined> {
     let replacement = config
-        .map_or_else(|| "vis secrets --staged".to_owned(), |name| format!("vis secrets --staged --config {name}"));
+        .map_or_else(|| "vis secrets --staged".to_owned(), |name| format!("vis secrets --staged --rules-config {name}"));
 
     for relative in HOOKS {
         let path: PathBuf = context.root.join(relative);
@@ -257,9 +257,9 @@ fn flow(context: &Context, plan: &mut Plan) -> Result<(), Declined> {
     }
 
     if let Some(name) = config {
-        plan.info(&format!("Keeping {name} as-is (compatible with vis secrets --config)."));
+        plan.info(&format!("Keeping {name} as-is (compatible with vis secrets --rules-config)."));
         plan.manual_step(format!(
-            "Run `vis secrets --config {name}` or rename to .gitleaksignore-compatible defaults."
+            "Run `vis secrets --rules-config {name}` or rename to .gitleaksignore-compatible defaults."
         ));
     }
 

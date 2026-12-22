@@ -143,7 +143,7 @@ const rewriteScripts = (root: string, dryRun: boolean, logger: MigrateLogger, re
     // If the user has a custom gitleaks config, thread it through so migrated
     // commands run against their ruleset (not just our bundled one).
     const customConfig = detectGitleaksConfig(root);
-    const replacement = customConfig ? `vis secrets --config ${customConfig}` : "vis secrets";
+    const replacement = customConfig ? `vis secrets --rules-config ${customConfig}` : "vis secrets";
     let changed = false;
 
     if (pkg.scripts) {
@@ -194,7 +194,7 @@ const rewriteScripts = (root: string, dryRun: boolean, logger: MigrateLogger, re
 const rewriteHooks = (root: string, dryRun: boolean, logger: MigrateLogger, report: MigrationReport): void => {
     const candidates = [".husky/pre-commit", ".vis/hooks/pre-commit", ".git/hooks/pre-commit"];
     const customConfig = detectGitleaksConfig(root);
-    const replacement = customConfig ? `vis secrets --staged --config ${customConfig}` : "vis secrets --staged";
+    const replacement = customConfig ? `vis secrets --staged --rules-config ${customConfig}` : "vis secrets --staged";
 
     for (const rel of candidates) {
         const abs = join(root, rel);
@@ -242,8 +242,8 @@ const migrateGitleaks = (
     }
 
     if (configPath) {
-        logger.info(`Keeping ${configPath} as-is (compatible with vis secrets --config).`);
-        addManualStep(report, `Run \`vis secrets --config ${configPath}\` or rename to .gitleaksignore-compatible defaults.`);
+        logger.info(`Keeping ${configPath} as-is (compatible with vis secrets --rules-config).`);
+        addManualStep(report, `Run \`vis secrets --rules-config ${configPath}\` or rename to .gitleaksignore-compatible defaults.`);
     }
 
     if (ignorePath) {

@@ -107,7 +107,8 @@ const affected = defineCommand({
         name: "target",
         type: String,
     },
-    description: "Run a target only on projects affected by recent changes",
+    description:
+        "Run a target only on projects affected by recent changes",
     examples: [
         ["vis affected build", "Run build on affected projects"],
         ["vis affected test --base=main", "Run tests on projects changed since main"],

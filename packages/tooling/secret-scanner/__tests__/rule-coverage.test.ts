@@ -555,16 +555,52 @@ describe("visulima default rules (scripts/visulima-rules.toml)", () => {
 });
 
 describe("bundled ruleset compiles", () => {
-    it("skips no rule beyond the two with known Unicode-size regexes", async () => {
+    it("skips no rule", async () => {
         expect.assertions(1);
 
-        const skipped = await inspectRuleset();
+        // A rule that fails to compile is skipped by every scan, so the whole set must build.
+        await expect(inspectRuleset()).resolves.toStrictEqual([]);
+    });
 
-        // pypi-upload-token and vault-batch-token exceed the native regex size
-        // limit under Unicode `\w` (tracked separately; they may start compiling
-        // once that is fixed). Any other id here means a rule went dead.
-        const known = new Set(["pypi-upload-token", "vault-batch-token"]);
+    it("detects pypi-upload-token, which used to exceed the native regex size limit", async () => {
+        expect.assertions(1);
 
-        expect(skipped.map((rule) => rule.ruleId).filter((id) => !known.has(id))).toStrictEqual([]);
+        const token = `pypi-AgEIcHlwaS5vcmc${"aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bD1fH3jL5".repeat(2)}`;
+
+        await expect(ruleIdsFor(`token = "${token}"\n`)).resolves.toContain("pypi-upload-token");
+    });
+});
+
+describe("kingfisher rules that fired on field names and bucket URIs (#407)", () => {
+    it("kingfisher.generic.5 ignores a camel-case prop name next to a password attribute", async () => {
+        expect.assertions(1);
+
+        const content = `export const field = <input autoComplete="new-password" field="confirmPassword" />;\n`;
+
+        await expect(ruleIdsFor(content, "fp/cases.tsx")).resolves.not.toContain("kingfisher.generic.5");
+    });
+
+    it("kingfisher.generic.5 ignores a dotted i18n key that names a password", async () => {
+        expect.assertions(1);
+
+        const content = `const label = t("auth", { key: "t.resetPasswordOtpDescription" });\n`;
+
+        await expect(ruleIdsFor(content, "fp/i18n.ts")).resolves.not.toContain("kingfisher.generic.5");
+    });
+
+    it("kingfisher.s3uri.1 is opt-in: a bare bucket URI in help text is not reported", async () => {
+        expect.assertions(1);
+
+        await expect(ruleIdsFor("upload with --bucket s3://my-bucket/backups\n", "fp/cases.ts")).resolves.not.toContain("kingfisher.s3uri.1");
+    });
+
+    it("kingfisher.s3uri.1 reports the bucket URI once it is enabled", async () => {
+        expect.assertions(1);
+
+        const findings = await scanString("upload with --bucket s3://my-bucket/backups\n", "fp/cases.ts", {
+            rules: { enable: ["kingfisher.s3uri.1"] },
+        });
+
+        expect(findings.flatMap((finding) => [finding.ruleId, ...finding.alternateMatches])).toContain("kingfisher.s3uri.1");
     });
 });

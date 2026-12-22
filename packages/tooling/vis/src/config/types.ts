@@ -700,6 +700,13 @@ export interface VisConfig {
         ciGrouping?: "auto" | "azure" | "buildkite" | "github" | "gitlab" | "off";
 
         /**
+         * Seconds a running task may produce no output before the static (CI / non-TTY) run prints
+         * `still running: project:target, elapsed`. `0` disables it. Overridden by `--heartbeat`.
+         * Default: 120.
+         */
+        heartbeat?: number;
+
+        /**
          * Stay quiet when a run succeeds. When enabled:
          * - non-interactive output suppresses successful and cached tasks
          *   and prints only failures (failed tasks always render in full —

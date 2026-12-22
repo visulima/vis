@@ -11,7 +11,10 @@ const NEGATED_FLAG_PATTERN = /--no-[a-z][\da-z-]*/g;
  *
  * Keyed by command path so a genuine miss elsewhere still fails.
  */
-const FOREIGN_MENTIONS: Record<string, string[]> = {};
+const FOREIGN_MENTIONS: Record<string, string[]> = {
+    // `affected` forwards every token it gets to `vis run --affected`, so its `--no-preflight` is `run`'s flag.
+    affected: ["preflight"],
+};
 
 const collectCommands = (): Map<Command, string> => {
     const cli = new Cerebro("vis");

@@ -69,7 +69,6 @@ import { resolveZigProjectDirectories } from "./zig-projects";
 const TRAILING_SLASH_RE = /\/+$/;
 const DOUBLE_GLOB_SUFFIX_RE = /\/\*\*$/;
 const NESTED_GLOB_SUFFIX_RE = /\/\*\/\*$/;
-const QUOTES_RE = /^['"]|['"]$/g;
 const NODE_MODULES_RE = /node_modules/;
 const DOT_GIT_RE = /\.git/;
 
@@ -688,28 +687,27 @@ const readWorkspaceYamlPatterns = (workspaceRoot: string, fileName: string): str
         return undefined;
     }
 
-    const content = readFileSync(filePath);
-    const patterns: string[] = [];
-    let inPackages = false;
+    // Parsed as YAML rather than line-matched: `"packages":` and `packages:` are the same key, and
+    // a line match missed the quoted form.
+    let parsed: unknown;
 
-    for (const line of content.split("\n")) {
-        const trimmed = line.trim();
-
-        if (trimmed === "packages:") {
-            inPackages = true;
-            continue;
-        }
-
-        if (inPackages) {
-            if (trimmed.startsWith("- ")) {
-                const pattern = trimmed.slice(2).replaceAll(QUOTES_RE, "");
-
-                patterns.push(pattern);
-            } else if (trimmed && !trimmed.startsWith("#")) {
-                break;
-            }
-        }
+    try {
+        parsed = parseYaml(readFileSync(filePath));
+    } catch {
+        return undefined;
     }
+
+    if (typeof parsed !== "object" || parsed === null) {
+        return undefined;
+    }
+
+    const { packages } = parsed as { packages?: unknown };
+
+    if (!Array.isArray(packages)) {
+        return undefined;
+    }
+
+    const patterns = packages.filter((pattern): pattern is string => typeof pattern === "string");
 
     return patterns.length > 0 ? patterns : undefined;
 };
@@ -957,6 +955,27 @@ const resolveInferTargetOption = (option: VisConfig["inferTargets"]): ((detector
 };
 
 /**
+ * The command of an nx `nx:run-script` target: the package.json script named by `options.script`, which is the
+ * command a script-derived target of that name runs. Returns `undefined` for every other executor, and when the
+ * script is missing, so the run reports the target as having no command.
+ * @param target The merged target, with its `executor` and `options`.
+ * @param packageScripts The `scripts` of the project's package.json.
+ */
+const resolveNxRunScriptCommand = (target: VisTargetConfiguration, packageScripts: Record<string, string> | undefined): string | undefined => {
+    if (target.executor !== "nx:run-script") {
+        return undefined;
+    }
+
+    const script = (target.options as { script?: unknown } | undefined)?.script;
+
+    if (typeof script !== "string" || packageScripts === undefined || !Object.hasOwn(packageScripts, script)) {
+        return undefined;
+    }
+
+    return packageScripts[script];
+};
+
+/**
  * Merges a script-derived target with any declarative target definition
  * from project.json and applies scoped defaults. Also applies presets and
  * default-cache-for-type logic.
@@ -967,6 +986,7 @@ const mergeTarget = (
     projectTarget: Partial<VisTargetConfiguration> | undefined,
     defaults: Partial<VisTargetConfiguration> | undefined,
     fileGroups: Record<string, string[]> | undefined,
+    packageScripts: Record<string, string> | undefined,
 ): VisTargetConfiguration => {
     const merged = mergeTargetWithInherit(defaults, projectTarget);
     const base: VisTargetConfiguration = {
@@ -979,6 +999,12 @@ const mergeTarget = (
 
     if (scriptCommand && base.command === undefined && base.executor === undefined) {
         base.command = scriptCommand;
+    }
+
+    const nxRunScriptCommand = base.command === undefined ? resolveNxRunScriptCommand(base, packageScripts) : undefined;
+
+    if (nxRunScriptCommand !== undefined) {
+        base.command = nxRunScriptCommand;
     }
 
     if (base.inputs) {
@@ -1016,13 +1042,14 @@ const createTargetsFromScripts = (
     projectTargets: Record<string, VisTargetConfiguration> | undefined,
     defaults: Record<string, Partial<VisTargetConfiguration>>,
     fileGroups: Record<string, string[]> | undefined,
+    packageScripts: Record<string, string> | undefined,
 ): Record<string, VisTargetConfiguration> => {
     const targets: Record<string, VisTargetConfiguration> = {};
     const seen = new Set<string>();
 
     for (const [name, command] of Object.entries(scripts ?? {})) {
         seen.add(name);
-        targets[name] = mergeTarget(name, command, projectTargets?.[name], defaults[name], fileGroups);
+        targets[name] = mergeTarget(name, command, projectTargets?.[name], defaults[name], fileGroups, packageScripts);
     }
 
     for (const [name, projectTarget] of Object.entries(projectTargets ?? {})) {
@@ -1031,7 +1058,7 @@ const createTargetsFromScripts = (
         }
 
         seen.add(name);
-        targets[name] = mergeTarget(name, undefined, projectTarget, defaults[name], fileGroups);
+        targets[name] = mergeTarget(name, undefined, projectTarget, defaults[name], fileGroups, packageScripts);
     }
 
     for (const [name, defaultTarget] of Object.entries(defaults)) {
@@ -1039,7 +1066,7 @@ const createTargetsFromScripts = (
             continue;
         }
 
-        targets[name] = mergeTarget(name, undefined, undefined, defaultTarget, fileGroups);
+        targets[name] = mergeTarget(name, undefined, undefined, defaultTarget, fileGroups, packageScripts);
     }
 
     return targets;
@@ -1226,7 +1253,7 @@ const discoverWorkspace = (
         const { removed: removedTargets, targets: projectJsonTargets } = partitionRemovedTargets(projectJson?.targets);
         const overlayTargets = withoutKeys(mergeProjectTargets(projectJsonTargets, taskConfigs?.get(projectDirectory)?.tasks), removedTargets);
         const scripts = withoutKeys(projectDirectory === "." ? withoutForwardingScripts(pkg?.scripts, scriptsElsewhere) : pkg?.scripts, removedTargets);
-        const visTargets = createTargetsFromScripts(scripts, overlayTargets, defaults, config.fileGroups);
+        const visTargets = createTargetsFromScripts(scripts, overlayTargets, defaults, config.fileGroups, pkg?.scripts);
 
         // Project Crystal-style inference. Runs *after* the explicit
         // pipeline so the command from a package.json script,
@@ -1290,7 +1317,7 @@ const discoverWorkspace = (
                     }
 
                     visTargets[name] = {
-                        ...mergeTarget(name, inferredTarget.command, inferredTarget, defaults[name], config.fileGroups),
+                        ...mergeTarget(name, inferredTarget.command, inferredTarget, defaults[name], config.fileGroups, pkg?.scripts),
                         inferred: true,
                     };
 

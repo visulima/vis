@@ -28,7 +28,7 @@ describe("secrets command", () => {
 
         expect(names).toStrictEqual(
             expect.arrayContaining([
-                "config",
+                "rules-config",
                 "format",
                 "baseline",
                 "redact",
@@ -42,6 +42,15 @@ describe("secrets command", () => {
                 "update-baseline",
             ]),
         );
+    });
+
+    it("leaves --config to the global vis config path, not the scanner rules file", () => {
+        expect.assertions(2);
+
+        // `--config` is declared once, globally: it names the vis config on every command.
+        // The scanner's rules file is `--rules-config`, so the two never share a flag.
+        expect(Object.keys(secretsCommand.options ?? {})).not.toContain("config");
+        expect(resolveScanOptions({ rulesConfig: "rules.json" }, undefined, "/repo").config.path).toBe("/repo/rules.json");
     });
 
     it("resolves --secretlintignore and --no-secretlintignore", () => {

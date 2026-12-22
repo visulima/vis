@@ -386,6 +386,36 @@ fn parse_depends_on(target: &str, value: &Value) -> Result<Vec<DependsOnEntry>, 
     Ok(entries)
 }
 
+/// Roots a bare output entry (`dist/**`, `!dist/cache/**`) at the project it belongs to, so it means
+/// `{projectRoot}/dist/**`. Mirrors `rootBareOutput` in `src/task-graph.ts`: an entry that already carries a
+/// token, an `@` marker or an absolute path is returned unchanged, and so is every entry of the workspace-root
+/// project (`root == "."`).
+fn root_bare_output(pattern: &str, root: &str) -> String {
+    let (negated, body) = match pattern.strip_prefix('!') {
+        Some(rest) => (true, rest),
+        None => (false, pattern),
+    };
+    let bytes = body.as_bytes();
+    let drive_absolute = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'/' || bytes[2] == b'\\');
+
+    if root == "."
+        || body.is_empty()
+        || body.starts_with(['{', '@', '/'])
+        || body.contains("{projectRoot}")
+        || drive_absolute
+    {
+        return pattern.to_owned();
+    }
+
+    let relative = body.strip_prefix("./").unwrap_or(body);
+    let prefix = if negated { "!" } else { "" };
+
+    format!("{prefix}{root}/{relative}")
+}
+
 fn parse_outputs(target: &str, value: &Value) -> Result<Vec<OutputEntry>, GraphRefusal> {
     let mut outputs = Vec::new();
 
@@ -765,7 +795,9 @@ impl<'a> Builder<'a> {
                     .iter()
                     .map(|output| match output {
                         OutputEntry::Pattern(pattern) => OutputEntry::Pattern(
-                            pattern.replace("{projectRoot}", root).replace("{projectName}", &project.name),
+                            root_bare_output(pattern, root)
+                                .replace("{projectRoot}", root)
+                                .replace("{projectName}", &project.name),
                         ),
                         OutputEntry::Auto => OutputEntry::Auto,
                     })
@@ -1215,6 +1247,18 @@ mod tests {
             project_targets(&projects, &config, Assumptions { no_project_files: false, ..CHECKED }),
             Err(GraphRefusal::ProjectFilesNotRuledOut)
         );
+    }
+
+    #[test]
+    fn bare_outputs_are_rooted_at_the_project_but_not_at_the_workspace_root() {
+        assert_eq!(root_bare_output("dist/**/*", "packages/a"), "packages/a/dist/**/*");
+        assert_eq!(root_bare_output("!dist/cache/**", "packages/a"), "!packages/a/dist/cache/**");
+        assert_eq!(root_bare_output("./build", "packages/a"), "packages/a/build");
+        assert_eq!(root_bare_output("dist/**", "."), "dist/**");
+        assert_eq!(root_bare_output("{projectRoot}/dist", "packages/a"), "{projectRoot}/dist");
+        assert_eq!(root_bare_output("@inherit", "packages/a"), "@inherit");
+        assert_eq!(root_bare_output("/abs/dist", "packages/a"), "/abs/dist");
+        assert_eq!(root_bare_output("C:\\out", "packages/a"), "C:\\out");
     }
 
     #[test]

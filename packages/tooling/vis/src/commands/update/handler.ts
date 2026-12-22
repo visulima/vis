@@ -11,6 +11,7 @@ import React from "react";
 import type { AiAnalysisResult } from "../../ai/ai-analysis";
 import { formatAiAnalysis, runAiAnalysis, validateAnalysisType } from "../../ai/ai-analysis";
 import type { VisConfig } from "../../config/workspace";
+import { VisUserError } from "../../errors/vis-user-error";
 import type { UpdateCommandOptions } from "../../pm/package-manager";
 import { resolveUpdateCommand } from "../../pm/package-manager";
 import { resolveInstaller } from "../../pm/pm-runner";
@@ -1357,7 +1358,7 @@ const validateEcosystemFlags = (options: Record<string, unknown>): void => {
 
 const execute = async ({ argument: rawArgument, logger, options, visConfig, workspaceRoot: wsRoot }: Toolbox<Console, UpdateOptions>): Promise<void> => {
     if (!wsRoot) {
-        throw new Error("Could not determine workspace root. Run this command inside a monorepo.");
+        throw new VisUserError("Could not determine workspace root. Run this command inside a monorepo.");
     }
 
     validateEcosystemFlags(options);

@@ -2,6 +2,7 @@ import type { Toolbox } from "@visulima/cerebro";
 import isInCi from "is-in-ci";
 
 import type { discoverWorkspace } from "../../config/workspace";
+import { VisUserError } from "../../errors/vis-user-error";
 import { runLockfilePreflight } from "../../preflight/lockfile";
 import { maybePromptViteClientOverride } from "../../preflight/vite-client-override";
 import { runToolchainPreflight } from "../../runtime/toolchain";
@@ -71,7 +72,7 @@ export const runStartupPreflights = async ({
     );
 
     if (!lockfilePreflight.shouldContinue) {
-        throw new Error(`${lockfilePreflight.formattedMessage ?? "preflight: lockfile drift detected"} (pass --no-preflight to bypass)`);
+        throw new VisUserError(`${lockfilePreflight.formattedMessage ?? "preflight: lockfile drift detected"} (pass --no-preflight to bypass)`);
     }
 
     // One-time offer to alias the vite client package to our

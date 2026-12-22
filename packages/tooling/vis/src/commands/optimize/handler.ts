@@ -6,6 +6,7 @@ import isInCi from "is-in-ci";
 import React from "react";
 
 import { readPnpmWorkspacePatterns, resolveWorkspacePatterns } from "../../config/workspace";
+import { VisUserError } from "../../errors/vis-user-error";
 import { pail } from "../../io/logger";
 import type { OverrideEntry } from "../../pm/overrides";
 import { applyOverrides, readLockfileText } from "../../pm/overrides";
@@ -135,7 +136,7 @@ const collectSourceFiles = async (dir: string): Promise<string[]> =>
 
 const execute = async ({ fs, logger, options, visConfig, workspaceRoot: wsRoot }: Toolbox<Console, OptimizeOptions>): Promise<void> => {
     if (!wsRoot) {
-        throw new Error("Could not determine workspace root. Run this command inside a monorepo.");
+        throw new VisUserError("Could not determine workspace root. Run this command inside a monorepo.");
     }
 
     const pm = detectPm(wsRoot);

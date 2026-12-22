@@ -70,6 +70,17 @@ describe("lockfile preflight — content comparison", () => {
         expect(result.failure).toBe("stale-install");
     });
 
+    it("suggests removing the pruned copy before the install, since pnpm install alone leaves that copy as it is", () => {
+        expect.assertions(2);
+
+        seed({ copy: "lockfileVersion: '9.0'\nimporters:\n  .: {}\n" });
+
+        const result = checkLockfileFreshness(scratch, { inCi: true });
+
+        expect(result.failure).toBe("stale-install");
+        expect(result.message).toContain("run `rm node_modules/.pnpm/lock.yaml && pnpm install --frozen-lockfile` to sync");
+    });
+
     it("falls back to mtime when the manager writes no copy at all", () => {
         expect.assertions(2);
 

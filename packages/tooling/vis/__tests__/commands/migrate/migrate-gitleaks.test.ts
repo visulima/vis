@@ -205,7 +205,7 @@ describe("migrate-gitleaks", () => {
             migrateGitleaks(tmpDir, { dryRun: false }, createMockLogger(), createMigrationReport());
 
             expect(readFileSync(hookPath, "utf8")).toContain("vis secrets --staged");
-            // eslint-disable-next-line no-bitwise
+            // eslint-disable-next-line no-bitwise -- the permission bits of the mode
             expect(statSync(hookPath).mode & 0o777).toBe(0o755);
         });
 
@@ -239,7 +239,7 @@ describe("migrate-gitleaks", () => {
 
             const pkg = JSON.parse(readFileSync(join(tmpDir, "package.json"), "utf8")) as { scripts?: Record<string, string> };
 
-            expect(pkg.scripts?.scan).toContain("vis secrets --config gitleaks.toml");
+            expect(pkg.scripts?.scan).toContain("vis secrets --rules-config gitleaks.toml");
             expect(pkg.scripts?.scan).not.toContain("gitleaks detect");
         });
 

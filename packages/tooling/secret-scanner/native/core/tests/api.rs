@@ -57,7 +57,6 @@ fn profiling_is_opt_in_and_reports_phases_rules_and_files() {
     let profiled = scan_text("demo_abcdef123456", "a.env", &opts).unwrap();
     let profile = profiled.profile.unwrap();
 
-    assert!(profile.total_ms >= 0.0);
     assert!(profile.phases.iter().any(|p| p.name == "detect"));
     assert!(profile.phases.iter().any(|p| p.name == "finalize"));
     assert_eq!(profile.rules[0].rule_id, "demo-token");
@@ -147,4 +146,17 @@ fn errors_keep_the_messages_the_js_side_has_always_shown() {
     assert_eq!(missing.to_string(), "ScanOptions.config is required (pass a parsed gitleaks-shaped object)");
     assert_eq!(bad_floor.to_string(), "min_confidence must be one of 'low' | 'medium' | 'high', got \"max\"");
     assert!(scan_text("x", "a", &bad_shape).unwrap_err().to_string().starts_with("config shape: "));
+}
+
+#[test]
+fn every_bundled_rule_compiles() {
+    // The shipped ruleset is `data/ruleset.json`, passed in by the JS side; a rule
+    // that fails to compile is skipped silently by a scan, so check the whole set.
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/ruleset.json");
+    let config: serde_json::Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    let opts = ScanOptions { config: Some(config), ..Default::default() };
+
+    let skipped = inspect_ruleset(&opts).unwrap();
+
+    assert!(skipped.is_empty(), "rules that failed to compile: {skipped:?}");
 }

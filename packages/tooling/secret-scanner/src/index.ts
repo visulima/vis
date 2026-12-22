@@ -152,7 +152,17 @@ export const scanFiles = async (files: string[], options?: ScanOptions): Promise
     return result.findings;
 };
 
-export { buildBaselineSet, createBaseline, loadBaselineSet, resolveBaselineSet, writeBaseline, type WriteBaselineOptions } from "./baseline";
+export {
+    type BaselineEntry,
+    buildBaselineSet,
+    createBaseline,
+    isHashedBaselineEntry,
+    loadBaselineSet,
+    resolveBaselineSet,
+    toBaselineEntry,
+    writeBaseline,
+    type WriteBaselineOptions,
+} from "./baseline";
 export { bundledConfigPath, type GitleaksConfig } from "./config-loader";
 export { CONFIDENCE_LEVELS, DEFAULT_MAX_FILE_SIZE, MAX_ARCHIVE_DEPTH } from "./constants";
 export { baselineKeys, fingerprint, gitleaksIgnoreFingerprint, legacyFingerprint, wholeMatchFingerprint } from "./fingerprint";

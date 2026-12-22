@@ -110,10 +110,10 @@ vis run :build --query "language=cobol" --if-present   # exit 0: "Query ... matc
 
 ### Positional args after the target
 
-Extra arguments past the target name are forwarded **only** to the user-invoked target, not to `dependsOn` dependencies:
+Extra arguments past the target name are forwarded **only** to the user-invoked target, not to `dependsOn` dependencies. Put a `--` before them: a flag vis does not declare is an error, so it cannot be dropped silently.
 
 ```bash
-vis run test --reporter=verbose    # forwards --reporter=verbose to the test task only
+vis run test -- --reporter=verbose    # forwards --reporter=verbose to the test task only
 ```
 
 `build` deps triggered by `test` do not receive the args.

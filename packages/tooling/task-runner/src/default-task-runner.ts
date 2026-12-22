@@ -333,6 +333,7 @@ const defaultTaskRunner = async (_tasks: Task[], options: TaskRunnerOptions, con
         namedInputs: options.namedInputs,
         onDiagnostic: options.onDiagnostic,
         onFingerprint: options.onFingerprint,
+        projectGraph,
         projects,
         smartLockfileHashing: options.smartLockfileHashing,
         targetDefaults: options.targetDefaults,

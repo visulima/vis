@@ -10,6 +10,7 @@ import { buildProjectGraph, discoverWorkspace } from "../../config/workspace";
 import { GraphStore } from "../../tui/components/graph/graph-store";
 import VisGraphApp from "../../tui/components/graph/vis-graph-app";
 import type { GraphOptions } from "./index";
+import { explainWhy, parseWhyArgument } from "./why";
 
 interface NodeInfo {
     deps: { target: string; type: string }[];
@@ -237,6 +238,14 @@ const execute = async ({ fs, logger, options, visConfig, workspaceRoot: wsRoot }
     const workspaceRoot = wsRoot;
     const { packageJsons, workspace } = discoverWorkspace(workspaceRoot, visConfig);
     const projectGraph = buildProjectGraph(workspaceRoot, workspace, packageJsons);
+
+    if (options.why !== undefined) {
+        const { project, target } = parseWhyArgument(options.why);
+
+        logger.info(explainWhy({ project, projectGraph, target, workspace }));
+
+        return;
+    }
 
     const isTTY = Boolean(process.stdout.isTTY) && !isInCi;
     const format = options.format ?? (isTTY ? "tui" : "ascii");

@@ -1,8 +1,56 @@
 import { existsSync } from "node:fs";
 import { chmod, readFile, stat, writeFile } from "node:fs/promises";
 
-import { fingerprint, legacyFingerprint } from "./fingerprint";
+import { fingerprint, legacyFingerprint, wholeMatchFingerprint } from "./fingerprint";
 import type { Finding } from "./types";
+
+/**
+ * An entry as written to a baseline file: the finding's identity and metadata, never its
+ * value. `fingerprint` is the content hash the scanner matches a finding by; `matchFingerprint`
+ * is the same hash over the whole match, present only when the secret is a capture group.
+ */
+export interface BaselineEntry extends Pick<
+    Finding,
+    "confidence" | "description" | "endColumn" | "endLine" | "entropy" | "file" | "ruleId" | "source" | "startColumn" | "startLine" | "tags"
+> {
+    fingerprint: string;
+    matchFingerprint?: string;
+}
+
+/** Whether a baseline entry carries the hashed identity (rather than a value to hash). */
+export const isHashedBaselineEntry = (entry: unknown): entry is BaselineEntry =>
+    typeof entry === "object" && entry !== null && typeof (entry as Partial<BaselineEntry>).fingerprint === "string";
+
+/**
+ * The baseline entry for `finding`, with the secret and the matched text replaced by their
+ * hashes. The fields are an allowlist: `match`, `secret`, `alternateMatches`, `decoded` and
+ * the composite `requiredFindings` can all carry the value, so none of them is copied.
+ */
+export const toBaselineEntry = (finding: Finding): BaselineEntry => {
+    const entry: BaselineEntry = {
+        confidence: finding.confidence,
+        description: finding.description,
+        endColumn: finding.endColumn,
+        endLine: finding.endLine,
+        entropy: finding.entropy,
+        file: finding.file,
+        fingerprint: fingerprint(finding),
+        ruleId: finding.ruleId,
+        startColumn: finding.startColumn,
+        startLine: finding.startLine,
+        tags: finding.tags,
+    };
+
+    if (finding.source !== undefined) {
+        entry.source = finding.source;
+    }
+
+    if (finding.secret !== finding.match) {
+        entry.matchFingerprint = wholeMatchFingerprint(finding);
+    }
+
+    return entry;
+};
 
 const isFinding = (value: unknown): value is Finding => {
     if (typeof value !== "object" || value === null) {
@@ -22,7 +70,7 @@ const isFinding = (value: unknown): value is Finding => {
  * was passed inline. `secret` is treated as optional (older / redacted
  * findings) and falls back to an empty string for the content hash.
  */
-export const buildBaselineSet = (findings: ReadonlyArray<Finding>): Set<string> => {
+export const buildBaselineSet = (findings: ReadonlyArray<Finding | BaselineEntry>): Set<string> => {
     const set = new Set<string>();
 
     for (const entry of findings) {
@@ -30,12 +78,23 @@ export const buildBaselineSet = (findings: ReadonlyArray<Finding>): Set<string> 
             continue;
         }
 
-        const withSecret: Finding = {
-            ...entry,
-            secret: typeof entry.secret === "string" ? entry.secret : "",
-        };
+        if (isHashedBaselineEntry(entry)) {
+            // A hashed entry is matched by the hashes it stores; it holds no secret to hash.
+            set.add(entry.fingerprint);
 
-        set.add(fingerprint(withSecret));
+            if (typeof entry.matchFingerprint === "string") {
+                set.add(entry.matchFingerprint);
+            }
+        } else {
+            const withSecret: Finding = {
+                ...entry,
+                secret: typeof entry.secret === "string" ? entry.secret : "",
+            };
+
+            set.add(fingerprint(withSecret));
+        }
+
+        // Both forms key on file, rule and line, which a hashed entry keeps too.
         set.add(legacyFingerprint(entry));
     }
 

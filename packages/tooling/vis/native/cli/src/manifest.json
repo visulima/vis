@@ -61,6 +61,10 @@
           "Stop on first failure"
         ],
         [
+          "vis run test -- --reporter=verbose",
+          "Pass --reporter=verbose to the task (options after -- go to the task, not to vis)"
+        ],
+        [
           "vis run build --dry-run",
           "Show execution plan without running"
         ],
@@ -329,6 +333,16 @@
           "type": "boolean"
         },
         {
+          "description": "Treat a target whose test runner executed zero tests as a run failure (exit non-zero). Off by default because runners disagree on whether an empty run is an error. The summary always reports it.",
+          "name": "fail-on-zero-tests",
+          "type": "boolean"
+        },
+        {
+          "description": "Print 'still running: <project>:<target>, <elapsed>' for a task that has produced no output for this many seconds. 0 disables it. Default: run.heartbeat in vis.config, else 120.",
+          "name": "heartbeat",
+          "type": "number"
+        },
+        {
           "description": "Disable --strict-env.",
           "hidden": true,
           "name": "no-strict-env",
@@ -507,6 +521,10 @@
         [
           "vis graph --format=json --output=graph.json",
           "Save JSON graph to file"
+        ],
+        [
+          "vis graph --why web:build",
+          "Explain each edge of web and the dependsOn entries of its build target"
         ]
       ],
       "group": "Workspace",
@@ -531,6 +549,11 @@
           "alias": "o",
           "description": "Write output to file instead of stdout",
           "name": "output",
+          "type": "string"
+        },
+        {
+          "description": "Explain why <project> depends on what it does: each edge with its origin (manifest dependency, implicitDependencies, inferred import). Use <project>:<target> to also list that target's dependsOn entries.",
+          "name": "why",
           "type": "string"
         }
       ]
@@ -1628,11 +1651,20 @@
       ]
     },
     {
+      "argument": {
+        "description": "Package.json files or directories to process, relative to the current directory. Without them, every workspace package.json is processed; a directory contributes every manifest beneath it.",
+        "name": "path",
+        "type": "string"
+      },
       "description": "Sort package.json files across the workspace using the sort-package-json Rust crate",
       "examples": [
         [
           "vis sort-package-json",
           "Sort all package.json files in the workspace"
+        ],
+        [
+          "vis sort-package-json --check templates/app/package.json",
+          "Check one manifest outside the workspace"
         ],
         [
           "vis sort-package-json --check",
@@ -4680,8 +4712,8 @@
           "Add a .secretlintignore file alongside the auto-discovered one"
         ],
         [
-          "vis secrets --config ./leaks.json --no-extend-bundled",
-          "Use only the supplied config, skip the bundled ruleset"
+          "vis secrets --rules-config ./leaks.json --no-extend-bundled",
+          "Use only the supplied rules file, skip the bundled ruleset"
         ],
         [
           "vis secrets --concurrency 4",
@@ -4751,11 +4783,6 @@
           "description": "Rayon worker threads (0 / omit = auto)",
           "name": "concurrency",
           "type": "number"
-        },
-        {
-          "description": "Path to a JSON config (gitleaks-compatible shape). Defaults to the bundled ruleset.",
-          "name": "config",
-          "type": "string"
         },
         {
           "description": "With --fix or --init, preview changes without writing files",
@@ -4916,7 +4943,7 @@
           "type": "string"
         },
         {
-          "description": "With --config, do not merge on top of the bundled ruleset — replace it.",
+          "description": "With --rules-config, do not merge on top of the bundled ruleset — replace it.",
           "name": "no-extend-bundled",
           "type": "boolean"
         },
@@ -4966,6 +4993,11 @@
           "description": "Also write a report file as <format>=<path> (repeatable), e.g. --report sarif=secrets.sarif --report csv=secrets.csv. Formats as --format. Files are created mode 0600 unless findings are masked (--no-redact reveals them); --history reports are always owner-only, as commit messages are not masked.",
           "multiple": true,
           "name": "report",
+          "type": "string"
+        },
+        {
+          "description": "Path to a scanner rules file (JSON, gitleaks-compatible shape) that extends the bundled ruleset, or replaces it with --no-extend-bundled. Not the vis config: that is the global --config.",
+          "name": "rules-config",
           "type": "string"
         },
         {

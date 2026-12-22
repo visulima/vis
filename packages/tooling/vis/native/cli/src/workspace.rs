@@ -315,8 +315,21 @@ fn workspace_patterns(root: &Path) -> Option<Vec<String>> {
         .collect()
 }
 
+/// The text after the colon of a `packages` key line, for the bare, double-quoted and single-quoted spellings
+/// (`packages:`, `"packages":`, `'packages':`), or `None` for any other line.
+fn packages_key_rest(trimmed: &str) -> Option<&str> {
+    ["packages:", "\"packages\":", "'packages':"].iter().find_map(|key| trimmed.strip_prefix(key)).map(str::trim)
+}
+
+/// Whether a `packages` key carries its value on the same line (`packages: ["a/*"]`). [`yaml_packages`] does not read
+/// that form, so the native side delegates to Node rather than fall through to `package.json`. A `#` after the colon
+/// starts a comment and leaves the block list below it in place.
+fn declares_inline_packages(text: &str) -> bool {
+    text.split('\n').any(|line| packages_key_rest(line.trim()).is_some_and(|rest| !rest.is_empty() && !rest.starts_with('#')))
+}
+
 /// Port of `readWorkspaceYamlPatterns`: a line scanner, not a YAML parser. It reads the
-/// `- ` entries under a bare `packages:` line and stops at the next non-comment line.
+/// `- ` entries under a bare or quoted `packages:` line and stops at the next non-comment line.
 pub(crate) fn yaml_packages(text: &str) -> Vec<String> {
     let mut patterns = Vec::new();
     let mut in_packages = false;
@@ -324,8 +337,8 @@ pub(crate) fn yaml_packages(text: &str) -> Vec<String> {
     for line in text.split('\n') {
         let trimmed = line.trim();
 
-        if trimmed == "packages:" {
-            in_packages = true;
+        if let Some(rest) = packages_key_rest(trimmed) {
+            in_packages = rest.is_empty();
             continue;
         }
 
@@ -467,7 +480,7 @@ pub(crate) fn workspace_yaml(root: &Path) -> Result<Option<WorkspaceYaml>, Deleg
         if path.exists() {
             let text = fs::read_to_string(&path).map_err(|_| Delegate)?;
 
-            if !text.is_ascii() {
+            if !text.is_ascii() || declares_inline_packages(&text) {
                 return Err(Delegate);
             }
 
@@ -666,6 +679,20 @@ mod tests {
         assert!(yaml_packages("packages: [\"a/*\"]\n").is_empty());
         assert!(yaml_packages("packages: # trailing\n  - a/*\n").is_empty());
         assert!(yaml_packages("name: x\n").is_empty());
+    }
+
+    #[test]
+    fn yaml_reads_quoted_packages_keys() {
+        assert_eq!(yaml_packages("\"packages\":\n    - \"apps/*\"\n"), vec!["apps/*"]);
+        assert_eq!(yaml_packages("'packages':\n  - a/*\n"), vec!["a/*"]);
+    }
+
+    #[test]
+    fn an_inline_packages_value_is_delegated_and_a_comment_is_not() {
+        assert!(declares_inline_packages("packages: [\"a/*\"]\n"));
+        assert!(declares_inline_packages("'packages': [a/*]\n"));
+        assert!(!declares_inline_packages("packages:\n  - a/*\n"));
+        assert!(!declares_inline_packages("packages: # note\n  - a/*\n"));
     }
 
     #[test]

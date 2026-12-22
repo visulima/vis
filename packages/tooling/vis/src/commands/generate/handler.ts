@@ -2,6 +2,7 @@ import type { CommandExecute, Toolbox } from "@visulima/cerebro";
 import { bold, cyan, dim } from "@visulima/colorize";
 import { isAbsolute, resolve } from "@visulima/path";
 
+import { VisUserError } from "../../errors/vis-user-error";
 import { discoverTemplates } from "../../generate/discover";
 import { collectOptions } from "../../generate/prompts";
 import { fetchRemoteTemplate, isRemoteSource } from "../../generate/remote";
@@ -108,12 +109,13 @@ const printList = (templates: DiscoveredTemplate[]): void => {
     }
 };
 
-const parsePassthroughOverrides = (
+export const parsePassthroughOverrides = (
     extraArguments: string[],
     onWarning?: (message: string) => void,
-): { overrides: Record<string, string>; remaining: string[] } => {
+): { bareFlags: string[]; overrides: Record<string, string>; remaining: string[] } => {
     const overrides: Record<string, string> = {};
     const remaining: string[] = [];
+    const bareFlags: string[] = [];
 
     for (let index = 0; index < extraArguments.length; index++) {
         const argument = extraArguments[index]!;
@@ -133,6 +135,7 @@ const parsePassthroughOverrides = (
                 overrides[key.slice(3)] = "false";
             } else {
                 overrides[key] = "true";
+                bareFlags.push(key);
 
                 // Catch the recurring `--name value` (space-form) footgun.
                 // We can't tell a boolean flag from a string option here —
@@ -159,7 +162,7 @@ const parsePassthroughOverrides = (
         overrides[key] = value;
     }
 
-    return { overrides, remaining };
+    return { bareFlags, overrides, remaining };
 };
 
 const pickInteractive = async (templates: DiscoveredTemplate[]): Promise<string> => {
@@ -306,7 +309,7 @@ const execute = async ({ argument, options, rawUnknown, visConfig, workspaceRoot
     const legacyDashIndex = args.indexOf("--");
     const legacyExtras = legacyDashIndex === -1 ? [] : args.slice(legacyDashIndex + 1);
     const ownArgs = legacyDashIndex === -1 ? args : args.slice(0, legacyDashIndex);
-    const { overrides } = parsePassthroughOverrides([...legacyExtras, ...passthrough], (message: string) => {
+    const { bareFlags, overrides } = parsePassthroughOverrides([...legacyExtras, ...passthrough], (message: string) => {
         pail.warn(message);
     });
 
@@ -401,11 +404,25 @@ const execute = async ({ argument, options, rawUnknown, visConfig, workspaceRoot
     pail.info(`Target:   ${dim(destination)}`);
     process.stderr.write("\n");
 
+    // A bare `--name` sets the value "true". That is right for a boolean variable and a silent
+    // wrong value for any other type, so a string option given without `=` fails here.
+    const variables = template.options ?? {};
+
+    for (const key of bareFlags) {
+        const variable = variables[key];
+
+        if (variable && variable.type !== "boolean") {
+            throw new VisUserError(
+                `--${key} needs a value. Write it as --${key}=<value>: the value after a space is not read as the option's value.`,
+            );
+        }
+    }
+
     const collectedOptions = await collectOptions({
         defaults: useDefaults,
         interactive: isInteractive,
         overrides,
-        variables: template.options ?? {},
+        variables,
     });
 
     try {

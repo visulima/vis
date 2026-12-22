@@ -1,12 +1,13 @@
 import type { CommandExecute, Toolbox } from "@visulima/cerebro";
 
+import { VisUserError } from "../../errors/vis-user-error";
 import { pail } from "../../io/logger";
 import { resolveAdvisoryDbPath } from "../../security/advisories";
 import type { AdvisoriesPruneOptions } from "./index";
 
 const execute = async ({ fs, logger: _logger, options, workspaceRoot }: Toolbox<Console, AdvisoriesPruneOptions>): Promise<void> => {
     if (!workspaceRoot) {
-        throw new Error("Could not determine workspace root. Run this command inside a workspace.");
+        throw new VisUserError("Could not determine workspace root. Run this command inside a workspace.");
     }
 
     const dbPath = options.db ?? resolveAdvisoryDbPath(workspaceRoot);

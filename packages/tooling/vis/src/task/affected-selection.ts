@@ -142,7 +142,9 @@ export const parsePorcelainStatus = (raw: string): string[] => {
 const defaultReadWorkingTreeChanges = (workspaceRoot: string): string[] => {
     // `--porcelain` paths are repository-root relative, matching the
     // `git diff --name-only` output that task-runner maps to projects.
-    const result = spawnSync("git", ["status", "--porcelain", "-z"], { cwd: workspaceRoot, encoding: "utf8" });
+    // A large dirty tree outgrows spawnSync's 1 MiB default; the error below then reads as "no
+    // uncommitted changes", which would silently drop them from `--affected`.
+    const result = spawnSync("git", ["status", "--porcelain", "-z"], { cwd: workspaceRoot, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
 
     if (result.error || result.status !== 0 || typeof result.stdout !== "string") {
         return [];

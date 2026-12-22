@@ -5,10 +5,10 @@ import { isAbsolute, join, relative, resolve } from "@visulima/path";
 import type { Finding, RuleInfo, ScanOptions } from "@visulima/secret-scanner";
 import {
     DEFAULT_MAX_FILE_SIZE,
-    inspectRuleset,
     isPathExcluded,
     listRequiredValidators,
     listRules,
+    maskFinding,
     scan,
     scanDetailed,
     scanFilesDetailed,
@@ -24,6 +24,10 @@ import { diffBaseline, rebaseBaseline, rebaseFile, rebaseFinding, rebaseProfile,
 import { fixSecrets } from "../../secrets/fix";
 import { filesSince, hasGit } from "../../secrets/git";
 import { parseReportTargets } from "../../secrets/report";
+import type { StagedMergeScope } from "../../secrets/staged-scope";
+import { getStagedMergeScope, isMergeOwnFile } from "../../secrets/staged-scope";
+import { mergeIncomingNotice } from "../../staged/git/diff";
+import { assertNoUnknownFlags } from "../../task/unknown-flags";
 import { pathExists } from "../../util/toolbox-fs";
 import type { SecretsFlags, VisSecretsConfig } from "./flags";
 import {
@@ -39,6 +43,7 @@ import {
     validateFormat,
 } from "./flags";
 import type { SecretsOptions } from "./index";
+import { secretsOptionDefinitions } from "./index";
 import type { ScanOutcome } from "./report";
 import { applyDiagnosticGates, emitReports, emptyProfile, GITLEAKS_IGNORE, printBaselineDiff, printDiagnostics, printFixResult, printProfile, status } from "./report";
 
@@ -223,7 +228,13 @@ const resolveScanMode = async (flags: SecretsFlags, args: string[], root: string
     return { kind: "paths", paths };
 };
 
-const runScan = async (mode: ScanMode, flags: SecretsFlags, scanOptions: ScanOptions, root: string): Promise<ScanOutcome> => {
+const runScan = async (
+    mode: ScanMode,
+    flags: SecretsFlags,
+    scanOptions: ScanOptions,
+    root: string,
+    mergeScope: StagedMergeScope | null,
+): Promise<ScanOutcome> => {
     if (mode.kind === "stdin") {
         const { allowWarnings, findings } = isPathExcluded(mode.filename, scanOptions, root)
             ? { allowWarnings: [], findings: [] }
@@ -254,35 +265,37 @@ const runScan = async (mode: ScanMode, flags: SecretsFlags, scanOptions: ScanOpt
         baseline: typeof scanOptions.baseline === "string" ? rebaseBaseline(scanOptions.baseline, root, base) : scanOptions.baseline,
     };
     const result = mode.kind === "staged" ? await scanGitStaged({ ...options, cwd: root }) : await scanFilesDetailed(mode.files, { ...options, ignoreRoot: root });
+    // During a merge, findings in files the merged branch brought in are not reported (see `getStagedMergeScope`).
+    const inScope = (finding: { file: string }): boolean => mergeScope === null || isMergeOwnFile(mergeScope, finding.file, root);
 
     return {
         allowWarnings: result.allowWarnings.map((warning) => {
             return { ...warning, file: rebaseFile(warning.file, base, root) };
         }),
-        findings: result.findings.map((finding) => rebaseFinding(finding, base, root)),
+        findings: result.findings.map((finding) => rebaseFinding(finding, base, root)).filter((finding) => inScope(finding)),
         profile: result.profile && rebaseProfile(result.profile, base, root),
         skipped: result.skipped,
         skippedUnit: mode.kind === "staged" ? "blob" : "file",
-        suppressed: result.suppressed.map((finding) => rebaseFinding(finding, base, root)),
+        suppressed: result.suppressed.map((finding) => rebaseFinding(finding, base, root)).filter((finding) => inScope(finding)),
         unusedIgnores: result.unusedIgnores,
     };
 };
 
-const printRulesetDiagnostics = async (scanOptions: ScanOptions): Promise<void> => {
-    const skipped = await inspectRuleset(scanOptions);
-
-    if (skipped.length > 0) {
-        status.warn(`${String(skipped.length)} rule(s) skipped due to invalid regex. First few:`);
-
-        for (const s of skipped.slice(0, 5)) {
-            process.stderr.write(`  - ${s.ruleId}: ${s.reason}\n`);
-        }
-    }
+/** The outcome with every secret-bearing field masked, as the report shows it. */
+const maskOutcome = (outcome: ScanOutcome): ScanOutcome => {
+    return {
+        ...outcome,
+        findings: outcome.findings.map((finding) => maskFinding(finding)),
+        suppressed: outcome.suppressed.map((finding) => maskFinding(finding)),
+    };
 };
 
 const execute = async (toolbox: Toolbox<Console, SecretsOptions>): Promise<void> => {
-    const { argument, options, visConfig, workspaceRoot } = toolbox;
+    const { argument, options, rawUnknown, visConfig, workspaceRoot } = toolbox;
     const flags = options as unknown as SecretsFlags;
+
+    // A misspelt flag (or the old `--config` spelling, once the loader has moved it) must not be dropped silently.
+    assertNoUnknownFlags(rawUnknown, Object.keys(secretsOptionDefinitions));
     const args = (argument as string[] | undefined) ?? [];
     const root = workspaceRoot ?? toolbox.process.cwd;
     const useColor = !flags.quiet && process.stdout.isTTY;
@@ -311,6 +324,21 @@ const execute = async (toolbox: Toolbox<Console, SecretsOptions>): Promise<void>
         scanOptions.gitleaksIgnore = ignorePath;
     }
 
+    // The scan reads real values even when the output is masked: a baseline entry is a hash of
+    // the value, and the baseline diff compares hashes. What is shown is masked after the
+    // baseline has been read or written.
+    const { redact } = scanOptions;
+    const scanTimeOptions: ScanOptions = { ...scanOptions, redact: false };
+    // `ScanOptions.baseline` also accepts an inline Finding[]/fingerprint Set, but this
+    // command only resolves a baseline file path (see resolveScanOptions), so narrow to
+    // the string form and fall back to the default path otherwise.
+    const baselineFullPath = typeof scanOptions.baseline === "string" ? scanOptions.baseline : join(root, DEFAULT_BASELINE);
+
+    // The baseline diff counts the findings a baseline hides, so the scan reports them too.
+    if (isAccessibleSync(baselineFullPath)) {
+        scanTimeOptions.reportSuppressed = true;
+    }
+
     if (flags.listRules) {
         await printListRules(scanOptions, useColor);
 
@@ -324,13 +352,20 @@ const execute = async (toolbox: Toolbox<Console, SecretsOptions>): Promise<void>
     }
 
     if (flags.init) {
-        await runInit(root, scanOptions, flags.dryRun ?? false);
+        await runInit(root, scanTimeOptions, flags.dryRun ?? false);
 
         return;
     }
 
     const mode = await resolveScanMode(flags, args, root, toolbox.process.cwd, toolbox.process.stdin);
     const history = mode.kind === "history";
+
+    // A merge stages the whole incoming diff; only the merge's own changes are scanned, as `vis staged` does.
+    const mergeScope = mode.kind === "staged" ? await getStagedMergeScope(root) : null;
+
+    if (mergeScope !== null && mergeScope.skipped > 0 && !flags.quiet) {
+        status.info(mergeIncomingNotice(mergeScope.skipped));
+    }
 
     if (mode.kind === "files" && mode.files.length === 0) {
         if (!flags.quiet) {
@@ -353,7 +388,7 @@ const execute = async (toolbox: Toolbox<Console, SecretsOptions>): Promise<void>
     let outcome: ScanOutcome;
 
     try {
-        outcome = await runScan(mode, flags, scanOptions, root);
+        outcome = await runScan(mode, flags, scanTimeOptions, root, mergeScope);
         spinner.succeed();
     } catch (error) {
         spinner.failed();
@@ -391,32 +426,35 @@ const execute = async (toolbox: Toolbox<Console, SecretsOptions>): Promise<void>
         useColor,
     };
 
+    // The baseline is written from, and diffed against, the unmasked findings: an entry is the
+    // hash of the value. Nothing below this point prints or writes them unmasked.
+    const baselineDiff
+        = format === "text" && !history && !flags.quiet && !flags.updateBaseline && isAccessibleSync(baselineFullPath)
+            ? diffBaseline(outcome.findings, baselineFullPath, root, outcome.suppressed)
+            : undefined;
+    const baselineCount = flags.updateBaseline
+        ? writeBaseline(outcome.findings, baselineFullPath, root, { replace: flags.replaceBaseline })
+        : undefined;
+
+    if (redact) {
+        outcome = maskOutcome(outcome);
+    }
+
     printDiagnostics(outcome, context);
     printProfile(outcome.profile, useColor);
 
-    if (flags.verbose) {
-        await printRulesetDiagnostics(scanOptions);
-    }
-
     const { findings } = outcome;
 
-    // `ScanOptions.baseline` also accepts an inline Finding[]/fingerprint Set, but this
-    // command only resolves a baseline file path (see resolveScanOptions), so narrow to
-    // the string form and fall back to the default path otherwise.
-    const baselineFullPath = typeof scanOptions.baseline === "string" ? scanOptions.baseline : join(root, DEFAULT_BASELINE);
-
-    if (flags.updateBaseline) {
-        const count = writeBaseline(findings, baselineFullPath, root, { replace: flags.replaceBaseline });
-
-        status.success(`Baseline updated: ${relative(root, baselineFullPath) || baselineFullPath} now contains ${String(count)} entries.`);
+    if (baselineCount !== undefined) {
+        status.success(`Baseline updated: ${relative(root, baselineFullPath) || baselineFullPath} now contains ${String(baselineCount)} entries.`);
 
         return;
     }
 
     await emitReports(outcome, context);
 
-    if (format === "text" && !history && !flags.quiet && isAccessibleSync(baselineFullPath)) {
-        printBaselineDiff(diffBaseline(findings, baselineFullPath, root));
+    if (baselineDiff !== undefined) {
+        printBaselineDiff(baselineDiff);
     }
 
     if (findings.length > 0) {

@@ -3,6 +3,7 @@ import type { LogMode, Task, TaskGraph, TaskResults } from "@visulima/task-runne
 import { CompositeLifeCycle, createLogReporter, defaultTaskRunner, generateRunSummary, writeRunSummary } from "@visulima/task-runner";
 
 import { compareDuration, formatTimingSummary, loadRunSummaries } from "../../report/run-report";
+import { resolveHeartbeatSeconds } from "../../task/heartbeat";
 import { StaticOutputLifeCycle } from "../../tui/static-life-cycle";
 import { getVisWorkspaceDataDir } from "../../util/vis-paths";
 import { collectTrackedWatchTargets, createTrackedFileFilter, startWatcher } from "../../watch/watch";
@@ -69,7 +70,13 @@ export const runStaticMode = async ({
     // lifecycle first so the executor can forward streaming
     // stdout/stderr chunks into it.
     const lifeCycle = new CompositeLifeCycle([
-        new StaticOutputLifeCycle({ ...lifecycleOptions, ciGrouping: visConfig?.run?.ciGrouping ?? "auto", logReporter, outputStyle }),
+        new StaticOutputLifeCycle({
+            ...lifecycleOptions,
+            ciGrouping: visConfig?.run?.ciGrouping ?? "auto",
+            heartbeatSeconds: resolveHeartbeatSeconds(options.heartbeat, visConfig?.run?.heartbeat),
+            logReporter,
+            outputStyle,
+        }),
         hookLifeCycle,
         failureLogLifeCycle,
     ]);
@@ -326,7 +333,7 @@ export const runStaticMode = async ({
         return;
     }
 
-    reportRunOutcome({ firstRun, hasFailure, logger, options, workspaceRoot });
+    reportRunOutcome({ firstRun, hasFailure, logger, options, workspace, workspaceRoot });
 
     if (persistentTasks.length > 0 && !options.failFast) {
         await runPersistentTasks(persistentTasks, spawnContext, undefined);

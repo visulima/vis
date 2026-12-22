@@ -166,7 +166,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             const result = expectParity(workspace({ ".husky/pre-commit": hook("kingfisher scan --staged\n"), [name]: "rules: []\n" }, { scripts: { scan: "kingfisher scan ." } }), APPLY, { modes: { ".husky/pre-commit": 0o755 } });
 
             expect(result.stdout).toContain(`Found custom Kingfisher ruleset at ${name}`);
-            expect(result.stdout).toContain(`vis secrets --config ${name}`);
+            expect(result.stdout).toContain(`vis secrets --rules-config ${name}`);
         });
 
         it("takes the first baseline and the first rules file that exist", () => {

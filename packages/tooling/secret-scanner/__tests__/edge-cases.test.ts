@@ -200,6 +200,16 @@ leaked = "${secret2}"
         expect(findings).toHaveLength(0);
     });
 
+    it.each(["gen/", "gen", "gen/**"])("excludePatterns %s excludes every file under that directory", async (pattern) => {
+        expect.assertions(2);
+
+        await mkdir(resolve(tmpDir, "gen/sub"), { recursive: true });
+        await writeFile(resolve(tmpDir, "gen/sub/a.ts"), 'const t = "ghp_aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bD1fH3jL5";\n');
+
+        expect(await scan([tmpDir])).not.toHaveLength(0);
+        expect(await scan([tmpDir], { walk: { excludePatterns: [pattern] } })).toHaveLength(0);
+    });
+
     it("excludeFromFiles honors a .secretsignore file with gitignore syntax", async () => {
         expect.assertions(1);
 

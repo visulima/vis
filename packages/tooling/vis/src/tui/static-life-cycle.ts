@@ -3,7 +3,9 @@ import { renderToString } from "@visulima/tui";
 import { Text } from "@visulima/tui/components/text";
 import React from "react";
 
+import { HeartbeatMonitor } from "../task/heartbeat";
 import type { VisTargetOptions } from "../task/target-options";
+import { hasZeroExecutedTests } from "../task/zero-tests";
 import { writeCiOutput } from "./ci-output-writer";
 import CommandSummary from "./components/command-summary";
 import Header from "./components/header";
@@ -55,6 +57,12 @@ interface StaticOutputOptions {
      * Sourced from `vis-config.ts → run.ciGrouping`.
      */
     ciGrouping?: CiGroupingMode;
+
+    /**
+     * Seconds a running task may stay silent before a `still running` line is printed. `0` or absent disables it.
+     * Resolved from `--heartbeat` / `run.heartbeat` by the run command.
+     */
+    heartbeatSeconds?: number;
 
     /**
      * Optional {@link LogReporter} that takes over `printTaskTerminalOutput`
@@ -120,6 +128,11 @@ export class StaticOutputLifeCycle implements LifeCycleInterface {
 
     readonly #ciGrouping: CiGroupingMode;
 
+    readonly #heartbeat: HeartbeatMonitor;
+
+    /** Targets whose runner reported zero executed tests, in completion order. */
+    readonly #zeroTestTaskIds: string[] = [];
+
     #commandStartTime = 0;
 
     public constructor(options: StaticOutputOptions) {
@@ -129,6 +142,12 @@ export class StaticOutputLifeCycle implements LifeCycleInterface {
         this.#logReporter = options.logReporter;
         this.#outputStyle = options.outputStyle ?? "normal";
         this.#ciGrouping = options.ciGrouping ?? "auto";
+        this.#heartbeat = new HeartbeatMonitor({
+            seconds: options.heartbeatSeconds ?? 0,
+            write: (line) => {
+                writeCiOutput(`${line}\n`, "heartbeat");
+            },
+        });
     }
 
     // fallow-ignore-next-line unused-class-member -- public TUI store/life-cycle method driven by the React TUI components
@@ -164,7 +183,20 @@ export class StaticOutputLifeCycle implements LifeCycleInterface {
             const line = renderToString(React.createElement(Text, null, React.createElement(Text, { dimColor: true }, ">"), ` ${task.id}`), { columns });
 
             writeCiOutput(`${line}\n`, task.id);
+            this.#heartbeat.taskStarted(task.id);
         }
+
+        this.#heartbeat.start();
+    }
+
+    // fallow-ignore-next-line unused-class-member -- public TUI store/life-cycle method driven by the React TUI components
+    public onTaskStdout(task: Task): void {
+        this.#heartbeat.taskOutput(task.id);
+    }
+
+    // fallow-ignore-next-line unused-class-member -- public TUI store/life-cycle method driven by the React TUI components
+    public onTaskStderr(task: Task): void {
+        this.#heartbeat.taskOutput(task.id);
     }
 
     // fallow-ignore-next-line unused-class-member -- public TUI store/life-cycle method driven by the React TUI components
@@ -172,6 +204,12 @@ export class StaticOutputLifeCycle implements LifeCycleInterface {
         const columns = process.stdout.columns || 80;
 
         for (const result of taskResults) {
+            this.#heartbeat.taskFinished(result.task.id);
+
+            if (hasZeroExecutedTests(result.terminalOutput)) {
+                this.#zeroTestTaskIds.push(result.task.id);
+            }
+
             this.#allCompletedTasks.set(result.task.id, result);
 
             if (result.status === "failure") {
@@ -277,6 +315,8 @@ export class StaticOutputLifeCycle implements LifeCycleInterface {
 
     // fallow-ignore-next-line unused-class-member -- public TUI store/life-cycle method driven by the React TUI components
     public endCommand(): void {
+        this.#heartbeat.stop();
+
         const totalTime = formatMs(Date.now() - this.#commandStartTime);
 
         // Detect skipped tasks (tasks that never completed due to dependency failures or bail)
@@ -303,5 +343,10 @@ export class StaticOutputLifeCycle implements LifeCycleInterface {
         );
 
         writeCiOutput(`${summary}\n`, "run summary");
+
+        // A runner that executed nothing still exits 0, so the summary says so for each affected target.
+        for (const id of this.#zeroTestTaskIds) {
+            writeCiOutput(`  0 tests executed: ${id}\n`, "run summary");
+        }
     }
 }
