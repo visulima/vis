@@ -49,7 +49,7 @@ const buildAffectedFilesArgs = (command: string, affectedFiles: string[] | undef
 export const FORWARDED_ARGS_KEY = "visForwardedArgs";
 
 /**
- * Appends forwarded positional args (`vis run test --reporter=verbose`)
+ * Appends forwarded positional args (`vis run test -- --reporter=verbose`)
  * to the task's command. Only the user-invoked target task carries this
  * override — `dependsOn` dependencies see an empty overrides object
  * because `resolveStringDependency` in task-runner strips them.

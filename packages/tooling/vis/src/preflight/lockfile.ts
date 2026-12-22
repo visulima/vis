@@ -285,11 +285,19 @@ export const checkLockfileFreshness = (workspaceRoot: string, options: { inCi?: 
     }
 
     if (lockfileMtimeMs > marker.mtimeMs + MTIME_SKEW_MS) {
+        // pnpm leaves its lockfile copy untouched when the install has nothing to do, so
+        // `pnpm install` cannot refresh the marker this check reads once the copy differs
+        // (a `--prod` or `--filter` install writes a pruned one). Removing the copy first makes
+        // the install write it again, and that clears the error. Verified with pnpm 11.
+        // Reaching this line means the copy, when there is one, is not byte-equal to the lockfile.
+        const copy = INSTALL_LOCKFILE_COPIES[manager];
+        const syncCommand = copy !== undefined && existsSync(join(workspaceRoot, copy)) ? `rm ${copy} && ${command}` : command;
+
         return {
             checked: true,
             detail,
             failure: "stale-install",
-            message: `${lockfileFile} is newer than node_modules (${marker.path}) — run \`${command}\` to sync.`,
+            message: `${lockfileFile} is newer than node_modules (${marker.path}) — run \`${syncCommand}\` to sync.`,
         };
     }
 

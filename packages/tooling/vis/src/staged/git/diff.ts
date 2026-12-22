@@ -1,8 +1,92 @@
-import { isAbsolute, join } from "@visulima/path";
+import { readFile } from "node:fs/promises";
+
+import { isAbsolute, join, relative as relativePath, resolve } from "@visulima/path";
 
 import { getWorkTree, git } from "./exec";
 
 const DEFAULT_DIFF_FILTER = "ACMR";
+
+/**
+ * Worktree-relative paths that a merge in progress changes on its own, i.e. paths the index differs
+ * from the first parent (HEAD) AND from every commit in `MERGE_HEAD`. Those are the conflict resolutions
+ * and manual edits; a file the merged branch changed without any edit here matches the merged branch
+ * and drops out. This is the set git's combined diff (`--cc`) lists for a merge.
+ *
+ * Returns `null` when no merge is in progress, so callers can skip the filter entirely.
+ */
+export const getMergeOwnPaths = async (cwd: string): Promise<Set<string> | null> => {
+    const { stdout: mergeHeadPath } = await git(["rev-parse", "--git-path", "MERGE_HEAD"], { cwd, lenient: true });
+    const trimmedPath = mergeHeadPath.trim();
+
+    if (trimmedPath.length === 0) {
+        return null;
+    }
+
+    let mergeHeadContent: string;
+
+    try {
+        mergeHeadContent = await readFile(resolve(cwd, trimmedPath), "utf8");
+    } catch {
+        return null;
+    }
+
+    const mergeHeads = mergeHeadContent
+        .split("\n")
+        .map((line) => line.trim().split(/\s+/)[0] ?? "")
+        .filter((sha) => /^[0-9a-f]{40,64}$/i.test(sha));
+
+    if (mergeHeads.length === 0) {
+        return null;
+    }
+
+    const changedAgainst = async (ref: string | undefined): Promise<Set<string>> => {
+        const args = ref === undefined ? ["diff", "--cached", "--name-only", "-z", "--no-renames"] : ["diff", "--cached", "--name-only", "-z", "--no-renames", ref];
+        const { stdout } = await git(args, { cwd });
+
+        return new Set(stdout.split("\u0000").filter((path) => path.length > 0));
+    };
+
+    let own = await changedAgainst(undefined);
+
+    for (const mergeHead of mergeHeads) {
+        if (own.size === 0) {
+            break;
+        }
+
+        const againstParent = await changedAgainst(mergeHead);
+
+        own = new Set([...own].filter((path) => againstParent.has(path)));
+    }
+
+    return own;
+};
+
+/**
+ * Splits absolute staged paths into the merge's own changes (kept) and the files the merged branch
+ * brought in (skipped, counted for the one-line notice).
+ */
+export const splitMergeIncoming = (
+    staged: ReadonlyArray<string>,
+    mergeOwn: ReadonlySet<string>,
+    worktree: string,
+): { kept: string[]; skipped: number } => {
+    const kept: string[] = [];
+    let skipped = 0;
+
+    for (const path of staged) {
+        if (mergeOwn.has(relativePath(worktree, path))) {
+            kept.push(path);
+        } else {
+            skipped += 1;
+        }
+    }
+
+    return { kept, skipped };
+};
+
+/** The one-line notice `vis staged` and `vis secrets --staged` print when a merge leaves files out of the run. */
+export const mergeIncomingNotice = (count: number): string =>
+    `Merge in progress: skipped ${String(count)} file${count === 1 ? "" : "s"} brought in from the merged branch; checking only the merge's own changes.`;
 
 /** Cap on paths-per-invocation to keep the combined argv under most platforms' `ARG_MAX`. */
 const PATH_BATCH_SIZE = 500;

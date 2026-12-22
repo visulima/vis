@@ -3,7 +3,7 @@ import { defineCommand } from "@visulima/cerebro";
 
 import { negatable } from "../../util/negatable-option";
 
-const runOptionDefinitions = {
+export const runOptionDefinitions = {
     filter: {
         alias: "F",
         description:
@@ -216,6 +216,17 @@ const runOptionDefinitions = {
                 "Treat any task that needed at least one retry as a run failure (exit non-zero), even when retries eventually succeeded. Use in CI to surface flakes that retries would otherwise mask.",
         type: Boolean,
     },
+    "fail-on-zero-tests": {
+        defaultValue: false,
+        description:
+                "Treat a target whose test runner executed zero tests as a run failure (exit non-zero). Off by default because runners disagree on whether an empty run is an error. The summary always reports it.",
+        type: Boolean,
+    },
+    heartbeat: {
+        description:
+                "Print 'still running: <project>:<target>, <elapsed>' for a task that has produced no output for this many seconds. 0 disables it. Default: run.heartbeat in vis.config, else 120.",
+        type: Number,
+    },
     ...negatable({
         // No `defaultValue` — `undefined` means "fall back to vis.config.ts strictEnv (default off)".
         description:
@@ -261,6 +272,7 @@ const run = defineCommand({
         ["vis run build -F \"./packages/*\"", "Run build on packages matched by a path glob"],
         ["vis run test --affected", "Run test only on git-changed projects"],
         ["vis run build --fail-fast", "Stop on first failure"],
+        ["vis run test -- --reporter=verbose", "Pass --reporter=verbose to the task (options after -- go to the task, not to vis)"],
         ["vis run build --dry-run", "Show execution plan without running"],
         ["vis run build --dry-run --json", "Print the plan as JSON: tasks in order with command, dependencies, hash and cache hit/miss"],
         ["vis run destroy --reverse", "Run leaves-first (teardown order, e.g. CDK/Pulumi destroy)"],

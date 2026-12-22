@@ -1,5 +1,5 @@
 import type { CerebroFs, CommandExecute, Toolbox } from "@visulima/cerebro";
-import { isAccessibleSync, readFileSync } from "@visulima/fs";
+import { globSync, isAccessibleSync, readFileSync } from "@visulima/fs";
 import { basename, join, relative, resolve } from "@visulima/path";
 import { render } from "@visulima/tui";
 import isInCi from "is-in-ci";
@@ -9,6 +9,7 @@ import zeptomatch from "zeptomatch";
 import { sortPackageJsonStringWithOptions } from "#native";
 
 import { readPnpmWorkspacePatterns, readWorkspacePatterns, resolveWorkspacePatterns } from "../../config/workspace";
+import { VisUserError } from "../../errors/vis-user-error";
 import { pail } from "../../io/logger";
 import type { SortError, SortFileEntry, SortKeyDiff } from "../../tui/components/sort-package-json/sort-package-json-store";
 import { SortPackageJsonStore } from "../../tui/components/sort-package-json/sort-package-json-store";
@@ -338,13 +339,64 @@ interface DiscoveryResult {
 }
 
 /**
+ * Resolves the positional paths to the `package.json` files they name. A file is taken as it
+ * is, a directory contributes every manifest beneath it (outside `node_modules` and
+ * `.gitignore`d paths). Paths are relative to the current directory, not the workspace root,
+ * which is what lets a manifest outside the workspace be checked at all.
+ * @param cwd Workspace root: the gitignore matcher and relative display are rooted here.
+ * @param targets The positional paths the user typed.
+ * @returns Absolute paths, deduplicated, in the order given.
+ * @throws VisUserError when a path does not exist or holds no manifest.
+ */
+const findTargetPackageJsonFiles = (cwd: string, targets: string[]): string[] => {
+    const gitignoreMatcher = buildGitignoreMatcher({ cwd });
+    const results = new Set<string>();
+
+    for (const target of targets) {
+        const absolute = resolve(process.cwd(), target);
+
+        if (!isAccessibleSync(absolute)) {
+            throw new VisUserError(`No such file or directory: ${target}`);
+        }
+
+        const found = basename(absolute) === "package.json"
+            ? [absolute]
+            : globSync(["**/package.json"], {
+                absolute: true,
+                cwd: absolute,
+                ignore: ["**/node_modules/**"],
+            });
+        const manifests = found.filter((file) => !gitignoreMatcher.ignores(file));
+
+        if (manifests.length === 0) {
+            throw new VisUserError(`No package.json found at or under ${target}`);
+        }
+
+        for (const manifest of manifests) {
+            results.add(resolve(manifest));
+        }
+    }
+
+    return [...results];
+};
+
+/**
  * Walks the workspace, then strips `package.json` paths the user
  * shouldn't be touching: `.gitignore`d directories, `!`-excluded
  * workspace patterns, and the user's `--ignore` globs. Returns each
  * stage so callers can distinguish "nothing matched" from "everything
  * was excluded by X".
+ *
+ * Positional `targets` replace the workspace set: the user named the files, so the workspace
+ * exclusions do not apply to them. `--ignore` still does.
  */
-const discoverPackageJsonFiles = (cwd: string, userIgnorePatterns: string[]): DiscoveryResult => {
+const discoverPackageJsonFiles = (cwd: string, userIgnorePatterns: string[], targets: string[] = []): DiscoveryResult => {
+    if (targets.length > 0) {
+        const named = findTargetPackageJsonFiles(cwd, targets);
+
+        return { afterGitignore: named, allFiles: named, files: filterByIgnore(named, userIgnorePatterns, cwd) };
+    }
+
     const allFiles = findPackageJsonFiles(cwd);
     const workspacePatterns = readWorkspacePatterns(cwd);
     const gitignoreMatcher = buildGitignoreMatcher({
@@ -476,8 +528,9 @@ const printStaticError = (entry: SortFileEntry): void => {
     }
 };
 
-const execute = async ({ fs, options, visConfig, workspaceRoot: wsRoot }: Toolbox<Console, SortPackageJsonOptions>): Promise<void> => {
+const execute = async ({ argument, fs, options, visConfig, workspaceRoot: wsRoot }: Toolbox<Console, SortPackageJsonOptions>): Promise<void> => {
     const cwd = wsRoot ?? process.cwd();
+    const targets = (argument as string[] | undefined) ?? [];
     const config = (visConfig as Record<string, unknown> | undefined)?.["sortPackageJson"] as SortPackageJsonConfig | undefined;
     const checkMode = options.check || false;
 
@@ -497,7 +550,7 @@ const execute = async ({ fs, options, visConfig, workspaceRoot: wsRoot }: Toolbo
         unsorted: [...splitList(options.unsorted), ...(config?.unsorted ?? [])],
     };
 
-    const discovery = discoverPackageJsonFiles(cwd, normalized.ignore);
+    const discovery = discoverPackageJsonFiles(cwd, normalized.ignore, targets);
     const { afterGitignore, allFiles, files } = discovery;
 
     if (files.length === 0) {

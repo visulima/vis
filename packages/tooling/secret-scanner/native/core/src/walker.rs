@@ -118,7 +118,9 @@ pub fn walk_paths_reporting(roots: &[PathBuf], opts: &WalkOptions) -> (Vec<PathB
 
             let path = entry.path();
             if let Some(gi) = custom {
-                if gi.matched(path, false).is_ignore() {
+                // A directory pattern (`gen/`, `gen`) excludes the files below it, so a
+                // file is ignored when any of its parent directories is.
+                if gi.matched_path_or_any_parents(path, false).is_ignore() {
                     return WalkState::Continue;
                 }
             }
@@ -274,6 +276,24 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
 
         assert_eq!(names, ["config/a.txt", "config/secrets.ignore"]);
+    }
+
+    #[test]
+    fn a_directory_pattern_excludes_the_files_below_it() {
+        for pattern in ["gen/", "gen", "gen/**", "/gen/"] {
+            let dir = tree("dirpattern");
+            fs::create_dir_all(dir.join("gen/sub")).unwrap();
+            fs::write(dir.join("gen/sub/a.ts"), "x").unwrap();
+
+            let opts = WalkOptions { extra_ignores: vec![pattern.to_string()], threads: 1, ..Default::default() };
+            let (paths, _) = walk_paths_reporting(&[dir.clone()], &opts);
+            let names: Vec<String> =
+                paths.iter().map(|p| p.strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/")).collect();
+            let _ = fs::remove_dir_all(&dir);
+
+            assert!(names.iter().all(|n| !n.starts_with("gen/")), "pattern {pattern:?} kept {names:?}");
+            assert!(names.contains(&"keep.env".to_string()), "pattern {pattern:?} dropped keep.env: {names:?}");
+        }
     }
 
     #[test]

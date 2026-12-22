@@ -215,7 +215,7 @@ const rewriteScripts = (root: string, dryRun: boolean, logger: MigrateLogger, re
     }
 
     const rulesPath = detectKingfisherRules(root);
-    const replacement = rulesPath ? `vis secrets --config ${rulesPath}` : "vis secrets";
+    const replacement = rulesPath ? `vis secrets --rules-config ${rulesPath}` : "vis secrets";
     let changed = false;
 
     if (pkg.scripts) {
@@ -271,7 +271,7 @@ const rewriteScripts = (root: string, dryRun: boolean, logger: MigrateLogger, re
 
 const rewriteHooks = (root: string, dryRun: boolean, logger: MigrateLogger, report: MigrationReport): void => {
     const rulesPath = detectKingfisherRules(root);
-    const replacement = rulesPath ? `vis secrets --staged --config ${rulesPath}` : "vis secrets --staged";
+    const replacement = rulesPath ? `vis secrets --staged --rules-config ${rulesPath}` : "vis secrets --staged";
 
     for (const rel of HOOK_CANDIDATES) {
         const abs = join(root, rel);
@@ -339,7 +339,7 @@ const migrateKingfisher = (
         logger.info(`Found custom Kingfisher ruleset at ${rulesPath} — keeping it for now.`);
         addManualStep(
             report,
-            `Convert ${rulesPath} to gitleaks-shaped JSON using \`packages/tooling/secret-scanner/scripts/kingfisher-converter.mjs\`, then point \`vis secrets --config\` at the result.`,
+            `Convert ${rulesPath} to gitleaks-shaped JSON using \`packages/tooling/secret-scanner/scripts/kingfisher-converter.mjs\`, then point \`vis secrets --rules-config\` at the result.`,
         );
     }
 

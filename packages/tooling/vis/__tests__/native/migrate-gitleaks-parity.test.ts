@@ -87,7 +87,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             );
 
             expect(result.stdout).toContain(`Keeping ${name} as-is`);
-            expect(result.stdout).toContain(`vis secrets --config ${name}`);
+            expect(result.stdout).toContain(`vis secrets --rules-config ${name}`);
         });
 
         it("prefers gitleaks.toml when both exist", () => {
@@ -812,7 +812,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             );
 
             expect(result.stdout).toContain("2 findings");
-            expect(result.stdout).toContain('"gitleaks protect --staged" -> "vis secrets --config .gitleaks.toml"');
+            expect(result.stdout).toContain('"gitleaks protect --staged" -> "vis secrets --rules-config .gitleaks.toml"');
         });
 
         it.each([[DRY], [APPLY]])("answers the synthetic fixtures with %j as well", (args: string[]) => {

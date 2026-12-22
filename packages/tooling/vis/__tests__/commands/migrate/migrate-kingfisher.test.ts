@@ -260,7 +260,7 @@ describe("migrate-kingfisher", () => {
             migrateKingfisher(tmpDir, { dryRun: false }, createMockLogger(), createMigrationReport());
 
             expect(readFileSync(hookPath, "utf8")).toContain("vis secrets --staged");
-            // eslint-disable-next-line no-bitwise
+            // eslint-disable-next-line no-bitwise -- the permission bits of the mode
             expect(statSync(hookPath).mode & 0o777).toBe(0o755);
         });
 
@@ -280,8 +280,8 @@ describe("migrate-kingfisher", () => {
             const pkg = JSON.parse(readFileSync(join(tmpDir, "package.json"), "utf8")) as { scripts: Record<string, string> };
             const hook = readFileSync(join(tmpDir, ".husky", "pre-commit"), "utf8");
 
-            expect(pkg.scripts.scan).toBe("vis secrets --config kingfisher-rules.yml");
-            expect(hook).toContain("vis secrets --staged --config kingfisher-rules.yml");
+            expect(pkg.scripts.scan).toBe("vis secrets --rules-config kingfisher-rules.yml");
+            expect(hook).toContain("vis secrets --staged --rules-config kingfisher-rules.yml");
         });
 
         it("flags `kingfisher:ignore` marker replacement and CI-workflow review as manual steps", () => {

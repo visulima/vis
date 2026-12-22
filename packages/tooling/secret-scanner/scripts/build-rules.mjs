@@ -104,7 +104,7 @@ const patchUpstreamRegexes = (config) => {
 // fails the build; one that upstream has already applied prints a warning so
 // it can be dropped. `allowlists` is appended to the rule's own allowlists
 // (rule-level, so path-only entries work); every other field replaces.
-const OVERRIDABLE_FIELDS = new Set(["allowlists", "description", "entropy", "keywords", "path", "priority", "regex", "secretGroup"]);
+const OVERRIDABLE_FIELDS = new Set(["allowlists", "defaultEnabled", "description", "entropy", "keywords", "path", "priority", "regex", "secretGroup"]);
 const OVERRIDE_META_FIELDS = new Set(["id", "upstream"]);
 
 const applyRuleOverrides = (config, overrides) => {
@@ -368,7 +368,7 @@ const loadKingfisherRules = (rulesDir) => {
     return { rules, skipped };
 };
 
-const buildKingfisher = () => {
+const buildKingfisher = (ruleOverrides) => {
     const refPath = resolve(here, "kingfisher.ref");
 
     if (!existsSync(refPath)) {
@@ -441,7 +441,9 @@ const buildKingfisher = () => {
     // eslint-disable-next-line no-console
     console.log(`secret-scanner: wrote ${skippedLogPath} (${skipped.length} entries)`);
 
-    return config;
+    // Field-level fixes for Kingfisher rules, from `kingfisherRuleOverrides` in
+    // `data/gitleaks.patches.json` (same shape as `ruleOverrides`).
+    return applyRuleOverrides(config, ruleOverrides);
 };
 
 // ---------------------------------------------------------------------------
@@ -512,7 +514,7 @@ writeJson(resolve(dataDir, "gitleaks.json"), {
 });
 
 // 3. Kingfisher ruleset (fetched + converted). Same deal — diff-review artefact.
-const kingfisherCore = buildKingfisher();
+const kingfisherCore = buildKingfisher(patchesOverlay?.kingfisherRuleOverrides);
 const kingfisherCoreRules = kingfisherCore ? stripPresetRules(kingfisherCore.rules) : [];
 
 if (kingfisherCore) {

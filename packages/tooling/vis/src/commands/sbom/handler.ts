@@ -3,6 +3,7 @@ import { ensureDirSync } from "@visulima/fs";
 import { dirname, resolve } from "@visulima/path";
 
 import { buildProjectGraph, discoverWorkspace } from "../../config/workspace";
+import { VisUserError } from "../../errors/vis-user-error";
 import { pail } from "../../io/logger";
 import { buildCycloneDxBom, serializeBomToXml } from "../../sbom/cyclonedx";
 import { findGatedEcosystems, optedInEcosystems, skippedEcosystemsNotice } from "../../sbom/ecosystem-gate";
@@ -16,7 +17,7 @@ const isSbomFormat = (value: string): value is SbomFormat => (SBOM_FORMATS as Re
 
 const execute = async ({ console, fs, options, visConfig, workspaceRoot: wsRoot }: Toolbox<Console, SbomOptions>): Promise<void> => {
     if (!wsRoot) {
-        throw new Error("Could not determine workspace root. Run inside a monorepo.");
+        throw new VisUserError("Could not determine workspace root. Run inside a monorepo.");
     }
 
     const { packageJsons, workspace } = discoverWorkspace(wsRoot, visConfig);

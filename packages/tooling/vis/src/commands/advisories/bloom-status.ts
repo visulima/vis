@@ -1,6 +1,7 @@
 import type { CommandExecute, Toolbox } from "@visulima/cerebro";
 import { dim, green, yellow } from "@visulima/colorize";
 
+import { VisUserError } from "../../errors/vis-user-error";
 import { pail } from "../../io/logger";
 import { getOsvBloomStatus } from "../../security/osv-bloom";
 import type { AdvisoriesBloomStatusOptions } from "./index";
@@ -55,7 +56,7 @@ const formatBytes = (bytes: number): string => {
 
 const execute = async ({ options, workspaceRoot }: Toolbox<Console, AdvisoriesBloomStatusOptions>): Promise<void> => {
     if (!workspaceRoot) {
-        throw new Error("Could not determine workspace root. Run this command inside a workspace.");
+        throw new VisUserError("Could not determine workspace root. Run this command inside a workspace.");
     }
 
     const status = await getOsvBloomStatus(workspaceRoot, options.cacheDir);

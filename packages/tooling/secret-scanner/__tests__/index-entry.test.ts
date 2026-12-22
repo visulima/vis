@@ -82,12 +82,11 @@ describe("listRequiredValidators", () => {
     });
 });
 
-describe("scan / scanFiles — verbose diagnostics path", () => {
-    it("runs the skipped-rule diagnostics before scanning when verbose is set", async () => {
+describe("scan / scanFiles — skipped-rule diagnostics", () => {
+    it("reports rules that failed to compile when verbose is set", async () => {
         expect.assertions(2);
 
-        // A skipped rule makes the diagnostics path emit a warning, proving the
-        // `if (options?.verbose)` branch in `scan` ran.
+        // A skipped rule makes the diagnostics path emit a warning.
         inspectRulesetMock.mockReturnValue([{ reason: "invalid regex", ruleId: "broken.rule" }]);
 
         const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -105,9 +104,12 @@ describe("scan / scanFiles — verbose diagnostics path", () => {
         consoleError.mockRestore();
     });
 
-    it("does not run diagnostics for a non-verbose scan", async () => {
-        expect.assertions(2);
+    it("reports rules that failed to compile on a non-verbose scan too", async () => {
+        expect.assertions(3);
 
+        inspectRulesetMock.mockReturnValue([{ reason: "invalid regex", ruleId: "broken.rule" }]);
+
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
         const { scan } = await import("../src/index");
         const { resetDiagnosticsForTests } = await import("../src/diagnostics");
 
@@ -117,10 +119,13 @@ describe("scan / scanFiles — verbose diagnostics path", () => {
         await scan(["some/path"]);
 
         expect(scanMock).toHaveBeenCalledTimes(1);
-        expect(inspectRulesetMock).not.toHaveBeenCalled();
+        expect(inspectRulesetMock).toHaveBeenCalledTimes(1);
+        expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("rule(s) skipped"));
+
+        consoleError.mockRestore();
     });
 
-    it("runs the verbose diagnostics path for scanFiles too", async () => {
+    it("reports skipped rules for scanFiles too", async () => {
         expect.assertions(1);
 
         inspectRulesetMock.mockReturnValue([{ reason: "invalid regex", ruleId: "broken.rule" }]);
@@ -131,9 +136,27 @@ describe("scan / scanFiles — verbose diagnostics path", () => {
 
         resetDiagnosticsForTests();
 
-        await scanFiles(["a.ts", "b.ts"], { verbose: true });
+        await scanFiles(["a.ts", "b.ts"]);
 
         expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("rule(s) skipped"));
+
+        consoleError.mockRestore();
+    });
+
+    it("prints nothing for a clean ruleset", async () => {
+        expect.assertions(1);
+
+        inspectRulesetMock.mockReturnValue([]);
+
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const { scan } = await import("../src/index");
+        const { resetDiagnosticsForTests } = await import("../src/diagnostics");
+
+        resetDiagnosticsForTests();
+
+        await scan(["some/path"]);
+
+        expect(consoleError).not.toHaveBeenCalled();
 
         consoleError.mockRestore();
     });

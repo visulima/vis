@@ -18,6 +18,11 @@ const graphOptionDefinitions = {
         description: "Write output to file instead of stdout",
         type: String,
     },
+    why: {
+        description:
+            "Explain why <project> depends on what it does: each edge with its origin (manifest dependency, implicitDependencies, inferred import). Use <project>:<target> to also list that target's dependsOn entries.",
+        type: String,
+    },
 } as const;
 
 const graph = defineCommand({
@@ -28,6 +33,7 @@ const graph = defineCommand({
         ["vis graph --format=dot", "Output in Graphviz DOT format"],
         ["vis graph --format=html --output=graph.html", "Generate interactive HTML graph"],
         ["vis graph --format=json --output=graph.json", "Save JSON graph to file"],
+        ["vis graph --why web:build", "Explain each edge of web and the dependsOn entries of its build target"],
     ],
     group: "Workspace",
     loader: () => import("./handler"),

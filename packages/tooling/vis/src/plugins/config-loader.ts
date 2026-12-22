@@ -10,10 +10,65 @@ import isInCi from "is-in-ci";
 import { groupListing } from "../../bin/group-listing.mjs";
 import { findVisConfigFile, loadVisConfig } from "../config/config";
 import type { VisConfig } from "../config/workspace";
+import { isUserError, VisUserError } from "../errors/vis-user-error";
 import getPackageVersion from "../util/package-version";
 
 const DENO_FILES = ["deno.json", "deno.jsonc", "deno.lock"];
 const JS_LOCKFILES = ["bun.lock", "bun.lockb", "npm-shrinkwrap.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"];
+
+/**
+ * Commands that run even when `vis.config.ts` is broken. `doctor` renders the failure itself,
+ * `init` is how a user regenerates a config, and `implode` removes vis's files.
+ */
+const CONFIG_ERROR_TOLERANT_COMMANDS = new Set(["create", "doctor", "help", "implode", "init"]);
+
+/**
+ * Locate the workspace root from `cwd`. `findMonorepoRootSync` throws when nothing matches, which
+ * is a normal outcome here (the caller decides what it means), so only that case returns `undefined`.
+ * @param cwd Directory to search upwards from.
+ * @returns The workspace root, or `undefined` outside a workspace.
+ */
+const findWorkspaceRoot = (cwd: string): string | undefined => {
+    try {
+        return findMonorepoRootSync(cwd).path;
+    } catch (error: unknown) {
+        if (error instanceof Error && error.message.startsWith("No monorepo root")) {
+            return undefined;
+        }
+
+        throw error;
+    }
+};
+
+/**
+ * The lines that explain a config which failed to load. The hint points at the error, never at
+ * deleting the file: a one-line mistake should not cost the whole config.
+ * @param configFile Path of the config that failed.
+ * @param message The loader's error message.
+ * @returns Lines ready to print, without a trailing newline.
+ */
+const configFailureLines = (configFile: string, message: string): string[] => {
+    const lines = [red(bold(`\u2716 Failed to load ${configFile}`)), `  ${message}`, ""];
+
+    if (message.includes("Cannot find module")) {
+        const moduleMatch = /Cannot find module '([^']+)'/.exec(message);
+        const moduleName = moduleMatch?.[1] ?? "unknown";
+
+        lines.push(`${yellow("\u2192 Hint:")} The module ${bold(moduleName)} could not be resolved.`);
+
+        if (moduleName.includes("@visulima/vis")) {
+            lines.push("  This usually means the package isn't installed or the export path changed.", `  Try: ${cyan("pnpm add @visulima/vis")}`);
+        } else {
+            lines.push(`  Try: ${cyan(`pnpm add ${moduleName}`)}`);
+        }
+    } else if (message.includes("SyntaxError") || message.includes("Unexpected token")) {
+        lines.push(`${yellow("\u2192 Hint:")} The config file has a syntax error. Fix the line named above in ${configFile}.`);
+    } else {
+        lines.push(`${yellow("\u2192 Hint:")} Fix the error above in ${configFile}, then run the command again.`);
+    }
+
+    return lines;
+};
 
 /**
  * Deno is no longer a runtime or package manager vis supports. A Deno-only
@@ -37,8 +92,19 @@ const configLoaderPlugin: Plugin = {
     beforeCommand: async (toolbox) => {
         try {
             const cwdOption = toolbox.options?.cwd as string | undefined;
-            const configOption = toolbox.options?.config as string | undefined;
-            let workspaceRoot: string;
+            // `vis cache` is served as `vis help cache`, so the group name is not the command that runs.
+            const command = groupListing(process.argv.slice(2))?.argv[0] ?? process.argv[2] ?? "";
+            let configOption = toolbox.options?.config as string | undefined;
+
+            // `vis secrets --config rules.json` predates `--rules-config`. On secrets, --config now means the
+            // vis config, so a JSON path is moved to its old meaning here, with a warning, rather than failing.
+            if (command === "secrets" && configOption && /\.json$/iu.test(configOption) && toolbox.options && !toolbox.options["rulesConfig"]) {
+                toolbox.logger.warn(`--config ${configOption} on vis secrets is now --rules-config ${configOption}. Use --rules-config; --config is the vis config file.`);
+                toolbox.options["rulesConfig"] = configOption;
+                configOption = undefined;
+            }
+            const isHelpOrVersion = ["--help", "-h", "--version", "-V"].some((flag) => process.argv.includes(flag));
+            let workspaceRoot: string | undefined;
 
             if (cwdOption) {
                 workspaceRoot = resolve(process.cwd(), cwdOption);
@@ -48,7 +114,21 @@ const configLoaderPlugin: Plugin = {
                 // walking the directory tree a second time.
                 const cached = process.env["VIS_MONOREPO_ROOT"];
 
-                workspaceRoot = cached && cached.length > 0 ? cached : findMonorepoRootSync(process.cwd()).path;
+                workspaceRoot = cached && cached.length > 0 ? cached : findWorkspaceRoot(process.cwd());
+            }
+
+            if (workspaceRoot === undefined) {
+                // Outside a workspace nothing reads vis.config.ts, so say so rather than let a
+                // config's settings (secrets excludes, for one) be silently ignored.
+                const ignoredConfig = configOption ? resolve(process.cwd(), configOption) : findVisConfigFile(process.cwd());
+
+                if (ignoredConfig && !isHelpOrVersion) {
+                    toolbox.logger.warn(`No workspace found, so vis is ignoring ${ignoredConfig}. Run this command inside a workspace to use it.`);
+                }
+
+                toolbox.visConfig = {};
+
+                return;
             }
 
             toolbox.workspaceRoot = workspaceRoot;
@@ -74,31 +154,41 @@ const configLoaderPlugin: Plugin = {
                     const { satisfies, validRange } = await import("semver");
 
                     if (!validRange(constraint)) {
-                        toolbox.logger.error("");
-                        toolbox.logger.error(red(bold("\u2716 Invalid versionConstraint")));
-                        toolbox.logger.error(`  vis.config.ts has versionConstraint ${bold(JSON.stringify(constraint))}, which is not a valid semver range.`);
-                        toolbox.logger.error("");
-                        process.exitCode = 1;
-
-                        return;
+                        throw new VisUserError(
+                            [
+                                red(bold("\u2716 Invalid versionConstraint")),
+                                `  vis.config.ts has versionConstraint ${bold(JSON.stringify(constraint))}, which is not a valid semver range.`,
+                            ].join("\n"),
+                        );
                     }
 
                     if (!satisfies(getPackageVersion(), constraint)) {
-                        toolbox.logger.error("");
-                        toolbox.logger.error(red(bold("\u2716 vis version too old")));
-                        toolbox.logger.error(`  vis.config.ts requires vis ${bold(constraint)}, but the current version is ${bold(getPackageVersion())}.`);
-                        toolbox.logger.error(`  ${yellow("\u2192")} Upgrade: ${cyan("pnpm add -D @visulima/vis@latest")}`);
-                        toolbox.logger.error("");
-                        process.exitCode = 1;
-
-                        return;
+                        throw new VisUserError(
+                            [
+                                red(bold("\u2716 vis version too old")),
+                                `  vis.config.ts requires vis ${bold(constraint)}, but the current version is ${bold(getPackageVersion())}.`,
+                                `  ${yellow("\u2192")} Upgrade: ${cyan("pnpm add -D @visulima/vis@latest")}`,
+                            ].join("\n"),
+                        );
                     }
                 }
             } catch (configError: unknown) {
+                // The version gates above throw user errors of their own; they are not load failures.
+                if (isUserError(configError)) {
+                    throw configError;
+                }
+
                 const configFile = configFilePath;
                 const message = configError instanceof Error ? configError.message : String(configError);
 
                 toolbox.visConfigError = { file: configFile ?? undefined, message };
+
+                // A config that does not load fails the command. Running it on defaults would switch off
+                // every gate it configures (secrets excludes, security policy, task inputs) while the run
+                // still reports success. Only the commands that render the failure themselves carry on.
+                if (!CONFIG_ERROR_TOLERANT_COMMANDS.has(command) && !isHelpOrVersion) {
+                    throw new VisUserError(configFailureLines(configFile ?? "vis.config.ts", message).join("\n"));
+                }
 
                 // In an interactive terminal we let the command surface
                 // the failure (e.g. doctor's ConfigBanner) so we don't
@@ -107,34 +197,10 @@ const configLoaderPlugin: Plugin = {
                 const suppressInline = Boolean(process.stdout.isTTY) && !isInCi;
 
                 if (configFile && !suppressInline) {
-                    toolbox.logger.error("");
-                    toolbox.logger.error(red(bold(`\u2716 Failed to load ${configFile}`)));
-                    toolbox.logger.error(`  ${message}`);
-                    toolbox.logger.error("");
-
-                    if (message.includes("Cannot find module")) {
-                        const moduleMatch = /Cannot find module '([^']+)'/.exec(message);
-                        const moduleName = moduleMatch?.[1] ?? "unknown";
-
-                        toolbox.logger.error(`${yellow("\u2192 Hint:")} The module ${bold(moduleName)} could not be resolved.`);
-
-                        if (moduleName.includes("@visulima/vis")) {
-                            toolbox.logger.error("  This usually means the package isn't installed or the export path changed.");
-                            toolbox.logger.error(`  Try: ${cyan("pnpm add @visulima/vis")}`);
-                            toolbox.logger.error(`  Or regenerate: ${cyan("vis init --force")}`);
-                        } else {
-                            toolbox.logger.error(`  Try: ${cyan(`pnpm add ${moduleName}`)}`);
-                        }
-                    } else if (message.includes("SyntaxError") || message.includes("Unexpected token")) {
-                        toolbox.logger.error(`${yellow("\u2192 Hint:")} The config file has a syntax error.`);
-                        toolbox.logger.error("  Check your config for typos or invalid syntax.");
-                        toolbox.logger.error(`  Or regenerate: ${cyan("vis init --force")}`);
-                    } else {
-                        toolbox.logger.error(`${yellow("\u2192 Hint:")} Delete the broken config and recreate it:`);
-                        toolbox.logger.error(`  ${cyan(`rm ${configFile} && vis init`)}`);
+                    for (const line of configFailureLines(configFile, message)) {
+                        toolbox.logger.error(line);
                     }
 
-                    toolbox.logger.error("");
                     toolbox.logger.error("  Continuing with default settings.\n");
                 }
 
@@ -142,8 +208,6 @@ const configLoaderPlugin: Plugin = {
             }
 
             // First-run detection: prompt to create config when missing
-            // `vis cache` is served as `vis help cache`, which has no first-run prompt either.
-            const command = groupListing(process.argv.slice(2))?.argv[0] ?? process.argv[2] ?? "";
             const skipHint = new Set(["--help", "--version", "-h", "-V", "create", "help", "implode", "init"]);
 
             if (!skipHint.has(command) && !configFilePath && !isInCi) {
@@ -194,6 +258,10 @@ const configLoaderPlugin: Plugin = {
                 }
             }
         } catch (error: unknown) {
+            if (isUserError(error)) {
+                throw error;
+            }
+
             if (error instanceof Error && !error.message.includes("monorepo root")) {
                 toolbox.logger.warn(`Failed to detect workspace: ${error.message}`);
             }

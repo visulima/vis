@@ -262,6 +262,13 @@ const withSpawnFailureHint = (error: unknown, workspaceRoot: string): unknown =>
 };
 
 /**
+ * Largest stdout `git diff --name-only` may produce. The `execFile` default
+ * (1 MiB) cuts off a diff of a long-lived branch or a distant merge-queue base
+ * (about 20k changed paths) and the run dies with ERR_CHILD_PROCESS_STDIO_MAXBUFFER.
+ */
+const GIT_DIFF_MAX_BUFFER = 512 * 1024 * 1024;
+
+/**
  * Gets the list of files changed between two git refs.
  * Uses execFile with argument arrays to prevent command injection.
  */
@@ -274,7 +281,7 @@ const getChangedFiles = async (workspaceRoot: string, base: string, head: string
         const mergeBase = await getMergeBase(workspaceRoot, base, head);
 
         return await new Promise((resolve, reject) => {
-            execFile("git", ["diff", "--name-only", mergeBase, head], { cwd: workspaceRoot }, (error, stdout) => {
+            execFile("git", ["diff", "--name-only", mergeBase, head], { cwd: workspaceRoot, maxBuffer: GIT_DIFF_MAX_BUFFER }, (error, stdout) => {
                 if (error) {
                     reject(error);
                 } else {
@@ -294,7 +301,7 @@ const getChangedFiles = async (workspaceRoot: string, base: string, head: string
 
         // Fallback: direct diff with ... syntax (for shallow clones)
         return new Promise((resolve, reject) => {
-            execFile("git", ["diff", "--name-only", `${base}...${head}`], { cwd: workspaceRoot }, (diffError, stdout) => {
+            execFile("git", ["diff", "--name-only", `${base}...${head}`], { cwd: workspaceRoot, maxBuffer: GIT_DIFF_MAX_BUFFER }, (diffError, stdout) => {
                 if (diffError) {
                     reject(withSpawnFailureHint(diffError, workspaceRoot));
                 } else {

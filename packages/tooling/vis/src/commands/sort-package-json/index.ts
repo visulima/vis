@@ -62,9 +62,16 @@ const sortPackageJsonOptionDefinitions = {
 } as const;
 
 const sortPackageJson = defineCommand({
+    argument: {
+        description:
+                "Package.json files or directories to process, relative to the current directory. Without them, every workspace package.json is processed; a directory contributes every manifest beneath it.",
+        name: "path",
+        type: String,
+    },
     description: "Sort package.json files across the workspace using the sort-package-json Rust crate",
     examples: [
         ["vis sort-package-json", "Sort all package.json files in the workspace"],
+        ["vis sort-package-json --check templates/app/package.json", "Check one manifest outside the workspace"],
         ["vis sort-package-json --check", "Check if files are already sorted (exit 1 if not)"],
         ["vis sort-package-json --sort-scripts", "Also sort the scripts field alphabetically"],
         ["vis sort-package-json --indent 4", "Force 4-space indentation (overrides per-file detection)"],

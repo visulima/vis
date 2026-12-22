@@ -7,8 +7,10 @@ import { buildProjectGraph, discoverWorkspace, loadVisTaskConfigsForWorkspace } 
 import { VisUserError } from "../../errors/vis-user-error";
 import { resolveCommandRuntime } from "../../runtime/command-runtime";
 import { invalidateExternalInputState, persistExternalInputHashes } from "../../task/affected-selection";
+import { assertNoUnknownFlags } from "../../task/unknown-flags";
 import { cleanupLegacyTaskRunnerLayout } from "../../util/vis-paths";
 import type { RunOptions } from "./index";
+import { runOptionDefinitions } from "./index";
 import { MAX_OUTPUT_BYTES } from "./output";
 import { renderLastRunSummary } from "./parse";
 import { prepareRun } from "./prepare-run";
@@ -25,12 +27,19 @@ import { resolveTaskCommand } from "./shell";
 import { resolveRetrySpawn } from "./task-env";
 
 const executeRun = async (
-    { argument, logger: toolboxLogger, options, visConfig, workspaceRoot: wsRoot }: Toolbox<Console, RunOptions>,
+    { argument, logger: toolboxLogger, options, rawUnknown, visConfig, workspaceRoot: wsRoot }: Toolbox<Console, RunOptions>,
     writePlan: PlanWriter | undefined,
 ): Promise<void> => {
     if (!wsRoot) {
-        throw new Error("Could not determine workspace root. Run this command inside a monorepo.");
+        throw new VisUserError("Could not determine workspace root. Run this command inside a monorepo.");
     }
+
+    // A misspelt flag would otherwise be dropped and the task would run without it.
+    assertNoUnknownFlags(
+        rawUnknown,
+        Object.keys(runOptionDefinitions),
+        "Arguments for the task go after `--`, e.g. `vis run test -- --reporter=verbose`.",
+    );
 
     const dryRunFormat = resolveDryRunFormat(options);
     const jsonPlan = dryRunFormat === "json";

@@ -284,7 +284,7 @@ export interface ScanOptions {
      */
     signal?: AbortSignal;
 
-    /** Print diagnostics (skipped rules, etc.) to stderr on first run. */
+    /** Print extra diagnostics to stderr. Skipped rules are reported whatever this is set to. */
     verbose?: boolean;
 
     /** Walker / filesystem traversal. */

@@ -5,6 +5,7 @@ import { readWorkspacePatterns, resolveWorkspacePatterns } from "../config/works
 import { resolveConfig, validateConfig } from "./config";
 import { ApplyEmptyCommitError, StagedError } from "./errors";
 import { GitWorkflow } from "./git";
+import { mergeIncomingNotice } from "./git/diff";
 import { applyIgnore } from "./match";
 import { pickRenderer } from "./renderer";
 import { buildTaskGraph } from "./tasks/build";
@@ -104,8 +105,12 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
             renderer.warn({ message });
         }
 
+        if (workflow.mergeIncomingSkipped > 0) {
+            renderer.info({ message: mergeIncomingNotice(workflow.mergeIncomingSkipped) });
+        }
+
         if (workflow.stagedFiles.length === 0) {
-            if (options.allowEmpty !== true) {
+            if (options.allowEmpty !== true && workflow.mergeIncomingSkipped === 0) {
                 renderer.info({ message: "No staged files found." });
             }
 

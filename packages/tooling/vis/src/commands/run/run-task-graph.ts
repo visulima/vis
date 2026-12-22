@@ -1,6 +1,7 @@
 import type { TargetConfiguration, Task, TaskGraph } from "@visulima/task-runner";
 import { createTaskGraph, expandTokensInString, reverseTaskGraph, splitCompoundTasks } from "@visulima/task-runner";
 
+import { VisUserError } from "../../errors/vis-user-error";
 import { resolveSkipCachePatterns } from "../../task/skip-cache";
 import { resolveTargetShell } from "../../task/target-options";
 import type { RunOptions } from "./index";
@@ -57,6 +58,7 @@ export const createRunTaskGraph = ({
             // and a working config indistinguishable.
             logger.warn(`dependsOn.projects entry "${selector}" matched no project — that dependency edge was not created.`);
         },
+        namedInputs: config.namedInputs,
         projectGraph,
         targetDefaults: config.tasks as unknown as Record<string, Partial<TargetConfiguration>>,
         workspace,
@@ -94,6 +96,30 @@ export const createRunTaskGraph = ({
         }
 
         const project = workspace.projects[projectName];
+        const executor = (visTarget as { executor?: unknown }).executor;
+
+        // A target that names an executor and has no `command` runs nothing: the executor
+        // returned a silent 0-exit, so `vis run` printed a green check for a lint or test
+        // target that never ran. vis does not run nx executors, so refuse it and say where
+        // the target is declared.
+        if (visTarget.command === undefined && executor !== undefined) {
+            const declaredIn = project?.root ? `${project.root}/project.json` : "project.json";
+            const script = (visTarget.options as { script?: unknown } | undefined)?.script;
+
+            if (executor === "nx:run-script" && typeof script === "string") {
+                throw new VisUserError(
+                    `Target "${targetName}" of project "${projectName}" runs the package.json script "${script}" through "executor": "nx:run-script", `
+                        + `but that project's package.json has no script named "${script}". Add the script, or fix "options.script" in ${declaredIn}.`,
+                );
+            }
+
+            throw new VisUserError(
+                `Target "${targetName}" of project "${projectName}" sets "executor": ${JSON.stringify(executor)} and no "command", so there is nothing to run. `
+                    + `vis does not run executors: set "command" on it in ${declaredIn}, or remove the target. `
+                    + "The package.json script of the same name is not used by a target that declares an executor.",
+            );
+        }
+
         let mutated = false;
         const nextOverrides = { ...task.overrides };
 

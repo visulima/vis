@@ -5,6 +5,7 @@ import { dim } from "@visulima/colorize";
 import { isAbsolute, join } from "@visulima/path";
 
 import { buildProjectGraph, discoverWorkspace } from "../../config/workspace";
+import { VisUserError } from "../../errors/vis-user-error";
 import { detectPackageManager } from "../../preflight/lockfile";
 import { pruneDockerContext, scaffoldDockerContext } from "../../util/docker";
 import { generateDockerfile } from "../../util/dockerfile";
@@ -13,7 +14,7 @@ import { runDockerLint } from "./lint";
 
 const requireWorkspaceRoot = (workspaceRoot: string | undefined): string => {
     if (!workspaceRoot) {
-        throw new Error("Could not determine workspace root. Run inside a monorepo.");
+        throw new VisUserError("Could not determine workspace root. Run inside a monorepo.");
     }
 
     return workspaceRoot;

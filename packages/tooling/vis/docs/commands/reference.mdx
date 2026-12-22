@@ -1116,7 +1116,7 @@ See [`vis release`](/docs/commands/release) for examples and details.
 
 ### vis affected
 
-Run a target only on projects affected by recent changes
+Run a target only on projects affected by recent changes. Accepts every `vis run` option (e.g. --fail-fast, --output-style, --skip-cache, --no-preflight) and passes it through to `vis run --affected`
 
 ```bash
 vis affected [target] [options]
@@ -1289,6 +1289,8 @@ vis run [target] [options]
 | `--watch` |  | `boolean` |  | Rerun affected tasks on file change. Ctrl+C to exit. |
 | `--flaky` |  | `boolean` | `true` | Show flaky task report on failure (use --no-flaky to suppress) |
 | `--fail-on-retry` |  | `boolean` |  | Treat any task that needed at least one retry as a run failure (exit non-zero), even when retries eventually succeeded. Use in CI to surface flakes that retries would otherwise mask. |
+| `--fail-on-zero-tests` |  | `boolean` |  | Treat a target whose test runner executed zero tests as a run failure (exit non-zero). Off by default because runners disagree on whether an empty run is an error. The summary always reports it. |
+| `--heartbeat` |  | `number` |  | Print 'still running: &lt;project&gt;:&lt;target&gt;, &lt;elapsed&gt;' for a task that has produced no output for this many seconds. 0 disables it. Default: run.heartbeat in vis.config, else 120. |
 | `--strict-env` |  | `boolean` |  | Fail a task if its command references an env var that is unset (no silent empty-string substitution). Use --no-strict-env to disable when set in config. |
 | `--runner-tags` |  | `string` |  | Comma-separated tags this runner advertises (e.g. 'gpu,slow'). Tasks declaring `options.runnerTags` only run when at least one tag overlaps. Untagged tasks always run. Falls back to VIS_RUNNER_TAGS env var. |
 | `--services` |  | `string` |  | Auto-start service deps. One of: auto \| ephemeral \| persistent \| off. Defaults to `auto` in TTY, `off` in CI. |
@@ -1489,7 +1491,6 @@ vis secrets [paths] [options]
 | `--all` |  | `boolean` |  | With --history, walk every branch, tag and remote ref (like `git rev-list --all`) instead of only HEAD. Cannot be combined with --history-range. |
 | `--baseline` |  | `string` |  | Path to a baseline JSON of previously-triaged findings |
 | `--concurrency` |  | `number` |  | Rayon worker threads (0 / omit = auto) |
-| `--config` |  | `string` |  | Path to a JSON config (gitleaks-compatible shape). Defaults to the bundled ruleset. |
 | `--dry-run` |  | `boolean` |  | With --fix or --init, preview changes without writing files |
 | `--enable-rule` |  | `string[]` |  | Enable an opt-in rule or tag without restricting output — additive (e.g. tag:preset:weak-passwords, tag:preset:password-manager). Repeatable. |
 | `--exclude` |  | `string[]` |  | Gitignore-syntax pattern to exclude from the walk (repeatable) |
@@ -1514,7 +1515,7 @@ vis secrets [paths] [options]
 | `--max-decode-depth` |  | `number` |  | Layers of base64 / hex / percent-encoding to decode and rescan for secrets (0 disables decoding). Findings in decoded text point at the encoded span. Default: 2 |
 | `--max-size` |  | `number` |  | Skip files larger than this (bytes). Default: 10 MiB |
 | `--min-confidence` |  | `string` |  | Drop rules below this author-declared confidence: low (default), medium, high. Rules without a declared confidence (every gitleaks rule) are treated as low, so --min-confidence medium or higher drops them along with explicit low-confidence rules. |
-| `--no-extend-bundled` |  | `boolean` |  | With --config, do not merge on top of the bundled ruleset — replace it. |
+| `--no-extend-bundled` |  | `boolean` |  | With --rules-config, do not merge on top of the bundled ruleset — replace it. |
 | `--no-gitignore` |  | `boolean` |  | Do not respect .gitignore |
 | `--only-verified` |  | `boolean` |  | With --validate, drop every finding whose validation is not 'verified'. Useful for CI gating. |
 | `--profile` |  | `boolean` |  | Print scan timing by phase, rule and file to stderr (slightly slows the scan) |
@@ -1522,6 +1523,7 @@ vis secrets [paths] [options]
 | `--redact` |  | `boolean` |  | Mask secret values in output (default; use --no-redact to reveal them) |
 | `--replace-baseline` |  | `boolean` |  | With --update-baseline, replace rather than merge |
 | `--report` |  | `string[]` |  | Also write a report file as &lt;format&gt;=&lt;path&gt; (repeatable), e.g. --report sarif=secrets.sarif --report csv=secrets.csv. Formats as --format. Files are created mode 0600 unless findings are masked (--no-redact reveals them); --history reports are always owner-only, as commit messages are not masked. |
+| `--rules-config` |  | `string` |  | Path to a scanner rules file (JSON, gitleaks-compatible shape) that extends the bundled ruleset, or replaces it with --no-extend-bundled. Not the vis config: that is the global --config. |
 | `--secretlintignore` |  | `string[]` |  | Additional .secretlintignore file to honour (repeatable). Auto-discovered .secretlintignore files are combined with these and with .gitignore, unless the config sets `secretlintIgnore: false`, in which case only these files apply; use --no-secretlintignore to disable all of them. |
 | `--since` |  | `string` |  | Scan only files changed since &lt;ref&gt; (e.g. main, origin/HEAD) |
 | `--staged` |  | `boolean` |  | Scan the content staged for commit (the git index), not the working-tree files |
@@ -2357,6 +2359,7 @@ vis graph [options]
 | `--depth` | `-d` | `number` |  | Maximum dependency tree depth for ASCII output (default: unlimited) |
 | `--format` | `-f` | `string` |  | Output format: tui, ascii, dot, json, html (default: tui in TTY, ascii otherwise) |
 | `--output` | `-o` | `string` |  | Write output to file instead of stdout |
+| `--why` |  | `string` |  | Explain why &lt;project&gt; depends on what it does: each edge with its origin (manifest dependency, implicitDependencies, inferred import). Use &lt;project&gt;:&lt;target&gt; to also list that target's dependsOn entries. |
 
 See [`vis graph`](/docs/commands/graph) for examples and details.
 
@@ -2550,8 +2553,10 @@ See [`vis service`](/docs/commands/service) for examples and details.
 Sort package.json files across the workspace using the sort-package-json Rust crate
 
 ```bash
-vis sort-package-json [options]
+vis sort-package-json [path] [options]
 ```
+
+**Argument** `path`: Package.json files or directories to process, relative to the current directory. Without them, every workspace package.json is processed; a directory contributes every manifest beneath it.
 
 | Option | Alias | Type | Default | Description |
 | ------ | ----- | ---- | ------- | ----------- |

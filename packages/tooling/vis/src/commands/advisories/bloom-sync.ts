@@ -2,6 +2,7 @@ import type { CommandExecute, Toolbox } from "@visulima/cerebro";
 import { dim } from "@visulima/colorize";
 
 import type { VisConfig } from "../../config/workspace";
+import { VisUserError } from "../../errors/vis-user-error";
 import { pail } from "../../io/logger";
 import { startScanProgress } from "../../scan/scan-progress";
 import type { OsvBloomSyncResult } from "../../security/osv-bloom";
@@ -28,7 +29,7 @@ const formatBytes = (bytes: number): string => {
 
 const execute = async ({ options, visConfig, workspaceRoot }: Toolbox<Console, AdvisoriesBloomSyncOptions>): Promise<void> => {
     if (!workspaceRoot) {
-        throw new Error("Could not determine workspace root. Run this command inside a workspace.");
+        throw new VisUserError("Could not determine workspace root. Run this command inside a workspace.");
     }
 
     const isJson = (options.format as string) === "json";

@@ -44,14 +44,13 @@ export type ConcurrencyGroups = Record<string, number>;
 /**
  * A single entry in a task's `outputs` list.
  *
- * - `string` — a literal path *or* a glob pattern, always resolved
- *   against the **workspace root**, never the project root. A bare
- *   `"dist/**"` therefore means `&lt;workspaceRoot>/dist/**` and will match
- *   nothing for a package in `packages/foo`; write
- *   `"{projectRoot}/dist/**"` for per-project outputs. `{projectRoot}`
- *   and `{projectName}` are substituted before matching. Prefix with `!`
- *   to exclude files the positive patterns would otherwise include
- *   (e.g. `"!{projectRoot}/dist/cache/**"`).
+ * - `string` — a literal path *or* a glob pattern. A bare entry such as
+ *   `"dist/**"` is rooted at the owning project (`"{projectRoot}/dist/**"`)
+ *   for every project except the workspace-root project, so a package's
+ *   own `dist` is stored and restored. `{projectRoot}` and `{projectName}`
+ *   are substituted before matching; `{workspaceRoot}` and absolute paths
+ *   are used as written. Prefix with `!` to exclude files the positive
+ *   patterns would otherwise include (e.g. `"!dist/cache/**"`).
  * - `{ auto: true }` — use whatever files the task actually wrote
  *   during execution (resolved from the file-access tracker). Lets
  *   authors who don't know their exact output layout cache results

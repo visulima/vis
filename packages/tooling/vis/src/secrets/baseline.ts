@@ -3,7 +3,8 @@ import { realpathSync } from "node:fs";
 import { isAccessibleSync, readJsonSync } from "@visulima/fs";
 import { isAbsolute, relative, resolve } from "@visulima/path";
 import type { Finding, ScanProfile } from "@visulima/secret-scanner";
-import { baselineKeys, fingerprint, legacyFingerprint, maskFinding, wholeMatchFingerprint } from "@visulima/secret-scanner";
+import type { BaselineEntry } from "@visulima/secret-scanner";
+import { baselineKeys, buildBaselineSet, isHashedBaselineEntry, maskFinding, toBaselineEntry, wholeMatchFingerprint } from "@visulima/secret-scanner";
 
 import { writeReportFileSync } from "./secure-write";
 
@@ -59,17 +60,17 @@ const readBaseline = (baselinePath: string): Finding[] => {
     }
 };
 
-/**
- * Rewrite a finding whose `file` is relative to `base` (the scanner reports
- * staged and file-list scans relative to the process cwd) so it is relative
- * to `root`, like every other finding vis reports.
- */
 export const rebaseFile = (file: string, base: string, root: string): string => {
     const absolute = isAbsolute(file) ? file : resolve(base, file);
 
     return relativeInside(realOrSelf(root), absolute);
 };
 
+/**
+ * Rewrite a finding whose `file` is relative to `base` (the scanner reports
+ * staged and file-list scans relative to the process cwd) so it is relative
+ * to `root`, like every other finding vis reports.
+ */
 export const rebaseFinding = <F extends Finding>(finding: F, base: string, root: string): F => {
     const file = rebaseFile(finding.file, base, root);
 
@@ -126,10 +127,21 @@ const normaliseEntry = (entry: Finding): Finding => {
     return normalised;
 };
 
-const maskEntry = (entry: Finding): Finding => maskFinding(normaliseEntry(entry));
+/**
+ * The entry a file holds for one finding. A baseline written before the hashed form
+ * stores the value itself; it is hashed here, which gives the same keys the scanner
+ * already matches it by, so the next write replaces it with the hashed form.
+ */
+const upgradeEntry = (entry: Finding | BaselineEntry): BaselineEntry => {
+    if (isHashedBaselineEntry(entry)) {
+        return entry;
+    }
+
+    return toBaselineEntry(normaliseEntry(entry as Finding));
+};
 
 /** The keys a baseline entry suppresses under, as the scanner indexes a baseline file. */
-const entryKeys = (entry: Finding): string[] => [fingerprint(normaliseEntry(entry)), legacyFingerprint(entry), fingerprint(maskEntry(entry))];
+const entryKeys = (entry: Finding | BaselineEntry): string[] => [...buildBaselineSet([upgradeEntry(entry)])];
 
 export interface BaselineDiff {
     fresh: Finding[];
@@ -137,20 +149,24 @@ export interface BaselineDiff {
     surviving: Finding[];
 }
 
-/** Compare current findings against an existing baseline. */
-export const diffBaseline = (findings: Finding[], baselinePath: string, root: string): BaselineDiff => {
+/**
+ * Compare current findings against an existing baseline. `suppressed` are the findings the
+ * scan hid (the baseline itself, an allowlist, an inline marker, .gitleaksignore): they still
+ * exist in the tree, so a baseline entry for one of them is unchanged, not resolved. Pass the
+ * scan's suppressed findings with the findings, unmasked: the hashes are over the real value.
+ */
+export const diffBaseline = (findings: Finding[], baselinePath: string, root: string, suppressed: Finding[] = []): BaselineDiff => {
     const existing = readBaseline(baselinePath).map((f) => toRelativeFinding(f, root));
-    // Match as the scanner suppresses: content hash, line-based legacy form, and
-    // the whole match as the secret (entries written before secret-group parity).
     const existingKeys = new Set(existing.flatMap((f) => entryKeys(f)));
     const currentRelative = findings.map((f) => toRelativeFinding(f, root));
-    const currentKeys = new Set(currentRelative.flatMap((f) => matchKeys(f)));
+    const presentRelative = [...currentRelative, ...suppressed.map((f) => toRelativeFinding(f, root))];
+    const presentKeys = new Set(presentRelative.flatMap((f) => matchKeys(f)));
     const isKnown = (f: Finding): boolean => matchKeys(f).some((key) => existingKeys.has(key));
 
     return {
         fresh: currentRelative.filter((f) => !isKnown(f)),
-        resolved: existing.filter((f) => !entryKeys(f).some((key) => currentKeys.has(key))),
-        surviving: currentRelative.filter((f) => isKnown(f)),
+        resolved: existing.filter((f) => !entryKeys(f).some((key) => presentKeys.has(key))),
+        surviving: presentRelative.filter((f) => isKnown(f)),
     };
 };
 
@@ -159,63 +175,40 @@ export interface WriteBaselineOptions {
     replace?: boolean;
 }
 
-/** Identity of a baseline entry regardless of masking, so a real-value entry and its masked rescan are one. */
-const maskedFingerprint = (entry: Finding): string => fingerprint(maskEntry(entry));
-
-/** Whether an entry's secret is already a mask. A real value can only be told apart from another by its real fingerprint. */
-const isMaskedEntry = (entry: Finding): boolean => {
-    const secret = asString(entry.secret);
-
-    return maskEntry(entry).secret === secret;
-};
-
 /**
- * Write `findings` to `baselinePath` with paths relative to `root`. By default
- * merges with any existing baseline (so prior triage decisions for files not
- * rescanned this run are preserved; an existing entry wins over a rescan of
- * the same finding). Pass `replace: true` to overwrite. The file is always
- * written 0600: whether an entry still holds a real value cannot be told from
- * its text.
+ * Write `findings` to `baselinePath` with paths relative to `root`. Each entry keeps the
+ * finding's identity and metadata and the hashes of its secret and match; the value itself
+ * is never written, so the file holds nothing a reader could copy out of it. Findings must
+ * therefore arrive unmasked: a masked value hashes to a different identity.
+ *
+ * By default merges with any existing baseline (so prior triage decisions for files not
+ * rescanned this run are preserved; an existing entry wins over a rescan of the same
+ * finding). Pass `replace: true` to overwrite. Existing entries that still hold a value are
+ * rewritten in the hashed form. The file is always written 0600.
  */
 export const writeBaseline = (findings: Finding[], baselinePath: string, root: string, options: WriteBaselineOptions = {}): number => {
     const incoming = findings.map((f) => toRelativeFinding(f, root));
-    let final: Finding[];
+    const incomingEntries = incoming.map((f) => toBaselineEntry(f));
+    let existingEntries: BaselineEntry[] = [];
 
-    if (options.replace) {
-        final = incoming;
-    } else {
+    if (!options.replace) {
         // Incoming findings supersede entries that recorded the same finding with the
         // whole match as its secret (written before secret-group parity).
-        const superseded = new Set(incoming.filter((f) => f.secret !== f.match).map((f) => wholeMatchFingerprint(maskFinding(f))));
-        const existing = readBaseline(baselinePath)
+        const superseded = new Set(incoming.filter((f) => f.secret !== f.match).map((f) => wholeMatchFingerprint(f)));
+
+        existingEntries = readBaseline(baselinePath)
             .map((f) => toRelativeFinding(f, root))
-            .filter((f) => !superseded.has(maskedFingerprint(f)));
-        const seenReal = new Set<string>();
-        // Masked identities of every kept entry, and of the kept entries that are masks.
-        const seenMasked = new Set<string>();
-        const seenMaskedEntries = new Set<string>();
+            .map((f) => upgradeEntry(f))
+            .filter((entry) => !superseded.has(entry.fingerprint));
+    }
 
-        final = [];
+    const seen = new Set<string>();
+    const final: BaselineEntry[] = [];
 
-        // Two real values are the same entry only when their real fingerprints are;
-        // a mask stands for any real value it could have come from.
-        for (const f of [...existing, ...incoming]) {
-            const realKey = fingerprint(normaliseEntry(f));
-            const maskedKey = maskedFingerprint(f);
-            const masked = isMaskedEntry(f);
-
-            if (seenReal.has(realKey) || (masked ? seenMasked.has(maskedKey) : seenMaskedEntries.has(maskedKey))) {
-                continue;
-            }
-
-            seenReal.add(realKey);
-            seenMasked.add(maskedKey);
-
-            if (masked) {
-                seenMaskedEntries.add(maskedKey);
-            }
-
-            final.push(f);
+    for (const entry of [...existingEntries, ...incomingEntries]) {
+        if (!seen.has(entry.fingerprint)) {
+            seen.add(entry.fingerprint);
+            final.push(entry);
         }
     }
 

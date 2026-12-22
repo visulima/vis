@@ -1,5 +1,6 @@
 import type { CommandExecute, Toolbox } from "@visulima/cerebro";
 
+import { VisUserError } from "../../errors/vis-user-error";
 import { resolveAffectedShas } from "../../runtime/affected-shas";
 import { runToolchainPreflight } from "../../runtime/toolchain";
 import type { CiOptions } from "./index";
@@ -25,7 +26,7 @@ const execute = async ({ argument, logger, options, runtime, visConfig, workspac
     }
 
     if (!wsRoot) {
-        throw new Error("Could not determine workspace root. Run this command inside a monorepo.");
+        throw new VisUserError("Could not determine workspace root. Run this command inside a monorepo.");
     }
 
     const resolved = resolveAffectedShas({

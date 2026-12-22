@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 
 import { join } from "@visulima/path";
-import { maskFinding } from "@visulima/secret-scanner";
+import { fingerprint, maskFinding } from "@visulima/secret-scanner";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { diffBaseline, toRelativeFinding, writeBaseline } from "../../src/secrets/baseline";
@@ -144,19 +144,20 @@ describe("secrets-baseline", () => {
         const real = (): ReturnType<typeof baseFinding> =>
             makeFinding({ file: "a.env", match: "TOKEN=TESTTOKEN_abcdefghij0123456789", ruleId: "tok", secret: "TESTTOKEN_abcdefghij0123456789" });
 
-        it("keeps one existing entry when a masked rescan of the same finding is merged in", () => {
-            expect.assertions(3);
+        it("keeps one existing entry when the same finding is merged in again, and rewrites it hashed", () => {
+            expect.assertions(4);
 
             const baselinePath = join(tmpDir, "baseline.json");
 
             writeFileSync(baselinePath, JSON.stringify([real()]));
 
-            const count = writeBaseline([maskFinding(real())], baselinePath, tmpDir);
-            const parsed = JSON.parse(readFileSync(baselinePath, "utf8")) as { secret: string }[];
+            const count = writeBaseline([real()], baselinePath, tmpDir);
+            const parsed = JSON.parse(readFileSync(baselinePath, "utf8")) as Record<string, unknown>[];
 
             expect(count).toBe(1);
             expect(parsed).toHaveLength(1);
-            expect(parsed[0]!.secret).toBe(real().secret);
+            expect(parsed[0]).not.toHaveProperty("secret");
+            expect(parsed[0]).toHaveProperty("fingerprint", fingerprint(real()));
         });
 
         it.skipIf(process.platform === "win32")("tightens an existing baseline to owner-only on every write", () => {
@@ -187,10 +188,10 @@ describe("secrets-baseline", () => {
             writeFileSync(baselinePath, JSON.stringify([short("abcdef", 1)]));
 
             const count = writeBaseline([short("ghijkl", 2), short("mnopqr", 3)], baselinePath, tmpDir);
-            const parsed = JSON.parse(readFileSync(baselinePath, "utf8")) as { secret: string }[];
+            const parsed = JSON.parse(readFileSync(baselinePath, "utf8")) as { fingerprint: string }[];
 
             expect(count).toBe(3);
-            expect(parsed.map((entry) => entry.secret)).toStrictEqual(["abcdef", "ghijkl", "mnopqr"]);
+            expect(new Set(parsed.map((entry) => entry.fingerprint)).size).toBe(3);
         });
 
         it("accepts hand-written entries that carry only ruleId, file and startLine", () => {
@@ -207,14 +208,14 @@ describe("secrets-baseline", () => {
             expect(writeBaseline([maskFinding(real())], baselinePath, tmpDir)).toBeGreaterThan(0);
         });
 
-        it("diffs a moved masked finding against a real-value entry as unchanged", () => {
+        it("diffs a moved finding against a real-value entry as unchanged", () => {
             expect.assertions(3);
 
             const baselinePath = join(tmpDir, "baseline.json");
 
             writeFileSync(baselinePath, JSON.stringify([real()]));
 
-            const diff = diffBaseline([maskFinding({ ...real(), endLine: 9, startLine: 9 })], baselinePath, tmpDir);
+            const diff = diffBaseline([{ ...real(), endLine: 9, startLine: 9 }], baselinePath, tmpDir);
 
             expect(diff.fresh).toStrictEqual([]);
             expect(diff.resolved).toStrictEqual([]);
@@ -262,7 +263,72 @@ describe("secrets-baseline", () => {
             writeFileSync(baselinePath, JSON.stringify([old]));
             writeBaseline([{ ...old, secret: "abc123" }], baselinePath, tmpDir);
 
-            expect((JSON.parse(readFileSync(baselinePath, "utf8")) as { secret: string }[]).map((f) => f.secret)).toStrictEqual(["abc123"]);
+            expect((JSON.parse(readFileSync(baselinePath, "utf8")) as { fingerprint: string }[]).map((f) => f.fingerprint)).toStrictEqual([
+                fingerprint({ ...old, secret: "abc123" }),
+            ]);
+        });
+
+        it("writes the hash of each secret and no value", () => {
+            expect.assertions(3);
+
+            const baselinePath = join(tmpDir, "baseline.json");
+            const leaked = makeFinding({
+                alternateMatches: ["alternate-value"],
+                decoded: ["decoded-value"],
+                file: "a.env",
+                match: "TOKEN=TESTTOKEN_abcdefghij0123456789",
+                ruleId: "tok",
+                secret: "TESTTOKEN_abcdefghij0123456789",
+            } as never);
+
+            writeBaseline([leaked], baselinePath, tmpDir);
+
+            const text = readFileSync(baselinePath, "utf8");
+
+            expect(text).not.toContain("TESTTOKEN_abcdefghij0123456789");
+            expect(text).not.toMatch(/alternate-value|decoded-value|TOKEN=/);
+            expect(text).toContain(fingerprint(leaked));
+        });
+
+        it("writes no value even when handed a masked finding", () => {
+            expect.assertions(1);
+
+            const baselinePath = join(tmpDir, "baseline.json");
+
+            writeBaseline(
+                [maskFinding(makeFinding({ file: "a.env", match: "TOKEN=TESTTOKEN_abcdefghij0123456789", ruleId: "tok", secret: "TESTTOKEN_abcdefghij0123456789" }))],
+                baselinePath,
+                tmpDir,
+            );
+
+            expect(readFileSync(baselinePath, "utf8")).not.toContain("TESTTOKEN");
+        });
+
+        it("counts a finding the scan suppressed by the baseline as unchanged, not resolved", () => {
+            expect.assertions(3);
+
+            const baselinePath = join(tmpDir, "baseline.json");
+            const known = makeFinding({ file: "a", match: "k-1", ruleId: "known", secret: "k-1", startLine: 1 });
+
+            writeFileSync(baselinePath, JSON.stringify([known]));
+
+            // An unchanged tree: the baseline hides the finding, so it is in the suppressed list.
+            const diff = diffBaseline([], baselinePath, tmpDir, [known]);
+
+            expect(diff.fresh).toStrictEqual([]);
+            expect(diff.surviving).toHaveLength(1);
+            expect(diff.resolved).toStrictEqual([]);
+        });
+
+        it("reports a baseline entry as resolved only when its finding is gone from the tree", () => {
+            expect.assertions(1);
+
+            const baselinePath = join(tmpDir, "baseline.json");
+            const known = makeFinding({ file: "a", match: "k-1", ruleId: "known", secret: "k-1", startLine: 1 });
+
+            writeFileSync(baselinePath, JSON.stringify([known]));
+
+            expect(diffBaseline([], baselinePath, tmpDir).resolved).toHaveLength(1);
         });
 
         it("splits findings into fresh / surviving / resolved", () => {

@@ -4,8 +4,17 @@ import { resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { buildBaselineSet, createBaseline, loadBaselineSet, resetBaselineCacheForTests, resolveBaselineSet, writeBaseline } from "../src/baseline";
-import { fingerprint, legacyFingerprint } from "../src/fingerprint";
+import {
+    buildBaselineSet,
+    createBaseline,
+    isHashedBaselineEntry,
+    loadBaselineSet,
+    resetBaselineCacheForTests,
+    resolveBaselineSet,
+    toBaselineEntry,
+    writeBaseline,
+} from "../src/baseline";
+import { baselineKeys, fingerprint, legacyFingerprint } from "../src/fingerprint";
 import type { Finding } from "../src/types";
 
 const sampleFinding = (overrides: Partial<Finding> = {}): Finding => {
@@ -267,5 +276,46 @@ describe(createBaseline, () => {
         const set = await loadBaselineSet(baselinePath);
 
         expect(onDisk === json && set.has(fingerprint(finding))).toBe(true);
+    });
+});
+
+describe(toBaselineEntry, () => {
+    it("writes the hashes of the secret and the match, and no value", () => {
+        expect.assertions(4);
+
+        const finding = {
+            ...sampleFinding(),
+            alternateMatches: ["alt-value"],
+            decoded: ["decoded-value"],
+            match: `token = "abc123"`,
+            requiredFindings: [{ ...sampleFinding(), match: "dep-value", secret: "dep-value" }],
+            secret: "abc123",
+        };
+        const entry = toBaselineEntry(finding);
+        const json = JSON.stringify(entry);
+
+        expect(json).not.toContain("abc123");
+        expect(json).not.toMatch(/alt-value|decoded-value|dep-value|token =/);
+        expect(entry.fingerprint).toBe(fingerprint(finding));
+        expect(entry.matchFingerprint).toBe(fingerprint({ ...finding, secret: finding.match }));
+    });
+
+    it("omits matchFingerprint when the secret is the whole match", () => {
+        expect.assertions(2);
+
+        const finding = { ...sampleFinding(), match: "abc123", secret: "abc123" };
+
+        expect(toBaselineEntry(finding)).not.toHaveProperty("matchFingerprint");
+        expect(isHashedBaselineEntry(toBaselineEntry(finding))).toBe(true);
+    });
+
+    it("suppresses the finding it was written from, under the scanner's own keys", () => {
+        expect.assertions(2);
+
+        const finding = { ...sampleFinding(), match: `token = "abc123"`, secret: "abc123", startLine: 7 };
+        const set = buildBaselineSet([JSON.parse(JSON.stringify(toBaselineEntry(finding)))]);
+
+        expect(baselineKeys(finding).some((key) => set.has(key))).toBe(true);
+        expect(set.has(fingerprint({ ...finding, secret: "rotated" }))).toBe(false);
     });
 });

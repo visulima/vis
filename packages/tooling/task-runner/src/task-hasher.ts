@@ -21,6 +21,7 @@ import type {
     InputDefinition,
     NamedInputs,
     ProjectConfiguration,
+    ProjectGraph,
     RuntimeInput,
     TargetConfiguration,
     Task,
@@ -132,6 +133,12 @@ interface TaskHasherOptions {
     projects: Record<string, ProjectConfiguration>;
 
     /**
+     * The project graph. Needed only by `^name` inputs, which hash the named input `name` of every project a project
+     * depends on; a `^` input without it throws.
+     */
+    projectGraph?: ProjectGraph;
+
+    /**
      * Enable smart lockfile hashing.
      * When true, instead of hashing the entire lockfile, only the resolved
      * versions of a package's actual dependencies are hashed.
@@ -214,6 +221,12 @@ const envSignature = (name: string, env: NodeJS.ProcessEnv = process.env): strin
 
     return "0:";
 };
+
+/**
+ * Replaces the `{projectRoot}` token of a fileset with the root of the project it is expanded for, so the pattern no
+ * longer depends on which project the task belongs to.
+ */
+const rootFileset = (fileset: string, projectRoot: string): string => fileset.replaceAll("{projectRoot}", () => projectRoot);
 
 /**
  * Sort/normalise an `OutputSpec[]` so equivalent declarations produce
@@ -316,6 +329,8 @@ class InProcessTaskHasher implements TaskHasher {
 
     readonly #namedInputs: NamedInputs;
 
+    readonly #projectGraph: ProjectGraph | undefined;
+
     readonly #targetDefaults: Record<string, Partial<TargetConfiguration>>;
 
     readonly #envVars: string[];
@@ -355,6 +370,7 @@ class InProcessTaskHasher implements TaskHasher {
         this.#projects = options.projects;
         this.#namedInputs = options.namedInputs ?? {};
         this.#targetDefaults = options.targetDefaults ?? {};
+        this.#projectGraph = options.projectGraph;
         this.#envVars = options.envVars ?? [];
         this.#globalInputs = options.globalInputs ?? DEFAULT_GLOBAL_INPUTS;
         this.#globalEnv = options.globalEnv ?? [];
@@ -609,9 +625,16 @@ class InProcessTaskHasher implements TaskHasher {
         return this.#expandInputs(rawInputs, task.target.project);
     }
 
-    #expandInputs(inputs: (string | InputDefinition)[], projectName: string): InputDefinition[] {
+    /**
+     * Expands an `inputs` list for `projectName`. `^name` is the named input `name` of every project this one
+     * depends on (Nx's `^production`), so a dependency's files enter this task's hash. Filesets are rooted here, at
+     * `projectName`'s own root, which is what lets each dependency's files resolve against that dependency.
+     * `visiting` stops a cycle of `^` references: each (project, named input) pair is expanded once.
+     */
+    #expandInputs(inputs: (string | InputDefinition)[], projectName: string, visiting = new Set<string>()): InputDefinition[] {
         const result: InputDefinition[] = [];
         const seen = new Set<string>();
+        const projectRoot = this.#projects[projectName]?.root ?? "";
 
         for (const input of inputs) {
             if (typeof input === "string") {
@@ -622,21 +645,47 @@ class InProcessTaskHasher implements TaskHasher {
                         result.push(parsed);
                     }
                 } else if (input.startsWith("{") || input.startsWith("!{")) {
-                    result.push({ fileset: input });
+                    result.push({ fileset: rootFileset(input, projectRoot) });
                 } else if (input.startsWith("^")) {
-                    continue;
+                    const name = input.slice(1);
+
+                    if (!this.#namedInputs[name]) {
+                        throw new Error(`inputs entry "${input}" on ${projectName} names no namedInput "${name}". "^" reads a named input of the dependency projects.`);
+                    }
+
+                    for (const dependency of this.#dependencyProjects(projectName)) {
+                        const key = `${dependency}\u0000${name}`;
+
+                        if (!visiting.has(key)) {
+                            visiting.add(key);
+                            result.push(...this.#expandInputs(this.#namedInputs[name], dependency, visiting));
+                        }
+                    }
                 } else if (this.#namedInputs[input] && !seen.has(input)) {
                     seen.add(input);
-                    result.push(...this.#expandInputs(this.#namedInputs[input], projectName));
+                    result.push(...this.#expandInputs(this.#namedInputs[input], projectName, visiting));
                 } else {
-                    result.push({ fileset: input });
+                    result.push({ fileset: rootFileset(input, projectRoot) });
                 }
+            } else if (isFileSetInput(input)) {
+                result.push({ ...input, fileset: rootFileset(normalizeFileset(input.fileset), projectRoot) });
             } else {
                 result.push(input);
             }
         }
 
         return result;
+    }
+
+    /** The projects `projectName` depends on, in the project graph, that the workspace has. */
+    #dependencyProjects(projectName: string): string[] {
+        if (this.#projectGraph === undefined) {
+            throw new Error(`An inputs entry of ${projectName} uses "^", which needs the project graph to find its dependency projects.`);
+        }
+
+        const edges = this.#projectGraph.dependencies[projectName] ?? [];
+
+        return [...new Set(edges.map((edge) => edge.target))].filter((name) => name !== projectName && this.#projects[name] !== undefined);
     }
 
     #collectNegationPatterns(inputs: InputDefinition[], projectName: string): string[] {
@@ -788,11 +837,11 @@ class InProcessTaskHasher implements TaskHasher {
      * @param filePath Absolute path to the file.
      * @returns The fresh xxh3 hash, or `undefined` if the file cannot be read.
      */
-    public rehashFile(filePath: string): Promise<string | undefined> {
+    public async rehashFile(filePath: string): Promise<string | undefined> {
         try {
-            return Promise.resolve(this.#native.hashFile(filePath));
+            return this.#native.hashFile(filePath);
         } catch {
-            return Promise.resolve(undefined);
+            return undefined;
         }
     }
 }

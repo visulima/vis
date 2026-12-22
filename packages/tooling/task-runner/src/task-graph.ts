@@ -1,6 +1,6 @@
 import type { NativeBindings, NativeDependsOnRule, NativeProjectFacts, NativeTargetFacts } from "./native-binding";
 import { loadNativeBindings } from "./native-binding";
-import type { OutputSpec, ProjectGraph, TargetConfiguration, TargetDependencyConfig, Task, TaskGraph, TaskTarget, WorkspaceConfiguration } from "./types";
+import type { NamedInputs, OutputSpec, ProjectGraph, TargetConfiguration, TargetDependencyConfig, Task, TaskGraph, TaskTarget, WorkspaceConfiguration } from "./types";
 
 interface CreateTaskGraphOptions {
     /**
@@ -20,6 +20,8 @@ interface CreateTaskGraphOptions {
      * declared ordering is silently absent.
      */
     onUnmatchedProjectSelector?: (selector: string) => void;
+    /** The named inputs of the workspace, so a `dependsOn` that names one is refused (see {@link assertDependsOnNamesTargets}). */
+    namedInputs?: NamedInputs;
     /** The project graph */
     projectGraph: ProjectGraph;
     /** Target default configurations */
@@ -27,6 +29,50 @@ interface CreateTaskGraphOptions {
     /** The workspace configuration */
     workspace: WorkspaceConfiguration;
 }
+
+/**
+ * Refuses a `dependsOn` entry that names a named input and no target. `dependsOn` takes target names; a named input
+ * (`namedInputs.production`) belongs in `inputs`. The entry used to resolve to no task and was dropped without a word,
+ * so the files it meant to track never reached the hash.
+ */
+const assertDependsOnNamesTargets = (options: CreateTaskGraphOptions): void => {
+    const { namedInputs, targetDefaults, workspace } = options;
+
+    if (!namedInputs || Object.keys(namedInputs).length === 0) {
+        return;
+    }
+
+    const isTargetName = (name: string): boolean =>
+        targetDefaults?.[name] !== undefined || Object.values(workspace.projects).some((project) => Object.hasOwn(project?.targets ?? {}, name));
+
+    const check = (owner: string, dependsOn: ReadonlyArray<string | TargetDependencyConfig> | undefined): void => {
+        for (const dep of dependsOn ?? []) {
+            const entry = typeof dep === "string" ? dep : dep.target;
+
+            if (typeof entry !== "string") {
+                continue;
+            }
+
+            const name = entry.startsWith("^") ? entry.slice(1) : entry;
+
+            if (Object.hasOwn(namedInputs, name) && !isTargetName(name)) {
+                throw new Error(
+                    `dependsOn entry "${entry}" on ${owner}: "${name}" is a named input, not a target name; put it in inputs, where its files are tracked for caching.`,
+                );
+            }
+        }
+    };
+
+    for (const [targetName, targetDefault] of Object.entries(targetDefaults ?? {})) {
+        check(`the \`${targetName}\` target default`, targetDefault.dependsOn);
+    }
+
+    for (const [projectName, project] of Object.entries(workspace.projects)) {
+        for (const [targetName, target] of Object.entries(project?.targets ?? {})) {
+            check(`${projectName}:${targetName}`, target.dependsOn);
+        }
+    }
+};
 
 /**
  * Creates a unique task ID from a target.
@@ -69,6 +115,23 @@ const normalizeWarningPattern = (value: string | string[] | undefined): string[]
 };
 
 /**
+ * Roots a bare output entry (`dist/**`, `!dist/cache/**`) at the project it belongs to, so it means
+ * `{projectRoot}/dist/**`. Without this a bare entry is matched against the workspace root and a
+ * package's own `dist` is never stored or restored. Entries that already carry a token, an `@` marker or an
+ * absolute path are returned unchanged.
+ */
+const rootBareOutput = (output: string, projectRoot: string): string => {
+    const negated = output.startsWith("!");
+    const body = negated ? output.slice(1) : output;
+
+    if (body.length === 0 || body.startsWith("{") || body.startsWith("@") || body.startsWith("/") || body.includes("{projectRoot}") || /^[a-z]:[\\/]/i.test(body)) {
+        return output;
+    }
+
+    return `${negated ? "!" : ""}${projectRoot}/${body.replace(/^\.\//, "")}`;
+};
+
+/**
  * Extracts the output patterns for a task.
  */
 const getTaskOutputs = (
@@ -92,9 +155,17 @@ const getTaskOutputs = (
     // (an empty cache entry). `replaceAll` covers patterns that repeat a token.
     const projectRoot = project?.root && project.root.length > 0 ? project.root : ".";
 
-    return outputs.map((output) =>
-        typeof output === "string" ? output.replaceAll("{projectRoot}", projectRoot).replaceAll("{projectName}", projectName) : output,
-    );
+    // A bare entry is rooted at the project before tokens are substituted, so a `{projectRoot}` entry is never
+    // prefixed twice. The workspace-root project is skipped: there bare already means the project root.
+    return outputs.map((output) => {
+        if (typeof output !== "string") {
+            return output;
+        }
+
+        const rooted = projectRoot === "." ? output : rootBareOutput(output, projectRoot);
+
+        return rooted.replaceAll("{projectRoot}", projectRoot).replaceAll("{projectName}", projectName);
+    });
 };
 
 /**
@@ -295,18 +366,19 @@ const collectProjectFacts = (initialTasks: Task[], options: CreateTaskGraphOptio
  */
 const createTaskGraph = (initialTasks: Task[], options: CreateTaskGraphOptions): TaskGraph => {
     const { projectGraph, targetDefaults, workspace } = options;
+
+    assertDependsOnNamesTargets(options);
+
     const projects = collectProjectFacts(initialTasks, options);
     const resolved = (loadNativeBindings() as NativeBindings).resolveTaskGraph({
         edges: projects.map(({ name }) => {
             const dependencies = projectGraph.dependencies[name];
 
-            return { dependencies: Array.isArray(dependencies) ? dependencies.map(({ target, type }) => { return { target, type }; }) : [], project: name };
+            return { dependencies: Array.isArray(dependencies) ? dependencies.map(({ target, type }) => ({ target, type })) : [], project: name };
         }),
         projectOrder: Object.keys(workspace.projects),
         projects,
-        seeds: initialTasks.map((task) => {
-            return { id: task.id, project: task.target.project, target: task.target.target };
-        }),
+        seeds: initialTasks.map((task) => ({ id: task.id, project: task.target.project, target: task.target.target })),
     });
 
     for (const selector of resolved.unmatchedSelectors) {

@@ -280,7 +280,7 @@ fn migrate_baseline(context: &Context, plan: &mut Plan, name: &str) -> Result<()
 /// `rewriteScripts`.
 fn rewrite_scripts(context: &Context, plan: &mut Plan, rules: Option<&str>) -> Result<(), Declined> {
     let Some(mut manifest) = read_manifest(&context.root)? else { return Ok(()) };
-    let replacement = rules.map_or_else(|| "vis secrets".to_owned(), |name| format!("vis secrets --config {name}"));
+    let replacement = rules.map_or_else(|| "vis secrets".to_owned(), |name| format!("vis secrets --rules-config {name}"));
     let mut changed = false;
 
     if let Some(scripts) = object_field(&mut manifest.doc, "scripts", "a package.json whose scripts are not an object")?
@@ -345,7 +345,7 @@ fn rewrite_scripts(context: &Context, plan: &mut Plan, rules: Option<&str>) -> R
 /// `rewriteHooks`.
 fn rewrite_hooks(context: &Context, plan: &mut Plan, rules: Option<&str>) -> Result<(), Declined> {
     let replacement =
-        rules.map_or_else(|| "vis secrets --staged".to_owned(), |name| format!("vis secrets --staged --config {name}"));
+        rules.map_or_else(|| "vis secrets --staged".to_owned(), |name| format!("vis secrets --staged --rules-config {name}"));
 
     for relative in HOOKS {
         let path = context.root.join(relative);
@@ -401,7 +401,7 @@ fn flow(context: &Context, plan: &mut Plan) -> Result<(), Declined> {
     if let Some(name) = rules {
         plan.info(&format!("Found custom Kingfisher ruleset at {name} \u{2014} keeping it for now."));
         plan.manual_step(format!(
-            "Convert {name} to gitleaks-shaped JSON using `packages/tooling/secret-scanner/scripts/kingfisher-converter.mjs`, then point `vis secrets --config` at the result."
+            "Convert {name} to gitleaks-shaped JSON using `packages/tooling/secret-scanner/scripts/kingfisher-converter.mjs`, then point `vis secrets --rules-config` at the result."
         ));
     }
 
@@ -420,7 +420,6 @@ fn flow(context: &Context, plan: &mut Plan) -> Result<(), Declined> {
 
 #[cfg(test)]
 mod tests {
-
     use super::super::tool::{plan_flow, test_workspace};
     use super::*;
 

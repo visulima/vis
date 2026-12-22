@@ -10,9 +10,11 @@ import {
     checkoutPaths,
     getFiles,
     getIntentToAddPaths,
+    getMergeOwnPaths,
     getPartiallyStagedFiles,
     getUntrackedFiles,
     removeFromIndex,
+    splitMergeIncoming,
     updateIndexAgain,
 } from "./diff";
 import { assertGitVersion, getGitDirectory, getWorkTree, git, headTreeSha, isGitRepo, writeIndexTree } from "./exec";
@@ -34,6 +36,9 @@ export class GitWorkflow {
     public stagedFiles: string[] = [];
 
     public partiallyStaged: string[] = [];
+
+    /** Staged files left out because a merge in progress brought them in from the merged branch (0 outside a merge). */
+    public mergeIncomingSkipped = 0;
 
     public workTree = "";
 
@@ -104,7 +109,21 @@ export class GitWorkflow {
         // `git diff --name-only` and `git status --porcelain` both emit paths relative to cwd, and `diff.relative=true`
         // in a runner's global config (observed on GitHub Actions) makes a subdir cwd silently strip the prefix —
         // see the "subdirectory of the repo" integration test, which staged `pkg/child/a.txt` but received `a.txt`.
-        this.stagedFiles = await getFiles({ cwd: this.workTree, diff: this.options.diff, diffFilter: this.options.diffFilter, workTree: this.workTree });
+        const allStagedFiles = await getFiles({ cwd: this.workTree, diff: this.options.diff, diffFilter: this.options.diffFilter, workTree: this.workTree });
+
+        // A merge commit stages the whole incoming diff. Only the merge's own changes (conflict resolutions, manual edits) are checked;
+        // `--diff` runs compare a git range, not the index, so the merge filter does not apply there.
+        const mergeOwn = this.options.diff === undefined ? await getMergeOwnPaths(this.workTree) : null;
+
+        if (mergeOwn === null) {
+            this.stagedFiles = allStagedFiles;
+        } else {
+            const split = splitMergeIncoming(allStagedFiles, mergeOwn, this.workTree);
+
+            this.stagedFiles = split.kept;
+            this.mergeIncomingSkipped = split.skipped;
+        }
+
         this.partiallyStaged = this.stagedFiles.length === 0 ? [] : await getPartiallyStagedFiles(this.workTree);
 
         this.snapshotMergeState();

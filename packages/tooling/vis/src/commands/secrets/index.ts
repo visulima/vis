@@ -3,7 +3,7 @@ import { defineCommand } from "@visulima/cerebro";
 
 import { negatable } from "../../util/negatable-option";
 
-const secretsOptionDefinitions = {
+export const secretsOptionDefinitions = {
     affected: {
         defaultValue: false,
         description: "Scan only projects affected by the current branch",
@@ -23,10 +23,6 @@ const secretsOptionDefinitions = {
     concurrency: {
         description: "Rayon worker threads (0 / omit = auto)",
         type: Number,
-    },
-    config: {
-        description: "Path to a JSON config (gitleaks-compatible shape). Defaults to the bundled ruleset.",
-        type: String,
     },
     "dry-run": {
         defaultValue: false,
@@ -160,7 +156,7 @@ const secretsOptionDefinitions = {
     },
     "no-extend-bundled": {
         defaultValue: false,
-        description: "With --config, do not merge on top of the bundled ruleset — replace it.",
+        description: "With --rules-config, do not merge on top of the bundled ruleset — replace it.",
         type: Boolean,
     },
     "no-gitignore": {
@@ -203,6 +199,11 @@ const secretsOptionDefinitions = {
         description:
             "Also write a report file as <format>=<path> (repeatable), e.g. --report sarif=secrets.sarif --report csv=secrets.csv. Formats as --format. Files are created mode 0600 unless findings are masked (--no-redact reveals them); --history reports are always owner-only, as commit messages are not masked.",
         multiple: true,
+        type: String,
+    },
+    "rules-config": {
+        description:
+            "Path to a scanner rules file (JSON, gitleaks-compatible shape) that extends the bundled ruleset, or replaces it with --no-extend-bundled. Not the vis config: that is the global --config.",
         type: String,
     },
     secretlintignore: {
@@ -273,7 +274,7 @@ const secrets = defineCommand({
         ["vis secrets --validate --only-verified", "Live-verify each finding against its provider (one HTTP call per finding)"],
         ["vis secrets --exclude 'dist/**' --exclude-from .secretsignore", "Extra gitignore-syntax exclusions for the walker"],
         ["vis secrets --secretlintignore config/secrets.ignore", "Add a .secretlintignore file alongside the auto-discovered one"],
-        ["vis secrets --config ./leaks.json --no-extend-bundled", "Use only the supplied config, skip the bundled ruleset"],
+        ["vis secrets --rules-config ./leaks.json --no-extend-bundled", "Use only the supplied rules file, skip the bundled ruleset"],
         ["vis secrets --concurrency 4", "Cap the rayon thread pool (0 / omit = auto)"],
         ["vis secrets --baseline .secrets-baseline.json", "Suppress known findings; print diff vs. baseline"],
         ["vis secrets --update-baseline", "Merge current findings into the baseline (use --replace-baseline to overwrite)"],

@@ -73,6 +73,14 @@
     ],
     "ruleOverrides": [
         {
+            "id": "pypi-upload-token",
+            "regex": "pypi-AgEIcHlwaS5vcmc[0-9A-Za-z_-]{50,1000}"
+        },
+        {
+            "id": "vault-batch-token",
+            "regex": "\\b(hvb\\.[0-9A-Za-z_-]{138,300})(?:[\\x60'\"\\s;]|\\\\[nr]|$)"
+        },
+        {
             "id": "github-app-token",
             "upstream": "https://github.com/gitleaks/gitleaks/pull/2193",
             "regex": "(?:ghu_[0-9a-zA-Z]{36}|ghs_(?:[0-9a-zA-Z]{36}|[0-9]+_eyJ[a-zA-Z0-9_-]+\\.[a-zA-Z0-9_-]+\\.[a-zA-Z0-9_-]+))"
@@ -152,6 +160,22 @@
                     "paths": ["(?i)\\.(?:ya?ml|json)$"]
                 }
             ]
+        }
+    ],
+    "kingfisherRuleOverrides": [
+        {
+            "id": "kingfisher.generic.5",
+            "allowlists": [
+                {
+                    "description": "Camel-case identifiers with no digits or symbols (confirmPassword, t.resetPasswordOtpDescription) are prop and key names, not passwords (#407).",
+                    "regexTarget": "secret",
+                    "regexes": ["^(?:[A-Za-z_]+\\.)*[a-z_]+(?:[A-Z][a-z]+)+$"]
+                }
+            ]
+        },
+        {
+            "id": "kingfisher.s3uri.1",
+            "defaultEnabled": false
         }
     ]
 }

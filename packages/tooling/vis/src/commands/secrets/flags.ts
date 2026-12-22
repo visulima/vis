@@ -13,7 +13,6 @@ export interface SecretsFlags {
     all?: boolean;
     baseline?: string;
     concurrency?: number;
-    config?: string;
     dryRun?: boolean;
     enableRule?: RepeatableString;
     exclude?: RepeatableString;
@@ -46,6 +45,7 @@ export interface SecretsFlags {
     redact?: boolean;
     replaceBaseline?: boolean;
     report?: RepeatableString;
+    rulesConfig?: string;
     secretlintignore?: RepeatableString | false;
     since?: string;
     staged?: boolean;
@@ -168,7 +168,7 @@ export const resolveScanOptions = (flags: SecretsFlags, visSecrets: VisSecretsCo
     const excludeFromFlag = toArray(flags.excludeFrom).map((p) => resolve(root, p));
     const configExcludeFrom = cfg.walk?.excludeFromFiles?.map((p) => resolve(root, p));
     const baselinePath = resolvePath(flags.baseline) ?? resolvePath(cfg.baseline);
-    const configPath = resolvePath(flags.config) ?? resolvePath(cfg.config?.path);
+    const configPath = resolvePath(flags.rulesConfig) ?? resolvePath(cfg.config?.path);
     const minConfidence = validateConfidence(flags.minConfidence ?? cfg.config?.minConfidence);
     const secretlintFromFlag = toArray(flags.secretlintignore).map((path) => resolve(root, path));
     let secretlintIgnore: ScanOptions["secretlintIgnore"];
