@@ -2012,6 +2012,42 @@ const hookMayRunNatively = (platform, environment, args, cwd, interactive, holds
     return outputSettingsAreDefault(environment) && hookShapeIsNative(args);
 };
 
+// Whether `vis hook add` can pass the binary's native gate (`parse` and `plan` in `hook/add.rs`): a unix CI run off a terminal with none of
+// the output settings, at most one plain target word (`secrets` or the user's typo of it, which the binary prints the message for) and at most
+// one `--hooks-dir` with a plain relative path, in either order. The binary re-checks everything, including the workspace root, the config and the hook file, so this only skips the extra
+// process for a call it would delegate anyway. Windows stays in Node.
+const HOOK_ADD_TARGET = /^[A-Z][\w-]*$/i;
+
+const hookAddTargetIsNative = (word) => HOOK_ADD_TARGET.test(word) && !HOOKS_DIRECTORY_RESERVED.has(word.toLowerCase());
+
+const hookAddShapeIsNative = (flags) => {
+    const directories = [];
+    const targets = [];
+
+    for (let index = 0; index < flags.length; index += 1) {
+        const token = flags[index];
+
+        if (token === "--hooks-dir") {
+            directories.push(flags[index + 1]);
+            index += 1;
+        } else if (token.startsWith("--hooks-dir=")) {
+            directories.push(token.slice("--hooks-dir=".length));
+        } else {
+            targets.push(token);
+        }
+    }
+
+    return directories.length <= 1 && directories.every((directory) => hooksDirectoryIsNative(directory)) && targets.length <= 1 && targets.every((word) => hookAddTargetIsNative(word));
+};
+
+const hookAddMayRunNatively = (platform, environment, args, interactive) => {
+    if (platform === "win32" || interactive || !inCi(environment) || nodeWarnsAboutColour(environment) || !outputSettingsAreDefault(environment)) {
+        return false;
+    }
+
+    return hookAddShapeIsNative(args.slice(2));
+};
+
 // Whether `vis staged` can pass the binary's native gate (`args::parse` and `prepare` in `staged/`): the options it
 // reads (`--quiet`, `--verbose`, `--relative`, `--revert`, `--no-stash`, `--concurrent false|<n>`, `--diff <range>`), at
 // the root of a pnpm workspace in a CI context off a terminal, and a run that cannot end in the stack trace Node prints
@@ -2145,42 +2181,63 @@ const advisoriesPruneMayRunNatively = (platform, environment, args, cwd, interac
 const DOCKER_VALUE_FLAGS = { init: ["--focus", "--node"], prune: ["--context"] };
 const DOCKER_BOOLEAN_FLAGS = { init: ["--dry-run", "--force"], prune: [] };
 
-const dockerFlagsAreNative = (subcommand, flags) => {
-    const seen = new Set();
-    let positional = false;
+const dockerValueIsNative = (value) => value !== undefined && value !== "" && !value.startsWith("-");
 
-    for (let index = 0; index < flags.length; index += 1) {
-        const token = flags[index];
-        const equals = token.indexOf("=");
-        const name = equals === -1 ? token : token.slice(0, equals);
+// Reads the flag at `index`: the index after it, `false` for a value the binary does not read, `undefined` when the token is no flag it reads
+// (a flag given twice, a boolean with a value, anything else), which the caller takes as the one positional or refuses.
+const takeDockerFlag = (subcommand, flags, index, seen) => {
+    const token = flags[index];
+    const equals = token.indexOf("=");
+    const name = equals === -1 ? token : token.slice(0, equals);
 
-        if (DOCKER_BOOLEAN_FLAGS[subcommand].includes(name) && equals === -1 && !seen.has(name)) {
-            seen.add(name);
+    if (seen.has(name)) {
+        return undefined;
+    }
 
-            continue;
-        }
+    if (DOCKER_BOOLEAN_FLAGS[subcommand].includes(name) && equals === -1) {
+        seen.add(name);
 
-        if (DOCKER_VALUE_FLAGS[subcommand].includes(name) && !seen.has(name)) {
-            seen.add(name);
+        return index + 1;
+    }
 
-            if (equals === -1) {
-                index += 1;
-            }
+    if (DOCKER_VALUE_FLAGS[subcommand].includes(name)) {
+        seen.add(name);
 
-            const value = equals === -1 ? flags[index] : token.slice(equals + 1);
+        const separate = equals === -1;
+        const value = separate ? flags[index + 1] : token.slice(equals + 1);
 
-            if (value === undefined || value === "" || value.startsWith("-")) {
-                return false;
-            }
-
-            continue;
-        }
-
-        if (subcommand !== "init" || token.startsWith("-") || positional) {
+        if (!dockerValueIsNative(value)) {
             return false;
         }
 
-        positional = true;
+        return separate ? index + 2 : index + 1;
+    }
+
+    return undefined;
+};
+
+const dockerFlagsAreNative = (subcommand, flags) => {
+    const seen = new Set();
+    let positional = false;
+    let index = 0;
+
+    while (index < flags.length) {
+        const next = takeDockerFlag(subcommand, flags, index, seen);
+
+        if (next === false) {
+            return false;
+        }
+
+        if (next === undefined) {
+            if (subcommand !== "init" || flags[index].startsWith("-") || positional) {
+                return false;
+            }
+
+            positional = true;
+            index += 1;
+        } else {
+            index = next;
+        }
     }
 
     return true;
@@ -2412,10 +2469,14 @@ const NATIVE_SHAPE_GATES = new Map([
     ["graph", ({ args, environment, interactive, platform }) => helpOrNative(args, () => graphMayRunNatively(platform, environment, args, interactive))],
     // `hook list`, `hook validate` (which the binary answers only when it has nothing to report), `hook install` and `hook uninstall` (one checkout, nothing else
     // claiming the hooks; the binary hands the rest to Node before it writes anything); `hook run` is native for every shape (`alwaysNative`) and the other `hook`
-    // subcommands are Node's.
+    // subcommands are Node's. `hook add` (`hook/add.rs`) answers its two user mistakes, the notices and the one write of the hook file.
     [
         "hook",
         ({ args, cwd, environment, holdsMarker, interactive, platform, subcommand }) => {
+            if (subcommand === "add") {
+                return helpOrNative(args, () => hookAddMayRunNatively(platform, environment, args, interactive));
+            }
+
             if (subcommand !== "list" && subcommand !== "validate" && subcommand !== "install" && subcommand !== "uninstall") {
                 return undefined;
             }

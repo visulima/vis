@@ -154,7 +154,7 @@ fn skip_in_ci(root: &Path, directory: &str) -> Option<bool> {
 
 /// `writeFileSync(path, contents, { mode })`: the file is opened for writing and truncated, created with `mode` (less the
 /// umask) when it is new, and keeps its mode when it is not.
-fn write_file(path: &Path, contents: &str, mode: u32) -> io::Result<()> {
+pub(super) fn write_file(path: &Path, contents: &str, mode: u32) -> io::Result<()> {
     OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(path)?.write_all(contents.as_bytes())
 }
 

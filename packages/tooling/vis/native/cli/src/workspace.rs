@@ -325,7 +325,8 @@ fn packages_key_rest(trimmed: &str) -> Option<&str> {
 /// that form, so the native side delegates to Node rather than fall through to `package.json`. A `#` after the colon
 /// starts a comment and leaves the block list below it in place.
 fn declares_inline_packages(text: &str) -> bool {
-    text.split('\n').any(|line| packages_key_rest(line.trim()).is_some_and(|rest| !rest.is_empty() && !rest.starts_with('#')))
+    text.split('\n')
+        .any(|line| packages_key_rest(line.trim()).is_some_and(|rest| !rest.is_empty() && !rest.starts_with('#')))
 }
 
 /// Port of `readWorkspaceYamlPatterns`: a line scanner, not a YAML parser. It reads the
