@@ -82,6 +82,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             [["secrets", "--hooks-dir=ci/hooks"], "ci/hooks"],
             [["--hooks-dir", "a/b/c/d", "secrets"], "a/b/c/d"],
             [["--hooks-dir=_hooks.d", "secrets"], "_hooks.d"],
+            [["secrets", "--hooks-dir=a..b"], "a..b"],
         ])("in the directory given as %j", (args, directory) => {
             expect.hasAssertions();
 
@@ -359,6 +360,8 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
                 ["secrets", "--hooks-dir", "a", "--hooks-dir", "b"],
                 ["secrets", "--hooks-dir", "../x"],
                 ["secrets", "--hooks-dir", "a/../b"],
+                ["secrets", "--hooks-dir", "hooks/"],
+                ["secrets", "--hooks-dir", "./hooks"],
                 ["secrets", "--hooks-dir", "/abs"],
                 ["secrets", "--hooks-dir", "1"],
                 ["secrets", "--force"],
