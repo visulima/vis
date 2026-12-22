@@ -653,6 +653,7 @@ mod tls_stub {
     }
 
     /// A TLS server on 127.0.0.1 with a fresh self-signed certificate for that address.
+    #[allow(deprecated, reason = "the ring provider lacks post-quantum groups, which a loopback test does not need")]
     pub fn spawn_tls(body: &'static str) -> TlsStub {
         let generated = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
         let provider = Arc::new(rustls::crypto::ring::default_provider());

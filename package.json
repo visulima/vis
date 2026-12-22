@@ -3,7 +3,7 @@
     "private": true,
     "description": "Standalone workspace for @visulima/vis and the native packages it builds on",
     "license": "MIT",
-    "packageManager": "pnpm@11.28.2",
+    "packageManager": "pnpm@11.29.1",
     "engines": {
         "node": "^22.14.0 || >=24.10.0"
     },

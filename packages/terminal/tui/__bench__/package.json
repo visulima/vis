@@ -8,7 +8,7 @@
     },
     "dependencies": {
         "@jrichman/ink": "7.1.0",
-        "@visulima/tui": "workspace:*",
+        "@visulima/tui": "workspace:^5.1.0-next.2",
         "diff": "catalog:prod",
         "ink": "8.0.0",
         "marked": "catalog:dev",

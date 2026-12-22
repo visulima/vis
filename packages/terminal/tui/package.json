@@ -397,14 +397,14 @@
         }
     },
     "optionalDependencies": {
-        "@visulima/tui-binding-darwin-arm64": "workspace:*",
-        "@visulima/tui-binding-darwin-x64": "workspace:*",
-        "@visulima/tui-binding-linux-arm64-gnu": "workspace:*",
-        "@visulima/tui-binding-linux-arm64-musl": "workspace:*",
-        "@visulima/tui-binding-linux-x64-gnu": "workspace:*",
-        "@visulima/tui-binding-linux-x64-musl": "workspace:*",
-        "@visulima/tui-binding-win32-arm64-msvc": "workspace:*",
-        "@visulima/tui-binding-win32-x64-msvc": "workspace:*"
+        "@visulima/tui-binding-darwin-arm64": "workspace:^0.0.1",
+        "@visulima/tui-binding-darwin-x64": "workspace:^0.0.1",
+        "@visulima/tui-binding-linux-arm64-gnu": "workspace:^0.0.1",
+        "@visulima/tui-binding-linux-arm64-musl": "workspace:^0.0.1",
+        "@visulima/tui-binding-linux-x64-gnu": "workspace:^0.0.1",
+        "@visulima/tui-binding-linux-x64-musl": "workspace:^0.0.1",
+        "@visulima/tui-binding-win32-arm64-msvc": "workspace:^0.0.1",
+        "@visulima/tui-binding-win32-x64-msvc": "workspace:^0.0.1"
     },
     "engines": {
         "node": "^22.14.0 || >=24.10.0"
