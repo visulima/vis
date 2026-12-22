@@ -280,7 +280,8 @@ fn migrate_baseline(context: &Context, plan: &mut Plan, name: &str) -> Result<()
 /// `rewriteScripts`.
 fn rewrite_scripts(context: &Context, plan: &mut Plan, rules: Option<&str>) -> Result<(), Declined> {
     let Some(mut manifest) = read_manifest(&context.root)? else { return Ok(()) };
-    let replacement = rules.map_or_else(|| "vis secrets".to_owned(), |name| format!("vis secrets --rules-config {name}"));
+    let replacement =
+        rules.map_or_else(|| "vis secrets".to_owned(), |name| format!("vis secrets --rules-config {name}"));
     let mut changed = false;
 
     if let Some(scripts) = object_field(&mut manifest.doc, "scripts", "a package.json whose scripts are not an object")?
@@ -344,8 +345,10 @@ fn rewrite_scripts(context: &Context, plan: &mut Plan, rules: Option<&str>) -> R
 
 /// `rewriteHooks`.
 fn rewrite_hooks(context: &Context, plan: &mut Plan, rules: Option<&str>) -> Result<(), Declined> {
-    let replacement =
-        rules.map_or_else(|| "vis secrets --staged".to_owned(), |name| format!("vis secrets --staged --rules-config {name}"));
+    let replacement = rules.map_or_else(
+        || "vis secrets --staged".to_owned(),
+        |name| format!("vis secrets --staged --rules-config {name}"),
+    );
 
     for relative in HOOKS {
         let path = context.root.join(relative);

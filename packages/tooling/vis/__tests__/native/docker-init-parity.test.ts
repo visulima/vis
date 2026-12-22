@@ -117,7 +117,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("overwrites an existing file with --force and keeps its mode", () => {
             expect.hasAssertions();
 
-            const result = suite.expectParity(existing, ["--force", "--focus=app"], {}, { prepare: (side) => chmodSync(join(side.root, "Dockerfile"), 0o600) });
+            const result = suite.expectParity(existing, ["--force", "--focus=app"], {}, { prepare: (side) => { chmodSync(join(side.root, "Dockerfile"), 0o600); } });
 
             expect(result.stdout).toContain("Created ");
         });
@@ -227,7 +227,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("onto a file it may not write", () => {
             expect.hasAssertions();
 
-            decline({ workspace: { Dockerfile: "x" } }, ["--force"], {}, { prepare: (side) => chmodSync(join(side.root, "Dockerfile"), 0o444) });
+            decline({ workspace: { Dockerfile: "x" } }, ["--force"], {}, { prepare: (side) => { chmodSync(join(side.root, "Dockerfile"), 0o444); } });
         });
 
         it("into a directory it may not write", () => {

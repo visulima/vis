@@ -2181,42 +2181,63 @@ const advisoriesPruneMayRunNatively = (platform, environment, args, cwd, interac
 const DOCKER_VALUE_FLAGS = { init: ["--focus", "--node"], prune: ["--context"] };
 const DOCKER_BOOLEAN_FLAGS = { init: ["--dry-run", "--force"], prune: [] };
 
-const dockerFlagsAreNative = (subcommand, flags) => {
-    const seen = new Set();
-    let positional = false;
+const dockerValueIsNative = (value) => value !== undefined && value !== "" && !value.startsWith("-");
 
-    for (let index = 0; index < flags.length; index += 1) {
-        const token = flags[index];
-        const equals = token.indexOf("=");
-        const name = equals === -1 ? token : token.slice(0, equals);
+// Reads the flag at `index`: the index after it, `false` for a value the binary does not read, `undefined` when the token is no flag it reads
+// (a flag given twice, a boolean with a value, anything else), which the caller takes as the one positional or refuses.
+const takeDockerFlag = (subcommand, flags, index, seen) => {
+    const token = flags[index];
+    const equals = token.indexOf("=");
+    const name = equals === -1 ? token : token.slice(0, equals);
 
-        if (DOCKER_BOOLEAN_FLAGS[subcommand].includes(name) && equals === -1 && !seen.has(name)) {
-            seen.add(name);
+    if (seen.has(name)) {
+        return undefined;
+    }
 
-            continue;
-        }
+    if (DOCKER_BOOLEAN_FLAGS[subcommand].includes(name) && equals === -1) {
+        seen.add(name);
 
-        if (DOCKER_VALUE_FLAGS[subcommand].includes(name) && !seen.has(name)) {
-            seen.add(name);
+        return index + 1;
+    }
 
-            if (equals === -1) {
-                index += 1;
-            }
+    if (DOCKER_VALUE_FLAGS[subcommand].includes(name)) {
+        seen.add(name);
 
-            const value = equals === -1 ? flags[index] : token.slice(equals + 1);
+        const separate = equals === -1;
+        const value = separate ? flags[index + 1] : token.slice(equals + 1);
 
-            if (value === undefined || value === "" || value.startsWith("-")) {
-                return false;
-            }
-
-            continue;
-        }
-
-        if (subcommand !== "init" || token.startsWith("-") || positional) {
+        if (!dockerValueIsNative(value)) {
             return false;
         }
 
-        positional = true;
+        return separate ? index + 2 : index + 1;
+    }
+
+    return undefined;
+};
+
+const dockerFlagsAreNative = (subcommand, flags) => {
+    const seen = new Set();
+    let positional = false;
+    let index = 0;
+
+    while (index < flags.length) {
+        const next = takeDockerFlag(subcommand, flags, index, seen);
+
+        if (next === false) {
+            return false;
+        }
+
+        if (next === undefined) {
+            if (subcommand !== "init" || flags[index].startsWith("-") || positional) {
+                return false;
+            }
+
+            positional = true;
+            index += 1;
+        } else {
+            index = next;
+        }
     }
 
     return true;

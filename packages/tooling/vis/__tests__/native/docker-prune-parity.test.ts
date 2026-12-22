@@ -132,9 +132,9 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             const nested = {
                 ...scaffolded(["app"]).workspace,
-                "pnpm-workspace.yaml": 'packages:\n  - "packages/**"\n',
                 "packages/lib/inner/package.json": pkg("inner"),
                 "packages/lib/inner/src/x.ts": "x",
+                "pnpm-workspace.yaml": 'packages:\n  - "packages/**"\n',
             };
 
             expect(suite.expectParity({ workspace: nested }, []).stdout).toBe("Pruned 3 unfocused project(s)\n");
@@ -244,14 +244,14 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect.hasAssertions();
 
             decline(scaffolded(["app"], { "vis.config.ts": "export default { ...process.env.X };\n" }), []);
-            decline(scaffolded(["app"], { "vis.config.ts": 'export default { python: { discover: true } };\n' }), []);
+            decline(scaffolded(["app"], { "vis.config.ts": "export default { python: { discover: true } };\n" }), []);
             decline(scaffolded(["app"], { "vis.config.ts": 'export default { runtime: "node" };\n' }), []);
         });
 
         it("in a workspace of another kind", () => {
             expect.hasAssertions();
 
-            decline(scaffolded(["app"], { "Cargo.toml": '[workspace]\nmembers = []\n' }), []);
+            decline(scaffolded(["app"], { "Cargo.toml": "[workspace]\nmembers = []\n" }), []);
             decline(scaffolded(["app"], { "project.json": '{"name":"root"}\n' }), []);
             decline(scaffolded(["app"], { "pnpm-workspace.yaml": 'packages:\n  - "packages/!(lib)"\n' }), []);
         });
