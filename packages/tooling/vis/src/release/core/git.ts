@@ -936,9 +936,10 @@ const pnpmRepositoryCode = async (ctx: GitContext, rev: string): Promise<string[
 
         if (blob.exitCode !== 0) {
             reasons.push(`${path} could not be read`);
-        } else if (path === ".npmrc") {
+        } else if (name === ".npmrc") {
+            // An INI file at any depth: a project-level one is read when lockfiles are per project.
             if (NPMRC_PNPMFILE_RE.test(blob.stdout)) {
-                reasons.push("a pnpmfile setting in .npmrc");
+                reasons.push(`a pnpmfile setting in ${path}`);
             }
         } else {
             reasons.push(...(await yamlKeysSet(blob.stdout, PNPM_CODE_SETTINGS, path)));

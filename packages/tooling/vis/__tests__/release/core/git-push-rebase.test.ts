@@ -255,6 +255,49 @@ describe.skipIf(process.platform === "win32")(pushBranchWithRebase, () => {
         ).rejects.toThrow(/packages\/a\/\.pnpmfile\.cjs/);
     });
 
+    it("does not regenerate the lockfile when a nested .npmrc sets a pnpmfile", async () => {
+        expect.hasAssertions();
+
+        git(repo.other, "pull", "-q", "--rebase", "origin", "main");
+        mkdirSync(join(repo.other, "packages", "a"), { recursive: true });
+        commitFile(repo.other, "packages/a/.npmrc", "global-pnpmfile=hooks.cjs\n", "chore: project npmrc");
+        git(repo.other, "push", "-q", "origin", "HEAD:refs/heads/main");
+        let synced = false;
+
+        await expect(
+            pushBranchWithRebase({ cwd: repo.work, runner: createShellRunner() }, "main", {
+                packageManager: "pnpm",
+                retries: 1,
+                source: repo.source,
+                syncLockfile: async () => {
+                    synced = true;
+                },
+            }),
+        ).rejects.toThrow(/a pnpmfile setting in packages\/a\/\.npmrc/);
+        expect(synced).toBe(false);
+    });
+
+    it("regenerates the lockfile when a nested .npmrc only holds a scoped registry", async () => {
+        expect.hasAssertions();
+
+        git(repo.other, "pull", "-q", "--rebase", "origin", "main");
+        mkdirSync(join(repo.other, "packages", "a"), { recursive: true });
+        commitFile(repo.other, "packages/a/.npmrc", "@scope:registry=https://registry.example.com/\n", "chore: scoped registry");
+        git(repo.other, "push", "-q", "origin", "HEAD:refs/heads/main");
+        let synced = false;
+
+        await pushBranchWithRebase({ cwd: repo.work, runner: createShellRunner() }, "main", {
+            packageManager: "pnpm",
+            retries: 1,
+            source: repo.source,
+            syncLockfile: async () => {
+                synced = true;
+            },
+        });
+
+        expect(synced).toBe(true);
+    });
+
     it("does not regenerate the lockfile when the checkout holds an uncommitted pnpmfile", async () => {
         expect.hasAssertions();
 
