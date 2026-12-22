@@ -2053,6 +2053,52 @@ const shimStatusMayRunNatively = (platform, environment, args, cwd, interactive,
     return outputSettingsAreDefault(environment) && args.length === 2;
 };
 
+// Whether `vis advisories prune` can pass the binary's native gate (`parse` and `plan` in `advisories_prune.rs`): `--db <path>` with `--force` and
+// `--format json|table`, each at most once and nothing else, at the root of a pnpm workspace in a CI context off a terminal where pail's layout is
+// decidable (the warning and the hint are pail blocks). The path is printable ASCII without spaces and does not start with a dash. Without `--db` the
+// handler creates and reads the cache directory, which stays in Node. The binary re-checks everything, including the four files it would remove, and hands
+// a shape it cannot reproduce to Node before it removes anything; this only skips the extra process when it would delegate anyway. Windows stays in Node.
+const advisoriesPruneValueIsPath = (value) => value.length > 0 && [...value].every((character) => character > " " && character <= "~");
+
+const advisoriesPruneShapeIsNative = (words) => {
+    const seen = new Set();
+
+    for (let index = 0; index < words.length;) {
+        if (words[index] === "--force" && !seen.has("--force")) {
+            seen.add("--force");
+            index += 1;
+
+            continue;
+        }
+
+        const name = ["--db", "--format"].find((candidate) => optionValue(words, index, candidate) !== undefined);
+        const given = name === undefined ? undefined : optionValue(words, index, name);
+
+        if (given === undefined || given === false || seen.has(name)) {
+            return false;
+        }
+
+        const [value, next] = given;
+
+        if (name === "--db" ? !advisoriesPruneValueIsPath(value) : value !== "json" && value !== "table") {
+            return false;
+        }
+
+        seen.add(name);
+        index = next;
+    }
+
+    return seen.has("--db");
+};
+
+const advisoriesPruneMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) => {
+    if (platform === "win32" || interactive || !inCi(environment) || !cwdIsRoot(environment, cwd, holdsMarker) || !pailOutputIsDecidable(environment, args)) {
+        return false;
+    }
+
+    return outputSettingsAreDefault(environment) && advisoriesPruneShapeIsNative(args.slice(2));
+};
+
 // Whether `vis migrate verify` can pass the binary's native gate (`answer` in `migrate/verify.rs`): exactly `migrate verify`, at the root of a pnpm workspace in a CI
 // context off a terminal. The handler prints through the plain `console` of the cerebro toolbox, not through pail, so the colour, the `TERM` and the width of the
 // environment change nothing in its output; only the Node runtime's own colour warning does. The binary re-checks everything, including the config and the
@@ -2219,6 +2265,17 @@ const alwaysNative = (command, subcommand, args, environment) => {
 // which costs a second Node boot. The notes name the binary's module for each command.
 const NATIVE_SHAPE_GATES = new Map([
     ["add", ({ args, environment, interactive, platform }) => helpOrNative(args, () => addMayRunNatively(platform, environment, args, interactive))],
+    // `advisories prune --db <path>` (`advisories_prune.rs`); `advisories bloom status` is routed by `alwaysNative` and the other `advisories` subcommands are Node's.
+    [
+        "advisories",
+        ({ args, cwd, environment, holdsMarker, interactive, platform, subcommand }) => {
+            if (subcommand !== "prune") {
+                return undefined;
+            }
+
+            return helpOrNative(args, () => advisoriesPruneMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker));
+        },
+    ],
     // `affected <target> --sparse-checkout`.
     ["affected", ({ args, environment, interactive, platform }) => helpOrNative(args, () => affectedMayRunNatively(platform, environment, args, interactive))],
     // `attest <subject>` for a run with no OIDC token (Node skips signing); `attest verify` stays in Node.
