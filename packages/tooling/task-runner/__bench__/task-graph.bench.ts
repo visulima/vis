@@ -11,7 +11,7 @@
  * fast even on large graphs. Nx and Turborepo use similar
  * topological scheduling.
  */
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { filterAffectedTasks } from "../src/affected";
 import { toGraphAscii, toGraphJson, toGraphvizDot } from "../src/graph-visualizer";
@@ -26,16 +26,22 @@ describe("walkTaskGraph - linear chain", () => {
     const medium = buildTaskGraph(50);
     const large = buildTaskGraph(200);
 
-    bench("10 tasks", () => {
-        walkTaskGraph(small, () => {});
+    test("10 tasks", async ({ bench }) => {
+        await bench("10 tasks", () => {
+            walkTaskGraph(small, () => {});
+        }).run();
     });
 
-    bench("50 tasks", () => {
-        walkTaskGraph(medium, () => {});
+    test("50 tasks", async ({ bench }) => {
+        await bench("50 tasks", () => {
+            walkTaskGraph(medium, () => {});
+        }).run();
     });
 
-    bench("200 tasks", () => {
-        walkTaskGraph(large, () => {});
+    test("200 tasks", async ({ bench }) => {
+        await bench("200 tasks", () => {
+            walkTaskGraph(large, () => {});
+        }).run();
     });
 });
 
@@ -90,16 +96,22 @@ describe("walkTaskGraph - diamond graph", () => {
     const medium = buildDiamondGraph(5, 10); // 50 tasks
     const large = buildDiamondGraph(5, 40); // 200 tasks
 
-    bench("15 tasks (3×5)", () => {
-        walkTaskGraph(small, () => {});
+    test("15 tasks (3×5)", async ({ bench }) => {
+        await bench("15 tasks (3×5)", () => {
+            walkTaskGraph(small, () => {});
+        }).run();
     });
 
-    bench("50 tasks (5×10)", () => {
-        walkTaskGraph(medium, () => {});
+    test("50 tasks (5×10)", async ({ bench }) => {
+        await bench("50 tasks (5×10)", () => {
+            walkTaskGraph(medium, () => {});
+        }).run();
     });
 
-    bench("200 tasks (5×40)", () => {
-        walkTaskGraph(large, () => {});
+    test("200 tasks (5×40)", async ({ bench }) => {
+        await bench("200 tasks (5×40)", () => {
+            walkTaskGraph(large, () => {});
+        }).run();
     });
 });
 
@@ -124,24 +136,32 @@ describe("findCycle", () => {
         },
     };
 
-    bench("acyclic 50 tasks (no cycle)", () => {
-        findCycle(acyclic50);
+    test("acyclic 50 tasks (no cycle)", async ({ bench }) => {
+        await bench("acyclic 50 tasks (no cycle)", () => {
+            findCycle(acyclic50);
+        }).run();
     });
 
-    bench("acyclic 200 tasks (no cycle)", () => {
-        findCycle(acyclic200);
+    test("acyclic 200 tasks (no cycle)", async ({ bench }) => {
+        await bench("acyclic 200 tasks (no cycle)", () => {
+            findCycle(acyclic200);
+        }).run();
     });
 
-    bench("cyclic 3 tasks", () => {
-        findCycle(cyclic);
+    test("cyclic 3 tasks", async ({ bench }) => {
+        await bench("cyclic 3 tasks", () => {
+            findCycle(cyclic);
+        }).run();
     });
 });
 
 describe("findCycles (find all)", () => {
     const acyclic200 = buildTaskGraph(200);
 
-    bench("acyclic 200 tasks", () => {
-        findCycles(acyclic200);
+    test("acyclic 200 tasks", async ({ bench }) => {
+        await bench("acyclic 200 tasks", () => {
+            findCycles(acyclic200);
+        }).run();
     });
 });
 
@@ -150,16 +170,22 @@ describe("findCycles (find all)", () => {
 describe("graph utilities - 200 task graph", () => {
     const graph = buildTaskGraph(200);
 
-    bench("getLeafTasks", () => {
-        getLeafTasks(graph);
+    test("getLeafTasks", async ({ bench }) => {
+        await bench("getLeafTasks", () => {
+            getLeafTasks(graph);
+        }).run();
     });
 
-    bench("getDependentTasks (middle node)", () => {
-        getDependentTasks(graph, "pkg-100:build");
+    test("getDependentTasks (middle node)", async ({ bench }) => {
+        await bench("getDependentTasks (middle node)", () => {
+            getDependentTasks(graph, "pkg-100:build");
+        }).run();
     });
 
-    bench("makeAcyclic", () => {
-        makeAcyclic(graph);
+    test("makeAcyclic", async ({ bench }) => {
+        await bench("makeAcyclic", () => {
+            makeAcyclic(graph);
+        }).run();
     });
 });
 
@@ -168,20 +194,28 @@ describe("graph utilities - 200 task graph", () => {
 describe("graph visualization - 50 tasks", () => {
     const graph = buildTaskGraph(50);
 
-    bench("toGraphvizDot", () => {
-        toGraphvizDot(graph);
+    test("toGraphvizDot", async ({ bench }) => {
+        await bench("toGraphvizDot", () => {
+            toGraphvizDot(graph);
+        }).run();
     });
 
-    bench("toGraphvizDot (grouped by project)", () => {
-        toGraphvizDot(graph, { groupByProject: true });
+    test("toGraphvizDot (grouped by project)", async ({ bench }) => {
+        await bench("toGraphvizDot (grouped by project)", () => {
+            toGraphvizDot(graph, { groupByProject: true });
+        }).run();
     });
 
-    bench("toGraphJson", () => {
-        toGraphJson(graph);
+    test("toGraphJson", async ({ bench }) => {
+        await bench("toGraphJson", () => {
+            toGraphJson(graph);
+        }).run();
     });
 
-    bench("toGraphAscii", () => {
-        toGraphAscii(graph);
+    test("toGraphAscii", async ({ bench }) => {
+        await bench("toGraphAscii", () => {
+            toGraphAscii(graph);
+        }).run();
     });
 });
 
@@ -193,15 +227,21 @@ describe("filterAffectedTasks", () => {
     const affected100 = new Set(Array.from({ length: 100 }, (_, i) => `pkg-${i * 2}`));
     const affectedAll = new Set(Array.from({ length: 200 }, (_, i) => `pkg-${i}`));
 
-    bench("200 tasks, 10 affected", () => {
-        filterAffectedTasks(taskIds200, affected10);
+    test("200 tasks, 10 affected", async ({ bench }) => {
+        await bench("200 tasks, 10 affected", () => {
+            filterAffectedTasks(taskIds200, affected10);
+        }).run();
     });
 
-    bench("200 tasks, 100 affected", () => {
-        filterAffectedTasks(taskIds200, affected100);
+    test("200 tasks, 100 affected", async ({ bench }) => {
+        await bench("200 tasks, 100 affected", () => {
+            filterAffectedTasks(taskIds200, affected100);
+        }).run();
     });
 
-    bench("200 tasks, all affected", () => {
-        filterAffectedTasks(taskIds200, affectedAll);
+    test("200 tasks, all affected", async ({ bench }) => {
+        await bench("200 tasks, all affected", () => {
+            filterAffectedTasks(taskIds200, affectedAll);
+        }).run();
     });
 });

@@ -12,7 +12,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { afterAll, beforeAll, bench, describe } from "vitest";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
 import { computeTaskHash, InProcessTaskHasher } from "../src/task-hasher";
 import type { TaskHashDetails } from "../src/types";
@@ -45,84 +45,96 @@ const makeHashDetails = (nodeCount: number): TaskHashDetails => {
 describe("computeTaskHash - 50 file nodes", () => {
     const details = makeHashDetails(50);
 
-    bench("JS SHA-256 (Nx-style)", () => {
-        const hash = createHash("sha256");
+    test("JS SHA-256 (Nx-style)", async ({ bench }) => {
+        await bench("JS SHA-256 (Nx-style)", () => {
+            const hash = createHash("sha256");
 
-        hash.update(details.command);
+            hash.update(details.command);
 
-        for (const key of Object.keys(details.nodes).sort()) {
-            hash.update(key);
-            hash.update(details.nodes[key] as string);
-        }
-
-        if (details.implicitDeps) {
-            for (const key of Object.keys(details.implicitDeps).sort()) {
+            for (const key of Object.keys(details.nodes).sort()) {
                 hash.update(key);
-                hash.update(details.implicitDeps[key] as string);
+                hash.update(details.nodes[key] as string);
             }
-        }
 
-        if (details.runtime) {
-            for (const key of Object.keys(details.runtime).sort()) {
-                hash.update(key);
-                hash.update(details.runtime[key] as string);
+            if (details.implicitDeps) {
+                for (const key of Object.keys(details.implicitDeps).sort()) {
+                    hash.update(key);
+                    hash.update(details.implicitDeps[key] as string);
+                }
             }
-        }
 
-        hash.digest("hex");
+            if (details.runtime) {
+                for (const key of Object.keys(details.runtime).sort()) {
+                    hash.update(key);
+                    hash.update(details.runtime[key] as string);
+                }
+            }
+
+            hash.digest("hex");
+        }).run();
     });
 
-    bench("computeTaskHash (auto-selects native or JS)", () => {
-        computeTaskHash(details);
+    test("computeTaskHash (auto-selects native or JS)", async ({ bench }) => {
+        await bench("computeTaskHash (auto-selects native or JS)", () => {
+            computeTaskHash(details);
+        }).run();
     });
 });
 
 describe("computeTaskHash - 500 file nodes", () => {
     const details = makeHashDetails(500);
 
-    bench("JS SHA-256 (Nx-style)", () => {
-        const hash = createHash("sha256");
+    test("JS SHA-256 (Nx-style)", async ({ bench }) => {
+        await bench("JS SHA-256 (Nx-style)", () => {
+            const hash = createHash("sha256");
 
-        hash.update(details.command);
+            hash.update(details.command);
 
-        for (const key of Object.keys(details.nodes).sort()) {
-            hash.update(key);
-            hash.update(details.nodes[key] as string);
-        }
-
-        if (details.implicitDeps) {
-            for (const key of Object.keys(details.implicitDeps).sort()) {
+            for (const key of Object.keys(details.nodes).sort()) {
                 hash.update(key);
-                hash.update(details.implicitDeps[key] as string);
+                hash.update(details.nodes[key] as string);
             }
-        }
 
-        hash.digest("hex");
+            if (details.implicitDeps) {
+                for (const key of Object.keys(details.implicitDeps).sort()) {
+                    hash.update(key);
+                    hash.update(details.implicitDeps[key] as string);
+                }
+            }
+
+            hash.digest("hex");
+        }).run();
     });
 
-    bench("computeTaskHash (auto-selects native or JS)", () => {
-        computeTaskHash(details);
+    test("computeTaskHash (auto-selects native or JS)", async ({ bench }) => {
+        await bench("computeTaskHash (auto-selects native or JS)", () => {
+            computeTaskHash(details);
+        }).run();
     });
 });
 
 describe("computeTaskHash - 2000 file nodes", () => {
     const details = makeHashDetails(2000);
 
-    bench("JS SHA-256 (Nx-style)", () => {
-        const hash = createHash("sha256");
+    test("JS SHA-256 (Nx-style)", async ({ bench }) => {
+        await bench("JS SHA-256 (Nx-style)", () => {
+            const hash = createHash("sha256");
 
-        hash.update(details.command);
+            hash.update(details.command);
 
-        for (const key of Object.keys(details.nodes).sort()) {
-            hash.update(key);
-            hash.update(details.nodes[key] as string);
-        }
+            for (const key of Object.keys(details.nodes).sort()) {
+                hash.update(key);
+                hash.update(details.nodes[key] as string);
+            }
 
-        hash.digest("hex");
+            hash.digest("hex");
+        }).run();
     });
 
-    bench("computeTaskHash (auto-selects native or JS)", () => {
-        computeTaskHash(details);
+    test("computeTaskHash (auto-selects native or JS)", async ({ bench }) => {
+        await bench("computeTaskHash (auto-selects native or JS)", () => {
+            computeTaskHash(details);
+        }).run();
     });
 });
 
@@ -139,54 +151,58 @@ describe("InProcessTaskHasher - 10 packages × 50 files", () => {
         cleanupFixture(fixtureDir);
     });
 
-    bench("hash single task (cold)", async () => {
-        const projects: Record<string, { root: string; targets?: Record<string, { command?: string }> }> = {};
+    test("hash single task (cold)", async ({ bench }) => {
+        await bench("hash single task (cold)", async () => {
+            const projects: Record<string, { root: string; targets?: Record<string, { command?: string }> }> = {};
 
-        for (let i = 0; i < 10; i++) {
-            projects[`pkg-${i}`] = {
-                root: `packages/pkg-${i}`,
-                targets: { build: { command: "tsc -b" } },
-            };
-        }
+            for (let i = 0; i < 10; i++) {
+                projects[`pkg-${i}`] = {
+                    root: `packages/pkg-${i}`,
+                    targets: { build: { command: "tsc -b" } },
+                };
+            }
 
-        const hasher = new InProcessTaskHasher({
-            projects,
-            workspaceRoot: fixtureDir,
-        });
+            const hasher = new InProcessTaskHasher({
+                projects,
+                workspaceRoot: fixtureDir,
+            });
 
-        await hasher.hashTask({
-            id: "pkg-5:build",
-            outputs: ["packages/pkg-5/dist"],
-            overrides: {},
-            projectRoot: "packages/pkg-5",
-            target: { project: "pkg-5", target: "build" },
-        });
+            await hasher.hashTask({
+                id: "pkg-5:build",
+                outputs: ["packages/pkg-5/dist"],
+                overrides: {},
+                projectRoot: "packages/pkg-5",
+                target: { project: "pkg-5", target: "build" },
+            });
+        }).run();
     });
 
-    bench("hash all 10 tasks (sequential)", async () => {
-        const projects: Record<string, { root: string; targets?: Record<string, { command?: string }> }> = {};
+    test("hash all 10 tasks (sequential)", async ({ bench }) => {
+        await bench("hash all 10 tasks (sequential)", async () => {
+            const projects: Record<string, { root: string; targets?: Record<string, { command?: string }> }> = {};
 
-        for (let i = 0; i < 10; i++) {
-            projects[`pkg-${i}`] = {
-                root: `packages/pkg-${i}`,
-                targets: { build: { command: "tsc -b" } },
-            };
-        }
+            for (let i = 0; i < 10; i++) {
+                projects[`pkg-${i}`] = {
+                    root: `packages/pkg-${i}`,
+                    targets: { build: { command: "tsc -b" } },
+                };
+            }
 
-        const hasher = new InProcessTaskHasher({
-            projects,
-            workspaceRoot: fixtureDir,
-        });
-
-        for (let i = 0; i < 10; i++) {
-            // eslint-disable-next-line no-await-in-loop
-            await hasher.hashTask({
-                id: `pkg-${i}:build`,
-                outputs: [`packages/pkg-${i}/dist`],
-                overrides: {},
-                projectRoot: `packages/pkg-${i}`,
-                target: { project: `pkg-${i}`, target: "build" },
+            const hasher = new InProcessTaskHasher({
+                projects,
+                workspaceRoot: fixtureDir,
             });
-        }
+
+            for (let i = 0; i < 10; i++) {
+                // eslint-disable-next-line no-await-in-loop
+                await hasher.hashTask({
+                    id: `pkg-${i}:build`,
+                    outputs: [`packages/pkg-${i}/dist`],
+                    overrides: {},
+                    projectRoot: `packages/pkg-${i}`,
+                    target: { project: `pkg-${i}`, target: "build" },
+                });
+            }
+        }).run();
     });
 });

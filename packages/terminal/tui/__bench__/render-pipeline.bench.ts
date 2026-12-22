@@ -1,6 +1,6 @@
 /* eslint-disable import/no-extraneous-dependencies */
 import React from "react";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { LayoutNode } from "../src/react/layout";
 import { TuiReconciler } from "../src/react/reconciler";
@@ -74,12 +74,16 @@ describe("Render Pipeline", () => {
     describe("Mount + Render", () => {
         const mountContext = makeContainer();
 
-        bench("simple tree", () => {
-            doRender(mountContext, simpleTree(0));
+        test("simple tree", async ({ bench }) => {
+            await bench("simple tree", () => {
+                doRender(mountContext, simpleTree(0));
+            }).run();
         });
 
-        bench("complex tree", () => {
-            doRender(mountContext, complexTree(0));
+        test("complex tree", async ({ bench }) => {
+            await bench("complex tree", () => {
+                doRender(mountContext, complexTree(0));
+            }).run();
         });
     });
 
@@ -89,8 +93,10 @@ describe("Render Pipeline", () => {
 
         doRender(simpleContext, simpleTree(0));
 
-        bench("simple tree", () => {
-            doRender(simpleContext, simpleTree(++frameSimple));
+        test("simple tree", async ({ bench }) => {
+            await bench("simple tree", () => {
+                doRender(simpleContext, simpleTree(++frameSimple));
+            }).run();
         });
 
         let frameComplex = 0;
@@ -98,8 +104,10 @@ describe("Render Pipeline", () => {
 
         doRender(complexContext, complexTree(0));
 
-        bench("complex tree", () => {
-            doRender(complexContext, complexTree(++frameComplex));
+        test("complex tree", async ({ bench }) => {
+            await bench("complex tree", () => {
+                doRender(complexContext, complexTree(++frameComplex));
+            }).run();
         });
     });
 });

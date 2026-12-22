@@ -86,8 +86,8 @@
     },
     "dependencies": {
         "@lydell/node-pty": "catalog:dev",
-        "@visulima/humanizer": "4.0.0",
-        "@visulima/path": "5.0.0",
+        "@visulima/humanizer": "4.0.3",
+        "@visulima/path": "5.0.1",
         "nanotar": "catalog:node"
     },
     "devDependencies": {
@@ -96,7 +96,7 @@
         "@anolilab/semantic-release-pnpm": "catalog:dev",
         "@anolilab/semantic-release-preset": "catalog:dev",
         "@arethetypeswrong/cli": "catalog:dev",
-        "@grpc/grpc-js": "1.14.6",
+        "@grpc/grpc-js": "1.14.7",
         "@grpc/proto-loader": "0.8.1",
         "@napi-rs/cli": "catalog:dev",
         "@secretlint/secretlint-rule-preset-recommend": "catalog:lint",

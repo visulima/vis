@@ -32,7 +32,7 @@ describe("core/inline createInlineLoop", () => {
         expect(onStop).toHaveBeenCalledTimes(1);
         // A public ./core API must never kill the host process on stop.
         expect(exitSpy).not.toHaveBeenCalled();
-        expect(process.stdin.pause).toHaveBeenCalled();
+        expect(process.stdin.pause).toHaveBeenCalledWith();
     });
 
     it("detaches its SIGINT handler on stop", () => {

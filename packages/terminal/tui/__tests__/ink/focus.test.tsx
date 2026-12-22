@@ -1,4 +1,5 @@
-import delay from "delay";
+import { setTimeout as delay } from "node:timers/promises";
+
 import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

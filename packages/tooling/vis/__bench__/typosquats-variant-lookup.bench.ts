@@ -8,7 +8,7 @@
  *
  * Run with `pnpm --filter @visulima/vis run bench`.
  */
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { generateVariants } from "../src/security/typosquats";
 
@@ -36,19 +36,23 @@ beforeAll(() => {
 });
 
 describe("typosquats · heuristic batch (200 deps × 96 blocklist keys)", () => {
-    bench("optimized · cached variant Map lookup", () => {
-        for (const dep of DEPS) {
-            variantLookup.get(dep);
-        }
+    test("optimized · cached variant Map lookup", async ({ bench }) => {
+        await bench("optimized · cached variant Map lookup", () => {
+            for (const dep of DEPS) {
+                variantLookup.get(dep);
+            }
+        }).run();
     });
 
-    bench("previous · per-package variant set rebuild", () => {
-        for (const dep of DEPS) {
-            for (const legitimate of BLOCKLIST) {
-                if (generateVariants(legitimate).has(dep)) {
-                    break;
+    test("previous · per-package variant set rebuild", async ({ bench }) => {
+        await bench("previous · per-package variant set rebuild", () => {
+            for (const dep of DEPS) {
+                for (const legitimate of BLOCKLIST) {
+                    if (generateVariants(legitimate).has(dep)) {
+                        break;
+                    }
                 }
             }
-        }
+        }).run();
     });
 });

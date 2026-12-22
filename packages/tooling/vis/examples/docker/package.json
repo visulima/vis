@@ -1,5 +1,5 @@
 {
     "name": "docker-example",
     "private": true,
-    "packageManager": "pnpm@10.32.1"
+    "packageManager": "pnpm@12.30.1"
 }

@@ -1,5 +1,5 @@
 /* eslint-disable import/no-extraneous-dependencies */
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import getHighlighter, { disposeHighlighter, getCachedTokens, resolveLanguage } from "../src/ink/highlighter";
 
@@ -48,44 +48,54 @@ const LARGE_CODE = Array.from(
 describe("Shiki Highlighting", () => {
     let highlighter: Awaited<ReturnType<typeof getHighlighter>>;
 
-    bench(
-        "highlighter initialization (cold start)",
-        async () => {
+    test("highlighter initialization (cold start)", async ({ bench }) => {
+        await bench("highlighter initialization (cold start)", async () => {
             disposeHighlighter();
             highlighter = await getHighlighter(["typescript"]);
-        },
-        { iterations: 5, warmup: 0 },
-    );
+        }).run({ iterations: 5, warmup: 0 });
+    });
 
-    bench("highlighter get (warm, already loaded)", async () => {
-        highlighter = await getHighlighter(["typescript"]);
+    test("highlighter get (warm, already loaded)", async ({ bench }) => {
+        await bench("highlighter get (warm, already loaded)", async () => {
+            highlighter = await getHighlighter(["typescript"]);
+        }).run();
     });
 
     describe("codeToTokens", () => {
-        bench("small (1 line)", () => {
-            highlighter.codeToTokens(SMALL_CODE, { lang: "typescript", theme: "github-dark-default" });
+        test("small (1 line)", async ({ bench }) => {
+            await bench("small (1 line)", () => {
+                highlighter.codeToTokens(SMALL_CODE, { lang: "typescript", theme: "github-dark-default" });
+            }).run();
         });
 
-        bench("medium (30 lines)", () => {
-            highlighter.codeToTokens(MEDIUM_CODE, { lang: "typescript", theme: "github-dark-default" });
+        test("medium (30 lines)", async ({ bench }) => {
+            await bench("medium (30 lines)", () => {
+                highlighter.codeToTokens(MEDIUM_CODE, { lang: "typescript", theme: "github-dark-default" });
+            }).run();
         });
 
-        bench("large (400 lines)", () => {
-            highlighter.codeToTokens(LARGE_CODE, { lang: "typescript", theme: "github-dark-default" });
+        test("large (400 lines)", async ({ bench }) => {
+            await bench("large (400 lines)", () => {
+                highlighter.codeToTokens(LARGE_CODE, { lang: "typescript", theme: "github-dark-default" });
+            }).run();
         });
     });
 
     describe("getCachedTokens (LRU cache)", () => {
-        bench("cache miss", () => {
-            // Use unique code each time to avoid cache hits
-            const code = `const x = ${Math.random()};`;
+        test("cache miss", async ({ bench }) => {
+            await bench("cache miss", () => {
+                // Use unique code each time to avoid cache hits
+                const code = `const x = ${Math.random()};`;
 
-            getCachedTokens(highlighter, code, "typescript", "github-dark-default");
+                getCachedTokens(highlighter, code, "typescript", "github-dark-default");
+            }).run();
         });
 
-        bench("cache hit", () => {
-            // Same code every time — should hit cache
-            getCachedTokens(highlighter, MEDIUM_CODE, "typescript", "github-dark-default");
+        test("cache hit", async ({ bench }) => {
+            await bench("cache hit", () => {
+                // Same code every time — should hit cache
+                getCachedTokens(highlighter, MEDIUM_CODE, "typescript", "github-dark-default");
+            }).run();
         });
     });
 });
@@ -93,9 +103,11 @@ describe("Shiki Highlighting", () => {
 describe("Language resolution", () => {
     const aliases = ["js", "ts", "py", "rb", "rs", "sh", "yml", "md", "c++", "c#", "docker"];
 
-    bench("resolveLanguage (11 aliases)", () => {
-        for (const alias of aliases) {
-            resolveLanguage(alias);
-        }
+    test("resolveLanguage (11 aliases)", async ({ bench }) => {
+        await bench("resolveLanguage (11 aliases)", () => {
+            for (const alias of aliases) {
+                resolveLanguage(alias);
+            }
+        }).run();
     });
 });

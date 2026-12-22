@@ -29,11 +29,11 @@ jobs:
     steps:
     - &id001
       name: Harden Runner
-      uses: "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+      uses: "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
       with:
         egress-policy: audit
     - name: Git checkout
-      uses: "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+      uses: "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
       with:
         fetch-depth: 0
     - name: Wait for Build Native
@@ -57,9 +57,9 @@ jobs:
         \ finished; starting benchmarks\"\n        exit 0\n    fi\n    if [ \"$elapsed\" -ge 7200 ]; then\n        echo \"Timed out after 120 minutes waiting for Tests / Preview Release\"\n        exit\
         \ 1\n    fi\n    echo \"Waiting: ${pending} running, missing: ${missing[*]:-none}\"\n    sleep 30\ndone\n"
     - name: Setup resources and environment
-      uses: "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+      uses: "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
       with:
-        node-version: '24'
+        node-version: '24.24.0'
         install-node-gyp: 'true'
         skip-playwright: 'true'
         run-signatures-audit: false
@@ -110,9 +110,9 @@ jobs:
         fetch-depth: 0
         persist-credentials: false
     - name: Setup resources and environment
-      uses: "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+      uses: "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
       with:
-        node-version: '24'
+        node-version: '24.24.0'
         install-node-gyp: 'true'
         skip-playwright: 'true'
         run-signatures-audit: false
@@ -132,7 +132,7 @@ jobs:
     - name: Wait for native test artifacts
       wait: native-artifacts
     - name: Run benchmark
-      uses: "CodSpeedHQ/action@61efe07e57e55bedeab750c434504de272a56e8c" # v5.6.1
+      uses: "CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16" # v5.8.3
       with:
         mode: simulation
         run: pnpm exec nx run "${{ matrix.project }}":test:bench

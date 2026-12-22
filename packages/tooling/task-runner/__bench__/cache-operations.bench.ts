@@ -13,7 +13,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { afterAll, beforeAll, bench, describe } from "vitest";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
 import { Cache } from "../src/cache";
 import { cleanupFixture, createFixtureFiles } from "./setup";
@@ -35,16 +35,22 @@ describe("cache operations - small result (1KB output)", () => {
         cleanupFixture(fixtureDir);
     });
 
-    bench("cache.put (write)", async () => {
-        await cache.put(`bench-${Date.now()}`, terminalOutput, [], 0);
+    test("cache.put (write)", async ({ bench }) => {
+        await bench("cache.put (write)", async () => {
+            await cache.put(`bench-${Date.now()}`, terminalOutput, [], 0);
+        }).run();
     });
 
-    bench("cache.get (hit)", async () => {
-        await cache.get(hash);
+    test("cache.get (hit)", async ({ bench }) => {
+        await bench("cache.get (hit)", async () => {
+            await cache.get(hash);
+        }).run();
     });
 
-    bench("cache.get (miss)", async () => {
-        await cache.get("0000000000000000000000000000000000000000000000000000000000000000");
+    test("cache.get (miss)", async ({ bench }) => {
+        await bench("cache.get (miss)", async () => {
+            await cache.get("0000000000000000000000000000000000000000000000000000000000000000");
+        }).run();
     });
 });
 
@@ -64,12 +70,16 @@ describe("cache operations - large result (100KB output)", () => {
         cleanupFixture(fixtureDir);
     });
 
-    bench("cache.put (write 100KB)", async () => {
-        await cache.put(`bench-${Date.now()}`, terminalOutput, [], 0);
+    test("cache.put (write 100KB)", async ({ bench }) => {
+        await bench("cache.put (write 100KB)", async () => {
+            await cache.put(`bench-${Date.now()}`, terminalOutput, [], 0);
+        }).run();
     });
 
-    bench("cache.get (hit 100KB)", async () => {
-        await cache.get(hash);
+    test("cache.get (hit 100KB)", async ({ bench }) => {
+        await bench("cache.get (hit 100KB)", async () => {
+            await cache.get(hash);
+        }).run();
     });
 });
 
@@ -98,15 +108,19 @@ describe("cache operations - with output archiving", () => {
         cleanupFixture(fixtureDir);
     });
 
-    bench("cache.put with outputs (20 files)", async () => {
-        await cache.put(`bench-out-${Date.now()}`, "Built 20 chunks", ["dist"], 0);
+    test("cache.put with outputs (20 files)", async ({ bench }) => {
+        await bench("cache.put with outputs (20 files)", async () => {
+            await cache.put(`bench-out-${Date.now()}`, "Built 20 chunks", ["dist"], 0);
+        }).run();
     });
 
-    bench("cache.get + restoreOutputs", async () => {
-        const result = await cache.get(hash);
+    test("cache.get + restoreOutputs", async ({ bench }) => {
+        await bench("cache.get + restoreOutputs", async () => {
+            const result = await cache.get(hash);
 
-        if (result) {
-            await cache.restoreOutputs(hash, ["dist"]);
-        }
+            if (result) {
+                await cache.restoreOutputs(hash, ["dist"]);
+            }
+        }).run();
     });
 });
