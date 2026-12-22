@@ -15,6 +15,7 @@
 ["--color","advisories"] => surface
 ["--color","advisories","bloom"] => surface
 ["--color","advisories","bloom","status"] => surface
+["--color","advisories","prune"] => surface
 ["--color","affected"] => surface
 ["--color","ai"] => surface
 ["--color","ai","heal"] => surface
@@ -194,6 +195,7 @@
 ["--no-color","advisories"] => surface
 ["--no-color","advisories","bloom"] => surface
 ["--no-color","advisories","bloom","status"] => surface
+["--no-color","advisories","prune"] => surface
 ["--no-color","affected"] => surface
 ["--no-color","ai"] => surface
 ["--no-color","ai","heal"] => surface
@@ -369,6 +371,7 @@
 ["--quiet","advisories"] => surface
 ["--quiet","advisories","bloom"] => surface
 ["--quiet","advisories","bloom","status"] => surface
+["--quiet","advisories","prune"] => surface
 ["--quiet","affected"] => surface
 ["--quiet","ai"] => surface
 ["--quiet","ai","heal"] => surface
@@ -740,6 +743,43 @@
 ["advisories","bloom","target","--help"] => surface
 ["advisories","bloom","target","other"] => surface
 ["advisories","list"] => surface
+["advisories","prune"] => advisories prune
+["advisories","prune","--"] => advisories prune
+["advisories","prune","--","--help"] => advisories prune
+["advisories","prune","--db"] => advisories prune
+["advisories","prune","--db",""] => advisories prune
+["advisories","prune","--db","-x"] => advisories prune
+["advisories","prune","--db","123","--force"] => advisories prune
+["advisories","prune","--db","a b"] => advisories prune
+["advisories","prune","--db","cache/db.sqlite"] => advisories prune
+["advisories","prune","--db","cache/db.sqlite","--cwd","."] => advisories prune
+["advisories","prune","--db","cache/db.sqlite","--db","other"] => advisories prune
+["advisories","prune","--db","cache/db.sqlite","--force"] => advisories prune
+["advisories","prune","--db","cache/db.sqlite","--force","--force"] => advisories prune
+["advisories","prune","--db","cache/db.sqlite","--force=false"] => advisories prune
+["advisories","prune","--db","cache/db.sqlite","--format","JSON"] => advisories prune
+["advisories","prune","--db","cache/db.sqlite","--format","table"] => advisories prune
+["advisories","prune","--db","cache/db.sqlite","--format","yaml"] => advisories prune
+["advisories","prune","--db","cache/db.sqlite","--help"] => surface
+["advisories","prune","--db","cache/db.sqlite","--no-color"] => advisories prune
+["advisories","prune","--db","cache/db.sqlite","extra"] => advisories prune
+["advisories","prune","--db","café"] => advisories prune
+["advisories","prune","--db=cache/db.sqlite","--format=json"] => advisories prune
+["advisories","prune","--force"] => advisories prune
+["advisories","prune","--force","--format","json","--db","cache/db.sqlite"] => advisories prune
+["advisories","prune","--format","json"] => advisories prune
+["advisories","prune","--help"] => surface
+["advisories","prune","--no-color","-h"] => surface
+["advisories","prune","--version"] => advisories prune
+["advisories","prune","--version","--help"] => surface
+["advisories","prune","-h"] => surface
+["advisories","prune","bloom","status"] => advisories prune
+["advisories","prune","bloom","status","--help"] => surface
+["advisories","prune","list"] => advisories prune
+["advisories","prune","status","--help"] => surface
+["advisories","prune","target"] => advisories prune
+["advisories","prune","target","--help"] => surface
+["advisories","prune","target","other"] => advisories prune
 ["advisories","status"] => surface
 ["advisories","status","--help"] => surface
 ["advisories","target"] => surface
