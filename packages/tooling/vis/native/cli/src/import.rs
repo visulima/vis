@@ -123,8 +123,10 @@ fn plan(args: &[String]) -> Option<Plan> {
         ));
     };
 
-    // `join(root, prefix)` leaves a path of plain segments as it is.
-    let prefix = plain_relative(normalized(prefix))?;
+    // `join(root, prefix)` leaves a path of plain segments as it is. `plain_relative` also drops a leading `./`, which the
+    // handler has dropped already and prints again when a second one is left (`././q`), so that shape is Node's.
+    let prefix = normalized(prefix);
+    let prefix = plain_relative(prefix).filter(|plain| *plain == prefix)?;
     let shown_root = root.to_str().filter(|shown| !shown.chars().any(char::is_control))?;
 
     match inside_work_tree(&root) {

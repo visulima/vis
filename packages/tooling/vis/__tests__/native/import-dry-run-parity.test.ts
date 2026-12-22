@@ -394,6 +394,8 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             ["a prefix with a .. segment", ["src", "--prefix", "../x", "--dry-run"]],
             ["a prefix with a . segment", ["src", "--prefix", "a/./b", "--dry-run"]],
             ["a prefix with an empty segment", ["src", "--prefix", "a//b", "--dry-run"]],
+            ["a prefix with two leading ./", ["src", "--prefix", "././q", "--dry-run"]],
+            ["an existing prefix with two leading ./", ["src", "--prefix", "././packages/app", "--dry-run"]],
             ["an absolute prefix", ["src", "--prefix", "/abs/x", "--dry-run"]],
             ["a prefix with a backslash", ["src", "--prefix", String.raw`a\b`, "--dry-run"]],
             ["a prefix that normalises to nothing", ["src", "--prefix", "./", "--dry-run"]],
