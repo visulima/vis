@@ -18,7 +18,7 @@ crate-type = [
 # Pure-Rust Windows bindings. We hand-roll IAT hooking (PE import-table
 # pointer swaps — arch-independent, covers x64 + arm64, no instruction
 # patching) and named-pipe IPC, so no Microsoft Detours / vcpkg dependency.
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Storage_FileSystem",
   "Win32_System_LibraryLoader",

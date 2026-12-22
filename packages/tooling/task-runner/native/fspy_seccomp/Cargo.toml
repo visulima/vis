@@ -39,7 +39,7 @@ libc = "0.2.178"
 # for safe nix wrappers — ~150 lines of `unsafe` → ~60 of safe code,
 # and the cmsg buffer alignment problem (cmsghdr requires size_t
 # alignment) goes away because nix manages those buffers.
-nix = { version = "0.31", features = [
+nix = { version = "0.32", features = [
   "fs",
   "process",
   "signal",

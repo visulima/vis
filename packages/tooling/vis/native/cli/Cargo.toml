@@ -29,7 +29,7 @@ vis-core = { path = "../core" }
 # `hook run` fast path. `prek-identify` is pinned to the addon's version so both
 # classify files identically; `regex` is built without Unicode tables because the
 # fast path only accepts patterns whose ASCII semantics match JS `RegExp`.
-prek-identify = "0.5"
+prek-identify = "0.6"
 regex = { version = "1", default-features = false, features = [
   "std",
   "perf"
@@ -37,9 +37,9 @@ regex = { version = "1", default-features = false, features = [
 serde = { version = "1", features = [ "derive" ] }
 serde_json = { version = "1", features = [ "float_roundtrip" ] }
 # Reads `vis.config.*` as data (see src/vis_config.rs). Pinned like the addon's copies.
-oxc_allocator = "=0.154.0"
-oxc_ast = "=0.154.0"
-oxc_parser = "=0.154.0"
-oxc_span = "=0.154.0"
+oxc_allocator = "=0.164.0"
+oxc_ast = "=0.164.0"
+oxc_parser = "=0.164.0"
+oxc_span = "=0.164.0"
 # Terminal width for help layout (the tty size, like the Node CLI's own lookup).
 terminal_size = "0.4"

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     ArrayExpressionElement, Expression, ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName,
-    ObjectPropertyKind, PropertyKey, PropertyKind, Statement, UnaryOperator,
+    ObjectPropertyKind, PropertyKey, Statement, UnaryOperator,
 };
 use oxc_parser::Parser;
 use oxc_span::SourceType;
@@ -382,13 +382,10 @@ fn static_value(expression: &Expression<'_>) -> Option<Value> {
                     return None;
                 };
 
-                if property.computed || property.method || property.kind != PropertyKind::Init {
-                    return None;
-                }
-
+                // Computed keys (`["a"]`, `[a]`) are the non-`Static*` variants.
                 let key = match &property.key {
                     PropertyKey::StaticIdentifier(identifier) => identifier.name.to_string(),
-                    PropertyKey::StringLiteral(literal) => literal.value.to_string(),
+                    PropertyKey::StaticStringLiteral(literal) => literal.value.as_str()?.to_string(),
                     _ => return None,
                 };
 
@@ -408,7 +405,7 @@ fn static_value(expression: &Expression<'_>) -> Option<Value> {
             })
             .collect::<Option<Vec<_>>>()
             .map(Value::Array),
-        Expression::StringLiteral(literal) => Some(Value::String(literal.value.to_string())),
+        Expression::StringLiteral(literal) => Some(Value::String(literal.value.as_str()?.to_string())),
         Expression::NumericLiteral(literal) => Number::from_f64(literal.value).map(Value::Number),
         Expression::BooleanLiteral(literal) => Some(Value::Bool(literal.value)),
         Expression::NullLiteral(_) => Some(Value::Null),
@@ -465,6 +462,30 @@ mod tests {
             ConfigState::Static(
                 serde_json::json!({ "install": { "backend": "npm" }, "list": [1.0, -2.5, true, null] })
             ),
+        );
+    }
+
+    #[test]
+    fn computed_keys_methods_and_accessors_are_dynamic() {
+        for (name, property) in [
+            ("computed-string", r#"["a"]: 1"#),
+            ("computed-identifier", "[a]: 1"),
+            ("method", "a() {}"),
+            ("getter", "get a() { return 1; }"),
+        ] {
+            assert_eq!(
+                config(name, "vis.config.ts", &format!("export default {{ {property} }};\n")),
+                ConfigState::Dynamic,
+                "{property}",
+            );
+        }
+    }
+
+    #[test]
+    fn a_quoted_key_is_read_as_data() {
+        assert_eq!(
+            config("quoted-key", "vis.config.ts", "export default { \"a-b\": 'c' };\n"),
+            ConfigState::Static(serde_json::json!({ "a-b": "c" })),
         );
     }
 

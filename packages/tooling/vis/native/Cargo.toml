@@ -32,15 +32,15 @@ blake3 = "1"
 ec4rs = "1"
 napi = { version = "3", features = [ "async" ] }
 napi-derive = "3"
-oxc_allocator = "=0.154.0"
-oxc_codegen = "=0.154.0"
-oxc_parser = "=0.154.0"
-oxc_semantic = "=0.154.0"
-oxc_span = "=0.154.0"
-oxc_transformer = "=0.154.0"
+oxc_allocator = "=0.164.0"
+oxc_codegen = "=0.164.0"
+oxc_parser = "=0.164.0"
+oxc_semantic = "=0.164.0"
+oxc_span = "=0.164.0"
+oxc_transformer = "=0.164.0"
 pep440_rs = "0.7"
-prek-identify = "0.5"
-rusqlite = { version = "0.41", features = [
+prek-identify = "0.6"
+rusqlite = { version = "0.44", features = [
   "bundled",
   "blob"
 ] }
@@ -60,7 +60,7 @@ napi-build = "2"
 # `cargo bench` falls back to vanilla criterion locally; under `cargo codspeed`
 # (the CodSpeed CI path in .github/workflows/codspeed.yml) it emits instrumented
 # measurements. Pinned to the 4.x line to match `CodSpeedHQ/action@v4`.
-criterion = { package = "codspeed-criterion-compat", version = "4", default-features = false, features = [ "cargo_bench_support" ] }
+criterion = { package = "codspeed-criterion-compat", version = "6", default-features = false, features = [ "cargo_bench_support" ] }
 
 # Native micro-benchmarks (criterion). nubjs/nub#17 documented a "transpile
 # benchmark gap"; this closes ours by measuring the oxc TS→JS hot path
