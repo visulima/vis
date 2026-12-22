@@ -2386,6 +2386,25 @@
         {"args": ["advisories", "prune", "--db", "cache/db.sqlite"], "launcher": "node", "env": {"CI": "1"}, "platform": "win32"},
         {"args": ["advisories", "prune", "--db", "cache/db.sqlite"], "launcher": "node", "binary": "node", "env": {"CI": "1"}, "directory": "packages/a", "note": "below the workspace root Node's search may name another root"},
         {"args": ["advisories", "prune", "--help"], "launcher": "native", "binary": "native"},
-        {"args": ["advisories", "prune", "--db", "cache/db.sqlite", "--help"], "launcher": "native", "binary": "native"}
+        {"args": ["advisories", "prune", "--db", "cache/db.sqlite", "--help"], "launcher": "native", "binary": "native"},
+        { "args": ["cache", "verify", "app:build"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "note": "no entry in the cache: the table error is a pail block on stderr" },
+        { "args": ["cache", "verify", "app:build", "--format", "json"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["cache", "verify", "--format=json", "app:build", "--scope=all", "--cache-dir", "cache"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["cache", "verify", "app:build", "--scope", "worktree", "--format=table"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80", "GITHUB_ACTIONS": "true" } },
+        { "args": ["cache", "verify", "--format=json", "app:build"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80", "FORCE_COLOR": "1" } },
+        { "args": ["cache", "verify", "app:build"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80", "FORCE_COLOR": "1", "NO_COLOR": "1" } },
+        { "args": ["cache", "verify", "app:build", "--no-color"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["cache", "verify", "app:build", "--json"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["cache", "verify", "app:build", "other:build"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["cache", "verify", "app:build", "--format=JSON"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["cache", "verify", "app:build", "--scope", "bogus"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "note": "Node warns about the scope through pail and falls back" },
+        { "args": ["cache", "verify", "app:build", "--format", "json", "--format", "table"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "note": "a flag given twice is an array in cerebro, so the binary hands it over" },
+        { "args": ["cache", "verify"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["cache", "verify", "app:build"], "launcher": "node", "binary": "node" },
+        { "args": ["cache", "verify", "app:build"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "interactive": true },
+        { "args": ["cache", "verify", "--help"], "launcher": "native", "binary": "native" },
+        { "args": ["cache", "verify", "app:build"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "platform": "win32" },
+        { "args": ["cache", "verify", "app:build", "--format", "json"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "platform": "win32" },
+        { "args": ["cache", "verify", "--help"], "launcher": "native", "platform": "win32" }
     ]
 }

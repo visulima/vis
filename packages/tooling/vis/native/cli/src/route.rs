@@ -73,6 +73,8 @@ static ROUTES: &[Route] = &[
     answers(&["cache", "prune"], crate::cache_prune::run),
     answers(&["cache", "hash"], crate::cache_hash::run),
     answers(&["cache", "why"], crate::cache_why::run),
+    #[cfg(unix)]
+    answers(&["cache", "verify"], crate::cache_verify::run),
     answers(&["check"], crate::check::run),
     answers(&["c"], crate::check::run),
     // An alias of `check` in the manifest and in Node, so it is answered (or handed over) exactly as `check` is.
@@ -243,6 +245,7 @@ mod tests {
         &["cache", "prune"],
         &["cache", "hash"],
         &["cache", "why"],
+        &["cache", "verify"],
         &["check"],
         &["c"],
         &["list"],

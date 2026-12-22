@@ -38,6 +38,8 @@ mod cache_clean;
 mod cache_hash;
 #[cfg(unix)]
 mod cache_prune;
+#[cfg(unix)]
+mod cache_verify;
 mod cache_why;
 mod check;
 mod ci_workflow;
