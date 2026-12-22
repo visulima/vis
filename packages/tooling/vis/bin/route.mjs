@@ -2054,14 +2054,15 @@ const hookAddMayRunNatively = (platform, environment, args, interactive) => {
 // binary hands it over). The binary re-checks everything, including the workspace root, the config, `PATH` and `package.json`, so this only
 // skips the extra process for a call it would delegate anyway. `status`, `install` and `use` run managers and write files and stay in Node, and
 // so does Windows.
-const TOOLCHAIN_TOOLS = ["aube", "bun", "go", "node", "npm", "pnpm", "python", "ruby", "rust", "yarn"];
+const TOOLCHAIN_TOOLS = new Set(["aube", "bun", "go", "node", "npm", "pnpm", "python", "ruby", "rust", "yarn"]);
+const TOOLCHAIN_TOOL_NAME = /^[a-z]+$/i;
 
 const toolchainShapeIsNative = (subcommand, args) => {
     if (subcommand === "detect") {
         return args.length === 2;
     }
 
-    return args.length === 3 && /^[a-z]+$/i.test(args[2]) && TOOLCHAIN_TOOLS.includes(args[2].toLowerCase());
+    return args.length === 3 && TOOLCHAIN_TOOL_NAME.test(args[2]) && TOOLCHAIN_TOOLS.has(args[2].toLowerCase());
 };
 
 const toolchainMayRunNatively = (subcommand, platform, environment, args, interactive) => {
