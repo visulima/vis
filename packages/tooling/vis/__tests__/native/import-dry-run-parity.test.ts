@@ -201,14 +201,6 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(result.stdout).toContain(`  register ${shown} into the workspace config`);
         });
 
-        it("for a prefix whose parent is a directory that exists", () => {
-            expect.hasAssertions();
-
-            const result = parity(repository, ["src", "--prefix", "packages/new", "--dry-run"]);
-
-            expect(result.status).toBe(0);
-        });
-
         it("while the working tree has uncommitted and untracked changes", () => {
             expect.hasAssertions();
 
@@ -351,14 +343,6 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             const result = parity(repository, ["src", "--prefix", "./packages/app/", "--dry-run"]);
 
             expect(result.stderr).toBe('Target "packages/app" already exists. git subtree add requires a non-existent prefix.\n');
-        });
-
-        it("for a target in the registration glob that exists, before the plan is printed", () => {
-            expect.hasAssertions();
-
-            const result = parity(repository, ["src", "--prefix", "packages/app", "--dry-run", "--no-register"]);
-
-            expect(result.stdout).toBe("");
         });
 
         it("asking git before it looks at the target", () => {

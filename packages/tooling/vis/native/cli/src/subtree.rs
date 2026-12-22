@@ -23,15 +23,14 @@ pub(crate) enum Repository {
 
 /// Runs the check of `assertGitRepo` in `cwd`.
 pub(crate) fn inside_work_tree(cwd: &Path) -> Repository {
-    let output = match Command::new("git")
+    let Ok(output) = Command::new("git")
         .args(["rev-parse", "--is-inside-work-tree"])
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-    {
-        Ok(output) => output,
-        Err(_) => return Repository::Unavailable,
+    else {
+        return Repository::Unavailable;
     };
 
     if output.status.success() && output.stdout.trim_ascii() == b"true" {
