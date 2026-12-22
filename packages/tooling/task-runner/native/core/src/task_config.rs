@@ -396,9 +396,17 @@ fn root_bare_output(pattern: &str, root: &str) -> String {
         None => (false, pattern),
     };
     let bytes = body.as_bytes();
-    let drive_absolute = bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'/' || bytes[2] == b'\\');
+    let drive_absolute = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'/' || bytes[2] == b'\\');
 
-    if root == "." || body.is_empty() || body.starts_with(['{', '@', '/']) || body.contains("{projectRoot}") || drive_absolute {
+    if root == "."
+        || body.is_empty()
+        || body.starts_with(['{', '@', '/'])
+        || body.contains("{projectRoot}")
+        || drive_absolute
+    {
         return pattern.to_owned();
     }
 
@@ -787,7 +795,9 @@ impl<'a> Builder<'a> {
                     .iter()
                     .map(|output| match output {
                         OutputEntry::Pattern(pattern) => OutputEntry::Pattern(
-                            root_bare_output(pattern, root).replace("{projectRoot}", root).replace("{projectName}", &project.name),
+                            root_bare_output(pattern, root)
+                                .replace("{projectRoot}", root)
+                                .replace("{projectName}", &project.name),
                         ),
                         OutputEntry::Auto => OutputEntry::Auto,
                     })

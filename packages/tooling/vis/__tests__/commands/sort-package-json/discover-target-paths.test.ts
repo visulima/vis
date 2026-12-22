@@ -67,11 +67,9 @@ describe("sort-package-json positional paths", () => {
     it("rejects a path that does not exist, naming it", () => {
         expect.assertions(2);
 
-        try {
-            discoverPackageJsonFiles(root, [], [join(root, "missing/package.json")]);
-        } catch (error) {
-            expect(error).toBeInstanceOf(VisUserError);
-            expect((error as Error).message).toContain("No such file or directory");
-        }
+        const discover = () => discoverPackageJsonFiles(root, [], [join(root, "missing/package.json")]);
+
+        expect(discover).toThrow(VisUserError);
+        expect(discover).toThrow("No such file or directory");
     });
 });

@@ -129,14 +129,15 @@ interface TaskHasherOptions {
      * hashing for the offending task.
      */
     onFingerprint?: FingerprintHook;
-    /** Project configurations keyed by project name */
-    projects: Record<string, ProjectConfiguration>;
 
     /**
      * The project graph. Needed only by `^name` inputs, which hash the named input `name` of every project a project
      * depends on; a `^` input without it throws.
      */
     projectGraph?: ProjectGraph;
+
+    /** Project configurations keyed by project name */
+    projects: Record<string, ProjectConfiguration>;
 
     /**
      * Enable smart lockfile hashing.

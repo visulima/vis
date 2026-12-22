@@ -42,7 +42,8 @@ import {
     toArray,
     validateFormat,
 } from "./flags";
-import { secretsOptionDefinitions, type SecretsOptions } from "./index";
+import type { SecretsOptions } from "./index";
+import { secretsOptionDefinitions } from "./index";
 import type { ScanOutcome } from "./report";
 import { applyDiagnosticGates, emitReports, emptyProfile, GITLEAKS_IGNORE, printBaselineDiff, printDiagnostics, printFixResult, printProfile, status } from "./report";
 
@@ -281,11 +282,13 @@ const runScan = async (
 };
 
 /** The outcome with every secret-bearing field masked, as the report shows it. */
-const maskOutcome = (outcome: ScanOutcome): ScanOutcome => ({
-    ...outcome,
-    findings: outcome.findings.map((finding) => maskFinding(finding)),
-    suppressed: outcome.suppressed.map((finding) => maskFinding(finding)),
-});
+const maskOutcome = (outcome: ScanOutcome): ScanOutcome => {
+    return {
+        ...outcome,
+        findings: outcome.findings.map((finding) => maskFinding(finding)),
+        suppressed: outcome.suppressed.map((finding) => maskFinding(finding)),
+    };
+};
 
 const execute = async (toolbox: Toolbox<Console, SecretsOptions>): Promise<void> => {
     const { argument, options, rawUnknown, visConfig, workspaceRoot } = toolbox;
@@ -324,7 +327,7 @@ const execute = async (toolbox: Toolbox<Console, SecretsOptions>): Promise<void>
     // The scan reads real values even when the output is masked: a baseline entry is a hash of
     // the value, and the baseline diff compares hashes. What is shown is masked after the
     // baseline has been read or written.
-    const redact = scanOptions.redact !== false;
+    const { redact } = scanOptions;
     const scanTimeOptions: ScanOptions = { ...scanOptions, redact: false };
     // `ScanOptions.baseline` also accepts an inline Finding[]/fingerprint Set, but this
     // command only resolves a baseline file path (see resolveScanOptions), so narrow to
@@ -425,8 +428,8 @@ const execute = async (toolbox: Toolbox<Console, SecretsOptions>): Promise<void>
 
     // The baseline is written from, and diffed against, the unmasked findings: an entry is the
     // hash of the value. Nothing below this point prints or writes them unmasked.
-    const baselineDiff =
-        format === "text" && !history && !flags.quiet && !flags.updateBaseline && isAccessibleSync(baselineFullPath)
+    const baselineDiff
+        = format === "text" && !history && !flags.quiet && !flags.updateBaseline && isAccessibleSync(baselineFullPath)
             ? diffBaseline(outcome.findings, baselineFullPath, root, outcome.suppressed)
             : undefined;
     const baselineCount = flags.updateBaseline

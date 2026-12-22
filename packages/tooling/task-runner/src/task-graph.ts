@@ -3,6 +3,9 @@ import { loadNativeBindings } from "./native-binding";
 import type { NamedInputs, OutputSpec, ProjectGraph, TargetConfiguration, TargetDependencyConfig, Task, TaskGraph, TaskTarget, WorkspaceConfiguration } from "./types";
 
 interface CreateTaskGraphOptions {
+    /** The named inputs of the workspace, so a `dependsOn` that names one is refused (see {@link assertDependsOnNamesTargets}). */
+    namedInputs?: NamedInputs;
+
     /**
      * Invoked once per dependency cycle that {@link createTaskGraph}
      * breaks because it runs *solely* through soft (devDependency)
@@ -20,8 +23,6 @@ interface CreateTaskGraphOptions {
      * declared ordering is silently absent.
      */
     onUnmatchedProjectSelector?: (selector: string) => void;
-    /** The named inputs of the workspace, so a `dependsOn` that names one is refused (see {@link assertDependsOnNamesTargets}). */
-    namedInputs?: NamedInputs;
     /** The project graph */
     projectGraph: ProjectGraph;
     /** Target default configurations */
@@ -374,11 +375,11 @@ const createTaskGraph = (initialTasks: Task[], options: CreateTaskGraphOptions):
         edges: projects.map(({ name }) => {
             const dependencies = projectGraph.dependencies[name];
 
-            return { dependencies: Array.isArray(dependencies) ? dependencies.map(({ target, type }) => ({ target, type })) : [], project: name };
+            return { dependencies: Array.isArray(dependencies) ? dependencies.map(({ target, type }) => { return { target, type }; }) : [], project: name };
         }),
         projectOrder: Object.keys(workspace.projects),
         projects,
-        seeds: initialTasks.map((task) => ({ id: task.id, project: task.target.project, target: task.target.target })),
+        seeds: initialTasks.map((task) => { return { id: task.id, project: task.target.project, target: task.target.target }; }),
     });
 
     for (const selector of resolved.unmatchedSelectors) {

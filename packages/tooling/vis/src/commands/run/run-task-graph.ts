@@ -46,6 +46,7 @@ export const createRunTaskGraph = ({
     // stripped from the graph again after preflight injection so the
     // regular runner doesn't execute them — they run via `runPersistentTasks`.
     const taskGraph = createTaskGraph([...initialTasks, ...persistentTasks], {
+        namedInputs: config.namedInputs,
         onCycleBroken: (cycle) => {
             // A dependency cycle that runs only through devDependency edges
             // is tolerated (pnpm does the same) — we break it and warn rather
@@ -58,7 +59,6 @@ export const createRunTaskGraph = ({
             // and a working config indistinguishable.
             logger.warn(`dependsOn.projects entry "${selector}" matched no project — that dependency edge was not created.`);
         },
-        namedInputs: config.namedInputs,
         projectGraph,
         targetDefaults: config.tasks as unknown as Record<string, Partial<TargetConfiguration>>,
         workspace,
@@ -96,7 +96,7 @@ export const createRunTaskGraph = ({
         }
 
         const project = workspace.projects[projectName];
-        const executor = (visTarget as { executor?: unknown }).executor;
+        const { executor } = (visTarget as { executor?: unknown });
 
         // A target that names an executor and has no `command` runs nothing: the executor
         // returned a silent 0-exit, so `vis run` printed a green check for a lint or test
@@ -109,14 +109,14 @@ export const createRunTaskGraph = ({
             if (executor === "nx:run-script" && typeof script === "string") {
                 throw new VisUserError(
                     `Target "${targetName}" of project "${projectName}" runs the package.json script "${script}" through "executor": "nx:run-script", `
-                        + `but that project's package.json has no script named "${script}". Add the script, or fix "options.script" in ${declaredIn}.`,
+                    + `but that project's package.json has no script named "${script}". Add the script, or fix "options.script" in ${declaredIn}.`,
                 );
             }
 
             throw new VisUserError(
                 `Target "${targetName}" of project "${projectName}" sets "executor": ${JSON.stringify(executor)} and no "command", so there is nothing to run. `
-                    + `vis does not run executors: set "command" on it in ${declaredIn}, or remove the target. `
-                    + "The package.json script of the same name is not used by a target that declares an executor.",
+                + `vis does not run executors: set "command" on it in ${declaredIn}, or remove the target. `
+                + "The package.json script of the same name is not used by a target that declares an executor.",
             );
         }
 

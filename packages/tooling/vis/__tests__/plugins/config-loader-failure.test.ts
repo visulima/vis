@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import * as visulimaPackage from "@visulima/package";
+import { findMonorepoRootSync as visulimaPackage_findMonorepoRootSync } from "@visulima/package";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { VisUserError } from "../../src/errors/vis-user-error";
@@ -16,8 +16,9 @@ vi.mock("@visulima/package", async (importOriginal) => {
     return { ...original, findMonorepoRootSync: vi.fn(original.findMonorepoRootSync) };
 });
 
-const findMonorepoRootSync = vi.mocked(visulimaPackage.findMonorepoRootSync);
-const realFindMonorepoRootSync = (await vi.importActual<typeof import("@visulima/package")>("@visulima/package")).findMonorepoRootSync;
+const findMonorepoRootSync = vi.mocked(visulimaPackage_findMonorepoRootSync);
+const actualPackage = await vi.importActual<typeof import("@visulima/package")>("@visulima/package");
+const realFindMonorepoRootSync = actualPackage.findMonorepoRootSync;
 
 describe("configLoaderPlugin with a config that fails to load", () => {
     let root: string;
@@ -61,7 +62,7 @@ describe("configLoaderPlugin with a config that fails to load", () => {
 
         writeFileSync(join(root, "vis.config.ts"), 'throw new Error("config-exploded");\n');
 
-        const error = await runWithCommand("run", toolboxFor()).catch((caught: unknown) => caught);
+        const error = await runWithCommand("run", toolboxFor()).catch((error_: unknown) => error_);
 
         expect(error).toBeInstanceOf(VisUserError);
         expect((error as Error).message).toContain("config-exploded");
@@ -87,7 +88,7 @@ describe("configLoaderPlugin with a config that fails to load", () => {
 
         writeFileSync(join(root, "vis.config.ts"), 'export default { versionConstraint: ">=99.0.0" };\n');
 
-        const error = await runWithCommand("run", toolboxFor()).catch((caught: unknown) => caught);
+        const error = await runWithCommand("run", toolboxFor()).catch((error_: unknown) => error_);
 
         expect(error).toBeInstanceOf(VisUserError);
         expect((error as Error).message).toContain("vis version too old");

@@ -95,7 +95,7 @@ export const buildBaselineSet = (findings: ReadonlyArray<Finding | BaselineEntry
         }
 
         // Both forms key on file, rule and line, which a hashed entry keeps too.
-        set.add(legacyFingerprint(entry as Finding));
+        set.add(legacyFingerprint(entry));
     }
 
     return set;

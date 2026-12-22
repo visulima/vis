@@ -313,7 +313,7 @@ describe(toBaselineEntry, () => {
         expect.assertions(2);
 
         const finding = { ...sampleFinding(), match: `token = "abc123"`, secret: "abc123", startLine: 7 };
-        const set = buildBaselineSet([JSON.parse(JSON.stringify(toBaselineEntry(finding)))]);
+        const set = buildBaselineSet([structuredClone(toBaselineEntry(finding))]);
 
         expect(baselineKeys(finding).some((key) => set.has(key))).toBe(true);
         expect(set.has(fingerprint({ ...finding, secret: "rotated" }))).toBe(false);

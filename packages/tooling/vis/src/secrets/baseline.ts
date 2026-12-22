@@ -2,8 +2,7 @@ import { realpathSync } from "node:fs";
 
 import { isAccessibleSync, readJsonSync } from "@visulima/fs";
 import { isAbsolute, relative, resolve } from "@visulima/path";
-import type { Finding, ScanProfile } from "@visulima/secret-scanner";
-import type { BaselineEntry } from "@visulima/secret-scanner";
+import type { BaselineEntry, Finding, ScanProfile } from "@visulima/secret-scanner";
 import { baselineKeys, buildBaselineSet, isHashedBaselineEntry, maskFinding, toBaselineEntry, wholeMatchFingerprint } from "@visulima/secret-scanner";
 
 import { writeReportFileSync } from "./secure-write";
@@ -137,7 +136,7 @@ const upgradeEntry = (entry: Finding | BaselineEntry): BaselineEntry => {
         return entry;
     }
 
-    return toBaselineEntry(normaliseEntry(entry as Finding));
+    return toBaselineEntry(normaliseEntry(entry));
 };
 
 /** The keys a baseline entry suppresses under, as the scanner indexes a baseline file. */

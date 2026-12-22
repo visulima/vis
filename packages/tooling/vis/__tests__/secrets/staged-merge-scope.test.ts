@@ -115,10 +115,7 @@ describe("vis secrets --staged merge scope", () => {
         const scope = await getStagedMergeScope(root);
 
         expect(scope).not.toBeNull();
-
-        if (scope !== null) {
-            expect(isMergeOwnFile(scope, "d.txt", root)).toBe(false);
-        }
+        expect(scope && isMergeOwnFile(scope, "d.txt", root)).toBe(false);
     });
 
     it("prints the same one-line notice vis staged prints", () => {

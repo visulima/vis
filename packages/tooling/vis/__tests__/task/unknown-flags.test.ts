@@ -35,30 +35,30 @@ describe(assertNoUnknownFlags, () => {
     it("does nothing when every flag is declared", () => {
         expect.assertions(1);
 
-        expect(() => assertNoUnknownFlags([], knownFlags)).not.toThrow();
+        expect(() => { assertNoUnknownFlags([], knownFlags); }).not.toThrow();
     });
 
     it("rejects a misspelt flag with a did-you-mean naming the declared option", () => {
         expect.assertions(2);
 
-        try {
+        const check = () => {
             assertNoUnknownFlags(["--fail-fats"], knownFlags);
-        } catch (error) {
-            expect(error).toBeInstanceOf(VisUserError);
-            expect((error as Error).message).toBe('Found unknown option "--fail-fats", did you mean --fail-fast?');
-        }
+        };
+
+        expect(check).toThrow(VisUserError);
+        expect(check).toThrow('Found unknown option "--fail-fats", did you mean --fail-fast?');
     });
 
     it("reports a flag with no close match without a suggestion, and drops its value from the message", () => {
         expect.assertions(1);
 
-        expect(() => assertNoUnknownFlags(["--definitely-not-a-flag=1"], knownFlags)).toThrow('Found unknown option "--definitely-not-a-flag"');
+        expect(() => { assertNoUnknownFlags(["--definitely-not-a-flag=1"], knownFlags); }).toThrow('Found unknown option "--definitely-not-a-flag"');
     });
 
     it("appends the pass-through hint once", () => {
         expect.assertions(1);
 
-        expect(() => assertNoUnknownFlags(["--a-b", "--c-d"], knownFlags, "Use -- for task options.")).toThrow(
+        expect(() => { assertNoUnknownFlags(["--a-b", "--c-d"], knownFlags, "Use -- for task options."); }).toThrow(
             'Found unknown option "--a-b"\nFound unknown option "--c-d"\nUse -- for task options.',
         );
     });

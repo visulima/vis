@@ -8,7 +8,7 @@ const createResult = (id: string, terminalOutput: string, status: TaskResult["st
     const [project = id, target = "test"] = id.split(":");
     const task: Task = { id, outputs: [], overrides: {}, target: { project, target } };
 
-    return { code: 0, status, task, terminalOutput } as TaskResult;
+    return { code: 0, status, task, terminalOutput };
 };
 
 const runOutcome = (results: TaskResult[], options: Record<string, unknown>, hasFailure = false): { logger: { info: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn> }; thrown: unknown } => {

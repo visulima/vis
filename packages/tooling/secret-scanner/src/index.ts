@@ -153,6 +153,7 @@ export const scanFiles = async (files: string[], options?: ScanOptions): Promise
 };
 
 export {
+    type BaselineEntry,
     buildBaselineSet,
     createBaseline,
     isHashedBaselineEntry,
@@ -160,7 +161,6 @@ export {
     resolveBaselineSet,
     toBaselineEntry,
     writeBaseline,
-    type BaselineEntry,
     type WriteBaselineOptions,
 } from "./baseline";
 export { bundledConfigPath, type GitleaksConfig } from "./config-loader";

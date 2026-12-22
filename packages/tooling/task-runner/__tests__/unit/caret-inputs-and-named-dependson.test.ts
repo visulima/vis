@@ -41,10 +41,12 @@ describe("inputs entries starting with ^ (#410)", () => {
         writeFileSync(absolute, content);
     };
 
-    const projectsWith = (inputs: (string | { fileset: string })[]): Record<string, ProjectConfiguration> => ({
-        a: { root: "packages/a", targets: { check: { command: "echo a" } } },
-        b: { root: "packages/b", targets: { check: { command: "echo b", inputs } } },
-    });
+    const projectsWith = (inputs: (string | { fileset: string })[]): Record<string, ProjectConfiguration> => {
+        return {
+            a: { root: "packages/a", targets: { check: { command: "echo a" } } },
+            b: { root: "packages/b", targets: { check: { command: "echo b", inputs } } },
+        };
+    };
 
     // `null` builds a hasher without a project graph (an explicit `undefined` would take the default).
     const hasher = (projects: Record<string, ProjectConfiguration>, graph: ProjectGraph | null = projectGraph) =>
@@ -93,7 +95,7 @@ describe("inputs entries starting with ^ (#410)", () => {
     });
 
     it("does not change the hash when a dependency file outside the named input changes", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         const inputs = ["default", "^production"];
         const before = await hasher(projectsWith(inputs)).hashTask(checkTask);
@@ -102,6 +104,7 @@ describe("inputs entries starting with ^ (#410)", () => {
 
         const after = await hasher(projectsWith(inputs)).hashTask(checkTask);
 
+        expect(after.nodes).toStrictEqual(before.nodes);
         expect(after.nodes["packages/a/README.md"]).toBeUndefined();
     });
 
@@ -135,12 +138,14 @@ describe("inputs entries starting with ^ (#410)", () => {
 });
 
 describe("dependsOn entries that name a named input (#411)", () => {
-    const buildTask = (project: string): Task => ({
-        id: `${project}:build`,
-        outputs: [],
-        overrides: {},
-        target: { project, target: "build" },
-    });
+    const buildTask = (project: string): Task => {
+        return {
+            id: `${project}:build`,
+            outputs: [],
+            overrides: {},
+            target: { project, target: "build" },
+        };
+    };
 
     it("refuses a dependsOn entry that equals a namedInputs key and names no target", () => {
         expect.assertions(1);

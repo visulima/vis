@@ -108,7 +108,7 @@ const affected = defineCommand({
         type: String,
     },
     description:
-        "Run a target only on projects affected by recent changes. Accepts every `vis run` option (e.g. --fail-fast, --output-style, --skip-cache, --no-preflight) and passes it through to `vis run --affected`",
+        "Run a target only on projects affected by recent changes",
     examples: [
         ["vis affected build", "Run build on affected projects"],
         ["vis affected test --base=main", "Run tests on projects changed since main"],

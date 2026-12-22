@@ -103,6 +103,7 @@ const configLoaderPlugin: Plugin = {
                 toolbox.options["rulesConfig"] = configOption;
                 configOption = undefined;
             }
+
             const isHelpOrVersion = ["--help", "-h", "--version", "-V"].some((flag) => process.argv.includes(flag));
             let workspaceRoot: string | undefined;
 
