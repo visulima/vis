@@ -56,7 +56,7 @@ export const createRepoWithStagedFiles = (): string => {
     return root;
 };
 
-export const quote = (value: string): string => `"${value.replaceAll("\\", String.raw`\\`).replaceAll("\"", String.raw`\"`)}"`;
+const quote = (value: string): string => `"${value.replaceAll("\\", String.raw`\\`).replaceAll("\"", String.raw`\"`)}"`;
 
 export const sleep = async (ms: number): Promise<void> =>
     new Promise((resolve) => {

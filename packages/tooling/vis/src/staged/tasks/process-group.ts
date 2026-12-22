@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
  * Two seconds is enough for a linter or formatter to flush and exit, and short
  * enough that a Ctrl+C on a pre-commit run does not feel stuck.
  */
-export const GROUP_KILL_GRACE_MS = 2000;
+const GROUP_KILL_GRACE_MS = 2000;
 
 const POLL_INTERVAL_MS = 25;
 
