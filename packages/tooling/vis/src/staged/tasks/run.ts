@@ -3,6 +3,7 @@ import { availableParallelism } from "node:os";
 import { TaskError } from "../errors";
 import type { CommandDescriptor, PatternDescriptor, Renderer, TaskStatus } from "../types";
 import { execCommand } from "./exec";
+import type { TaskProcessGroups } from "./process-group";
 
 export interface RunTasksOptions {
     readonly concurrent: boolean | number;
@@ -10,7 +11,9 @@ export interface RunTasksOptions {
     readonly cwd: string;
     /** External cancellation (e.g. SIGINT handler). When fired, cancels like a task failure. */
     readonly externalSignal?: AbortSignal;
-    /** Signal delivered to in-flight child processes when the run cancels. Defaults to `SIGTERM`. */
+    /** Tracks the process group of every spawned task, so the caller can end them all on any exit path. */
+    readonly groups?: TaskProcessGroups;
+    /** Signal delivered to the process group of in-flight tasks when the run cancels. Defaults to `SIGTERM`. */
     readonly killSignal?: NodeJS.Signals;
     readonly maxArgLength?: number;
     readonly verbose?: boolean;
@@ -193,6 +196,7 @@ const runCommand = async (command: CommandDescriptor, options: RunTasksOptions, 
         if (command.command) {
             const result = await execCommand(command.command, command.files, {
                 cwd: command.cwd ?? options.cwd,
+                groups: options.groups,
                 killSignal: options.killSignal,
                 maxArgLength: options.maxArgLength,
                 signal,
