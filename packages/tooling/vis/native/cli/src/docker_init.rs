@@ -27,7 +27,7 @@ use std::process::exit;
 
 use crate::cache::flags::{split, take_value};
 use crate::docker::{docker_context, plain_value, Context};
-use crate::output::{write_stdout, write_streams};
+use crate::output::write_streams;
 use crate::term::{piped_stdout_colour_level, Style};
 use crate::text::is_ascii_printable;
 
@@ -273,11 +273,7 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
         }
     }
 
-    if plan.stderr.is_empty() && plan.write.is_none() {
-        write_stdout("docker init", "the Dockerfile", &plan.stdout);
-    } else {
-        write_streams("docker init", &plan.stdout, &plan.stderr);
-    }
+    write_streams("docker init", &plan.stdout, &plan.stderr);
 
     exit(plan.exit_code);
 }

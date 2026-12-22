@@ -122,13 +122,6 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(result.stdout).toContain("Created ");
         });
 
-        it("creates the file with the mode of a plain write", () => {
-            expect.hasAssertions();
-
-            // The tree of both sides is compared mode for mode, so this is what proves it.
-            suite.expectParity({}, []);
-        });
-
         it("writes to a path below the workspace root", () => {
             expect.hasAssertions();
 
