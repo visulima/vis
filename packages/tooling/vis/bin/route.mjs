@@ -2048,6 +2048,30 @@ const hookAddMayRunNatively = (platform, environment, args, interactive) => {
     return hookAddShapeIsNative(args.slice(2));
 };
 
+// Whether `vis toolchain detect` and `vis toolchain which <tool>` can pass the binary's native gate (`detect_plan` and `which_plan` in
+// `toolchain_cmd.rs`): a unix CI run off a terminal with none of the output settings and no colour warning from the Node runtime. `detect` takes
+// no argument; `which` takes one tool of `TOOLCHAIN_TOOLS`, typed in letters only (a missing or unknown tool is a plain `Error` in Node, so the
+// binary hands it over). The binary re-checks everything, including the workspace root, the config, `PATH` and `package.json`, so this only
+// skips the extra process for a call it would delegate anyway. `status`, `install` and `use` run managers and write files and stay in Node, and
+// so does Windows.
+const TOOLCHAIN_TOOLS = ["aube", "bun", "go", "node", "npm", "pnpm", "python", "ruby", "rust", "yarn"];
+
+const toolchainShapeIsNative = (subcommand, args) => {
+    if (subcommand === "detect") {
+        return args.length === 2;
+    }
+
+    return args.length === 3 && /^[a-z]+$/i.test(args[2]) && TOOLCHAIN_TOOLS.includes(args[2].toLowerCase());
+};
+
+const toolchainMayRunNatively = (subcommand, platform, environment, args, interactive) => {
+    if (platform === "win32" || interactive || !inCi(environment) || nodeWarnsAboutColour(environment) || !outputSettingsAreDefault(environment)) {
+        return false;
+    }
+
+    return toolchainShapeIsNative(subcommand, args);
+};
+
 // Whether `vis staged` can pass the binary's native gate (`args::parse` and `prepare` in `staged/`): the options it
 // reads (`--quiet`, `--verbose`, `--relative`, `--revert`, `--no-stash`, `--concurrent false|<n>`, `--diff <range>`), at
 // the root of a pnpm workspace in a CI context off a terminal, and a run that cannot end in the stack trace Node prints
@@ -2661,6 +2685,17 @@ const NATIVE_SHAPE_GATES = new Map([
     ],
     // A task of a script-only workspace, answered when it exists; every error stays in Node.
     ["task-why", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => taskWhyMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
+    // `toolchain detect` and `toolchain which <tool>` (`toolchain_cmd.rs`); `status`, `install` and `use` are Node's.
+    [
+        "toolchain",
+        ({ args, environment, interactive, platform, subcommand }) => {
+            if (subcommand !== "detect" && subcommand !== "which") {
+                return undefined;
+            }
+
+            return helpOrNative(args, () => toolchainMayRunNatively(subcommand, platform, environment, args, interactive));
+        },
+    ],
     // The preview of the manager's own update: `<packages> --dry-run --no-catalog`.
     ["up", ({ args, environment, interactive, platform }) => helpOrNative(args, () => updateMayRunNatively(platform, environment, args, interactive))],
     ["update", ({ args, environment, interactive, platform }) => helpOrNative(args, () => updateMayRunNatively(platform, environment, args, interactive))],

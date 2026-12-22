@@ -124,6 +124,8 @@ mod task_why;
 mod term;
 mod text;
 mod toolchain;
+#[cfg(unix)]
+mod toolchain_cmd;
 mod typosquat;
 mod update;
 mod version_command;
