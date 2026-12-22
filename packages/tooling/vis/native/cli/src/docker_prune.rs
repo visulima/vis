@@ -71,7 +71,9 @@ fn kept_names(path: &Path) -> Option<Vec<String>> {
 }
 
 /// The directory each project name ends up with: JavaScript keeps the last project of a name, in the place of the first.
-fn directories_by_name(found: Vec<(String, crate::package_json::PackageJson)>) -> Option<Vec<(String, String)>> {
+pub(crate) fn directories_by_name(
+    found: Vec<(String, crate::package_json::PackageJson)>,
+) -> Option<Vec<(String, String)>> {
     let mut projects: Vec<(String, String)> = Vec::new();
 
     for (directory, package) in found {

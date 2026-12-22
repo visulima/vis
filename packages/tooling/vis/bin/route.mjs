@@ -2072,6 +2072,84 @@ const toolchainMayRunNatively = (subcommand, platform, environment, args, intera
     return toolchainShapeIsNative(subcommand, args);
 };
 
+// Whether `vis split` can pass the binary's native gate (`parse` and `plan` in `split.rs`): a unix CI run off a terminal with none of the output
+// settings, and `--dry-run` with at most one package word, `--annotate`, `--force`, `--push` and `--remove` once each
+// (bare), and `--output` (`-o`), `--branch` (`-b`) and `--remote` once each with a value (`--name value`, `--name=value`, or the short form with a
+// separate value). The package and every value are strings to the Node CLI, so each is printable ASCII without a space, a `%` or a leading dash. The real run, which writes and runs git, stays in Node. The binary re-checks everything, including the workspace, the config
+// and the git working tree, so this only skips the extra process for a call it would delegate anyway. Windows stays in Node.
+const SPLIT_FLAGS = new Map([
+    ["--annotate", false],
+    ["--branch", true],
+    ["--dry-run", false],
+    ["--force", false],
+    ["--output", true],
+    ["--push", false],
+    ["--remote", true],
+    ["--remove", false],
+]);
+const SPLIT_SHORT_FLAGS = new Map([
+    ["-b", "--branch"],
+    ["-o", "--output"],
+]);
+const splitValueIsNative = (value) => value !== undefined && value.length > 0 && [...value].every((character) => character > " " && character <= "~") && !value.startsWith("-") && !value.includes("%");
+
+// The option at `flags[index]`: its long name and where the flags continue, `false` when it is one the binary reads but with a value it does not, and
+// `undefined` when the token is no option it reads (a package word, or anything the binary hands over).
+const takeSplitFlag = (flags, index) => {
+    const token = flags[index];
+    const equals = token.indexOf("=");
+    const inline = equals === -1 ? undefined : token.slice(equals + 1);
+    const name = equals === -1 ? token : token.slice(0, equals);
+    const long = inline === undefined ? SPLIT_SHORT_FLAGS.get(name) ?? name : name;
+
+    if (!SPLIT_FLAGS.has(long)) {
+        return undefined;
+    }
+
+    if (!SPLIT_FLAGS.get(long)) {
+        return inline === undefined ? { long, next: index + 1 } : false;
+    }
+
+    return splitValueIsNative(inline ?? flags[index + 1]) ? { long, next: inline === undefined ? index + 2 : index + 1 } : false;
+};
+
+const splitShapeIsNative = (flags) => {
+    const seen = new Set();
+    let packages = 0;
+    let index = 0;
+
+    while (index < flags.length) {
+        const taken = takeSplitFlag(flags, index);
+
+        if (taken === false || (taken !== undefined && seen.has(taken.long))) {
+            return false;
+        }
+
+        if (taken === undefined) {
+            packages += 1;
+
+            if (packages > 1 || !splitValueIsNative(flags[index])) {
+                return false;
+            }
+
+            index += 1;
+        } else {
+            seen.add(taken.long);
+            index = taken.next;
+        }
+    }
+
+    return seen.has("--dry-run");
+};
+
+const splitMayRunNatively = (platform, environment, args, interactive) => {
+    if (platform === "win32" || interactive || !inCi(environment) || nodeWarnsAboutColour(environment) || !outputSettingsAreDefault(environment)) {
+        return false;
+    }
+
+    return splitShapeIsNative(args.slice(1));
+};
+
 // Whether `vis staged` can pass the binary's native gate (`args::parse` and `prepare` in `staged/`): the options it
 // reads (`--quiet`, `--verbose`, `--relative`, `--revert`, `--no-stash`, `--concurrent false|<n>`, `--diff <range>`), at
 // the root of a pnpm workspace in a CI context off a terminal, and a run that cannot end in the stack trace Node prints
@@ -2758,6 +2836,8 @@ const NATIVE_SHAPE_GATES = new Map([
     ],
     // Every flag, for a pnpm workspace in CI; the binary hands every file or setting it cannot reproduce to Node.
     ["sort-package-json", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => sortPackageJsonMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
+    // The staged `--dry-run` plan of `split`: the git commands a real run would execute, printed from a package that resolves in the workspace (`split.rs`); the real run is Node's.
+    ["split", ({ args, environment, interactive, platform }) => helpOrNative(args, () => splitMayRunNatively(platform, environment, args, interactive))],
     // The plain-command `staged` block over a git range (`--diff <range>`) or under `--quiet`; every other run is Node's.
     ["staged", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => stagedMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     // The generator and its `--check`; the other `sync` kinds are Node's and follow the help rule below.
