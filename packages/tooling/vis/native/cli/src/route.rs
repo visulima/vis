@@ -163,6 +163,8 @@ static ROUTES: &[Route] = &[
     answers(&["toolchain", "detect"], crate::toolchain_cmd::detect),
     #[cfg(unix)]
     answers(&["toolchain", "which"], crate::toolchain_cmd::which),
+    #[cfg(unix)]
+    answers(&["split"], crate::split::run),
 ];
 
 /// Who takes an invocation.
@@ -329,6 +331,7 @@ mod tests {
         &["completion"],
         &["toolchain", "detect"],
         &["toolchain", "which"],
+        &["split"],
     ];
 
     #[cfg(unix)]
