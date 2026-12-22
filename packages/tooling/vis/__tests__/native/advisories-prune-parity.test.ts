@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
@@ -6,8 +6,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { SHORT_COLOUR_ENVIRONMENTS } from "./colour-environments";
 import type { Fixture, Side } from "./destructive-parity-harness";
-import { DestructiveSuite, tree } from "./destructive-parity-harness";
-import { binary, nodeEntry } from "./workspace-parity-harness";
+import { DestructiveSuite, normalized, tree } from "./destructive-parity-harness";
+import { binary, Harness, nodeEntry } from "./workspace-parity-harness";
 
 /**
  * `vis advisories prune --db` exists twice: the Node handler (`src/commands/advisories/prune.ts`) and the native
@@ -205,6 +205,26 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         });
     });
 
+    // A log that merges the two streams (`2>&1`) shows the order the lines were written in: the warning (stderr) comes first.
+    describe("writes the two streams in Node's order", () => {
+        const merged = (command: string, args: string[], side: Side) => {
+            const result = spawnSync("/bin/sh", ["-c", 'exec "$@" 2>&1', "sh", command, ...args], { cwd: side.workspace, encoding: "utf8", env: Harness.environment({ HOME: side.home }) });
+
+            return normalized({ status: result.status, stderr: "", stdout: result.stdout }, side);
+        };
+
+        it.each([[[]], [["--format", "json"]], [["--force"]], [["--force", "--format", "json"]]])("prints the same merged output for %j", (rest) => {
+            expect.hasAssertions();
+
+            const { native, node } = suite.sides(withAll());
+            const nodeOutput = merged(process.execPath, [nodeEntry, "advisories", "prune", ...absolute(rest)(node)], node);
+            const nativeOutput = merged(binary as string, ["advisories", "prune", ...absolute(rest)(native)], native);
+
+            expect(nativeOutput.status).toBe(0);
+            expect(nativeOutput).toStrictEqual(nodeOutput);
+        });
+    });
+
     describe("prints what pail prints", () => {
         it.each([{ COLUMNS: "40" }, { COLUMNS: "200" }, ...SHORT_COLOUR_ENVIRONMENTS])("prints the same in %j", (environment) => {
             expect.hasAssertions();
@@ -322,7 +342,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             suite.expectDelegation(withAll(), absolute(["--force"]), { VIS_CLI_TEST: "1" }, { ci: false });
         });
 
-        it.each([{ NODE_ENV: "test" }, { NODE_ENV: "debug" }, { PAIL_LOG_LEVEL: "error" }, { TERM: "vt320" }, { FORCE_COLOR: "1", NO_COLOR: "1" }])("hands over with %j", (environment) => {
+        it.each([{ NODE_ENV: "test" }, { NODE_ENV: "debug" }, { PAIL_LOG_LEVEL: "error" }, { TERM: "vt320" }, { FORCE_COLOR: "1", NO_COLOR: "1" }, { COLUMNS: "0120" }, { COLUMNS: "100 " }, { COLUMNS: " 100" }, { COLUMNS: "70000" }])("hands over with %j", (environment) => {
             expect.hasAssertions();
 
             suite.expectDelegation(withAll(), absolute(["--force"]), environment);

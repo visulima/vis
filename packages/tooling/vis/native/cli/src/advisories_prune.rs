@@ -26,11 +26,12 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::process::exit;
 
 use crate::cache::flags;
 use crate::js::json_string;
 use crate::node_context::context_is_native;
-use crate::output::Output;
+use crate::output::{write_streams_after_notice, Output};
 use crate::pail::{Layout, Level};
 use crate::removal::removable_file;
 use crate::text::is_ascii_graphic;
@@ -170,7 +171,12 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
         )
     };
 
-    run_plan(&request, layout).emit("advisories prune")
+    let output = run_plan(&request, layout);
+
+    // The warning (stderr) is the first thing Node writes, so a log that merges the two streams sees it before the hint.
+    write_streams_after_notice("advisories prune", &output.stderr, &output.stdout, "");
+
+    exit(output.exit_code)
 }
 
 #[cfg(test)]
