@@ -264,12 +264,12 @@ fn plan(args: &[String]) -> Option<Plan> {
     }
 }
 
-/// Does the write of `plan`; `false` when it failed and the tree is as it was found (or as Node can finish it).
-fn write(write: &Write) -> bool {
-    if write.creates {
+/// Does the write of a plan; `false` when it failed and the tree is as it was found (or as Node can finish it).
+fn write(planned: &Write) -> bool {
+    if planned.creates {
         // `writeFileSync(path, script, { mode: 0o755 })`.
-        if write_file(&write.path, &write.content, 0o755).is_err() {
-            let _ = fs::remove_file(&write.path);
+        if write_file(&planned.path, &planned.content, 0o755).is_err() {
+            let _ = fs::remove_file(&planned.path);
 
             return false;
         }
@@ -278,8 +278,8 @@ fn write(write: &Write) -> bool {
     }
 
     // `writeFileSync(path, appended)` keeps the mode, then `chmodSync(path, 0o755)`.
-    write_file(&write.path, &write.content, 0o666).is_ok()
-        && fs::set_permissions(&write.path, fs::Permissions::from_mode(0o755)).is_ok()
+    write_file(&planned.path, &planned.content, 0o666).is_ok()
+        && fs::set_permissions(&planned.path, fs::Permissions::from_mode(0o755)).is_ok()
 }
 
 /// Answers `vis hook add` natively or hands the whole invocation to Node.
