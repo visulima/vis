@@ -2317,6 +2317,94 @@ const dockerMayRunNatively = (subcommand, platform, environment, args, interacti
     return dockerFlagsAreNative(subcommand, args.slice(2));
 };
 
+// Whether `vis import` can pass the binary's native gate (`parse` and `plan` in `import.rs`): a unix CI run off a terminal with none of the output
+// settings, and the `--dry-run` shape only, which prints the planned `git subtree add` and changes nothing: `--dry-run`, `--squash` and `--no-register`
+// at most once each with no value, `--prefix`/`-p`, `--ref`/`-r` and `--message`/`-m` at most once each (as one flag or its alias, `--name value`
+// or `--name=value` and the alias with a separate value only) with a value that is not empty and does not start with a dash, and at most one
+// positional source. The binary re-checks everything, including the workspace root, the config, git and the target, so this only skips the
+// extra process for a call it would delegate anyway. A run without `--dry-run` pulls the repository in and stays in Node, and so does Windows.
+const IMPORT_FLAG_SLOTS = new Map([
+    ["--message", "message"],
+    ["--prefix", "prefix"],
+    ["--ref", "ref"],
+    ["-m", "message"],
+    ["-p", "prefix"],
+    ["-r", "ref"],
+]);
+const IMPORT_BOOLEAN_FLAGS = new Set(["--dry-run", "--no-register", "--squash"]);
+
+// Reads the flag at `index`: the index after it, `false` for a flag it cannot read (given twice, an empty or dash-led value, an inline short alias),
+// `undefined` when the token is no flag it reads, which the caller takes as the one positional or refuses.
+const takeImportFlag = (flags, index, seen) => {
+    const token = flags[index];
+    const equals = token.indexOf("=");
+    const name = equals === -1 ? token : token.slice(0, equals);
+
+    if (IMPORT_BOOLEAN_FLAGS.has(name) && equals === -1) {
+        if (seen.has(name)) {
+            return false;
+        }
+
+        seen.add(name);
+
+        return index + 1;
+    }
+
+    if (!IMPORT_FLAG_SLOTS.has(name) || (equals !== -1 && !name.startsWith("--"))) {
+        return undefined;
+    }
+
+    const slot = IMPORT_FLAG_SLOTS.get(name);
+    const value = equals === -1 ? flags[index + 1] : token.slice(equals + 1);
+
+    if (seen.has(slot) || value === undefined || value === "" || value.startsWith("-")) {
+        return false;
+    }
+
+    seen.add(slot);
+
+    return equals === -1 ? index + 2 : index + 1;
+};
+
+// A word the binary leaves to Node after a flag without a value, which may take it as its value (`--squash false`).
+const IMPORT_BOOLEAN_WORDS = new Set(["0", "1", "f", "false", "n", "no", "off", "on", "t", "true", "y", "yes"]);
+
+const importShapeIsNative = (flags) => {
+    const seen = new Set();
+    let positional = false;
+    let index = 0;
+
+    while (index < flags.length) {
+        const afterBoolean = index > 0 && IMPORT_BOOLEAN_FLAGS.has(flags[index - 1]);
+        const next = takeImportFlag(flags, index, seen);
+
+        if (next === false) {
+            return false;
+        }
+
+        if (next === undefined) {
+            if (flags[index] === "" || flags[index].startsWith("-") || positional || (afterBoolean && IMPORT_BOOLEAN_WORDS.has(flags[index].toLowerCase()))) {
+                return false;
+            }
+
+            positional = true;
+            index += 1;
+        } else {
+            index = next;
+        }
+    }
+
+    return seen.has("--dry-run");
+};
+
+const importMayRunNatively = (platform, environment, args, interactive) => {
+    if (platform === "win32" || interactive || !inCi(environment) || nodeWarnsAboutColour(environment) || !outputSettingsAreDefault(environment)) {
+        return false;
+    }
+
+    return importShapeIsNative(args.slice(1));
+};
+
 // Whether `vis migrate verify` can pass the binary's native gate (`answer` in `migrate/verify.rs`): exactly `migrate verify`, at the root of a pnpm workspace in a CI
 // context off a terminal. The handler prints through the plain `console` of the cerebro toolbox, not through pail, so the colour, the `TERM` and the width of the
 // environment change nothing in its output; only the Node runtime's own colour warning does. The binary re-checks everything, including the config and the
@@ -2556,6 +2644,8 @@ const NATIVE_SHAPE_GATES = new Map([
     ["ignore", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => ignoreMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     // The self-uninstall: `--yes`, or nothing to remove.
     ["implode", ({ args, environment, interactive, platform }) => helpOrNative(args, () => implodeMayRunNatively(platform, environment, args, interactive))],
+    // The `--dry-run` plan (`import.rs`); an import itself runs `git subtree add` and is Node's.
+    ["import", ({ args, environment, interactive, platform }) => helpOrNative(args, () => importMayRunNatively(platform, environment, args, interactive))],
     // The registry view, typed `info` or `view`.
     ["info", ({ args, environment, interactive, platform }) => helpOrNative(args, () => infoMayRunNatively(platform, environment, args, interactive))],
     // `init`'s flags that ask nothing (`--force`, `--agent`, `--editor vscode`, `--sync-native`, `--schema`, `--no-interactive`): the binary writes the config and hands every other shape to Node.

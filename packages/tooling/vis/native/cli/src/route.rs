@@ -152,6 +152,8 @@ static ROUTES: &[Route] = &[
     answers(&["advisories", "prune"], crate::advisories_prune::run),
     #[cfg(unix)]
     answers(&["hook", "add"], crate::hook::add::run),
+    #[cfg(unix)]
+    answers(&["import"], crate::import::run),
     // `version` is cerebro's own command, with the aliases `v` and `V`; `--version` and `-V` are `Dispatch::Version`.
     answers(&["version"], crate::version_command::run),
     answers(&["v"], crate::version_command::run),
@@ -320,6 +322,7 @@ mod tests {
         &["docker", "prune"],
         &["advisories", "prune"],
         &["hook", "add"],
+        &["import"],
         &["version"],
         &["v"],
         &["V"],

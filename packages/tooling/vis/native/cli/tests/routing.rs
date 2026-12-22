@@ -60,6 +60,19 @@ struct Case {
     /// package manager natively then answers instead of failing to find one and handing over to Node.
     #[serde(default, rename = "stubPackageManagers")]
     stub_package_managers: bool,
+    /// Put a `git` on `PATH` that answers `rev-parse --is-inside-work-tree` the way the case needs, so a command that
+    /// asks git whether the root is a repository answers instead of failing to start git and handing over to Node.
+    git: Option<GitStub>,
+}
+
+/// What the stub `git` says to `rev-parse --is-inside-work-tree`.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum GitStub {
+    /// `true`, exit 0: the root is a working tree.
+    Inside,
+    /// `fatal: not a git repository`, exit 128.
+    Outside,
 }
 
 /// A JS-only workspace that the gated commands (`list`, `clean`) accept; a case's `files` come on top.
@@ -103,6 +116,23 @@ fn stub_package_managers(directory: &Path) -> std::path::PathBuf {
     stubs
 }
 
+/// A directory holding a `git` that only answers the working-tree question.
+fn stub_git(directory: &Path, answer: GitStub) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let stub = directory.join("stub-git");
+    let script = match answer {
+        GitStub::Inside => "#!/bin/sh\necho true\n",
+        GitStub::Outside => "#!/bin/sh\necho 'fatal: not a git repository' >&2\nexit 128\n",
+    };
+
+    fs::create_dir_all(&stub).expect("create stub git directory");
+    fs::write(stub.join("git"), script).expect("write stub git");
+    fs::set_permissions(stub.join("git"), fs::Permissions::from_mode(0o755)).expect("make stub git executable");
+
+    stub
+}
+
 fn run_case(case: &Case, directory: &Path, empty_path: &Path) -> Outcome {
     for (name, content) in PROJECT {
         write_file(directory, name, content);
@@ -122,10 +152,23 @@ fn run_case(case: &Case, directory: &Path, empty_path: &Path) -> Outcome {
         .current_dir(&working_directory)
         .env_clear()
         // No package manager on PATH: a native pm command fails to spawn instead of running one.
-        .env(
-            "PATH",
-            if case.stub_package_managers { stub_package_managers(directory) } else { empty_path.to_path_buf() },
-        )
+        .env("PATH", {
+            let mut stubs = Vec::new();
+
+            if case.stub_package_managers {
+                stubs.push(stub_package_managers(directory));
+            }
+
+            if let Some(answer) = case.git {
+                stubs.push(stub_git(directory, answer));
+            }
+
+            if stubs.is_empty() {
+                stubs.push(empty_path.to_path_buf());
+            }
+
+            std::env::join_paths(stubs).expect("join PATH")
+        })
         .env("VIS_NODE", "/nonexistent/node")
         .env("VIS_FALLBACK_ENTRY", "/nonexistent/bin.js")
         // A terminal size, so help is not handed to Node to look the width up.
