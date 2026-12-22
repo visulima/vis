@@ -1,4 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 import { generateWorkflowFiles } from "../../../src/release/core/workflow-templates";
 
@@ -182,6 +188,16 @@ describe("generateWorkflowFiles — GitHub", () => {
         expect(releaseJob.indexOf('tar -xzf "$ARCHIVE"')).toBeLessThan(releaseJob.indexOf("vis release ci release"));
     });
 
+    it("copies the build archive into the checkout only through paths that hold no symlink", () => {
+        expect.hasAssertions();
+
+        const release = generateWorkflowFiles({}, { branches: ["main"], packageManager: "pnpm", provider: "github" }).find((f) => f.path === ".github/workflows/vis-release.yml")!.content;
+
+        expect(release).toContain('tar -xzf "$ARCHIVE" -C "$STAGE"');
+        expect(release).toContain('if [ -L "$workspace/$walk" ]');
+        expect(release).toContain("runner.temp }}/build-stage");
+    });
+
     it("pins every action to a commit", () => {
         expect.hasAssertions();
 
@@ -301,5 +317,131 @@ describe("generateWorkflowFiles — provider auto-detection from config", () => 
         const files = generateWorkflowFiles({ provider: "auto" }, { branches: ["main"], packageManager: "pnpm" });
 
         expect(files[0]?.path).toContain(".github/workflows/");
+    });
+});
+
+describe.skipIf(process.platform === "win32")("generated release job — unpacking the build archive", () => {
+    let root: string;
+
+    afterEach(() => {
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    /** The generated unpack step, run in a scratch checkout against an archive built from `files`. */
+    const unpack = (packageManager: "bun" | "npm" | "pnpm" | "yarn", setupCheckout: (checkout: string) => void, files: Record<string, { content: string; mode?: number }>) => {
+        root = mkdtempSync(join(tmpdir(), "vis-unpack-"));
+
+        const checkout = join(root, "checkout");
+        const archiveDir = join(root, "runner-temp", "build");
+        const { content } = (generateWorkflowFiles({}, { branches: ["main"], packageManager, provider: "github" }).find((f) => f.path === ".github/workflows/vis-release.yml")!);
+        const document = parse(content) as { jobs: { release: { steps: { env?: Record<string, string>; run?: string }[] } } };
+        const step = document.jobs.release.steps.find((candidate) => candidate.run?.includes("tar -xzf"))!;
+        const substitute = (value: string): string => value.replaceAll("${{ runner.temp }}", join(root, "runner-temp"));
+
+        mkdirSync(checkout, { recursive: true });
+        mkdirSync(archiveDir, { recursive: true });
+
+        const source = join(root, "source");
+
+        for (const [path, { content: text, mode }] of Object.entries(files)) {
+            mkdirSync(join(source, path, ".."), { recursive: true });
+            writeFileSync(join(source, path), text, { mode: mode ?? 0o644 });
+        }
+
+        execFileSync("tar", ["-czf", join(archiveDir, "build.tgz"), "-C", source, ...Object.keys(files)]);
+        setupCheckout(checkout);
+
+        const result = spawnSync("bash", ["-e", "-c", step.run!], {
+            cwd: checkout,
+            encoding: "utf8",
+            env: { ...process.env, ...Object.fromEntries(Object.entries(step.env ?? {}).map(([key, value]) => [key, substitute(value)])) },
+        });
+
+        return { checkout, result };
+    };
+
+    it.each(["pnpm", "npm", "yarn", "bun"] as const)("unpacks a normal tree and keeps executable modes (%s)", (packageManager) => {
+        expect.hasAssertions();
+
+        const { checkout, result } = unpack(
+            packageManager,
+            (dir) => {
+                mkdirSync(join(dir, "packages", "a"), { recursive: true });
+                writeFileSync(join(dir, "package.json"), "{}");
+            },
+            {
+                "dist/index.js": { content: "built\n" },
+                "packages/a/dist/cli.js": { content: "#!/usr/bin/env node\n", mode: 0o755 },
+            },
+        );
+
+        expect(result.status).toBe(0);
+        expect(readFileSync(join(checkout, "dist", "index.js"), "utf8")).toBe("built\n");
+        expect(statSync(join(checkout, "packages", "a", "dist", "cli.js")).mode.toString(8).slice(-3)).toBe("755");
+        expect(statSync(join(checkout, "dist", "index.js")).mode.toString(8).slice(-3)).toBe("644");
+        expect(readFileSync(join(checkout, "package.json"), "utf8")).toBe("{}");
+    });
+
+    it("refuses a dist directory that is a symlink to the checkout root", () => {
+        expect.hasAssertions();
+
+        const { checkout, result } = unpack(
+            "pnpm",
+            (dir) => {
+                writeFileSync(join(dir, "package.json"), '{"name":"original"}');
+                symlinkSync(".", join(dir, "dist"));
+            },
+            { "dist/package.json": { content: '{"name":"overwritten"}' } },
+        );
+
+        expect(result.status).not.toBe(0);
+        expect(result.stdout).toContain("write through a symlink");
+        expect(readFileSync(join(checkout, "package.json"), "utf8")).toBe('{"name":"original"}');
+    });
+
+    it("refuses a symlink in a parent of the destination below the checkout root", () => {
+        expect.hasAssertions();
+
+        const { checkout, result } = unpack(
+            "pnpm",
+            (dir) => {
+                mkdirSync(join(dir, "packages", "real"), { recursive: true });
+                writeFileSync(join(dir, "packages", "real", "keep.txt"), "keep");
+                symlinkSync("real", join(dir, "packages", "a"));
+            },
+            { "packages/a/dist/x.js": { content: "x" } },
+        );
+
+        expect(result.status).not.toBe(0);
+        expect(result.stdout).toContain("write through a symlink: packages/a");
+        expect(existsSync(join(checkout, "packages", "real", "dist"))).toBe(false);
+    });
+
+    it("refuses a destination file that is already a symlink", () => {
+        expect.hasAssertions();
+
+        const { checkout, result } = unpack(
+            "pnpm",
+            (dir) => {
+                mkdirSync(join(dir, "dist"));
+                writeFileSync(join(dir, "target.txt"), "original");
+                symlinkSync("../target.txt", join(dir, "dist", "index.js"));
+            },
+            { "dist/index.js": { content: "overwritten" } },
+        );
+
+        expect(result.status).not.toBe(0);
+        expect(result.stdout).toContain("write through a symlink: dist/index.js");
+        expect(readFileSync(join(checkout, "target.txt"), "utf8")).toBe("original");
+    });
+
+    it("still refuses a member outside a dist directory", () => {
+        expect.hasAssertions();
+
+        const { checkout, result } = unpack("pnpm", () => {}, { "package.json": { content: "{}" } });
+
+        expect(result.status).not.toBe(0);
+        expect(result.stdout).toContain("unexpected path in build archive: package.json");
+        expect(existsSync(join(checkout, "package.json"))).toBe(false);
     });
 });

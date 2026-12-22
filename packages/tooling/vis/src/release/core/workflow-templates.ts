@@ -134,7 +134,10 @@ ${githubPmSetup(options.packageManager)}            # No lifecycle scripts next 
                   path: \${{ runner.temp }}/build
 
             # Unpack only regular files and directories under a dist/ directory; any other
-            # entry (a path outside the outputs, a link, ..) stops the release.
+            # entry (a path outside the outputs, a link, ..) stops the release. The archive is
+            # unpacked into a scratch directory first and each entry is then copied into the
+            # checkout, refusing a destination that passes through a symlink (a tracked
+            # symlink dist -> . would otherwise let a dist/ member overwrite files outside dist/).
             - run: |
                   tar -tvzf "$ARCHIVE" | awk '{ print substr($1, 1, 1) }' | grep -qv '^[-d]$' && { echo "::error::build archive holds a link or special file"; exit 1; }
                   tar -tzf "$ARCHIVE" | while IFS= read -r entry; do
@@ -145,9 +148,34 @@ ${githubPmSetup(options.packageManager)}            # No lifecycle scripts next 
                           *) echo "::error::unexpected path in build archive: $entry"; exit 1 ;;
                       esac
                   done
-                  tar -xzf "$ARCHIVE" --no-same-owner
+                  rm -rf "$STAGE"
+                  mkdir -p "$STAGE"
+                  tar -xzf "$ARCHIVE" -C "$STAGE" --no-same-owner
+                  workspace="$PWD"
+                  find "$STAGE" -mindepth 1 -print0 | while IFS= read -r -d '' source; do
+                      rel="\${source#"$STAGE"/}"
+                      rest="$rel"
+                      walk=""
+                      while [ -n "$rest" ]; do
+                          part="\${rest%%/*}"
+                          case "$rest" in
+                              */*) rest="\${rest#*/}" ;;
+                              *) rest="" ;;
+                          esac
+                          walk="\${walk:+$walk/}$part"
+                          if [ -L "$workspace/$walk" ]; then echo "::error::build archive would write through a symlink: $walk"; exit 1; fi
+                      done
+                      if [ -L "$source" ]; then echo "::error::build archive holds a link: $rel"; exit 1
+                      elif [ -d "$source" ]; then mkdir -p "$workspace/$rel"
+                      elif [ -f "$source" ]; then
+                          cp "$source" "$workspace/$rel"
+                          if [ -x "$source" ]; then chmod 755 "$workspace/$rel"; else chmod 644 "$workspace/$rel"; fi
+                      else echo "::error::build archive holds a special file: $rel"; exit 1
+                      fi
+                  done
               env:
                   ARCHIVE: \${{ runner.temp }}/build/build.tgz
+                  STAGE: \${{ runner.temp }}/build-stage
 
             - run: ${CI_PACKAGE_MANAGER_COMMANDS[options.packageManager].exec} vis release ci release
               env:
