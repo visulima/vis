@@ -31,6 +31,7 @@
 ["--color","cache","list"] => surface
 ["--color","cache","prune"] => surface
 ["--color","cache","size"] => surface
+["--color","cache","verify"] => surface
 ["--color","cache","why"] => surface
 ["--color","changelog"] => surface
 ["--color","check"] => surface
@@ -211,6 +212,7 @@
 ["--no-color","cache","list"] => surface
 ["--no-color","cache","prune"] => surface
 ["--no-color","cache","size"] => surface
+["--no-color","cache","verify"] => surface
 ["--no-color","cache","why"] => surface
 ["--no-color","changelog"] => surface
 ["--no-color","check"] => surface
@@ -383,6 +385,7 @@
 ["--quiet","cache","list"] => surface
 ["--quiet","cache","prune"] => surface
 ["--quiet","cache","size"] => surface
+["--quiet","cache","verify"] => surface
 ["--quiet","cache","why"] => surface
 ["--quiet","changelog"] => surface
 ["--quiet","check"] => surface
@@ -1101,6 +1104,33 @@
 ["cache","target"] => surface
 ["cache","target","--help"] => surface
 ["cache","target","other"] => surface
+["cache","verify"] => cache verify
+["cache","verify","--"] => cache verify
+["cache","verify","--","--help"] => cache verify
+["cache","verify","--format","json"] => cache verify
+["cache","verify","--format=json","app:build"] => cache verify
+["cache","verify","--format=json","app:build","--scope=all","--cache-dir","cache"] => cache verify
+["cache","verify","--help"] => surface
+["cache","verify","--no-color","-h"] => surface
+["cache","verify","--version"] => cache verify
+["cache","verify","--version","--help"] => surface
+["cache","verify","-h"] => surface
+["cache","verify","app:build"] => cache verify
+["cache","verify","app:build","--format","json"] => cache verify
+["cache","verify","app:build","--format","json","--format","table"] => cache verify
+["cache","verify","app:build","--format=JSON"] => cache verify
+["cache","verify","app:build","--json"] => cache verify
+["cache","verify","app:build","--no-color"] => cache verify
+["cache","verify","app:build","--scope","bogus"] => cache verify
+["cache","verify","app:build","--scope","worktree","--format=table"] => cache verify
+["cache","verify","app:build","other:build"] => cache verify
+["cache","verify","bloom","status"] => cache verify
+["cache","verify","bloom","status","--help"] => surface
+["cache","verify","list"] => cache verify
+["cache","verify","status","--help"] => surface
+["cache","verify","target"] => cache verify
+["cache","verify","target","--help"] => surface
+["cache","verify","target","other"] => cache verify
 ["cache","why"] => cache why
 ["cache","why","--"] => cache why
 ["cache","why","--","--help"] => cache why

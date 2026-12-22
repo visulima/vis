@@ -400,7 +400,7 @@ const selfUpdateMayRunNatively = (platform, environment, args, interactive) => {
     return true;
 };
 
-const CACHE_NATIVE_SUBCOMMANDS = new Set(["clean", "hash", "list", "prune", "size", "why"]);
+const CACHE_NATIVE_SUBCOMMANDS = new Set(["clean", "hash", "list", "prune", "size", "verify", "why"]);
 
 // Whether `vis cache clean` can pass the binary's native gate (`plan` in `cache_clean.rs`): `--cache-dir <dir>`, `--type <store>`,
 // `--dry-run` and `--force`, in a CI context off a terminal where pail's layout is decidable (every message is a pail block).
@@ -436,6 +436,39 @@ const cachePruneMayRunNatively = (platform, environment, args, interactive) => {
     return flags.every((token, index) => CACHE_PRUNE_INLINE_FLAG.test(token) || CACHE_PRUNE_VALUE_FLAG.test(token) || (!token.startsWith("-") && CACHE_PRUNE_VALUE_FLAG.test(flags[index - 1] ?? "")));
 };
 
+// Whether `vis cache verify` can pass the binary's native gate (`parse` and `answer` in `cache_verify.rs`): one task id and
+// `--cache-dir`, `--scope` and `--format`, each with a value, in a CI context off a terminal. The binary re-checks everything,
+// including the cache entry and the names in it, so this only skips the extra process for a call it would delegate anyway: no
+// task id, a second one, another flag, or a table in a colour context the binary cannot decide (the JSON is written raw, so
+// colour does not matter there). It stays in Node on Windows.
+const CACHE_VERIFY_VALUE_FLAG = /^--(?:cache-dir|scope|format)$/;
+const CACHE_VERIFY_INLINE_FLAG = /^--(?:cache-dir|scope|format)=.+$/;
+
+const cacheVerifyMayRunNatively = (platform, environment, args, interactive) => {
+    if (platform === "win32" || interactive || !inCi(environment) || !outputSettingsAreDefault(environment)) {
+        return false;
+    }
+
+    const flags = args.slice(2);
+    let taskIds = 0;
+
+    for (const [index, token] of flags.entries()) {
+        if (CACHE_VERIFY_INLINE_FLAG.test(token) || CACHE_VERIFY_VALUE_FLAG.test(token)) {
+            continue;
+        }
+
+        if (token.startsWith("-")) {
+            return false;
+        }
+
+        if (!CACHE_VERIFY_VALUE_FLAG.test(flags[index - 1] ?? "")) {
+            taskIds += 1;
+        }
+    }
+
+    return taskIds === 1 && (cacheHashAsksForJson(flags) || pailOutputIsDecidable(environment, args));
+};
+
 // Whether `vis cache list|size` can pass the binary's native gate (`answer` in `cache.rs`). The binary
 // re-checks everything, including the flags, the root and the config; this only skips the extra process
 // when it would delegate anyway: not on Windows, not in a terminal, and only in a CI context. `hash` and
@@ -451,6 +484,10 @@ const cacheMayRunNatively = (subcommand, platform, environment, args, interactiv
 
     if (subcommand === "prune") {
         return cachePruneMayRunNatively(platform, environment, args, interactive);
+    }
+
+    if (subcommand === "verify") {
+        return cacheVerifyMayRunNatively(platform, environment, args, interactive);
     }
 
     return platform !== "win32" && !interactive && inCi(environment) && !nodeWarnsAboutColour(environment) && debugOutputIsDefault(environment);
@@ -2284,7 +2321,7 @@ const NATIVE_SHAPE_GATES = new Map([
     ["audit", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => auditMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     // `check` and its aliases (`c`, `outdated`): see `check` below.
     ["c", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => checkMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
-    // `cache list`, `cache size` (`cache.rs`), `cache clean` (`cache_clean.rs`), `cache prune` (`cache_prune.rs`), `cache hash` (`cache_hash.rs`) and `cache why` (`cache_why.rs`); the binary hands every other shape to Node itself.
+    // `cache list`, `cache size` (`cache.rs`), `cache clean` (`cache_clean.rs`), `cache prune` (`cache_prune.rs`), `cache hash` (`cache_hash.rs`), `cache why` (`cache_why.rs`) and `cache verify` (`cache_verify.rs`); the binary hands every other shape to Node itself.
     [
         "cache",
         ({ args, environment, interactive, platform, subcommand }) => {
