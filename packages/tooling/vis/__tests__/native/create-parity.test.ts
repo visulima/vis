@@ -241,6 +241,23 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             });
         });
 
+        it("with a root package.json that Node refuses while it loads the config", () => {
+            expect.hasAssertions();
+
+            // Node drops the config with a notice then, so the install would run: only the listing is run on both sides.
+            for (const manifest of ["{\"name\":\"r\",}\n", "[]\n", "null\n", "", "{\"name\":5}\n", "{\"type\":5}\n"]) {
+                decline(withConfig(INSTALL_OFF, { "package.json": manifest }), ["--list"]);
+                suite.expectDeclined(withConfig(INSTALL_OFF, { "package.json": manifest }), ["vis:library", "x"]);
+            }
+        });
+
+        it("with a config that is a link to nothing", () => {
+            expect.hasAssertions();
+
+            decline({ workspace: { "vis.config.ts": { link: "missing.ts" } } }, ["--list"]);
+            suite.expectDeclined({ workspace: { "vis.config.ts": { link: "missing.ts" } } }, ["vis:library", "x"]);
+        });
+
         it("that would install the dependencies", () => {
             expect.hasAssertions();
 

@@ -223,7 +223,7 @@ fn a_scaffold_writes_the_files_with_the_modes_node_leaves() {
     )
     .expect("a plan");
 
-    write(&plan).expect("the files are written");
+    write(&plan, &mut Created::default()).expect("the files are written");
 
     let mode = |path: &str| fs::metadata(plan.target.join(path)).expect("a file").permissions().mode() & 0o777;
 
@@ -239,7 +239,7 @@ fn a_scaffold_writes_the_files_with_the_modes_node_leaves() {
 }
 
 #[test]
-fn a_failed_write_leaves_nothing_for_the_next_attempt() {
+fn a_target_that_appears_meanwhile_is_left_alone() {
     let root = scratch("rollback");
     let plan = scaffold(
         Request::Scaffold {
@@ -252,15 +252,63 @@ fn a_failed_write_leaves_nothing_for_the_next_attempt() {
     )
     .expect("a plan");
 
-    // A file where `src` must be a directory makes the write fail halfway.
-    fs::create_dir_all(&plan.target).expect("create the target");
-    fs::write(plan.target.join("src"), "x").expect("create a blocking file");
+    // Another process made the target after the plan was worked out.
+    fs::create_dir_all(plan.target.join("src")).expect("create the other run's directory");
+    fs::write(plan.target.join("src").join("mine.ts"), "x").expect("create the other run's file");
 
-    assert!(write(&plan).is_err());
+    let mut created = Created::default();
 
-    fs::remove_dir_all(&plan.first_missing).expect("remove what the run created");
+    assert!(write(&plan, &mut created).is_err());
 
-    assert!(!root.join("packages").exists());
+    created.undo();
+
+    assert_eq!(fs::read_to_string(plan.target.join("src").join("mine.ts")).expect("still there"), "x");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn undoing_removes_what_the_run_created_and_nothing_else() {
+    let root = scratch("undo");
+    let mut created = Created::default();
+
+    created.directory(&root.join("a")).expect("create a");
+    created.file(&root.join("a").join("one"), "1", false).expect("create one");
+    created.directory(&root.join("a").join("b")).expect("create b");
+    fs::write(root.join("a").join("b").join("foreign"), "x").expect("a file of another run");
+    created.undo();
+
+    // The directory that holds a foreign file stays, and so does what is above it.
+    assert!(root.join("a").join("b").join("foreign").exists());
+    assert!(!root.join("a").join("one").exists());
+
+    // A directory that exists is never taken over.
+    assert!(Created::default().directory(&root.join("a")).is_err());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_manifest_is_loadable_when_it_is_absent_or_an_object_with_text_for_name_and_type() {
+    let root = scratch("manifest");
+
+    assert!(package_is_loadable(&root));
+
+    for (text, loadable) in [
+        ("{}", true),
+        (r#"{"name":"r","type":"module","private":true}"#, true),
+        (r#"{"name":5}"#, false),
+        (r#"{"type":5}"#, false),
+        ("[]", false),
+        ("null", false),
+        (r#""s""#, false),
+        ("", false),
+        (r#"{"name":"r",}"#, false),
+    ] {
+        fs::write(root.join("package.json"), text).expect("write the manifest");
+
+        assert_eq!(package_is_loadable(&root), loadable, "{text:?}");
+    }
 
     let _ = fs::remove_dir_all(&root);
 }

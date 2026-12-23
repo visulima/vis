@@ -219,18 +219,25 @@ const CONFIG_NOT_PLAIN: &str = "a vis.config that is not a plain literal in the 
 fn settings(root: &Path) -> Result<Settings, &'static str> {
     let above = root.parent().is_some_and(has_vis_config);
 
+    // A name that is there but is no file `config_file_in` finds (a dangling link) is a config Node fails to load.
+    let present = vis_config::NAMES.iter().filter(|name| fs::symlink_metadata(root.join(name)).is_ok()).count();
+
     let Some(path) = config_file_in(root) else {
-        return if above { Err(CONFIG_NOT_PLAIN) } else { Ok(Settings::default()) };
+        return if above || present > 0 { Err(CONFIG_NOT_PLAIN) } else { Ok(Settings::default()) };
     };
 
     // Two config files in the root: which one Node loads is a detail of its table this module does not rely on.
-    let files = vis_config::NAMES.iter().filter(|name| root.join(name).exists()).count();
-
     if above
-        || files > 1
+        || present > 1
         || !path.extension().is_some_and(|extension| ["ts", "mts", "mjs"].iter().any(|name| extension == *name))
     {
         return Err(CONFIG_NOT_PLAIN);
+    }
+
+    // Node reads the root `package.json` while it loads the config, and drops the config (with a notice on stderr) when
+    // the manifest is not a valid package config: the install would then run, whatever the config says.
+    if !package_is_loadable(root) {
+        return Err("a root package.json that Node refuses while it loads the config");
     }
 
     let keys = match vis_config::read(root) {
@@ -248,6 +255,25 @@ fn settings(root: &Path) -> Result<Settings, &'static str> {
     };
 
     create_settings(create).ok_or("a `create` setting that changes what the handler prints or does")
+}
+
+/// Whether the root `package.json` is absent, or a JSON object whose `name` and `type` are strings when they are there: what
+/// the config loader accepts without dropping the config. A manifest that is not strict UTF-8 JSON is Node's.
+fn package_is_loadable(root: &Path) -> bool {
+    let text = match fs::read(root.join("package.json")) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(_) => return false,
+        },
+        Err(error) => return error.kind() == io::ErrorKind::NotFound,
+    };
+
+    match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Object(manifest)) => {
+            ["name", "type"].iter().all(|key| manifest.get(*key).is_none_or(Value::is_string))
+        }
+        _ => false,
+    }
 }
 
 fn create_settings(create: &Map<String, Value>) -> Option<Settings> {
@@ -290,7 +316,7 @@ struct Plan {
     messages: Vec<(Level, String)>,
     /// How many newlines the handler writes on stderr before each message (`process.stderr.write("\n")`), by message index.
     stderr_breaks: Vec<usize>,
-    /// The shallowest directory the run creates: what to remove if a write fails.
+    /// The shallowest directory the run creates, then each one down to the target.
     first_missing: PathBuf,
     target: PathBuf,
     name: String,
@@ -397,38 +423,71 @@ fn render(layout: Layout, messages: &[(Level, String)], stderr_breaks: &[usize])
     Some(output)
 }
 
-/// A new file with the default mode (`0666` less the umask), as `writeFileSync` leaves one; `executable` as `chmodSync(…, 0o755)`.
-fn write_new(path: &Path, contents: &str, executable: bool) -> io::Result<()> {
-    OpenOptions::new().write(true).create_new(true).open(path)?.write_all(contents.as_bytes())?;
+/// What a run has created so far, in order, so a failure removes exactly that and nothing a concurrent process made.
+#[derive(Default)]
+struct Created(Vec<(PathBuf, bool)>);
 
-    if executable {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+impl Created {
+    /// A directory, which must not exist yet: `create_dir` refuses one that does, so the run never takes over another's.
+    fn directory(&mut self, path: &Path) -> io::Result<()> {
+        fs::create_dir(path)?;
+        self.0.push((path.to_path_buf(), true));
+
+        Ok(())
     }
 
-    Ok(())
+    /// A new file with the default mode (`0666` less the umask), as `writeFileSync` leaves one; `executable` as
+    /// `chmodSync(…, 0o755)`.
+    fn file(&mut self, path: &Path, contents: &str, executable: bool) -> io::Result<()> {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+
+        self.0.push((path.to_path_buf(), false));
+        file.write_all(contents.as_bytes())?;
+
+        if executable {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+        }
+
+        Ok(())
+    }
+
+    /// Removes what was created, the newest first, leaving anything else alone.
+    fn undo(self) {
+        for (path, is_directory) in self.0.into_iter().rev() {
+            let _ = if is_directory { fs::remove_dir(&path) } else { fs::remove_file(&path) };
+        }
+    }
 }
 
 /// Creates the directories and writes the files of the plan.
-fn write(plan: &Plan) -> io::Result<()> {
+fn write(plan: &Plan, created: &mut Created) -> io::Result<()> {
     let target = &plan.target;
 
-    fs::create_dir_all(target)?;
+    // The directories from the shallowest missing one down to the target, each created on its own.
+    let above = plan.first_missing.parent();
+    let mut chain: Vec<&Path> = target.ancestors().take_while(|path| Some(*path) != above).collect();
+
+    chain.reverse();
+
+    for directory in chain {
+        created.directory(directory)?;
+    }
 
     for directory in plan.template.directories {
-        fs::create_dir_all(target.join(directory))?;
+        created.directory(&target.join(directory))?;
     }
 
     for file in plan.template.files {
-        write_new(&target.join(file.path), &file.contents.replace("@NAME@", &plan.name), file.executable)?;
+        created.file(&target.join(file.path), &file.contents.replace("@NAME@", &plan.name), file.executable)?;
     }
 
     for path in plan.template.quiet_files {
-        write_new(&target.join(path), "", false)?;
+        created.file(&target.join(path), "", false)?;
     }
 
     if plan.agent {
-        fs::create_dir_all(target.join(".ai"))?;
-        write_new(&target.join(".ai").join("instructions"), AGENT_INSTRUCTIONS, false)?;
+        created.directory(&target.join(".ai"))?;
+        created.file(&target.join(".ai").join("instructions"), AGENT_INSTRUCTIONS, false)?;
     }
 
     Ok(())
@@ -448,6 +507,11 @@ fn answer(args: &[String], raw_args: &[OsString]) -> Result<Output, &'static str
     }
 
     let cwd = env::current_dir().map_err(|_| "no working directory")?;
+
+    // `@visulima/path` turns a backslash into a separator, so Node reads such a directory as another one.
+    if cwd.to_str().is_none_or(|text| text.contains('\\')) {
+        return Err("the working directory is not plain text");
+    }
 
     if !ci_root_context(&cwd) || any_ancestor_has(&cwd, &DENO_FILES) {
         return Err("not a CI run at the root of a pnpm workspace");
@@ -474,11 +538,13 @@ fn answer(args: &[String], raw_args: &[OsString]) -> Result<Output, &'static str
             let plan = scaffold(request, &cwd)?;
             let output = render(layout, &plan.messages, &plan.stderr_breaks).ok_or("a message is not plain text")?;
 
-            if write(&plan).is_err() {
-                // Nothing existed below `first_missing`, so removing it restores the tree for Node to try again.
-                let _ = fs::remove_dir_all(&plan.first_missing);
+            let mut created = Created::default();
 
-                return Err("a file could not be written, which only Node reports");
+            if write(&plan, &mut created).is_err() {
+                // Only what this run made is removed, so the tree is as it was for Node to try again.
+                created.undo();
+
+                return Err("a file could not be written, or the target appeared meanwhile; Node answers");
             }
 
             Ok(output)
