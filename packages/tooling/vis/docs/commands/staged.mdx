@@ -138,6 +138,8 @@ A cancel happens when another task fails, when vis receives `SIGINT` (Ctrl+C), `
 
 A task's process group is also a session of its own, so a task has no controlling terminal (`/dev/tty`) and does not stop with vis on Ctrl+Z. A process that starts its own session (`setsid`) leaves the group and is not reached. On Windows vis ends the process tree of each task with `taskkill /T /F`.
 
+The native `vis` binary, where it answers a run itself (a CI run off a terminal), cancels the same way: the same warning line, signals, grace period and exit status 1, and a second signal kills every group and ends the process with that signal. Its tasks get a process group of their own, not a session.
+
 ## One run per worktree
 
 A run holds an exclusive lock on `vis-staged.lock` in the worktree's git directory (`git rev-parse --absolute-git-dir`, so every linked worktree has its own) from before it reads the repository until its cleanup is done. A second `vis staged` in the same worktree waits up to half a second for the first to end, then prints one line naming the lock file and exits 1. The lock belongs to the process, so a run that crashes or is killed leaves nothing stale behind, and the file itself is harmless without it.
