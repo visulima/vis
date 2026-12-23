@@ -846,7 +846,93 @@ export interface PushBranchWithRebaseOptions {
     source: string;
     /** Regenerate the lockfile after a rebase; a changed lockfile is amended into the last commit. */
     syncLockfile?: () => Promise<void>;
+
+    /**
+     * `syncLockfile` runs `pnpm install`. It then only runs when pnpm can load no
+     * repository code (a pnpmfile or config dependencies) at the source or the
+     * moved branch: the moved commits were never planned, and this process holds
+     * the publish credentials.
+     */
+    syncWithPnpm?: boolean;
 }
+
+/** Root files pnpm loads as a pnpmfile unless a setting names another one. */
+const DEFAULT_PNPMFILES = [".pnpmfile.cjs", ".pnpmfile.mjs"] as const;
+
+/** Settings that make `pnpm install` load code: a pnpmfile or config dependencies. */
+const PNPM_HOOK_SETTINGS = ["pnpmfile", "globalPnpmfile", "configDependencies"] as const;
+
+const NPMRC_PNPMFILE_RE = /^\s*["']?(?:global-)?pnpmfile["']?\s*=/mu;
+
+/**
+ * Why `pnpm install` at `rev` can load code from the repository, or `undefined`
+ * when it cannot. Errs towards a reason: a symlinked config file, YAML pnpm
+ * could read differently, or a failed git read all count.
+ */
+const pnpmHookAt = async (ctx: GitContext, rev: string): Promise<string | undefined> => {
+    const listed = await run(ctx, ["ls-tree", "-z", rev, "--", ...DEFAULT_PNPMFILES, "pnpm-workspace.yaml", ".npmrc"]);
+
+    if (listed.exitCode !== 0) {
+        return `git ls-tree ${rev} failed`;
+    }
+
+    // `<mode> <type> <object>\t<path>`, NUL-separated; paths are relative to the cwd.
+    const entries = new Map(
+        listed.stdout
+            .split("\0")
+            .filter(Boolean)
+            .map((entry) => {
+                const tab = entry.indexOf("\t");
+
+                return [entry.slice(tab + 1), entry.slice(0, entry.indexOf(" "))] as const;
+            }),
+    );
+    const pnpmfile = DEFAULT_PNPMFILES.find((name) => entries.has(name));
+
+    if (pnpmfile !== undefined) {
+        return pnpmfile;
+    }
+
+    for (const config of ["pnpm-workspace.yaml", ".npmrc"]) {
+        if (entries.get(config) === "120000") {
+            return `${config} is a symlink`;
+        }
+    }
+
+    const read = async (path: string): Promise<string | undefined> => {
+        if (!entries.has(path)) {
+            return "";
+        }
+
+        const shown = await run(ctx, ["show", `${rev}:./${path}`]);
+
+        return shown.exitCode === 0 ? shown.stdout : undefined;
+    };
+    const [workspaceText, npmrcText] = await Promise.all([read("pnpm-workspace.yaml"), read(".npmrc")]);
+
+    if (workspaceText === undefined || npmrcText === undefined) {
+        return `git show ${rev} failed`;
+    }
+
+    if (NPMRC_PNPMFILE_RE.test(npmrcText)) {
+        return "a pnpmfile setting in .npmrc";
+    }
+
+    let workspace: unknown;
+
+    try {
+        const { parse } = await import("yaml");
+
+        workspace = parse(workspaceText);
+    } catch {
+        return "pnpm-workspace.yaml does not parse";
+    }
+
+    const record = typeof workspace === "object" && workspace !== null ? (workspace as Record<string, unknown>) : {};
+    const setting = PNPM_HOOK_SETTINGS.find((key) => record[key] !== undefined && record[key] !== null);
+
+    return setting === undefined ? undefined : `${setting} in pnpm-workspace.yaml`;
+};
 
 /**
  * Rebase the commits above `source` onto the freshly fetched `branch`. A
@@ -866,6 +952,8 @@ const rebaseOntoRemote = async (ctx: GitContext, branch: string, options: PushBr
         throw new VisReleaseError({ code: "GIT_OPERATION_FAILED", message: `git fetch ${remote} ${branch} failed: ${fetch.stderr || fetch.stdout}` });
     }
 
+    const head = await run(ctx, ["rev-parse", "HEAD"]);
+    const beforeRebase = head.stdout.trim();
     let step = await ctx.runner.run("git", ["rebase", "--onto", tracking, options.source], { cwd: ctx.cwd, env, silent: true });
 
     while (step.exitCode !== 0) {
@@ -896,6 +984,22 @@ const rebaseOntoRemote = async (ctx: GitContext, branch: string, options: PushBr
 
     if (!options.syncLockfile) {
         return;
+    }
+
+    if (options.syncWithPnpm) {
+        const reasons = await Promise.all([pnpmHookAt(ctx, options.source), pnpmHookAt(ctx, tracking)]);
+        const hooks = reasons.filter((reason) => reason !== undefined);
+
+        if (hooks.length > 0) {
+            // Back to the version commit as it was planned, so nothing here runs on the moved tree.
+            await run(ctx, ["reset", "--hard", "--quiet", beforeRebase]);
+
+            throw new VisReleaseError({
+                code: "GIT_OPERATION_FAILED",
+                hint: "The version commit was not pushed and this wave published nothing. Re-run the release workflow; it plans from the moved branch.",
+                message: `${remote}/${branch} moved, and pnpm install can load repository code there (${[...new Set(hooks)].join(", ")}); not regenerating the lockfile on commits this release never planned.`,
+            });
+        }
     }
 
     await options.syncLockfile();
