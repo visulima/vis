@@ -44,13 +44,13 @@ use crate::node_context::context_is_native;
 use crate::output::write_stdout;
 
 /// Where husky keeps its hooks (`HUSKY_DIRECTORIES`).
-const HUSKY_DIRECTORIES: [&str; 2] = [".husky", ".config/husky"];
+pub(super) const HUSKY_DIRECTORIES: [&str; 2] = [".husky", ".config/husky"];
 
 /// The configs of the prek / pre-commit framework (`PREK_CONFIG_FILES`).
-const PREK_CONFIG_FILES: [&str; 3] = [".pre-commit-config.yaml", ".pre-commit-config.yml", "prek.toml"];
+pub(super) const PREK_CONFIG_FILES: [&str; 3] = [".pre-commit-config.yaml", ".pre-commit-config.yml", "prek.toml"];
 
 /// The pre-1.0 hooks directory, which Node moves into place.
-const LEGACY_HOOKS_DIRECTORY: &str = ".vis-hooks";
+pub(super) const LEGACY_HOOKS_DIRECTORY: &str = ".vis-hooks";
 
 /// A stage stub: it sources `h` from the directory it sits in.
 const STAGE_STUB: &str = "#!/usr/bin/env sh\ncase $0 in */*) . \"${0%/*}/h\";; *) . ./h;; esac";
@@ -176,6 +176,61 @@ fn is_dangling(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok() && fs::metadata(path).is_err()
 }
 
+/// What `installHooks` writes into a repository with one checkout: the `_` dispatcher at `target`, and the
+/// `core.hooksPath` that points at it. `hook install` and `hook migrate` both reach it.
+pub(super) struct Dispatch {
+    pub(super) top_level: PathBuf,
+    pub(super) target: String,
+    script: String,
+}
+
+/// `arbitrateHooksPath`, `dispatcherDirectories` and the dispatcher script, decided without writing anything. `existing` is
+/// the `core.hooksPath` the repository has when the dispatcher is written; only a value that is unset, or already
+/// names this dispatcher, is ours to keep. `None` when Node has to answer.
+pub(super) fn plan_dispatch(cwd: &Path, directory: &str, existing: &str) -> Option<Dispatch> {
+    let top_level = match git(cwd, &["rev-parse", "--show-toplevel"])? {
+        Git::Text(path) if !path.is_empty() => PathBuf::from(path),
+        _ => cwd.to_path_buf(),
+    };
+    let target = format!("{directory}/_");
+
+    if !existing.is_empty() && existing != target {
+        return None;
+    }
+
+    // `dispatcherDirectories`: one checkout, the one this runs in.
+    if checkout_roots(&top_level)? != [top_level.clone()] {
+        return None;
+    }
+
+    let platform = binding_target(env::consts::OS, env::consts::ARCH, cfg!(target_env = "musl"))?;
+    let script = dispatcher(directory, skip_in_ci(cwd, directory)?, platform);
+
+    Some(Dispatch { top_level, target, script })
+}
+
+/// Writes the dispatcher and points `core.hooksPath` at it. `None` when a write failed, which Node reports in its own
+/// words: the dispatcher is rewritten whole and `core.hooksPath` is only set afterwards, so Node's run over the
+/// partial tree ends in the tree it would have written itself.
+pub(super) fn apply_dispatch(dispatch: &Dispatch, cwd: &Path) -> Option<()> {
+    write_dispatcher(&dispatch.top_level.join(&dispatch.target), &dispatch.script).ok()?;
+
+    if repository_hooks_path(cwd)? != dispatch.target {
+        let status = Command::new("git")
+            .args(["config", "core.hooksPath", &dispatch.target])
+            .current_dir(cwd)
+            .stderr(Stdio::null())
+            .status()
+            .ok()?;
+
+        if !status.success() {
+            return None;
+        }
+    }
+
+    Some(())
+}
+
 /// The text Node prints, after the files are written; `None` when Node has to answer.
 fn install(args: &[String]) -> Option<String> {
     let directory = parse(args, "install")?;
@@ -203,26 +258,9 @@ fn install(args: &[String]) -> Option<String> {
         Git::Text(_) => {}
     }
 
-    let top_level = match git(&cwd, &["rev-parse", "--show-toplevel"])? {
-        Git::Text(path) if !path.is_empty() => PathBuf::from(path),
-        _ => cwd.clone(),
-    };
-    let target = format!("{directory}/_");
-
     // `arbitrateHooksPath`: only a value that is unset here, or already names this dispatcher, is ours to keep.
     let existing = repository_hooks_path(&cwd)?;
-
-    if !existing.is_empty() && existing != target {
-        return None;
-    }
-
-    // `dispatcherDirectories`: one checkout, the one this runs in.
-    if checkout_roots(&top_level)? != [top_level.clone()] {
-        return None;
-    }
-
-    let platform = binding_target(env::consts::OS, env::consts::ARCH, cfg!(target_env = "musl"))?;
-    let script = dispatcher(&directory, skip_in_ci(&cwd, &directory)?, platform);
+    let dispatch = plan_dispatch(&cwd, &directory, &existing)?;
     let pre_commit = cwd.join(&directory).join("pre-commit");
 
     if is_dangling(&pre_commit) {
@@ -230,20 +268,7 @@ fn install(args: &[String]) -> Option<String> {
     }
 
     // Nothing is decided after this point; a failed write is Node's to report (see the module documentation).
-    write_dispatcher(&top_level.join(&target), &script).ok()?;
-
-    if repository_hooks_path(&cwd)? != target {
-        let status = Command::new("git")
-            .args(["config", "core.hooksPath", &target])
-            .current_dir(&cwd)
-            .stderr(Stdio::null())
-            .status()
-            .ok()?;
-
-        if !status.success() {
-            return None;
-        }
-    }
+    apply_dispatch(&dispatch, &cwd)?;
 
     if !pre_commit.exists() {
         write_file(&pre_commit, "#!/usr/bin/env sh\n", 0o755).ok()?;

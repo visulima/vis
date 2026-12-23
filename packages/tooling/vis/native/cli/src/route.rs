@@ -60,6 +60,8 @@ static ROUTES: &[Route] = &[
     answers(&["hook", "uninstall"], crate::hook::uninstall::run),
     #[cfg(unix)]
     answers(&["hook", "validate"], crate::hook::validate::run),
+    #[cfg(unix)]
+    answers(&["hook", "migrate"], crate::hook::migrate::run),
     answers(&["advisories", "bloom", "status"], crate::advisories::run),
     answers(&["ignore"], crate::ignore::run),
     answers(&["clean"], clean),
@@ -256,6 +258,7 @@ mod tests {
         &["hook", "install"],
         &["hook", "uninstall"],
         &["hook", "validate"],
+        &["hook", "migrate"],
         &["advisories", "bloom", "status"],
         &["ignore"],
         &["clean"],

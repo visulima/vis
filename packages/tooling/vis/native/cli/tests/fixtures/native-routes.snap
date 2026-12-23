@@ -67,6 +67,7 @@
 ["--color","hook","add"] => surface
 ["--color","hook","install"] => surface
 ["--color","hook","list"] => surface
+["--color","hook","migrate"] => surface
 ["--color","hook","run"] => surface
 ["--color","hook","uninstall"] => surface
 ["--color","hook","validate"] => surface
@@ -253,6 +254,7 @@
 ["--no-color","hook","add"] => surface
 ["--no-color","hook","install"] => surface
 ["--no-color","hook","list"] => surface
+["--no-color","hook","migrate"] => surface
 ["--no-color","hook","run"] => surface
 ["--no-color","hook","uninstall"] => surface
 ["--no-color","hook","validate"] => surface
@@ -431,6 +433,7 @@
 ["--quiet","hook","add"] => surface
 ["--quiet","hook","install"] => surface
 ["--quiet","hook","list"] => surface
+["--quiet","hook","migrate"] => surface
 ["--quiet","hook","run"] => surface
 ["--quiet","hook","uninstall"] => surface
 ["--quiet","hook","validate"] => surface
@@ -1907,6 +1910,36 @@
 ["hook","list","target"] => hook list
 ["hook","list","target","--help"] => surface
 ["hook","list","target","other"] => hook list
+["hook","migrate"] => hook migrate
+["hook","migrate","--"] => hook migrate
+["hook","migrate","--","--help"] => hook migrate
+["hook","migrate","--dry-run"] => hook migrate
+["hook","migrate","--dry-run","--dry-run"] => hook migrate
+["hook","migrate","--dry-run","--hooks-dir",".githooks"] => hook migrate
+["hook","migrate","--dry-run=true"] => hook migrate
+["hook","migrate","--force"] => hook migrate
+["hook","migrate","--format","json"] => hook migrate
+["hook","migrate","--help"] => surface
+["hook","migrate","--hooks-dir"] => hook migrate
+["hook","migrate","--hooks-dir","/abs"] => hook migrate
+["hook","migrate","--hooks-dir","123"] => hook migrate
+["hook","migrate","--hooks-dir","a","--hooks-dir","b"] => hook migrate
+["hook","migrate","--hooks-dir","a..b"] => hook migrate
+["hook","migrate","--hooks-dir","a/../b"] => hook migrate
+["hook","migrate","--hooks-dir=ci/hooks","--dry-run"] => hook migrate
+["hook","migrate","--no-color","-h"] => surface
+["hook","migrate","--quiet"] => hook migrate
+["hook","migrate","--version"] => hook migrate
+["hook","migrate","--version","--help"] => surface
+["hook","migrate","-h"] => surface
+["hook","migrate","bloom","status"] => hook migrate
+["hook","migrate","bloom","status","--help"] => surface
+["hook","migrate","extra"] => hook migrate
+["hook","migrate","list"] => hook migrate
+["hook","migrate","status","--help"] => surface
+["hook","migrate","target"] => hook migrate
+["hook","migrate","target","--help"] => surface
+["hook","migrate","target","other"] => hook migrate
 ["hook","run"] => hook run
 ["hook","run","--"] => hook run
 ["hook","run","--","--help"] => hook run

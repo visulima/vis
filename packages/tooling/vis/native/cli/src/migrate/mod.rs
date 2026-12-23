@@ -21,6 +21,9 @@ mod tool;
 pub(crate) mod turborepo;
 pub(crate) mod verify;
 
+/// What `hook migrate` shares with the flows: the reads and the layout of a rewritten `package.json`.
+pub(crate) use tool::{accessible, document, indent_for, read_text, Declined};
+
 /// The `vis.config` of the workspace as the migrate flows may read it, or `None` when only Node reads it exactly: absent
 /// (an empty map), or a literal in the working directory with no key Node's loader acts on. `security` is not one: the
 /// loader only merges it with the defaults, and the plugin that reads it runs for the install commands, so it is dropped

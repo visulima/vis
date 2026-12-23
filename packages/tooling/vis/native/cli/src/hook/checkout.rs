@@ -99,6 +99,29 @@ pub(super) fn repository_hooks_path(directory: &Path) -> Option<String> {
     }
 }
 
+/// Every value `core.hooksPath` has, with the scope that set it (`git config --show-scope --get-all`), in the order git
+/// lists them: the last one is the one `--get` returns. `None` when git answers in a way the handlers read through
+/// another path (a git that did not start or is older than `--show-scope`, text that is not ASCII or not one
+/// `<scope>\t<value>` per line).
+pub(super) fn hooks_path_entries(directory: &Path) -> Option<Vec<(String, String)>> {
+    let output = Command::new("git")
+        .args(["config", "--show-scope", "--get-all", "core.hooksPath"])
+        .current_dir(directory)
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+
+    match output.status.code()? {
+        0 if output.stdout.is_ascii() => String::from_utf8(output.stdout)
+            .ok()?
+            .lines()
+            .map(|line| line.split_once('\t').map(|(scope, value)| (scope.to_owned(), value.to_owned())))
+            .collect(),
+        1 => Some(Vec::new()),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
