@@ -43,6 +43,7 @@ mod cache_verify;
 mod cache_why;
 mod check;
 mod ci_workflow;
+mod clap_tree;
 mod clean;
 mod collation;
 mod complete;

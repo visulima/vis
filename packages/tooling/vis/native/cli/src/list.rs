@@ -1,8 +1,10 @@
 //! Native `vis list`: the default project listing, as a table or JSON, for a JS-only workspace.
 //!
-//! Mirrors the no-filter path of `packages/tooling/vis/src/commands/list/handler.ts`. Every other
-//! shape (`--deps`, `--targets`, `--inferred`, `--query`, `--tag`, ndjson, bad formats, globals) is
-//! delegated to Node, as is any root the gates reject.
+//! Mirrors the no-filter path of `packages/tooling/vis/src/commands/list/handler.ts`. The arguments are
+//! parsed by the tree that `manifest.json` describes (see [`crate::clap_tree`]): an option or word the command
+//! does not declare is Node's error, printed in Node's words. Every declared flag the listing does not reproduce
+//! (`--deps`, `--targets`, `--inferred`, `--query`, `--tag`, ndjson, bad formats, globals) is delegated to Node
+//! before any side effect, as is any root the gates reject.
 //!
 //! The root is the one `findMonorepoRootSync` picks for the working directory (see
 //! [`monorepo_root`]). The inherited `VIS_MONOREPO_ROOT` is not read, so it cannot change the answer. Target names
@@ -19,6 +21,7 @@ use std::path::Path;
 use serde::de::{self, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::clap_tree::{self, Outcome, Parsed};
 use crate::graph::{project_graph_with_manifests, Manifests, Project, ProjectGraph};
 use crate::js::RESERVED_NAMES;
 use crate::node_context::{monorepo_root, output_settings_are_default};
@@ -36,27 +39,20 @@ enum Format {
     Json,
 }
 
-/// Parses `list` arguments the way cerebro does for this command. `args[0]` is `list`.
-/// Returns `None` for any shape this module does not answer.
-fn parse(args: &[String]) -> Option<Format> {
-    let mut json_flag = false;
-    let mut format: Option<&str> = None;
-    let mut tokens = args.iter().skip(1);
+/// The flags the native listing reproduces; every other flag the command declares (and every global one) is Node's.
+const NATIVE_FLAGS: [&str; 2] = ["json", "format"];
 
-    while let Some(token) = tokens.next() {
-        match token.as_str() {
-            "--json" if !json_flag => json_flag = true,
-            "--format" if format.is_none() => format = Some(tokens.next()?.as_str()),
-            other => match other.strip_prefix("--format=") {
-                Some(value) if format.is_none() => format = Some(value),
-                _ => return None,
-            },
-        }
+/// The output format the arguments ask for, or `None` for a shape this module does not answer: a flag it does not
+/// reproduce (`--deps`, `--targets`, `--inferred`, `--query`, `--tag`, a global option) or a format other than
+/// `table` and `json` (`ndjson` and the bad ones are Node's, with its own error).
+fn format_of(parsed: &Parsed) -> Option<Format> {
+    if !parsed.passed().iter().all(|flag| NATIVE_FLAGS.contains(flag)) {
+        return None;
     }
 
-    let raw = match format {
+    let raw = match parsed.value("format") {
         Some(value) => value,
-        None if json_flag => "json",
+        None if parsed.flag("json") => "json",
         None => "table",
     };
 
@@ -358,11 +354,39 @@ fn render(listed: &[Listed], format: Format) -> String {
     out
 }
 
+/// What the native `list` ends a run with.
+enum Reply {
+    /// The listing, on stdout.
+    Listing(String),
+    /// The lines Node prints for an option or word `list` does not know, on stderr; the run exits 1.
+    Rejection(String),
+}
+
 /// Answers `vis list` natively or hands the whole invocation to Node. `args` keeps the raw
 /// argv for the delegation; the `String` view is only for matching.
+///
+/// The arguments are parsed by the tree `manifest.json` describes (see [`clap_tree`]) before anything else is
+/// looked at. `list` takes no positional, so a token it does not know is Node's error, in Node's words. A token it
+/// knows is not yet an answer: only `--json` and `--format` are reproduced, so the other declared flags are Node's,
+/// and the context checks come before any file is read or any byte is written.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
-    let answer = || -> Option<String> {
-        let format = parse(args)?;
+    let answer = || -> Option<Reply> {
+        // The text is printed as typed, which a word that is not UTF-8 would not survive.
+        if raw_args.iter().any(|argument| argument.to_str().is_none()) {
+            return None;
+        }
+
+        let (format, rejection) = match clap_tree::parse(&["list"], args.get(1..)?) {
+            Outcome::Parsed(parsed) => (Some(format_of(&parsed)?), None),
+            Outcome::Rejected(rejection) => {
+                // What was given before the unknown token counts as it does for a parse that succeeded: a global
+                // option (`--cwd`, `--debug`) changes what Node does around its error.
+                format_of(&rejection.before)?;
+
+                (None, Some(rejection.text))
+            }
+            Outcome::Decline => return None,
+        };
 
         if !output_settings_are_default() {
             return None;
@@ -375,17 +399,26 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
             return None;
         }
 
+        if let Some(text) = rejection {
+            return Some(Reply::Rejection(text));
+        }
+
         let (graph, manifests) = project_graph_with_manifests(&root)?;
         let listed = collect(&root, &graph, &manifests)?;
 
-        Some(render(&listed, format))
+        Some(Reply::Listing(render(&listed, format?)))
     };
 
     match answer() {
-        Some(text) => {
+        Some(Reply::Listing(text)) => {
             write_stdout("list", "the listing", &text);
 
             std::process::exit(0);
+        }
+        Some(Reply::Rejection(text)) => {
+            crate::output::write_streams("list", "", &format!("{text}\n"));
+
+            std::process::exit(1);
         }
         None => crate::process::delegate_because(
             "a `list` shape the binary does not answer",
@@ -405,30 +438,72 @@ mod tests {
         list.iter().map(|item| (*item).to_owned()).collect()
     }
 
-    #[test]
-    fn parses_only_the_plain_listing_shapes() {
-        assert_eq!(parse(&argv(&["list"])), Some(Format::Table));
-        assert_eq!(parse(&argv(&["list", "--json"])), Some(Format::Json));
-        assert_eq!(parse(&argv(&["list", "--format=JSON"])), Some(Format::Json));
-        assert_eq!(parse(&argv(&["list", "--format", "table"])), Some(Format::Table));
-        assert_eq!(parse(&argv(&["list", "--json", "--format=table"])), Some(Format::Table));
+    /// What `run` would print for the arguments after `list`, for the shapes that need no project: the format it
+    /// answers with, `Err` for the lines Node prints instead, `None` for a hand-over.
+    fn shape(list: &[&str]) -> Option<Result<Format, String>> {
+        match clap_tree::parse(&["list"], &argv(list)) {
+            Outcome::Parsed(parsed) => format_of(&parsed).map(Ok),
+            Outcome::Rejected(rejection) => format_of(&rejection.before).map(|_| Err(rejection.text)),
+            Outcome::Decline => None,
+        }
     }
 
     #[test]
-    fn delegates_every_other_shape() {
-        for shape in [
-            &["list", "--format=ndjson"][..],
-            &["list", "--format=yaml"],
-            &["list", "--format"],
-            &["list", "--deps"],
-            &["list", "--targets"],
-            &["list", "--tag", "x"],
-            &["list", "--help"],
-            &["list", "--cwd", "."],
-            &["list", "extra"],
-            &["list", "--json", "--json"],
+    fn answers_only_the_plain_listing_shapes() {
+        assert_eq!(shape(&[]), Some(Ok(Format::Table)));
+        assert_eq!(shape(&["--json"]), Some(Ok(Format::Json)));
+        assert_eq!(shape(&["--format=JSON"]), Some(Ok(Format::Json)));
+        assert_eq!(shape(&["--format", "table"]), Some(Ok(Format::Table)));
+        assert_eq!(shape(&["--json", "--format=table"]), Some(Ok(Format::Table)));
+        // A repeated option keeps its last value, as in Node.
+        assert_eq!(shape(&["--json", "--json"]), Some(Ok(Format::Json)));
+        assert_eq!(shape(&["--format=json", "--format", "table"]), Some(Ok(Format::Table)));
+    }
+
+    #[test]
+    fn hands_over_every_flag_it_does_not_reproduce() {
+        for flags in [
+            &["--format=ndjson"][..],
+            &["--format=yaml"],
+            &["--format"],
+            &["--format=json", "--deps"],
+            &["--deps"],
+            &["--deps", "--internal-only"],
+            &["--targets"],
+            &["--targets", "--inferred"],
+            &["--inferred"],
+            &["--query", "tag=x"],
+            &["--tag", "x"],
+            &["--tag=x"],
+            &["--pretty"],
+            &["--dep-type", "dependencies"],
+            &["--include", "a", "--exclude", "b"],
+            &["--cwd", "."],
+            &["--verbose"],
+            &["-q"],
+            &["--no-color"],
+            &["--color"],
+            &["--help"],
+            &["--json=1"],
+            &["--json=false"],
         ] {
-            assert_eq!(parse(&argv(shape)), None, "{shape:?}");
+            assert_eq!(shape(flags), None, "{flags:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_what_it_does_not_know_in_nodes_words() {
+        let rejected = |flags: &[&str]| shape(flags).unwrap().unwrap_err();
+
+        assert_eq!(rejected(&["--jsn"]), "Found unknown option \"--jsn\", did you mean --json?");
+        assert_eq!(rejected(&["--frobnicate"]), "Found unknown option \"--frobnicate\"");
+        assert_eq!(rejected(&["extra"]), "Found unknown argument \"extra\"");
+        assert_eq!(rejected(&["--json", "extra"]), "Found unknown argument \"extra\"");
+        // An error beside a flag that is Node's is Node's too: the flag changes what Node does around the error.
+        for flags in
+            [&["--debug", "--jsn"][..], &["--cwd", ".", "--jsn"], &["-q", "--jsn"], &["--tag=x"], &["--deps", "--jsn"]]
+        {
+            assert_eq!(shape(flags), None, "{flags:?}");
         }
     }
 

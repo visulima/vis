@@ -310,21 +310,14 @@ const runMayRunNatively = (platform, environment, args, cwd, interactive, holdsM
     return cwdIsRoot(environment, cwd, holdsMarker) && (platform !== "win32" || cacheMayExist(cwd));
 };
 
-// The argument lists (after `list`) that the binary answers natively.
-const LIST_NATIVE_SHAPES = [[], ["--json"], ["--format", "json"], ["--format", "table"], ["--format=json"], ["--format=table"]];
-
-// Whether `vis list` can pass the binary's native gate (`run` in `list.rs`). Only the plain listing
-// is native: no flags, `--json`, or one `--format` value. The binary re-checks the CI context and
-// every other shape, so this only skips the extra process when it would delegate anyway.
-const listMayRunNatively = (platform, environment, args, interactive) => {
-    if (interactive || !inCi(environment) || nodeWarnsAboutColour(environment) || !outputSettingsAreDefault(environment)) {
-        return false;
-    }
-
-    const flags = args.slice(1);
-
-    return LIST_NATIVE_SHAPES.some((shape) => shape.length === flags.length && shape.every((flag, index) => flags[index] === flag));
-};
+// Whether `vis list` can pass the binary's native gate (`run` in `list.rs`). Any argument list may: the binary parses
+// them with the tree `manifest.json` describes (`native/cli/src/clap_tree`), answers the plain listing, prints Node's
+// error for an option or word the command does not declare, and hands every other shape back to Node before it does
+// anything (`--deps`, `--targets`, `--inferred`, `--query`, `--tag`, ndjson, a global option, an odd value). It leaves
+// out what the binary cannot decide: a terminal, a run outside CI, the output settings above, and a colour flag among
+// the arguments (`bin.ts` turns it into `NO_COLOR`), which only Node reads.
+const listMayRunNatively = (platform, environment, args, interactive) =>
+    !interactive && inCi(environment) && !nodeWarnsAboutColour(environment) && outputSettingsAreDefault(environment) && colourIsDecidable(environment, args);
 
 // Whether `vis cache hash` can pass the binary's native gate (`native` in `cache_hash.rs`). The
 // binary re-checks the context and every shape (one task id, `--format json|table`, `--run <id>`),

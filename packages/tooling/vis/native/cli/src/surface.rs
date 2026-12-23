@@ -203,7 +203,7 @@ pub fn answer(args: &[String]) -> Option<i32> {
 }
 
 /// Levenshtein distance between two short words.
-fn distance(left: &str, right: &str) -> usize {
+pub(crate) fn distance(left: &str, right: &str) -> usize {
     let right: Vec<char> = right.chars().collect();
     let mut row: Vec<usize> = (0..=right.len()).collect();
 

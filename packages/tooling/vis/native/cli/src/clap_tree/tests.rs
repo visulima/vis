@@ -1,0 +1,410 @@
+use std::collections::BTreeMap;
+
+use super::*;
+use crate::manifest::{Manifest, Routed};
+
+fn words(list: &[&str]) -> Vec<String> {
+    list.iter().map(|word| (*word).to_owned()).collect()
+}
+
+/// A command as the manifest writes one, so a test does not depend on what the real commands declare today.
+fn command(json: &str) -> manifest::Command {
+    serde_json::from_str(json).expect("test command parses")
+}
+
+fn option_json(name: &str, kind: &str, extra: &str) -> String {
+    format!(r#"{{"name":"{name}","type":"{kind}"{extra}}}"#)
+}
+
+/// A strict command (no positional) with the given option definitions.
+fn strict(options: &[String]) -> manifest::Command {
+    command(&format!(r#"{{"name":"probe","options":[{}]}}"#, options.join(",")))
+}
+
+fn globals() -> Vec<OptionDef> {
+    Manifest::load().global_options
+}
+
+fn outcome(command: &manifest::Command, tokens: &[&str]) -> Outcome {
+    parse_command(command, &globals(), &words(tokens))
+}
+
+fn rejected(command: &manifest::Command, tokens: &[&str]) -> String {
+    match outcome(command, tokens) {
+        Outcome::Rejected(rejection) => rejection.text,
+        other => panic!("{tokens:?} was not rejected: {other:?}"),
+    }
+}
+
+fn parsed(command: &manifest::Command, tokens: &[&str]) -> Parsed {
+    match outcome(command, tokens) {
+        Outcome::Parsed(found) => found,
+        other => panic!("{tokens:?} did not parse: {other:?}"),
+    }
+}
+
+fn declines(command: &manifest::Command, tokens: &[&str]) -> bool {
+    matches!(outcome(command, tokens), Outcome::Decline)
+}
+
+/// The listing's own options, as the manifest declares them.
+fn list() -> manifest::Command {
+    let manifest = Manifest::load();
+
+    manifest.commands.into_iter().find(|command| command.name == "list" && command.command_path.is_empty()).unwrap()
+}
+
+#[test]
+fn every_command_builds_a_tree_clap_accepts() {
+    let manifest = Manifest::load();
+
+    assert_eq!(manifest.commands.len(), 144, "a new command: check it builds, and update the count");
+
+    for command in &manifest.commands {
+        let globals = if command.lean { &manifest.lean_global_options } else { &manifest.global_options };
+        let tree = build(command, globals).unwrap_or_else(|| panic!("{} has no tree", command.path_string()));
+
+        // `positional ids are prefixed`: `dlx` has an option and a positional that are both `package`.
+        tree.debug_assert();
+    }
+}
+
+/// The whole tree of the CLI, groups and leaves nested by path, which is the shape the full parser would have.
+fn nest(prefix: &[&str], leaves: &BTreeMap<Vec<String>, Command>) -> Vec<Command> {
+    let mut next: Vec<&str> = leaves
+        .keys()
+        .filter(|path| path.len() > prefix.len() && path.iter().zip(prefix).all(|(left, right)| left == right))
+        .map(|path| path[prefix.len()].as_str())
+        .collect();
+
+    next.dedup();
+
+    next.into_iter()
+        .map(|word| {
+            let path: Vec<&str> = prefix.iter().copied().chain([word]).collect();
+            let own = leaves.get(&path.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>());
+            let base = own.cloned().unwrap_or_else(|| Command::new(word.to_owned()));
+            let children = nest(&path, leaves);
+
+            base.subcommands(children)
+        })
+        .collect()
+}
+
+#[test]
+fn the_whole_tree_of_the_cli_is_consistent() {
+    let manifest = Manifest::load();
+    let leaves: BTreeMap<Vec<String>, Command> = manifest
+        .commands
+        .iter()
+        .map(|command| {
+            let globals = if command.lean { &manifest.lean_global_options } else { &manifest.global_options };
+            let path = command.path().into_iter().map(str::to_owned).collect();
+            let tree = build(command, globals).expect("tree builds").name(command.name.clone());
+
+            (path, tree)
+        })
+        .collect();
+
+    let root = Command::new("vis").subcommands(nest(&[], &leaves));
+
+    root.debug_assert();
+}
+
+#[test]
+fn every_option_and_alias_of_the_manifest_is_known_to_the_tree() {
+    let manifest = Manifest::load();
+
+    for command in &manifest.commands {
+        let globals = if command.lean { &manifest.lean_global_options } else { &manifest.global_options };
+        let tree = build(command, globals).unwrap();
+
+        for definition in command.options.iter().flatten() {
+            let arg = tree.get_arguments().find(|arg| arg.get_id() == definition.name.as_str());
+
+            assert!(arg.is_some(), "{} --{}", command.path_string(), definition.name);
+            assert_eq!(arg.unwrap().get_short().map(String::from), definition.alias, "{}", definition.name);
+        }
+    }
+}
+
+#[test]
+fn the_listing_takes_its_declared_flags() {
+    let list = list();
+
+    assert!(is_strict(&list));
+
+    let found = parsed(&list, &["--json"]);
+
+    assert!(found.flag("json"));
+    assert_eq!(found.passed(), ["json"]);
+
+    let found = parsed(&list, &["--format", "table"]);
+
+    assert_eq!(found.value("format"), Some("table"));
+    assert_eq!(parsed(&list, &["--format=json"]).value("format"), Some("json"));
+    assert!(parsed(&list, &[]).passed().is_empty());
+    assert!(!parsed(&list, &[]).flag("json"));
+}
+
+#[test]
+fn a_repeated_option_keeps_the_last_value() {
+    let list = list();
+
+    assert_eq!(parsed(&list, &["--format", "json", "--format", "table"]).value("format"), Some("table"));
+    assert!(parsed(&list, &["--json", "--json"]).flag("json"));
+}
+
+#[test]
+fn a_flag_and_its_no_twin_override_each_other() {
+    let probe = strict(&[option_json("cache", "boolean", ""), option_json("no-cache", "boolean", "")]);
+
+    assert!(parsed(&probe, &["--cache", "--no-cache"]).flag("no-cache"));
+    assert!(!parsed(&probe, &["--cache", "--no-cache"]).flag("cache"));
+    assert!(parsed(&probe, &["--no-cache", "--cache"]).flag("cache"));
+    assert!(!parsed(&probe, &["--no-cache", "--cache"]).flag("no-cache"));
+}
+
+#[test]
+fn a_one_letter_alias_is_a_short_flag_a_cluster_member_and_a_long_option() {
+    let list = list();
+
+    for shape in [&["-v"][..], &["--v"], &["-vq"], &["-q", "-v"]] {
+        assert!(matches!(outcome(&list, shape), Outcome::Parsed(_)), "{shape:?}");
+    }
+
+    assert_eq!(parsed(&list, &["-vq"]).passed(), ["quiet", "verbose"]);
+}
+
+#[test]
+fn a_multiple_option_takes_every_word_up_to_the_next_option() {
+    let list = list();
+
+    for shape in [&["--tag", "a", "b"][..], &["--tag", "a", "b", "--json"], &["--exclude", "x", "y"]] {
+        assert!(matches!(outcome(&list, shape), Outcome::Parsed(_)), "{shape:?}");
+    }
+
+    assert_eq!(parsed(&list, &["--tag", "a", "b", "--json"]).passed(), ["json", "tag"]);
+}
+
+#[test]
+fn a_multiple_option_with_an_inline_value_goes_to_node() {
+    let list = list();
+
+    // Node takes `b` as a second tag, which `clap` does not, so the word would look unknown.
+    assert!(declines(&list, &["--tag=a", "b"]));
+    assert!(declines(&list, &["--tag=a", "b", "--jsn"]));
+    assert!(matches!(outcome(&list, &["--tag=a", "--json"]), Outcome::Decline));
+}
+
+#[test]
+fn a_negative_number_is_a_value_and_a_dash_led_word_is_not() {
+    let probe = strict(&[option_json("count", "number", ""), option_json("name", "string", "")]);
+
+    assert_eq!(parsed(&probe, &["--count", "-5"]).value("count"), Some("-5"));
+    assert_eq!(parsed(&probe, &["--count=-5"]).value("count"), Some("-5"));
+    // Node reads `-x` as an option here, so the option gets no value and `-x` is unknown. That is an error to report
+    // in Node's words, so the tree leaves it to Node.
+    // `--name` takes no value from `-x`, Node reads `-x` as the first unknown token and the option as given with
+    // none; `clap` calls that a missing value, so the tree leaves the shape to Node.
+    assert!(declines(&probe, &["--name", "-x"]));
+    assert!(declines(&probe, &["--name", "--count", "1"]));
+    // Any dash-and-digit word is a value to Node, a number only to `clap`.
+    assert_eq!(parsed(&probe, &["--name", "-5"]).value("name"), Some("-5"));
+    assert!(declines(&probe, &["--name", "-5abc"]));
+    assert_eq!(rejected(&probe, &["-5"]), "Found unknown argument \"-5\"");
+}
+
+#[test]
+fn an_unknown_option_is_rejected_in_nodes_words_with_its_suggestion() {
+    let list = list();
+
+    assert_eq!(rejected(&list, &["--jsn"]), "Found unknown option \"--jsn\", did you mean --json?");
+    assert_eq!(rejected(&list, &["--JSON"]), "Found unknown option \"--JSON\", did you mean --json?");
+    assert_eq!(rejected(&list, &["--frobnicate"]), "Found unknown option \"--frobnicate\"");
+    // Neither an abbreviation nor a case-folded name is a known option.
+    assert_eq!(rejected(&list, &["--j"]), "Found unknown option \"--j\"");
+    assert_eq!(rejected(&list, &["--jsn=1"]), "Found unknown option \"--jsn=1\"");
+    // The global options are no suggestion.
+    assert_eq!(rejected(&list, &["--verbos"]), "Found unknown option \"--verbos\"");
+}
+
+#[test]
+fn an_unknown_word_or_short_flag_is_an_unknown_argument() {
+    let list = list();
+
+    assert_eq!(rejected(&list, &["extra"]), "Found unknown argument \"extra\"");
+    assert_eq!(rejected(&list, &["-x"]), "Found unknown argument \"-x\"");
+    assert_eq!(rejected(&list, &["-5"]), "Found unknown argument \"-5\"");
+    // A cluster with a flag the command does not know is one argument, whichever flags it holds.
+    assert_eq!(rejected(&list, &["-xyz"]), "Found unknown argument \"-xyz\"");
+    // One with a global flag in it is Node's: the flag is read though the token is reported.
+    assert!(declines(&list, &["-vx"]));
+    assert!(declines(&list, &["-xv"]));
+}
+
+#[test]
+fn everything_from_the_first_unknown_token_on_is_reported() {
+    let list = list();
+
+    // Known flags before it are not listed; the known one after it is, as Node's parser stops at the first unknown.
+    assert_eq!(
+        rejected(&list, &["--json", "--jsn", "--json", "extra", "--format", "table"]),
+        "Found unknown option \"--jsn\", did you mean --json?\n\
+         Found unknown option \"--json\", did you mean --json?\n\
+         Found unknown argument \"extra\"\n\
+         Found unknown option \"--format\", did you mean --format?\n\
+         Found unknown argument \"table\""
+    );
+    assert_eq!(
+        rejected(&list, &["extra", "--jsn"]),
+        "Found unknown argument \"extra\"\nFound unknown option \"--jsn\", did you mean --json?"
+    );
+    // A word that is the value of an option is not unknown, the next one is.
+    assert_eq!(rejected(&list, &["--format", "json", "extra"]), "Found unknown argument \"extra\"");
+}
+
+#[test]
+fn a_bare_terminator_is_an_unknown_option_on_a_command_without_a_positional() {
+    let list = list();
+
+    assert_eq!(rejected(&list, &["--"]), "Found unknown option \"--\"");
+    assert_eq!(
+        rejected(&list, &["--json", "--", "--frobnicate", "x"]),
+        "Found unknown option \"--\"\nFound unknown option \"--frobnicate\"\nFound unknown argument \"x\""
+    );
+    assert_eq!(
+        rejected(&list, &["--jsn", "--"]),
+        "Found unknown option \"--jsn\", did you mean --json?\nFound unknown option \"--\""
+    );
+}
+
+#[test]
+fn a_shape_clap_rejects_and_node_accepts_goes_to_node() {
+    let list = list();
+
+    for shape in
+        [&["--format"][..], &["--format", "--json"], &["--json=1"], &["--json=false"], &["--verbose=1"], &["--tag"]]
+    {
+        assert!(declines(&list, shape), "{shape:?}");
+    }
+}
+
+#[test]
+fn a_short_cluster_with_the_flag_of_a_valued_option_goes_to_node() {
+    let probe =
+        strict(&[option_json("name", "string", r#","alias":"n""#), option_json("flag", "boolean", r#","alias":"f""#)]);
+
+    assert!(declines(&probe, &["-fn"]));
+    assert!(declines(&probe, &["-nf"]));
+    assert!(declines(&probe, &["-n=x"]));
+    assert_eq!(parsed(&probe, &["-n", "x", "-f"]).value("name"), Some("x"));
+    assert_eq!(parsed(&probe, &["-f"]).passed(), ["flag"]);
+}
+
+#[test]
+fn a_report_that_needs_javascript_string_rules_goes_to_node() {
+    let list = list();
+
+    assert!(declines(&list, &["--jsön"]));
+    // Only a token that is an option needs them; a word is printed as typed.
+    assert_eq!(rejected(&list, &["ärgument"]), "Found unknown argument \"ärgument\"");
+}
+
+#[test]
+fn a_command_with_a_positional_leaves_the_tokens_it_does_not_know_to_its_handler() {
+    let probe = command(&format!(
+        r#"{{"name":"probe","argument":{{"name":"target","type":"string"}},"options":[{}]}}"#,
+        option_json("json", "boolean", "")
+    ));
+
+    assert!(!is_strict(&probe));
+    assert_eq!(parsed(&probe, &["build", "--json"]).passed(), ["json", "positional:target"]);
+
+    for shape in [&["--frobnicate"][..], &["a", "b"], &["-x"], &["--jsn"]] {
+        assert!(declines(&probe, shape), "{shape:?}");
+    }
+}
+
+#[test]
+fn a_multiple_positional_takes_every_word() {
+    let probe = command(r#"{"name":"probe","argument":{"name":"files","type":"string","multiple":true}}"#);
+
+    assert_eq!(parsed(&probe, &["a", "b", "c"]).passed(), ["positional:files"]);
+}
+
+#[test]
+fn a_redeclared_global_option_is_the_commands_own() {
+    // `secrets` declares `--quiet` itself; the global one must not clash with it.
+    let probe = strict(&[option_json("quiet", "boolean", r#","alias":"q""#)]);
+
+    assert!(parsed(&probe, &["-q"]).flag("quiet"));
+    assert!(parsed(&probe, &["--verbose"]).flag("verbose"));
+}
+
+#[test]
+fn the_name_of_an_unknown_command_or_a_group_builds_nothing() {
+    assert!(matches!(parse(&["nope"], &[]), Outcome::Decline));
+    assert!(matches!(parse(&["cache"], &[]), Outcome::Decline));
+    assert!(matches!(parse(&["list"], &words(&["--json"])), Outcome::Parsed(_)));
+    assert!(matches!(parse(&["list"], &words(&["--jsn"])), Outcome::Rejected(_)));
+}
+
+#[test]
+fn a_global_option_after_the_unknown_token_goes_to_node() {
+    let list = list();
+
+    // Node reads `--debug` wherever it stands, and traces the run when it is there.
+    for shape in [
+        &["--jsn", "--debug"][..],
+        &["extra", "--cwd", "."],
+        &["--jsn", "-q"],
+        &["--jsn", "-vq"],
+        &["--jsn", "--v"],
+        &["--", "--verbose"],
+    ] {
+        assert!(declines(&list, shape), "{shape:?}");
+    }
+
+    // A word that only looks like one is no global.
+    assert_eq!(
+        rejected(&list, &["--jsn", "--debugger"]),
+        "Found unknown option \"--jsn\", did you mean --json?\nFound unknown option \"--debugger\""
+    );
+}
+
+#[test]
+fn a_rejection_names_what_was_given_before_the_unknown_token() {
+    let list = list();
+    let before = |tokens: &[&str]| match outcome(&list, tokens) {
+        Outcome::Rejected(rejection) => rejection.before.passed().into_iter().map(str::to_owned).collect::<Vec<_>>(),
+        other => panic!("{tokens:?} was not rejected: {other:?}"),
+    };
+
+    assert!(before(&["--jsn"]).is_empty());
+    assert_eq!(before(&["--json", "--jsn"]), ["json"]);
+    assert_eq!(before(&["--debug", "--format=json", "extra", "--json"]), ["debug", "format"]);
+    assert_eq!(before(&["--"]), Vec::<String>::new());
+}
+
+#[test]
+fn the_suggestion_rule_is_cerebros() {
+    let names = ["json", "format", "deps", "dep-type", "targets", "target"];
+
+    // The typed text contains the name.
+    assert_eq!(
+        suggest::unknown_tokens(&words(&["--jsonx"]), &names).unwrap(),
+        "Found unknown option \"--jsonx\", did you mean --json?"
+    );
+    // Within a third of the name's length in edits, and half in length.
+    assert_eq!(
+        suggest::unknown_tokens(&words(&["--dep"]), &names).unwrap(),
+        "Found unknown option \"--dep\", did you mean --deps?"
+    );
+    // Several: the first, then the rest after `or`, in the order the command declares them.
+    assert_eq!(
+        suggest::unknown_tokens(&words(&["--targe"]), &names).unwrap(),
+        "Found unknown option \"--targe\", did you mean --targets or --target?"
+    );
+    assert_eq!(suggest::unknown_tokens(&words(&["--zzz"]), &names).unwrap(), "Found unknown option \"--zzz\"");
+}
