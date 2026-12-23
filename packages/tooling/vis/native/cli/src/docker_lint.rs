@@ -5,14 +5,16 @@
 //! `hadolint --format json --no-fail <file>` with stdin ignored and both output streams piped, parses the JSON array
 //! that comes back, and prints a report of its own (or the findings as JSON with `--json`). `hadolint` exits 0 with
 //! `--no-fail`, whatever it found, and the exit status of the run is 1 only when a finding has the level `error`.
-//! This module runs the same child with the same arguments and environment, and prints the same report.
+//! This module runs the same child with the same arguments, working directory and environment (the one Node's startup leaves, see
+//! [`node_environment`]), and prints the same report.
 //!
 //! The run goes to Node, before anything is printed and before `hadolint` is started, whenever one of these holds:
 //!
 //! - the arguments are anything but `--json` once and at most one plain path (`--fix` writes the Dockerfile, `--install`
 //!   downloads `hadolint`, `--config` is the config loader's global option, and a second path is Node's list);
-//! - the context is not the one the other read-only commands answer (see [`crate::docker`]), or the colour of the Node
-//!   CLI cannot be told;
+//! - the context is not the one the other read-only commands answer (see [`crate::docker`]), the colour of the Node
+//!   CLI cannot be told, or the environment is not one [`node_environment`] can reproduce (no `VIS_VERSION`, a value that
+//!   is not text);
 //! - the path is not one whose text Node and this module read the same way (plain ASCII segments, no `%` problem, not
 //!   empty), or the file it names is not a regular file this process can see;
 //! - `hadolint` is not found on `PATH` the way Node's search and the kernel's agree on (an empty or relative entry, a
@@ -30,6 +32,7 @@
 //! changes nothing, so Node runs it once more and prints what it makes of it.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -48,6 +51,7 @@ use crate::clap_tree::{self, Outcome};
 use crate::collation::{collate, root_collation};
 use crate::docker::{docker_context, plain_relative, Context};
 use crate::output::{node_may_cut_short, write_streams};
+use crate::run::child_env::node_environment;
 use crate::term::{piped_stdout_colour_level, Style};
 use crate::text::is_ascii_printable;
 
@@ -97,6 +101,11 @@ fn target_of(root: &Path, file: &str) -> Option<PathBuf> {
         return None;
     }
 
+    // `isAbsolute` of `@visulima/path` takes `C:/x` for an absolute path on every system, so Node leaves it as it is.
+    if file.as_bytes().get(1) == Some(&b':') {
+        return None;
+    }
+
     match file.strip_prefix('/') {
         Some(rest) => (!rest.is_empty() && rest.split('/').all(|segment| !matches!(segment, "" | "." | "..")))
             .then(|| PathBuf::from(file)),
@@ -138,7 +147,8 @@ fn find_hadolint(path: &OsStr) -> Option<PathBuf> {
             return None;
         }
 
-        let candidate = Path::new(entry).join(HADOLINT);
+        // The kernel's search joins the entry and the name with a slash and nothing else, so `$0` of a script keeps a trailing slash.
+        let candidate = PathBuf::from(format!("{entry}/{HADOLINT}"));
 
         if !candidate.exists() {
             continue;
@@ -449,7 +459,7 @@ enum Plan {
     Lint {
         binary: PathBuf,
         target: PathBuf,
-        root: PathBuf,
+        environment: HashMap<String, String>,
         json: bool,
         style: Style,
     },
@@ -487,21 +497,29 @@ fn plan(args: &[String]) -> Option<Plan> {
         Err(_) => return None,
     }
 
+    // What `hadolint` inherits from the Node process.
+    let environment = node_environment(&root)?;
+
     // Node resolves the program once, from the `PATH` it was started with.
     let binary = find_hadolint(&env::var_os("PATH")?)?;
 
-    Some(Plan::Lint { binary, target, root, json: request.json, style })
+    Some(Plan::Lint { binary, target, environment, json: request.json, style })
 }
 
 /// Runs `hadolint` as Node does and works out the reply, or `None` for output this module does not render.
-fn lint(binary: &Path, target: &Path, root: &Path, json: bool, style: Style) -> Option<Reply> {
+fn lint(
+    binary: &Path,
+    target: &Path,
+    environment: &HashMap<String, String>,
+    json: bool,
+    style: Style,
+) -> Option<Reply> {
     let output = Command::new(binary)
         .arg0(HADOLINT)
         .args(["--format", "json", "--no-fail"])
         .arg(target)
-        // What Node's own startup adds to the environment of everything it runs.
-        .env("CEREBRO_OUTPUT_LEVEL", "32")
-        .env("VIS_MONOREPO_ROOT", root)
+        .env_clear()
+        .envs(environment)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -535,8 +553,8 @@ fn lint(binary: &Path, target: &Path, root: &Path, json: bool, style: Style) -> 
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     let reply = match plan(args) {
         Some(Plan::Missing(message)) => Some(Reply { stdout: String::new(), stderr: message, exit_code: 1 }),
-        Some(Plan::Lint { binary, target, root, json, style }) => {
-            let reply = lint(&binary, &target, &root, json, style);
+        Some(Plan::Lint { binary, target, environment, json, style }) => {
+            let reply = lint(&binary, &target, &environment, json, style);
 
             if reply.is_none() {
                 crate::process::delegate_because(

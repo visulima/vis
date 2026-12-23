@@ -11,7 +11,7 @@ import { binary, Harness, nodeEntry } from "./workspace-parity-harness";
 /**
  * `vis docker lint` exists twice: the Node handler (`src/commands/docker/lint.ts`, with `src/util/hadolint`) and the native path
  * (`native/cli/src/docker_lint.rs`). Neither passes the output of `hadolint` through: both run
- * `hadolint --format json --no-fail <file>` with stdin ignored and both streams piped, parse the JSON array and print a report of
+ * `hadolint --format json --no-fail FILE` with stdin ignored and both streams piped, parse the JSON array and print a report of
  * their own. So `hadolint` here is a stub on `PATH` that logs how it was started (arguments, working directory, the kind of stdin,
  * the environment variables that matter) into the tree being compared, then prints what the case asks for, so every run is compared
  * on stdout, stderr, the exit status AND the files left behind, the stub's log among them.
@@ -40,7 +40,8 @@ if [ -p /dev/fd/0 ]; then stdin=pipe; elif [ -c /dev/fd/0 ]; then stdin=char; el
   for argument in "$@"; do echo "arg=$argument"; done
   echo "cwd=$(pwd)"
   echo "stdin=$stdin"
-  echo "env=$CEREBRO_OUTPUT_LEVEL|$VIS_MONOREPO_ROOT|\${HADOLINT_X-unset}|\${FORCE_COLOR-unset}"
+  # The whole environment, but what the shell adds, what the cases steer the stub with, and what only the binary's own start sets.
+  env | grep -v -e '^PWD=' -e '^OLDPWD=' -e '^SHLVL=' -e '^_=' -e '^STUB_' -e '^VIS_LAUNCHER=' | sort | sed 's/^/env=/'
   echo "---"
 } >> "$log"
 for last; do :; done
@@ -74,6 +75,10 @@ const stubEnvironment = (stub: Stub, root: string, extra: Record<string, string>
         STUB_LOG: join(root, ".stub.log"),
         STUB_OUT: stub.out ?? "",
         STUB_SIGNAL: stub.signal ?? "",
+        // The binary hands a run over when it has no version to pass on, as the launcher always gives it one.
+        VIS_VERSION: "8.0.0-test",
+        // On macOS the Node runtime rewrites this variable unless it names the user, and the binary leaves such a run to Node.
+        ...(process.platform === "darwin" ? { __CF_USER_TEXT_ENCODING: `0x${(process.getuid?.() ?? 0).toString(16).toUpperCase()}:0x0:0x3` } : {}),
         ...extra,
     };
 };
@@ -158,7 +163,7 @@ const decline = (files: Files, args: string[], environment: (root: string) => Re
 };
 
 /** A hand-over before anything ran: the stub never started, for the declined run and for Node's alike where Node does not start it. */
-const declinedBeforeHadolint = (stub: Stub, args: string[], options: { files?: Files; environment?: Record<string, string>; ci?: boolean; directory?: string } = {}): Declined => {
+const declinedBeforeHadolint = (stub: Stub, args: string[], options: { ci?: boolean; directory?: string; environment?: Record<string, string>; files?: Files } = {}): Declined => {
     const declined = decline(workspace(options.files), args, (root) => stubEnvironment(stub, root, options.environment), options);
 
     expect(logOf(declined.roots.probe), "hadolint was never started by the declined run").toBe("");
@@ -266,7 +271,8 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             const result = parity(
                 {
-                    out: `[${JSON.stringify({ line: 3, message: "m", code: "DL3008", level: "error", file: "@FILE@", column: 2 })},${JSON.stringify(finding({ column: 9, level: "style", line: 1 }))}]`,
+                    // The keys of the first finding are not in alphabetical order, as the output must keep them.
+                    out: `[{"line":3,"message":"m","code":"DL3008","level":"error","file":"@FILE@","column":2},${JSON.stringify(finding({ column: 9, level: "style", line: 1 }))}]`,
                 },
                 ["--json"],
             );
@@ -277,7 +283,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             parity({ out: "[]" }, ["--json"]);
             parity({ out: out([finding()]) }, ["--json"]);
-            parity({ out: out([finding({ message: 'quote " backslash \\ percent %s' })]) }, ["--json"]);
+            parity({ out: out([finding({ message: String.raw`quote " backslash \ percent %s` })]) }, ["--json"]);
         });
 
         it("starts hadolint as Node does", () => {
@@ -288,8 +294,9 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             expect(log).toContain("arg=--format\narg=json\narg=--no-fail\narg=");
             expect(log).toContain("stdin=char");
-            expect(log).toContain("|kept|");
-            expect(log).toMatch(/env=32\|[^|]+\|kept\|unset/u);
+            expect(log).toContain("env=CEREBRO_OUTPUT_LEVEL=32\n");
+            expect(log).toContain("env=HADOLINT_X=kept\n");
+            expect(log).toMatch(/env=VIS_MONOREPO_ROOT=\/[^\n]+\n/u);
             expect(log).not.toContain("--config");
         });
 
@@ -305,7 +312,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it.each([["Dockerfile"], ["./Dockerfile"], ["sub/Dockerfile.prod"], ["sub/dir/Dockerfile"], ["_x.Dockerfile"], [".hidden/Dockerfile"]])("lints the path %s", (path) => {
             expect.hasAssertions();
 
-            parity({ out: out([finding()]) }, [path], { files: { ".hidden/Dockerfile": DOCKERFILE, "_x.Dockerfile": "FROM x\n", "sub/Dockerfile.prod": "FROM y\n", "sub/dir/Dockerfile": "FROM z\n" } });
+            parity({ out: out([finding()]) }, [path], { files: { ".hidden/Dockerfile": DOCKERFILE, "_x.Dockerfile": "FROM x\n", "sub/dir/Dockerfile": "FROM z\n", "sub/Dockerfile.prod": "FROM y\n" } });
         });
 
         it("lints an absolute path", () => {
@@ -400,7 +407,9 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             writeFileSync(join(other, "hadolint"), '#!/bin/sh\necho \'[{"code":"X1","column":1,"file":"other","level":"info","line":1,"message":"from the other"}]\'\n');
             chmodSync(join(other, "hadolint"), 0o755);
 
-            const result = harness.expectParityInPlace(workspace(), [], (root) => ({ ...stubEnvironment({ out: "[]" }, root), PATH: `${other}:${stubDirectory}:${process.env["PATH"] ?? ""}` }), "");
+            const result = harness.expectParityInPlace(workspace(), [], (root) => {
+                return { ...stubEnvironment({ out: "[]" }, root), PATH: `${other}:${stubDirectory}:${process.env["PATH"] ?? ""}` };
+            }, "");
 
             expect(result.stdout).toContain("from the other");
         });
@@ -434,10 +443,20 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             [["sub//Dockerfile"]],
             [["sub/../Dockerfile"]],
             [["./"]],
+            [["C:/Dockerfile"]],
+            [["c:Dockerfile"]],
         ])("%j", (args) => {
             expect.hasAssertions();
 
             declinedBeforeHadolint({ out: out([finding({ code: "DL3014", line: 2 })]) }, args, { files: { "sub/Dockerfile": "FROM a\n" } });
+        });
+
+        it("for a drive-letter path, which Node does not join to the workspace root", () => {
+            expect.hasAssertions();
+
+            const declined = declinedBeforeHadolint({ out: "[]" }, ["C:/Dockerfile"], { directory: "packages/app" });
+
+            expect(declined.node.stderr).toContain("No Dockerfile found at: C:/Dockerfile");
         });
 
         it("rewrites nothing on its own with --fix: Node fixes the file", () => {
@@ -555,7 +574,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             ["a missing field", [{ code: "DL3006", column: 1, file: "@FILE@", level: "info", line: 1 }]],
             ["an extra field", [{ ...finding(), extra: true }]],
             ["a message with a line break", [{ ...finding(), message: "a\nb" }]],
-            ["a message that is not ASCII", [{ ...finding(), message: "caf\u00e9" }]],
+            ["a message that is not ASCII", [{ ...finding(), message: "caf\u00E9" }]],
             ["an entry that is no object", [1]],
             ["a field of another type", [{ ...finding(), code: 7 }]],
         ])("for %s", (_name, findings) => {
