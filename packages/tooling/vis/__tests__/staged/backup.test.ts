@@ -106,6 +106,12 @@ const run = async (task: (files: string[]) => void, options: Record<string, unkn
     }
 };
 
+/** What a user does with the hint of a plain run: the two commands it prints, in order. */
+const followHint = (sha: string, cwd: string = root): void => {
+    sh(["reset", "--hard"], cwd);
+    sh(["stash", "apply", "--index", sha], cwd);
+};
+
 const failing = (change: (files: string[]) => void) => (files: string[]): void => {
     change(files);
 
@@ -376,12 +382,11 @@ describe("backup of a staged run", () => {
             const sha = sh(["rev-parse", ref ?? ""]);
 
             expect(output).toContain(`Backup is preserved under ${ref} (commit ${sha.slice(0, 7)}).`);
-            expect(output).toContain(`git reset --hard && git stash apply --index ${sha}`);
+            expect(output).toContain(`Restore with: git reset --hard && git stash apply --index ${sha} (the reset discards uncommitted changes)`);
             expect(output).toContain(`git update-ref -d ${ref}`);
 
             // Follow the hint word for word.
-            sh(["reset", "--hard"]);
-            sh(["stash", "apply", "--index", sha]);
+            followHint(sha);
             sh(["update-ref", "-d", ref ?? ""]);
 
             expect(stateOf()).toStrictEqual({ ...before, files: { ...before.files } });
@@ -488,8 +493,7 @@ describe("backup of a staged run", () => {
 
             const sha = sh(["rev-parse", ref ?? ""]);
 
-            sh(["reset", "--hard"]);
-            sh(["stash", "apply", "--index", sha]);
+            followHint(sha);
 
             expect(stateOf()).toStrictEqual(before);
         });
@@ -636,6 +640,168 @@ describe("backup of a staged run", () => {
             expect(readdirSync(join(root, ".git")).filter((name) => name.startsWith("vis-staged-"))).toStrictEqual([]);
         });
 
+        it("tells a commit hook's user not to reset when the backup came from a temporary index, and its restore command touches only the files it names", async () => {
+            expect.assertions(6);
+
+            // `git commit a.txt`: the hook's index holds a.txt only, the real one also holds a file the commit leaves out.
+            write("a.txt", "a\n");
+            commitAll();
+            write("a.txt", "a staged\n");
+            sh(["add", "a.txt"]);
+            write("new.txt", "new, staged for a later commit\n");
+            sh(["add", "new.txt"]);
+
+            const temporary = join(root, ".git", "next-index-1.lock");
+
+            writeFileSync(temporary, readFileSync(join(root, ".git", "index")));
+            execFileSync("git", ["rm", "-q", "--cached", "new.txt"], { cwd: root, env: { ...process.env, GIT_INDEX_FILE: temporary } });
+            write("a.txt", "a staged\na unstaged\n");
+
+            process.env["GIT_INDEX_FILE"] = temporary;
+
+            let result: { output: string; success: boolean };
+
+            try {
+                result = await run(failing((files) => { writeFileSync(files[0] ?? "", "task\n"); }));
+            } finally {
+                Reflect.deleteProperty(process.env, "GIT_INDEX_FILE");
+            }
+
+            const [ref] = backupRefs();
+            const sha = sh(["rev-parse", ref ?? ""]);
+
+            expect(result.success).toBe(false);
+            expect(result.output).toContain(`Restore a file with: git restore --source=${sha} --worktree -- <path>`);
+            expect(result.output).not.toContain("Restore with: git reset --hard");
+
+            sh(["restore", `--source=${sha}`, "--worktree", "--", "a.txt"]);
+
+            // The file comes back as it was, and what the real index holds for the other commit is still there.
+            expect(read("a.txt")).toBe("a staged\na unstaged\n");
+            expect(read("new.txt")).toBe("new, staged for a later commit\n");
+            expect(sh(["status", "--porcelain=v1"]).split("\n")).toContain("A  new.txt");
+        });
+
+        it("keeps a skip-worktree file with a local edit, and its bit, through a failed --revert", async () => {
+            expect.assertions(5);
+
+            write("a.txt", "a\n");
+            write("c.cfg", "v1\n");
+            commitAll();
+            write("c.cfg", "v2\n");
+            sh(["add", "c.cfg"]);
+            sh(["update-index", "--skip-worktree", "c.cfg"]);
+            write("c.cfg", "local edit\n");
+            write("a.txt", "a staged\n");
+            sh(["add", "a.txt"]);
+
+            const trees = await snapshotTrees(root, join(root, ".git"));
+
+            // The path is not in the working tree by design, so the snapshot holds the index's version: not a deletion.
+            expect(sh(["show", `${trees.worktreeTree}:c.cfg`])).toBe("v2");
+
+            const before = stateOf();
+            const { success } = await run(failing((files) => { writeFileSync(files[0] ?? "", "task\n"); }), { revert: true });
+
+            expect(success).toBe(false);
+            expect(read("c.cfg")).toBe("local edit\n");
+            expect(sh(["ls-files", "-t", "c.cfg"])).toBe("S c.cfg");
+            expect(stateOf()).toStrictEqual(before);
+        });
+
+        it("backs up a file that was replaced by a directory in the index instead of refusing every commit", async () => {
+            expect.assertions(4);
+
+            write("conf", "was a file\n");
+            write("a.txt", "a\n");
+            commitAll();
+            sh(["rm", "-q", "conf"]);
+            write("conf/a.txt", "now a directory\n");
+            sh(["add", "conf/a.txt"]);
+
+            const before = stateOf();
+            const ok = await run(() => {});
+
+            expect(ok.success).toBe(true);
+            expect(backupRefs()).toStrictEqual([]);
+
+            const failed = await run(failing((files) => { writeFileSync(files[0] ?? "", "task\n"); }), { revert: true });
+
+            expect(failed.success).toBe(false);
+            expect(stateOf()).toStrictEqual(before);
+        });
+
+        it("names a path that is not valid UTF-8 as git does when the backup removes it from the working tree's tree", async () => {
+            expect.assertions(2);
+
+            // The entry exists only in the index and in HEAD, so no file system has to accept the name.
+            const name = Buffer.concat([Buffer.from("z"), Buffer.from([0xff]), Buffer.from(".md")]);
+            const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: root, input: "x\n" }).toString().trim();
+
+            execFileSync("git", ["update-index", "--add", "-z", "--index-info"], { cwd: root, input: Buffer.concat([Buffer.from(`100644 ${blob} 0\t`), name, Buffer.from([0])]) });
+            write("a.txt", "a\n");
+            sh(["add", "a.txt"]);
+            sh(["commit", "-q", "-m", "init"]);
+
+            const trees = await snapshotTrees(root, join(root, ".git"));
+            const listed = (tree: string): Buffer => execFileSync("git", ["ls-tree", "-r", "--name-only", "-z", tree], { cwd: root });
+
+            expect(listed(trees.indexTree).indexOf(Buffer.from([0x7a, 0xff]))).toBeGreaterThanOrEqual(0);
+            expect(listed(trees.worktreeTree).indexOf(Buffer.from([0x7a, 0xff]))).toBe(-1);
+        });
+
+        it("puts the intent-to-add marker back when the tasks failed and nothing was reverted", async () => {
+            expect.assertions(3);
+
+            write("a.txt", "a\n");
+            commitAll();
+            write("a.txt", "a staged\n");
+            sh(["add", "a.txt"]);
+            write("new.txt", "new\n");
+            sh(["add", "--intent-to-add", "new.txt"]);
+
+            const { success } = await run(failing(() => {}));
+
+            expect(success).toBe(false);
+            expect(sh(["status", "--porcelain=v1"]).split("\n")).toContain(" A new.txt");
+            expect(backupRefs()).toStrictEqual([]);
+        });
+
+        it("puts the hidden hunk back when the rollback fails before it wrote anything", async () => {
+            expect.assertions(3);
+
+            write("a.txt", "a\n");
+            commitAll();
+            write("a.txt", "a staged\n");
+            sh(["add", "a.txt"]);
+            write("a.txt", "a staged\na unstaged\n");
+
+            // A `git` that cannot start the first write of the rollback, as when another process holds `index.lock`.
+            const shim = join(scratch, "bin");
+            const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+
+            mkdirSync(shim, { recursive: true });
+            writeFileSync(join(shim, "git"), `#!/bin/sh\nfor argument in "$@"; do\n  if [ "$argument" = "read-tree" ]; then echo "fatal: Unable to create index.lock" >&2; exit 128; fi\ndone\nexec "${realGit}" "$@"\n`);
+            chmodSync(join(shim, "git"), 0o755);
+
+            const originalPath = process.env["PATH"];
+
+            process.env["PATH"] = `${shim}:${originalPath}`;
+
+            let result: { output: string; success: boolean };
+
+            try {
+                result = await run(failing((files) => { writeFileSync(files[0] ?? "", "task\n"); }), { revert: true });
+            } finally {
+                process.env["PATH"] = originalPath;
+            }
+
+            expect(result.success).toBe(false);
+            // The rollback never started: the task's write stays, and the hunk it hid is back.
+            expect(read("a.txt")).toBe("task\na unstaged\n");
+            expect(backupRefs()).toHaveLength(1);
+        });
+
         it.each([
             ["cherry-pick", "CHERRY_PICK_HEAD", ["cherry-pick", "other"]],
             ["revert", "REVERT_HEAD", ["revert", "--no-edit", "HEAD~1"]],
@@ -680,7 +846,7 @@ describe("backup of a staged run", () => {
 
 describe("a run that is killed", () => {
     it("leaves the backup ref, and the commands of the hint bring the user's index and files back", { timeout: 60_000 }, async () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         // SIGKILL runs no cleanup at all, so the run has to be a process of its own: bundle the workflow next to
         // the installed packages it imports and start it from a script.
@@ -732,7 +898,9 @@ describe("a run that is killed", () => {
 
             const sha = sh(["rev-parse", ref ?? ""]);
             const hint = describeBackup({ ref: ref ?? "", sha, unborn: false });
-            const restore = /Restore with: (.*?) \(the reset/.exec(hint)?.[1] ?? "";
+            const restore = /Restore with: (git reset --hard && git stash apply --index \S+)/.exec(hint)?.[1] ?? "";
+
+            expect(restore).toBe(`git reset --hard && git stash apply --index ${sha}`);
 
             execFileSync("sh", ["-c", restore], { cwd: root });
 

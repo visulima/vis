@@ -68,8 +68,11 @@ export class GitWorkflow {
 
     private readonly cwd: string;
 
-    /** True once a `revert()` has begun writing. A cut-off rollback may already have put the unstaged deltas back, so the patch must not be applied on top of them. */
+    /** True once a `revert()` has begun writing. A cut-off rollback may already have put the unstaged deltas back. */
     private rollbackStarted = false;
+
+    /** True once the intent-to-add markers are back in the index. */
+    private intentToAddRestored = false;
 
     private readonly options: RunOptions;
 
@@ -204,16 +207,10 @@ export class GitWorkflow {
             }
         }
 
-        // Intent-to-add paths were removed from the index in prepare() so the backup stash could serialise.
+        // Intent-to-add paths were removed from the index in prepare(), where git cannot stash them.
         // Re-mark them with `--intent-to-add` to preserve the user's original declaration — promoting them to a
         // real staged add would commit content the user hadn't yet approved for commit.
-        if (this.intentToAddPaths.length > 0) {
-            try {
-                await git(["add", "--intent-to-add", "--", ...this.intentToAddPaths], { cwd: this.workTree });
-            } catch {
-                // Best effort — if a task deleted the file, the re-mark has no target and can be skipped.
-            }
-        }
+        await this.restoreIntentToAdd();
 
         this.postTaskIndexTree = await writeIndexTree(this.workTree);
     }
@@ -236,13 +233,25 @@ export class GitWorkflow {
      * `cleanup()` handles restore for that mode.
      */
     public async restoreUnstagedChanges(): Promise<void> {
-        if (this.revertApplied || this.rollbackStarted || this.patch === null || this.shouldHideAll) {
+        if (this.revertApplied || this.patch === null || this.shouldHideAll) {
             return;
         }
 
         const { patch } = this;
 
         const applyArguments: ReadonlyArray<string> = ["apply", "--whitespace=nowarn", "--recount", "--unidiff-zero"];
+
+        // A rollback that was cut off may already have put the hidden hunks back with the rest of the working tree, and
+        // applying them again would duplicate them. They are there when the patch can be taken out again.
+        if (this.rollbackStarted) {
+            const alreadyThere = await git([...applyArguments, "--reverse", "--check"], { cwd: this.workTree, input: patch, lenient: true });
+
+            if (alreadyThere.exitCode === 0) {
+                this.patch = null;
+
+                return;
+            }
+        }
 
         let firstError: string | undefined;
 
@@ -325,13 +334,7 @@ export class GitWorkflow {
 
         // Restore the intent-to-add markers we removed in prepare() — on a revert we want the
         // pre-run state exactly, including the declarative "planned to add" index entries.
-        if (this.intentToAddPaths.length > 0) {
-            try {
-                await git(["add", "--intent-to-add", "--", ...this.intentToAddPaths], { cwd: this.workTree });
-            } catch {
-                // Best effort — if the file was also deleted between prepare and revert, there's nothing sensible to mark.
-            }
-        }
+        await this.restoreIntentToAdd();
 
         this.revertApplied = true;
     }
@@ -359,6 +362,9 @@ export class GitWorkflow {
                 // Leave the stash in place so the user can reconcile by hand.
             }
         }
+
+        // A run that ended before `applyModifications`, or while `--hide-all` kept the files away, has not marked them yet.
+        await this.restoreIntentToAdd();
 
         // revert() already dropped the backup, so there is nothing left to decide.
         if (this.revertApplied) {
@@ -441,6 +447,20 @@ export class GitWorkflow {
             } catch {
                 // Best effort — merge state is non-critical on cleanup.
             }
+        }
+    }
+
+    /** Puts the `git add --intent-to-add` markers removed in `prepare()` back, once. A file that is gone has nothing to mark. */
+    private async restoreIntentToAdd(): Promise<void> {
+        if (this.intentToAddPaths.length === 0 || this.intentToAddRestored) {
+            return;
+        }
+
+        try {
+            await git(["add", "--intent-to-add", "--", ...this.intentToAddPaths], { cwd: this.workTree });
+            this.intentToAddRestored = true;
+        } catch {
+            // Best effort: a file a task deleted has no target, and `--hide-all` may have the file away; cleanup tries again.
         }
     }
 

@@ -1,11 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { copyFileSync, lstatSync, rmSync, statSync, unlinkSync, utimesSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, rmSync, statSync, unlinkSync, utimesSync } from "node:fs";
 
 import { join } from "@visulima/path";
 
 import { GetBackupStashError } from "../errors";
 import { getIntentToAddPaths } from "./diff";
-import { git, gitOut } from "./exec";
+import { git, gitBytes, gitOut } from "./exec";
 
 /**
  * Message prefix of every backup. A per-run suffix is appended at creation time so
@@ -38,6 +38,8 @@ const NO_SUBMODULE_RECURSE = ["-c", "submodule.recurse=false"] as const;
 
 /** A backup of the index and the tracked working tree: a stash-shaped commit that a private ref points at. */
 export interface Backup {
+    /** True when the index it holds is not the index of the worktree: a commit hook's temporary index (`GIT_INDEX_FILE`). */
+    readonly foreignIndex?: boolean;
     /** The private per-worktree ref that keeps `sha` reachable. */
     readonly ref: string;
     /** The stash-shaped commit: its tree is the working tree, its second parent's tree the index. */
@@ -51,6 +53,42 @@ export interface Trees {
     readonly indexTree: string;
     readonly worktreeTree: string;
 }
+
+/** The NUL-terminated records of `-z` output, as bytes. */
+const splitNul = (bytes: Buffer): Buffer[] => {
+    const records: Buffer[] = [];
+    let start = 0;
+
+    for (let index = bytes.indexOf(0); index !== -1; index = bytes.indexOf(0, start)) {
+        if (index > start) {
+            records.push(bytes.subarray(start, index));
+        }
+
+        start = index + 1;
+    }
+
+    return records;
+};
+
+const joinNul = (records: ReadonlyArray<Buffer>): Buffer => Buffer.concat(records.flatMap((record) => [record, Buffer.from([0])]));
+
+/** The path of a worktree-relative, git-written byte path. */
+const absolutePath = (cwd: string, path: Buffer): Buffer => Buffer.concat([Buffer.from(`${cwd}/`), path]);
+
+/**
+ * A directory that holds plain files now: a path git still has as a file (or lists as deleted) that was replaced by a
+ * directory. `update-index --add` refuses it ("is a directory - add individual files instead"), and the files inside
+ * are listed under their own names. A directory with its own `.git` is a submodule and stays.
+ */
+const isPlainDirectory = (cwd: string, path: Buffer): boolean => {
+    const target = absolutePath(cwd, path);
+
+    try {
+        return lstatSync(target).isDirectory() && !existsSync(Buffer.concat([target, Buffer.from("/.git")]));
+    } catch {
+        return false;
+    }
+};
 
 /** The empty tree of this repository's hash algorithm (also writes it, so every command can resolve it). */
 const emptyTree = async (cwd: string): Promise<string> => {
@@ -117,10 +155,13 @@ export const snapshotTrees = async (cwd: string, gitDirectory: string): Promise<
 
         const indexTree = await gitOut(["write-tree"], { cwd, env });
         const head = (await headCommit(cwd)) ?? (await emptyTree(cwd));
-        const { stdout: changed } = await git(["diff-index", "--name-only", "-z", head, "--"], { cwd, env });
+        const { stdout: changed } = await gitBytes(["diff-index", "--name-only", "-z", head, "--"], { cwd, env });
+        const paths = splitNul(changed).filter((path) => !isPlainDirectory(cwd, path));
 
-        if (changed.length > 0) {
-            await git(["update-index", "--add", "--remove", "-z", "--stdin"], { cwd, env, input: changed });
+        // `--ignore-skip-worktree-entries`: a skip-worktree path is not in the working tree by design (sparse checkout,
+        // or the user said so), and `--remove` would take its entry out of the snapshot, as if the user had deleted it.
+        if (paths.length > 0) {
+            await gitBytes(["update-index", "--add", "--remove", "--ignore-skip-worktree-entries", "-z", "--stdin"], { cwd, env, input: joinNul(paths) });
         }
 
         return { indexTree, worktreeTree: await gitOut(["write-tree"], { cwd, env }) };
@@ -155,7 +196,11 @@ export const createBackup = async (cwd: string, gitDirectory: string): Promise<B
     // The empty old value makes git refuse to overwrite a ref that exists.
     await git(["update-ref", ref, sha, ""], { cwd });
 
-    return { ref, sha, unborn: head === null };
+    // `git commit -a` and `git commit <path>` run their hook on an index of their own; the real one holds more.
+    const live = await gitOut(["rev-parse", "--path-format=absolute", "--git-path", "index"], { cwd });
+    const foreignIndex = live !== join(gitDirectory, "index");
+
+    return { foreignIndex, ref, sha, unborn: head === null };
 };
 
 /** Does this ref still resolve to this commit? */
@@ -181,8 +226,15 @@ export const dropBackup = async (cwd: string, backup: Backup | null): Promise<vo
 /** What to tell the user about a backup that was kept: where it is, how to restore it, how to get rid of it. */
 export const describeBackup = (backup: Backup): string => {
     const base = backup.unborn ? " The repository has no commit yet, so the backup rests on an empty root commit." : "";
+    const head = `Backup is preserved under ${backup.ref} (commit ${backup.sha.slice(0, 7)}).${base}`;
+    const tail = `Delete it with: git update-ref -d ${backup.ref}`;
 
-    return `Backup is preserved under ${backup.ref} (commit ${backup.sha.slice(0, 7)}).${base} Restore with: git reset --hard && git stash apply --index ${backup.sha} (the reset discards changes made since). Delete it with: git update-ref -d ${backup.ref}`;
+    if (backup.foreignIndex === true) {
+        // `git reset --hard` would act on the real index, which holds what this commit leaves out.
+        return `${head} It was taken from the temporary index of a commit, so do not run git reset --hard (it would drop what is staged outside that commit). Restore a file with: git restore --source=${backup.sha} --worktree -- <path> (name the files: with '.' git would also delete every file the backup does not hold). ${tail}`;
+    }
+
+    return `${head} Restore with: git reset --hard && git stash apply --index ${backup.sha} (the reset discards uncommitted changes). ${tail}`;
 };
 
 /**
@@ -318,20 +370,20 @@ const dropStashEntry = async (cwd: string, sha: string): Promise<void> => {
 interface TreeChange {
     readonly dstMode: string;
     readonly dstSha: string;
-    readonly path: string;
+    readonly path: Buffer;
     readonly status: string;
 }
 
-const parseTreeChanges = (output: string): TreeChange[] => {
-    const tokens = output.split("\u0000");
+const parseTreeChanges = (output: Buffer): TreeChange[] => {
+    const tokens = splitNul(output);
     const changes: TreeChange[] = [];
 
     // `:<src mode> <dst mode> <src sha> <dst sha> <status>` then the path, each NUL-terminated.
     for (let index = 0; index + 1 < tokens.length; index += 2) {
-        const header = tokens[index];
+        const header = tokens[index]?.toString("latin1");
         const path = tokens[index + 1];
 
-        if (header?.startsWith(":") && path !== undefined && path.length > 0) {
+        if (header?.startsWith(":") && path !== undefined) {
             const [, dstMode = "", , dstSha = "", status = ""] = header.slice(1).split(" ");
 
             changes.push({ dstMode, dstSha, path, status: status.charAt(0) });
@@ -370,23 +422,23 @@ export const applyBackup = async (cwd: string, backup: Backup | null, hooks: { r
 
     const { indexTree, worktreeTree } = await readBackupTrees(cwd, backup.sha);
 
-    const { stdout: added } = await git(["diff-index", "--cached", "--name-only", "--diff-filter=A", "-z", "--no-renames", worktreeTree, "--"], { cwd });
+    const { stdout: added } = await gitBytes(["diff-index", "--cached", "--name-only", "--diff-filter=A", "-z", "--no-renames", worktreeTree, "--"], { cwd });
 
     hooks.beforeFirstChange?.();
 
     if (added.length > 0) {
-        await git(["update-index", "--force-remove", "-z", "--stdin"], { cwd, input: added });
+        await gitBytes(["update-index", "--force-remove", "-z", "--stdin"], { cwd, input: added });
     }
 
     await git([...NO_SUBMODULE_RECURSE, "read-tree", "--reset", "-u", worktreeTree], { cwd });
 
-    const { stdout: raw } = await git(["diff-tree", "-r", "--raw", "-z", "--no-renames", worktreeTree, indexTree], { cwd });
+    const { stdout: raw } = await gitBytes(["diff-tree", "-r", "--raw", "-z", "--no-renames", worktreeTree, indexTree], { cwd });
     const changes = parseTreeChanges(raw);
 
     for (const change of changes) {
         // In the index but not in the working tree: the user had deleted the file, and a task may have written it again.
         if (change.status === "A" && change.dstMode !== "160000") {
-            const target = join(cwd, change.path);
+            const target = absolutePath(cwd, change.path);
 
             try {
                 if (!lstatSync(target).isDirectory()) {
@@ -400,9 +452,9 @@ export const applyBackup = async (cwd: string, backup: Backup | null, hooks: { r
 
     if (changes.length > 0) {
         // A removal is a record with mode 0 and the all-zero id, which `diff-tree` already prints for a deletion.
-        const records = changes.map((change) => `${change.dstMode} ${change.dstSha} 0\t${change.path}\u0000`).join("");
+        const records = Buffer.concat(changes.map((change) => Buffer.concat([Buffer.from(`${change.dstMode} ${change.dstSha} 0\t`, "latin1"), change.path, Buffer.from([0])])));
 
-        await git(["update-index", "--add", "--replace", "-z", "--index-info"], { cwd, input: records });
+        await gitBytes(["update-index", "--add", "--replace", "-z", "--index-info"], { cwd, input: records });
     }
 
     // Best effort: only makes the next `git status` quick again.

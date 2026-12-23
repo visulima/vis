@@ -272,6 +272,8 @@ pub(super) struct Backup {
     pub sha: String,
     /// The private per-worktree ref that keeps `sha` reachable.
     pub reference: String,
+    /// The index it holds is not the index of the worktree: a commit hook's temporary index (`GIT_INDEX_FILE`).
+    pub foreign_index: bool,
     /// The repository had no commit yet, so the commit rests on an empty root commit.
     pub unborn: bool,
 }
@@ -349,6 +351,15 @@ fn empty_tree(git: &Git) -> Result<String, Failure> {
     git.checked(&["mktree"], Some(b"")).map(|output| output.text())
 }
 
+/// A directory that holds plain files now: a path git still has as a file (or lists as deleted) that was replaced by a
+/// directory. `update-index --add` refuses it ("is a directory - add individual files instead"), and the files inside
+/// are listed under their own names. A directory with its own `.git` is a submodule and stays.
+fn is_plain_directory(cwd: &Path, path: &[u8]) -> bool {
+    let target = cwd.join(OsStr::from_bytes(path));
+
+    std::fs::symlink_metadata(&target).is_ok_and(|metadata| metadata.is_dir()) && !target.join(".git").exists()
+}
+
 /// `snapshotTrees`: the trees of the index and of the tracked working tree as they stand now, built in a private copy
 /// of the index so neither the index nor the working tree is touched. What `git stash create` captures, without the
 /// stash: the index as `write-tree` writes it, then every path that differs between `HEAD` and the working tree
@@ -374,8 +385,27 @@ pub(super) fn snapshot_trees(git: &Git, git_directory: &Path) -> Result<Trees, F
     };
     let changed = git.checked_with(&["diff-index", "--name-only", "-z", &head, "--"], None, &env)?;
 
-    if !changed.stdout.is_empty() {
-        git.checked_with(&["update-index", "--add", "--remove", "-z", "--stdin"], Some(&changed.stdout), &env)?;
+    let paths: Vec<&[u8]> = changed
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty() && !is_plain_directory(&git.cwd, path))
+        .collect();
+
+    // `--ignore-skip-worktree-entries`: a skip-worktree path is not in the working tree by design (sparse checkout, or
+    // the user said so), and `--remove` would take its entry out of the snapshot, as if the user had deleted it.
+    if !paths.is_empty() {
+        let mut input = Vec::new();
+
+        for path in paths {
+            input.extend_from_slice(path);
+            input.push(0);
+        }
+
+        git.checked_with(
+            &["update-index", "--add", "--remove", "--ignore-skip-worktree-entries", "-z", "--stdin"],
+            Some(&input),
+            &env,
+        )?;
     }
 
     Ok(Trees { index: index_tree, worktree: git.out_with(&["write-tree"], &env)? })
@@ -424,7 +454,11 @@ pub(super) fn create_backup(git: &Git, git_directory: &Path) -> Result<Option<Ba
     // The empty old value makes git refuse to overwrite a ref that exists.
     git.checked(&["update-ref", &reference, &sha, ""], None)?;
 
-    Ok(Some(Backup { sha, reference, unborn: head.is_none() }))
+    // `git commit -a` and `git commit <path>` run their hook on an index of their own; the real one holds more.
+    let live = git.out(&["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
+    let foreign_index = Path::new(&live) != git_directory.join("index");
+
+    Ok(Some(Backup { foreign_index, sha, reference, unborn: head.is_none() }))
 }
 
 /// `dropBackup`: deletes the backup ref, and with it the only reason to keep the commit. A ref that is already gone is
@@ -461,12 +495,24 @@ pub(super) fn describe_backup(backup: &Backup) -> String {
     } else {
         ""
     };
+    let head = format!(
+        "Backup is preserved under {} (commit {}).{base}",
+        backup.reference,
+        &backup.sha[..backup.sha.len().min(7)]
+    );
+    let tail = format!("Delete it with: git update-ref -d {}", backup.reference);
+
+    if backup.foreign_index {
+        // `git reset --hard` would act on the real index, which holds what this commit leaves out.
+        return format!(
+            "{head} It was taken from the temporary index of a commit, so do not run git reset --hard (it would drop what is staged outside that commit). Restore a file with: git restore --source={} --worktree -- <path> (name the files: with '.' git would also delete every file the backup does not hold). {tail}",
+            backup.sha
+        );
+    }
 
     format!(
-        "Backup is preserved under {reference} (commit {short}).{base} Restore with: git reset --hard && git stash apply --index {sha} (the reset discards changes made since). Delete it with: git update-ref -d {reference}",
-        reference = backup.reference,
-        short = &backup.sha[..backup.sha.len().min(7)],
-        sha = backup.sha,
+        "{head} Restore with: git reset --hard && git stash apply --index {} (the reset discards uncommitted changes). {tail}",
+        backup.sha
     )
 }
 
@@ -825,7 +871,10 @@ mod tests {
             backup.reference,
             &backup.sha[..7]
         )));
-        assert!(hint.contains(&format!("git reset --hard && git stash apply --index {}", backup.sha)));
+        assert!(hint.contains(&format!(
+            "Restore with: git reset --hard && git stash apply --index {} (the reset discards uncommitted changes).",
+            backup.sha
+        )));
         assert!(hint.ends_with(&format!("git update-ref -d {}", backup.reference)));
 
         repository.write("a.txt", "task\n");
@@ -916,6 +965,56 @@ mod tests {
         // Never newer than the original, and within a few microseconds of it.
         assert!(copied <= original);
         assert!(original.duration_since(copied).unwrap() < std::time::Duration::from_millis(1));
+    }
+
+    #[test]
+    fn a_skip_worktree_entry_stays_in_the_snapshot_as_the_index_holds_it() {
+        let repository = Repository::new();
+
+        repository.write("c.cfg", "v1\n");
+        repository.commit_all();
+        repository.write("c.cfg", "v2\n");
+        repository.git(&["add", "c.cfg"]);
+        repository.git(&["update-index", "--skip-worktree", "c.cfg"]);
+        repository.write("c.cfg", "local edit\n");
+
+        let trees = snapshot_trees(&repository.run(), &repository.git_directory()).unwrap();
+
+        assert_eq!(repository.git(&["show", &format!("{}:c.cfg", trees.worktree)]), "v2");
+        assert_eq!(repository.read("c.cfg"), "local edit\n");
+    }
+
+    #[test]
+    fn a_file_replaced_by_a_directory_does_not_stop_the_snapshot() {
+        let repository = Repository::new();
+
+        repository.write("conf", "was a file\n");
+        repository.commit_all();
+        repository.git(&["rm", "-q", "conf"]);
+        std::fs::create_dir(repository.directory.join("conf")).unwrap();
+        repository.write("conf/a.txt", "now a directory\n");
+        repository.git(&["add", "conf/a.txt"]);
+
+        let trees = snapshot_trees(&repository.run(), &repository.git_directory()).unwrap();
+
+        assert_eq!(repository.git(&["ls-tree", "-r", "--name-only", &trees.worktree]), "conf/a.txt");
+        assert_eq!(repository.git(&["ls-tree", "-r", "--name-only", &trees.index]), "conf/a.txt");
+    }
+
+    #[test]
+    fn the_hint_of_a_commit_hooks_temporary_index_never_suggests_a_reset() {
+        let backup = Backup {
+            foreign_index: true,
+            reference: "refs/worktree/vis-staged/1-2-abcdef".to_owned(),
+            sha: "0123456789abcdef".to_owned(),
+            unborn: false,
+        };
+        let hint = describe_backup(&backup);
+
+        assert!(hint.contains("do not run git reset --hard"));
+        assert!(hint.contains("Restore a file with: git restore --source=0123456789abcdef --worktree -- <path>"));
+        assert!(!hint.contains("Restore with: git reset --hard"));
+        assert!(hint.ends_with("Delete it with: git update-ref -d refs/worktree/vis-staged/1-2-abcdef"));
     }
 
     #[test]
