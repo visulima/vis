@@ -18,6 +18,14 @@ export interface CustomTask {
 }
 
 /**
+ * How a command task touches its matched files. It orders patterns that run side by side
+ * and match the same file, and only ever in declaration order: a pattern waits for an
+ * earlier one when they share a file and at least one of them writes it. Two readers never
+ * wait for each other, and a command with no `access` is neither waited on nor waits.
+ */
+export type CommandAccess = "read" | "write";
+
+/**
  * Object form of a command task. Unlike a bare command string it carries
  * execution options:
  *
@@ -38,11 +46,16 @@ export interface CustomTask {
  *   types into `any`. Entries share one `vis run … --if-present` call per
  *   target, run before anything else: a build running beside another
  *   build, or beside a lint, would race a tool that cleans `dist/` on start.
+ * - `access` declares what the command does to its matched files, so concurrent
+ *   patterns that touch the same file keep a safe order (see {@link CommandAccess}).
+ *   Left out, the command is unclassified and never waits or is waited on.
  *
  * A command task is distinguished from {@link CustomTask} by carrying a
  * `command` string and no `task` function.
  */
 export interface CommandTask {
+    /** `"write"` for a formatter or fixer that rewrites its files, `"read"` for one that only reads them. */
+    readonly access?: CommandAccess;
     readonly command: string;
     readonly cwd?: string;
     /** Dependency targets such as `"^build"`; only the `^` form is supported. */
@@ -152,6 +165,8 @@ export interface RunOptions {
 
 /** A runtime descriptor for a single command belonging to a pattern. */
 export interface CommandDescriptor {
+    /** What the command does to which files; absent for a command with no declared `access`. */
+    readonly access?: { readonly files: ReadonlyArray<string>; readonly mode: CommandAccess };
     /** Resolved command template; absent for custom tasks. */
     readonly command?: string;
     /** Working directory override for this command; falls back to the run-level cwd when absent. Set by per-package fan-out and fixed-cwd command tasks. */

@@ -3,7 +3,7 @@ import { isAbsolute, relative, resolve } from "@visulima/path";
 import { quoteArgument } from "../../util/command-string";
 import { ConfigError } from "../errors";
 import { matchFiles } from "../match";
-import type { CommandDescriptor, CommandTask, CustomTask, PatternDescriptor, StagedTask } from "../types";
+import type { CommandAccess, CommandDescriptor, CommandTask, CustomTask, PatternDescriptor, StagedTask } from "../types";
 
 const isCustomTask = (value: unknown): value is CustomTask =>
     typeof value === "object" && value !== null && typeof (value as CustomTask).title === "string" && typeof (value as CustomTask).task === "function";
@@ -70,6 +70,23 @@ const dependencyTargets = (value: CommandTask): string[] => {
 
         return entry.slice(1);
     });
+};
+
+/**
+ * The declared `access` of a command task, as the access the descriptor carries. Anything but `"read"` or
+ * `"write"` is a `ConfigError`: a typo that silently left a formatter unclassified would let two of them race.
+ * Checked up front by `validateConfig` and again for the command tasks a task function returns.
+ */
+const commandAccess = (value: CommandTask): CommandAccess | undefined => {
+    if (value.access === undefined) {
+        return undefined;
+    }
+
+    if (value.access !== "read" && value.access !== "write") {
+        throw new ConfigError(`\`access\` of "${value.command}" must be "read" or "write", not ${JSON.stringify(value.access)}.`);
+    }
+
+    return value.access;
 };
 
 /**
@@ -168,6 +185,10 @@ export const buildTaskGraph = async (options: BuildTaskGraphOptions): Promise<Pa
     const expandCommandTask = (value: CommandTask, view: ReadonlyArray<string>, absoluteFiles: ReadonlyArray<string>, commands: CommandDescriptor[]): void => {
         collectDependencies(value, absoluteFiles);
 
+        const mode = commandAccess(value);
+        // Absolute, whatever the `relative` view, so patterns that name a file differently still meet on it.
+        const access = (files: ReadonlyArray<string>): Pick<CommandDescriptor, "access"> => (mode === undefined ? {} : { access: { files, mode } });
+
         if (value.perPackage === true) {
             const packageDirs = options.workspacePackages ?? [];
             const groups = new Map<string, string[]>();
@@ -184,6 +205,7 @@ export const buildTaskGraph = async (options: BuildTaskGraphOptions): Promise<Pa
                 const label = relative(options.cwd, dir) || ".";
 
                 commands.push({
+                    ...access(absoluteFiles.filter((file) => (ownerPackage(file, packageDirs) ?? options.cwd) === dir)),
                     command: value.command,
                     cwd: dir,
                     files: groups.get(dir) ?? [],
@@ -200,6 +222,7 @@ export const buildTaskGraph = async (options: BuildTaskGraphOptions): Promise<Pa
             const dir = resolve(options.cwd, value.cwd);
 
             commands.push({
+                ...access(absoluteFiles),
                 command: value.command,
                 cwd: dir,
                 // Absolute paths so the files resolve no matter the cwd.
@@ -213,6 +236,7 @@ export const buildTaskGraph = async (options: BuildTaskGraphOptions): Promise<Pa
         }
 
         commands.push({
+            ...access(absoluteFiles),
             command: value.command,
             files: view,
             id: nextCommandId(),
@@ -406,4 +430,4 @@ export const buildTaskGraph = async (options: BuildTaskGraphOptions): Promise<Pa
     return [...prerequisites, ...patterns];
 };
 
-export { dependencyTargets, isCommandTask, isCustomTask };
+export { commandAccess, dependencyTargets, isCommandTask, isCustomTask };

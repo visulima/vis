@@ -1,5 +1,5 @@
 import { ConfigError } from "./errors";
-import { dependencyTargets, isCommandTask } from "./tasks/build";
+import { commandAccess, dependencyTargets, isCommandTask } from "./tasks/build";
 import type { CustomTask, RunOptions, StagedConfig, StagedTask } from "./types";
 
 /**
@@ -94,6 +94,7 @@ const validateTask = (pattern: string, value: unknown): void => {
         }
 
         dependencyTargets(value);
+        commandAccess(value);
 
         return;
     }

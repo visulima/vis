@@ -106,6 +106,41 @@ packages at all, it warns and builds nothing. Only the `^<target>` form is accep
 > Both `perPackage` and `cwd` also prepend the target directory's `node_modules/.bin`
 > to `PATH`, so bare binary names resolve from the package's own dependencies.
 
+### `access` — order patterns that touch the same file
+
+Patterns run side by side, so two patterns that match the same file and both rewrite it
+(`eslint --fix` on `*.ts` and `prettier --write` on `*.{ts,tsx}`) can overwrite each
+other. Tell vis what a command does to its files and it keeps those patterns in the
+order you wrote them:
+
+```ts
+staged: {
+    "*.ts": { command: "eslint --fix", access: "write" },
+    "*.{ts,tsx}": { command: "prettier --write", access: "write" },
+    "src/**/*.{ts,tsx}": { command: "tsc --noEmit", access: "read" },
+},
+```
+
+- `"write"`: the command rewrites its files. `"read"`: it only reads them.
+- A pattern waits for an **earlier** pattern when they share a file and at least one of
+  them writes it: a writer after a writer, a reader after a writer (it sees the finished
+  file), and a writer after a reader (the reader is not rewritten from under it). Two
+  readers never wait for each other, and patterns on different files run side by side.
+- A command with no `access` (a plain string, a `{ title, task }` task, or a command
+  object without the key) is never waited for and never waits. Nothing is classified for
+  you: vis does not guess from flags such as `--fix`, because a wrong guess would
+  serialize tasks you did not mark.
+- A pattern waits only for patterns declared before it, so the order is always the one in
+  the config. If one fails, the patterns still waiting are skipped like any others.
+
+## Output order
+
+With several patterns running at once, the lines of a run come out in the order the
+patterns are declared, whichever finishes first. The first pattern that has not yet ended
+prints live; a later pattern that finishes sooner is held back until the ones before it
+end. A failing task still stops the other tasks at once; only its lines wait for their
+turn. Run the same config twice and you get the same output.
+
 ## Options
 
 | Option                    | Default | Description                                                         |

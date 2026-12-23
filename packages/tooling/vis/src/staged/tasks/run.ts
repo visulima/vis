@@ -2,6 +2,7 @@ import { availableParallelism } from "node:os";
 
 import { TaskError } from "../errors";
 import type { CommandDescriptor, PatternDescriptor, Renderer, TaskStatus } from "../types";
+import { patternWaits } from "./access";
 import { execCommand } from "./exec";
 import type { TaskProcessGroups } from "./process-group";
 
@@ -28,6 +29,11 @@ export interface RunTasksResult {
  * Runs pattern tasks with pattern-level concurrency and command-level
  * serial execution. Emits lifecycle events through the renderer.
  *
+ * Patterns start in declaration order. One whose commands declare `access` to a
+ * file an earlier pattern writes (or, for a writer, reads) waits until that
+ * pattern has ended; see {@link patternWaits}. The renderer decides in what order
+ * concurrent patterns print; the plain one holds them back to declaration order.
+ *
  * When a command fails and `continueOnError` is off, the shared
  * `AbortController` is aborted so any child processes currently running
  * in other workers exit promptly rather than running to completion on
@@ -39,6 +45,18 @@ export const runTasks = async (patterns: ReadonlyArray<PatternDescriptor>, rende
     const abortController = new AbortController();
     let cancelled = false;
     let index = 0;
+    // Workers that found nothing ready and sleep until a pattern ends or the run cancels.
+    let sleepers: (() => void)[] = [];
+
+    const wakeSleepers = (): void => {
+        const woken = sleepers;
+
+        sleepers = [];
+
+        for (const wake of woken) {
+            wake();
+        }
+    };
 
     const cancel = (): void => {
         if (cancelled) {
@@ -46,6 +64,7 @@ export const runTasks = async (patterns: ReadonlyArray<PatternDescriptor>, rende
         }
 
         cancelled = true;
+        wakeSleepers();
 
         if (!options.continueOnError) {
             abortController.abort();
@@ -136,14 +155,33 @@ export const runTasks = async (patterns: ReadonlyArray<PatternDescriptor>, rende
         renderer.patternEnd({ patternId: pattern.id, status: patternStatus });
     };
 
+    const waits = patternWaits(patterns);
+    const finished = new Set<number>();
+    const pending: number[] = [];
+
+    // A pattern is ready once every earlier pattern it shares a written file with has ended. A cancelled
+    // run makes every pattern ready, so the rest are skipped at once instead of waiting for a turn.
+    const isReady = (position: number): boolean => cancelled || (waits[position] ?? []).every((earlier) => finished.has(earlier));
+
     const pickNext = async (): Promise<void> => {
-        while (index < patterns.length) {
-            const slot = patterns[index];
+        while (pending.length > 0) {
+            const slot = pending.findIndex((position) => isReady(position));
 
-            index += 1;
+            if (slot === -1) {
+                await new Promise<void>((resolve) => {
+                    sleepers.push(resolve);
+                });
 
-            if (slot) {
-                await runOne(slot);
+                continue;
+            }
+
+            const [position] = pending.splice(slot, 1) as [number];
+
+            try {
+                await runOne(patterns[position] as PatternDescriptor);
+            } finally {
+                finished.add(position);
+                wakeSleepers();
             }
         }
     };
@@ -159,8 +197,12 @@ export const runTasks = async (patterns: ReadonlyArray<PatternDescriptor>, rende
     }
 
     const workers: Promise<void>[] = [];
-    // Read once: each `pickNext()` advances `index` before its first await.
-    const workerCount = Math.min(limit, patterns.length - index);
+
+    for (let position = index; position < patterns.length; position += 1) {
+        pending.push(position);
+    }
+
+    const workerCount = Math.min(limit, pending.length);
 
     for (let i = 0; i < workerCount; i += 1) {
         workers.push(pickNext());

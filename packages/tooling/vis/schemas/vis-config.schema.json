@@ -8273,6 +8273,10 @@
         "CommandTask": {
             "type": "object",
             "properties": {
+                "access": {
+                    "$ref": "#/$defs/CommandAccess",
+                    "description": "`\"write\"` for a formatter or fixer that rewrites its files, `\"read\"` for one that only reads them."
+                },
                 "command": {
                     "type": "string"
                 },
@@ -8294,7 +8298,15 @@
                 "command"
             ],
             "additionalProperties": false,
-            "description": "Object form of a command task. Unlike a bare command string it carries execution options:\n\n- `perPackage` runs the command once per workspace package that owns the   matched files, with `cwd` set to that package's directory and file paths   made relative to it. Use it for tools that resolve their config or   plugins from the nearest `package.json` — e.g. eslint with a   cwd-sensitive shareable config. Files that sit under no workspace   package fall back to a single run from the workspace root.\n- `cwd` pins the command to a fixed directory (relative to the workspace   root, or absolute) and passes the matched files as absolute paths so   they resolve regardless of where the command runs. Ignored when   `perPackage` is set — that derives the cwd per package instead.\n- `dependsOn: [\"^build\"]` runs `build` for the dependencies of every   workspace package that owns a matched file, before any staged command   starts. Type-aware linters read workspace imports from each   dependency's built declarations, so an unbuilt dependency turns its   types into `any`. Entries share one `vis run … --if-present` call per   target, run before anything else: a build running beside another   build, or beside a lint, would race a tool that cleans `dist/` on start.\n\nA command task is distinguished from  {@link  CustomTask }  by carrying a `command` string and no `task` function."
+            "description": "Object form of a command task. Unlike a bare command string it carries execution options:\n\n- `perPackage` runs the command once per workspace package that owns the   matched files, with `cwd` set to that package's directory and file paths   made relative to it. Use it for tools that resolve their config or   plugins from the nearest `package.json` — e.g. eslint with a   cwd-sensitive shareable config. Files that sit under no workspace   package fall back to a single run from the workspace root.\n- `cwd` pins the command to a fixed directory (relative to the workspace   root, or absolute) and passes the matched files as absolute paths so   they resolve regardless of where the command runs. Ignored when   `perPackage` is set — that derives the cwd per package instead.\n- `dependsOn: [\"^build\"]` runs `build` for the dependencies of every   workspace package that owns a matched file, before any staged command   starts. Type-aware linters read workspace imports from each   dependency's built declarations, so an unbuilt dependency turns its   types into `any`. Entries share one `vis run … --if-present` call per   target, run before anything else: a build running beside another   build, or beside a lint, would race a tool that cleans `dist/` on start.\n- `access` declares what the command does to its matched files, so concurrent   patterns that touch the same file keep a safe order (see  {@link  CommandAccess } ).   Left out, the command is unclassified and never waits or is waited on.\n\nA command task is distinguished from  {@link  CustomTask }  by carrying a `command` string and no `task` function."
+        },
+        "CommandAccess": {
+            "type": "string",
+            "enum": [
+                "read",
+                "write"
+            ],
+            "description": "How a command task touches its matched files. It orders patterns that run side by side and match the same file, and only ever in declaration order: a pattern waits for an earlier one when they share a file and at least one of them writes it. Two readers never wait for each other, and a command with no `access` is neither waited on nor waits."
         }
     }
 }
