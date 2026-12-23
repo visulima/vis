@@ -41,8 +41,12 @@ mod config;
 mod exec;
 mod filter;
 #[cfg(unix)]
+mod husky;
+#[cfg(unix)]
 pub mod install;
 pub mod list;
+#[cfg(unix)]
+pub mod migrate;
 #[cfg(unix)]
 pub mod uninstall;
 #[cfg(unix)]

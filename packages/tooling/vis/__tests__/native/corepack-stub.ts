@@ -48,4 +48,28 @@ const corepackStubSource = (sink: "log" | "stdout"): string => {
     ].join("\n");
 };
 
-export { corepackStubSource };
+/**
+ * A stand-in package manager (`pnpm`, `npm`, ...) for the suites whose command starts one and carries on after it: the
+ * same dump as the `corepack` stub (arguments, working directory, sorted environment) appended to `$STUB_LOG`, and knobs
+ * for what the manager does next. `STUB_WRITE_PACKAGE` replaces `package.json` (a manager edits it), `STUB_FLOOD` prints
+ * two MiB on stdout, `STUB_STDERR_PRINTF` prints a `printf` format on stderr (for bytes that are not UTF-8),
+ * `STUB_STDERR` and `STUB_STDOUT` print a line, and `STUB_EXIT` is the exit status.
+ */
+const packageManagerStubSource = (name: string): string =>
+    [
+        "#!/bin/sh",
+        "{",
+        `  echo "${name}:$*"`,
+        '  echo "cwd:$(pwd -P)"',
+        `  env | grep -Ev '^(${NOT_DUMPED.join("|")})=' | sort`,
+        '} >> "$STUB_LOG"',
+        'if [ -n "$STUB_WRITE_PACKAGE" ]; then printf \'%s\' "$STUB_WRITE_PACKAGE" > package.json; fi',
+        'if [ -n "$STUB_FLOOD" ]; then yes x | head -c 2097152; fi',
+        'if [ -n "$STUB_STDERR_PRINTF" ]; then printf "$STUB_STDERR_PRINTF" >&2; fi',
+        'if [ -n "$STUB_STDERR" ]; then echo "$STUB_STDERR" >&2; fi',
+        'if [ -n "$STUB_STDOUT" ]; then echo "$STUB_STDOUT"; fi',
+        'exit "${STUB_EXIT:-0}"',
+        "",
+    ].join("\n");
+
+export { corepackStubSource, packageManagerStubSource };

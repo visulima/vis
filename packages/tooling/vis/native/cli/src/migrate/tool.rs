@@ -50,7 +50,7 @@ use crate::output::{node_may_cut_short, write_streams, STREAM_LIMIT};
 use crate::vis_config::{self, ConfigState};
 
 /// What stops a native answer: the reason for the hand-off.
-pub(super) type Declined = &'static str;
+pub(crate) type Declined = &'static str;
 
 /// The flow of one tool: reads, decides, and records what it prints and what it does in the plan.
 pub(super) type Flow = fn(&Context, &mut Plan) -> Result<(), Declined>;
@@ -473,7 +473,7 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 
 /// `isAccessibleSync(path)`: the path exists, a link followed. A path under a file is not there. Any other failure of the
 /// lookup is a hand-off, because Node's answer for it is not known here.
-pub(super) fn accessible(path: &Path) -> Result<bool, Declined> {
+pub(crate) fn accessible(path: &Path) -> Result<bool, Declined> {
     match fs::metadata(path) {
         Ok(_) => Ok(true),
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(false),
@@ -487,7 +487,7 @@ fn plain_file(path: &Path) -> Result<bool, Declined> {
 }
 
 /// The text of a plain file; anything else (a link, a directory, bytes that are not UTF-8) is a hand-off.
-pub(super) fn read_text(path: &Path) -> Result<String, Declined> {
+pub(crate) fn read_text(path: &Path) -> Result<String, Declined> {
     if !plain_file(path)? {
         return Err("a file that is not a plain file");
     }
@@ -545,7 +545,7 @@ pub(super) fn object_field<'a>(
 }
 
 /// `resolveIndentForFile(path, contents, { defaultIndent: "    ", useEditorconfig })`.
-pub(super) fn indent_for(path: &Path, contents: Option<&str>, use_editorconfig: bool) -> Result<String, Declined> {
+pub(crate) fn indent_for(path: &Path, contents: Option<&str>, use_editorconfig: bool) -> Result<String, Declined> {
     if use_editorconfig {
         let indent = vis_core::editorconfig::resolve(path.to_str().ok_or("a path that is not text")?).indent;
 
@@ -573,7 +573,7 @@ pub(super) fn indent_for(path: &Path, contents: Option<&str>, use_editorconfig: 
 }
 
 /// `${JSON.stringify(value, null, indent)}\n`.
-pub(super) fn document(value: &Json, indent: &str) -> String {
+pub(crate) fn document(value: &Json, indent: &str) -> String {
     format!("{}\n", json::stringify(value, indent))
 }
 

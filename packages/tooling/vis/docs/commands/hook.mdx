@@ -111,6 +111,8 @@ The command auto-detects the source:
 
 If both a husky directory and a prek config are present, the command errors and asks you to remove one first.
 
+The husky migration is also implemented natively. In a CI context with no terminal, at the root of a pnpm workspace whose `vis.config` is a plain object literal, `vis hook migrate` (with `--dry-run` and one plain `--hooks-dir` at most) migrates the hooks, starts `pnpm remove husky` with the same arguments, working directory and environment as the Node implementation, rewrites the `package.json` scripts and removes the husky directory without starting Node. The prek branch, a `core.hooksPath` that another tool set, a repository with another checkout, a link in the husky directory, a `package.json` or a script it cannot rewrite exactly as Node does, and every other flag are handed to the Node implementation before anything is written or started.
+
 #### What migrates from prek
 
 Local hooks with `language: system`, `language: script`, or `language: fail`, plus a curated set of remote hooks from `pre-commit/pre-commit-hooks`, are translated to plain shell + a small bundled Node runner. Everything else still needs the prek binary and is surfaced as a warning or manual step.
