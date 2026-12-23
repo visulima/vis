@@ -156,8 +156,8 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         directories.push(directory);
 
         const environment = Harness.environment({ ...PINNED, MODE: mode, PIDDIR: directory, VIS_NODE: process.execPath });
-        const child =
-            side === "native"
+        const child
+            = side === "native"
                 ? spawn(binary as string, ["staged", ...args], { cwd: root, env: environment, stdio: ["ignore", "pipe", "pipe"] })
                 : spawn(process.execPath, [...NODE_HEAP, nodeEntry, "staged", ...args], { cwd: root, env: environment, stdio: ["ignore", "pipe", "pipe"] });
         let stderr = "";
@@ -218,9 +218,9 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
     interface Scenario {
         args: string[];
-        mode: string;
         /** Sends what cancels the run, once the task is up (or waits for the run to end by itself). */
         cancel: (run: Run) => Promise<void> | void;
+        mode: string;
     }
 
     /**
@@ -242,7 +242,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             const settled = await run.done;
 
-            expect(await dead(grandchild), `${side}: the grandchild is dead`).toBe(true);
+            await expect(dead(grandchild), `${side}: the grandchild is dead`).resolves.toBe(true);
 
             outcomes.push(outcomeOf(settled, root));
         }
@@ -381,7 +381,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             const settled = await run.done;
 
             expect(settled.status).toBe(1);
-            expect(await dead(grandchild)).toBe(true);
+            await expect(dead(grandchild)).resolves.toBe(true);
 
             const stopped = text(nativeRoot, "a.txt");
 
