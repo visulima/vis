@@ -274,6 +274,8 @@ pub(super) struct Backup {
     pub reference: String,
     /// The index it holds is not the index of the worktree: a commit hook's temporary index (`GIT_INDEX_FILE`).
     pub foreign_index: bool,
+    /// The tree of the index the backup holds (its second parent's tree).
+    pub index_tree: String,
     /// The repository had no commit yet, so the commit rests on an empty root commit.
     pub unborn: bool,
 }
@@ -458,7 +460,7 @@ pub(super) fn create_backup(git: &Git, git_directory: &Path) -> Result<Option<Ba
     let live = git.out(&["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
     let foreign_index = Path::new(&live) != git_directory.join("index");
 
-    Ok(Some(Backup { foreign_index, sha, reference, unborn: head.is_none() }))
+    Ok(Some(Backup { foreign_index, index_tree: trees.index, sha, reference, unborn: head.is_none() }))
 }
 
 /// `dropBackup`: deletes the backup ref, and with it the only reason to keep the commit. A ref that is already gone is
@@ -1005,6 +1007,7 @@ mod tests {
     fn the_hint_of_a_commit_hooks_temporary_index_never_suggests_a_reset() {
         let backup = Backup {
             foreign_index: true,
+            index_tree: "f".repeat(40),
             reference: "refs/worktree/vis-staged/1-2-abcdef".to_owned(),
             sha: "0123456789abcdef".to_owned(),
             unborn: false,

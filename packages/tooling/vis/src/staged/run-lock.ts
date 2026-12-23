@@ -23,6 +23,8 @@ interface NativeRunLockApi {
 }
 
 export interface RunLock {
+    /** True when this run holds the lock. Only then may it read or write the recovery state of the worktree. */
+    readonly held: boolean;
     /** Lets go of the lock. Safe to call twice (the addon's handle is), and a no-op when the run goes on without one. */
     release: () => void;
     /** A line to show, when the run goes on without the lock. */
@@ -45,7 +47,7 @@ const loadNativeAddon = async (): Promise<NativeRunLockApi> => {
     return native as NativeRunLockApi;
 };
 
-const NO_LOCK = { release: () => {} } as const;
+const NO_LOCK = { held: false, release: () => {} } as const;
 
 /** The path of the lock file of a git directory. */
 export const runLockPath = (gitDirectory: string): string => join(gitDirectory, LOCK_FILE);
@@ -86,6 +88,7 @@ export const acquireRunLock = async (gitDirectory: string, options: AcquireRunLo
 
         if (attempt.status === "acquired") {
             return {
+                held: true,
                 release: () => {
                     attempt.release();
                 },

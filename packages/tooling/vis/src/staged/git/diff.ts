@@ -142,6 +142,13 @@ export const getUntrackedFiles = async (cwd: string): Promise<string[]> => {
     return stdout.split("\u0000").filter((path) => path.length > 0);
 };
 
+/** Tracked paths whose working tree differs from the index, worktree-relative. Run from the working tree root. */
+export const getUnstagedPaths = async (cwd: string): Promise<string[]> => {
+    const { stdout } = await git(["diff", "--name-only", "--no-relative", "-z"], { cwd });
+
+    return stdout.split("\u0000").filter((path) => path.length > 0);
+};
+
 /** Removes the listed paths from the index (`git rm --cached`), leaving the on-disk content alone. */
 export const removeFromIndex = async (paths: ReadonlyArray<string>, options: { readonly cwd: string }): Promise<void> => {
     if (paths.length === 0) {

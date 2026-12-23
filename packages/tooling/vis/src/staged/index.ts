@@ -8,13 +8,14 @@ import { GitWorkflow } from "./git";
 import { mergeIncomingNotice } from "./git/diff";
 import { findGitDirectory } from "./git/exec";
 import { applyIgnore } from "./match";
+import { describeLeftover, findLeftovers } from "./recovery-state";
 import { pickRenderer } from "./renderer";
 import type { RunLock } from "./run-lock";
 import { acquireRunLock } from "./run-lock";
 import { buildTaskGraph } from "./tasks/build";
 import { TaskProcessGroups } from "./tasks/process-group";
 import { runTasks } from "./tasks/run";
-import type { RunOptions, RunResult } from "./types";
+import type { Renderer, RunOptions, RunResult } from "./types";
 
 const DEFAULT_CONCURRENT = true;
 
@@ -53,6 +54,20 @@ const resolveWorkspacePackages = (cwd: string): string[] => {
         return resolveWorkspacePatterns(cwd, patterns).map((directory) => join(cwd, directory));
     } catch {
         return [];
+    }
+};
+
+/**
+ * Reports what runs that did not finish left in the git directory (their recovery state), once each, and touches
+ * nothing. Reporting is best effort: a directory that cannot be read is one warning and the run goes on.
+ */
+const reportLeftovers = (gitDirectory: string, renderer: Renderer): void => {
+    try {
+        for (const leftover of findLeftovers(gitDirectory)) {
+            renderer.warn({ message: describeLeftover(leftover) });
+        }
+    } catch (error) {
+        renderer.warn({ message: `Cannot look for recovery state in ${gitDirectory} (${error instanceof Error ? error.message : String(error)}).` });
     }
 };
 
@@ -140,6 +155,12 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
 
             if (runLock.warning !== undefined) {
                 renderer.warn({ message: runLock.warning });
+            }
+
+            // Only under the lock: a state file of a run that holds it is live, and not ours to read or to report.
+            if (runLock.held) {
+                workflow.recordRecoveryState = true;
+                reportLeftovers(gitDirectory, renderer);
             }
         }
 
@@ -274,6 +295,10 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
                 await workflow.cleanup(finalSuccess);
             } catch (error) {
                 renderer.error({ error: error as Error, message: "Cleanup failed." });
+            }
+
+            if (workflow.cleanupWarning !== undefined) {
+                renderer.warn({ message: workflow.cleanupWarning });
             }
 
             // Only a backup that is still there after cleanup needs pointing out.

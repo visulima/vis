@@ -40,6 +40,8 @@ const NO_SUBMODULE_RECURSE = ["-c", "submodule.recurse=false"] as const;
 export interface Backup {
     /** True when the index it holds is not the index of the worktree: a commit hook's temporary index (`GIT_INDEX_FILE`). */
     readonly foreignIndex?: boolean;
+    /** The tree of the index the backup holds (its second parent's tree). */
+    readonly indexTree: string;
     /** The private per-worktree ref that keeps `sha` reachable. */
     readonly ref: string;
     /** The stash-shaped commit: its tree is the working tree, its second parent's tree the index. */
@@ -200,7 +202,7 @@ export const createBackup = async (cwd: string, gitDirectory: string): Promise<B
     const live = await gitOut(["rev-parse", "--path-format=absolute", "--git-path", "index"], { cwd });
     const foreignIndex = live !== join(gitDirectory, "index");
 
-    return { foreignIndex, ref, sha, unborn: head === null };
+    return { foreignIndex, indexTree: trees.indexTree, ref, sha, unborn: head === null };
 };
 
 /** Does this ref still resolve to this commit? */

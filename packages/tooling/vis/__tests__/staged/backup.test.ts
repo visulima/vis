@@ -897,7 +897,7 @@ describe("a run that is killed", () => {
             expect(sh(["stash", "list"])).toBe("");
 
             const sha = sh(["rev-parse", ref ?? ""]);
-            const hint = describeBackup({ ref: ref ?? "", sha, unborn: false });
+            const hint = describeBackup({ indexTree: "", ref: ref ?? "", sha, unborn: false });
             const restore = /Restore with: (git reset --hard && git stash apply --index \S+)/.exec(hint)?.[1] ?? "";
 
             expect(restore).toBe(`git reset --hard && git stash apply --index ${sha}`);
