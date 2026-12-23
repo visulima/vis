@@ -716,8 +716,9 @@ if (!nativeBinding) {
   throw new Error(`Failed to load native binding`)
 }
 
-const { OsvBloomHandle, advisoriesIngest, advisoriesQuery, advisoriesStatus, allKnownTags, cleanWorkspace, detectPackageManager, execPmCommandInteractive, NATIVE_BINDING_VERSION, osvBloomDecode, osvBloomProbeBatch, resolveAdd, resolveDedupe, resolveDlx, resolveEditorconfigDefaults, resolveExec, resolveInstall, resolveLink, resolvePmCommand, resolveRemove, resolveUnlink, resolveWhy, sortPackageJsonStringWithOptions, tagsFromPaths, transformTs, whichBin } = nativeBinding
+const { OsvBloomHandle, RunLock, advisoriesIngest, advisoriesQuery, advisoriesStatus, allKnownTags, cleanWorkspace, detectPackageManager, execPmCommandInteractive, NATIVE_BINDING_VERSION, osvBloomDecode, osvBloomProbeBatch, resolveAdd, resolveDedupe, resolveDlx, resolveEditorconfigDefaults, resolveExec, resolveInstall, resolveLink, resolvePmCommand, resolveRemove, resolveUnlink, resolveWhy, sortPackageJsonStringWithOptions, tagsFromPaths, transformTs, tryAcquireRunLock, whichBin } = nativeBinding
 export { OsvBloomHandle }
+export { RunLock }
 export { advisoriesIngest }
 export { advisoriesQuery }
 export { advisoriesStatus }
@@ -742,5 +743,6 @@ export { resolveWhy }
 export { sortPackageJsonStringWithOptions }
 export { tagsFromPaths }
 export { transformTs }
+export { tryAcquireRunLock }
 export { whichBin }
 export const __napiBindingTarget = __napiLoadedBindingTarget

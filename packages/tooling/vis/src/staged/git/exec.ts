@@ -69,6 +69,18 @@ export const isGitRepo = async (cwd: string): Promise<boolean> => {
 /** Returns the absolute path to the repository's `.git` directory. */
 export const getGitDirectory = async (cwd: string): Promise<string> => gitOut(["rev-parse", "--absolute-git-dir"], { cwd });
 
+/** Like {@link getGitDirectory}, but `undefined` when `cwd` is not in a repository or git cannot run, so the caller can leave that error to the workflow. */
+export const findGitDirectory = async (cwd: string): Promise<string | undefined> => {
+    try {
+        const result = await git(["rev-parse", "--absolute-git-dir"], { cwd, lenient: true });
+        const directory = result.stdout.trim();
+
+        return result.exitCode === 0 && directory !== "" ? directory : undefined;
+    } catch {
+        return undefined;
+    }
+};
+
 /** Returns the absolute path to the working-tree root. */
 export const getWorkTree = async (cwd: string): Promise<string> => gitOut(["rev-parse", "--show-toplevel"], { cwd });
 

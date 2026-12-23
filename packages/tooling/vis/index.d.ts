@@ -9,6 +9,16 @@
 export declare class OsvBloomHandle {
 }
 
+/** The answer of one try for the lock, and the lock itself when `status` is `"acquired"`. */
+export declare class RunLock {
+    /** `"acquired"`, `"busy"` (another run holds it) or `"unsupported"` (this file system or directory cannot lock). */
+    get status(): string;
+    /** For `"unsupported"`, why. Empty otherwise. */
+    get detail(): string;
+    /** Lets go of the lock. Safe to call twice. */
+    release(): void;
+}
+
 export interface AddOptions {
     packages: Array<string>;
     saveDev: boolean;
@@ -220,6 +230,7 @@ export interface InstallOptions {
  *       `tags_from_path`, `parse_shebang`, `osv_bloom_probe`, `sort_package_json_string`,
  *       `resolve_outdated` wrapper, the `OsvBloomHandle` getters). `advisories_ingest`'s
  *       progress callback now receives `(current, total)` instead of `(null, payload)`.
+ *   8 — added the `vis staged` run lock: `try_acquire_run_lock` and the `RunLock` handle.
  */
 export const NATIVE_BINDING_VERSION: number;
 
@@ -352,6 +363,11 @@ export interface TransformResult {
  * emitted JS; throws on a fatal parse failure.
  */
 export declare function transformTs(filename: string, source: string): TransformResult;
+
+/**
+ * One try, without waiting: the caller decides how long to wait, so the event loop stays free meanwhile.
+ */
+export declare function tryAcquireRunLock(path: string): RunLock;
 
 /**
  * Finds the full path to a binary using `which`-style lookup.

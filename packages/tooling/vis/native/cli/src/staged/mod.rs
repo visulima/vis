@@ -24,6 +24,11 @@
 //!   `git checkout` and `git apply`), no intent-to-add entry, no conflict, no merge in progress and a repository with
 //!   a commit.
 //!
+//! The run holds the exclusive lock on `<git-dir>/vis-staged.lock` ([`vis_core::run_lock`]) from before it reads the
+//! state of the repository until it ends, as Node does, so two runs in one worktree take turns (the second waits half
+//! a second, then prints one line and exits 1) while sibling worktrees do not wait for each other. A run it hands to
+//! Node gives the lock up first, and Node takes it again.
+//!
 //! What it does not reproduce, and where it differs from Node:
 //!
 //! - an error the git commands raise in the middle of a `--diff` run that is not quiet (they only fail on a broken
@@ -42,11 +47,13 @@ mod tasks;
 use std::collections::HashSet;
 use std::env;
 use std::ffi::OsString;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::exit;
 
 use oxc_ast::ast::Expression;
 use serde_json::Value;
+use vis_core::run_lock;
 
 use crate::config_workspace::{module_config, INERT};
 use crate::js::{is_index_like, trim};
@@ -88,6 +95,10 @@ struct Plan {
     staged: Vec<String>,
     patterns: Vec<Pattern>,
     colour: bool,
+    /// The run lock of the worktree, held until the process ends. Nothing reads it: dropping it is what lets go.
+    _lock: Option<File>,
+    /// The warning of a run that goes on without the lock because the file system cannot lock.
+    lock_warning: Option<String>,
 }
 
 /// The `staged` entries of the config in the order the file lists them, with the commands of each: `None` for any
@@ -240,6 +251,20 @@ fn prepare(args: &[String], why: &mut Handover) -> Option<Plan> {
 
     let git_directory = PathBuf::from(git.out(&["rev-parse", "--absolute-git-dir"]).ok()?);
 
+    // The lock comes before anything below reads the state of the repository: a run that is hiding unstaged hunks
+    // would show this one a tree that is not the user's. A hand-over to Node drops the lock with this function's
+    // frame (and the `exec` closes the descriptor anyway), and Node takes it again.
+    let lock_path = run_lock::lock_path(&git_directory);
+    let (lock, lock_warning) = match run_lock::acquire(&lock_path, run_lock::WAIT) {
+        run_lock::Attempt::Acquired(file) => (Some(file), None),
+        run_lock::Attempt::Busy => {
+            Renderer::new(options.quiet, options.verbose, colour).error(&run_lock::busy_message(&lock_path));
+
+            exit(1)
+        }
+        run_lock::Attempt::Unsupported(reason) => (None, Some(run_lock::unsupported_warning(&lock_path, &reason))),
+    };
+
     // No commit yet: `git stash create` and `git diff HEAD` fail.
     if git.run(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], None)?.code != 0 {
         return None;
@@ -329,7 +354,7 @@ fn prepare(args: &[String], why: &mut Handover) -> Option<Plan> {
         return None;
     }
 
-    Some(Plan { options, cwd, search, git_directory, staged, patterns, colour })
+    Some(Plan { options, cwd, search, git_directory, staged, patterns, colour, _lock: lock, lock_warning })
 }
 
 /// The state of a run.
@@ -480,6 +505,10 @@ fn execute(plan: &Plan) -> i32 {
     let options = &plan.options;
     let renderer = Renderer::new(options.quiet, options.verbose, plan.colour);
     let mut run = Run { plan, git: Git::new(&plan.cwd, &plan.search), renderer, backup: None, revert_applied: false };
+
+    if let Some(warning) = &plan.lock_warning {
+        run.renderer.warn(warning);
+    }
 
     // `prepare()`: the backup comes first, and is the first thing that changes anything.
     let started = (|| -> Result<String, Failure> {

@@ -9,5 +9,6 @@ export { ConfigError } from "./config-error";
 export { GetBackupStashError } from "./get-backup-stash-error";
 export { GitError } from "./git-error";
 export { RestoreOriginalStateError } from "./restore-original-state-error";
+export { RunLockError } from "./run-lock-error";
 export { StagedError } from "./staged-error";
 export { TaskError } from "./task-error";

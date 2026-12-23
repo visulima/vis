@@ -3,11 +3,14 @@ import { join } from "@visulima/path";
 
 import { readWorkspacePatterns, resolveWorkspacePatterns } from "../config/workspace";
 import { resolveConfig, validateConfig } from "./config";
-import { ApplyEmptyCommitError, StagedError } from "./errors";
+import { ApplyEmptyCommitError, RunLockError, StagedError } from "./errors";
 import { GitWorkflow } from "./git";
 import { mergeIncomingNotice } from "./git/diff";
+import { findGitDirectory } from "./git/exec";
 import { applyIgnore } from "./match";
 import { pickRenderer } from "./renderer";
+import type { RunLock } from "./run-lock";
+import { acquireRunLock } from "./run-lock";
 import { buildTaskGraph } from "./tasks/build";
 import { TaskProcessGroups } from "./tasks/process-group";
 import { runTasks } from "./tasks/run";
@@ -125,8 +128,21 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
     let runResult: RunResult = { failedCommands: [], ranTasks: false, success: true };
     let workflowPrepared = false;
     let finalSuccess = false;
+    // Held from before the first read of the repository to after the cleanup, and let go on every way out of this function.
+    let runLock: RunLock | undefined;
 
     try {
+        const gitDirectory = await findGitDirectory(cwd);
+
+        // Outside a repository there is nothing to lock; `prepare()` reports that.
+        if (gitDirectory !== undefined) {
+            runLock = await acquireRunLock(gitDirectory);
+
+            if (runLock.warning !== undefined) {
+                renderer.warn({ message: runLock.warning });
+            }
+        }
+
         await workflow.prepare();
         workflowPrepared = true;
 
@@ -233,7 +249,8 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
         const message = error_ instanceof Error ? error_.message : String(error_);
         const error = error_ instanceof Error ? error_ : new Error(message);
 
-        renderer.error({ error, message });
+        // A busy lock is a one-line answer; a stack would point at this file and tell the user nothing.
+        renderer.error({ error: error_ instanceof RunLockError ? undefined : error, message });
 
         if (error_ instanceof StagedError) {
             return { failedCommands: runResult.failedCommands, ranTasks: runResult.ranTasks, success: false };
@@ -267,7 +284,11 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
             }
         }
 
-        await renderer.stop();
+        try {
+            await renderer.stop();
+        } finally {
+            runLock?.release();
+        }
     }
 };
 

@@ -10,6 +10,7 @@ mod pm_clean;
 mod pm_detect;
 mod pm_exec;
 mod pm_resolve;
+mod run_lock_napi;
 mod sort_package_json;
 mod transform;
 
@@ -21,6 +22,7 @@ pub use pm_clean::*;
 pub use pm_detect::*;
 pub use pm_exec::*;
 pub use pm_resolve::*;
+pub use run_lock_napi::*;
 pub use sort_package_json::*;
 pub use transform::*;
 
@@ -44,5 +46,6 @@ pub use transform::*;
 ///       `tags_from_path`, `parse_shebang`, `osv_bloom_probe`, `sort_package_json_string`,
 ///       `resolve_outdated` wrapper, the `OsvBloomHandle` getters). `advisories_ingest`'s
 ///       progress callback now receives `(current, total)` instead of `(null, payload)`.
+///   8 — added the `vis staged` run lock: `try_acquire_run_lock` and the `RunLock` handle.
 #[napi]
-pub const NATIVE_BINDING_VERSION: u32 = 7;
+pub const NATIVE_BINDING_VERSION: u32 = 8;

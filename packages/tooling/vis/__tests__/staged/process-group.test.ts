@@ -17,7 +17,7 @@ const startTree = async (ignoreTerm: boolean): Promise<{ grandchild: number; lea
         "const { spawn } = require('node:child_process');",
         ignore,
         `const child = spawn(process.execPath, ['-e', ${JSON.stringify(`${ignore} setInterval(() => {}, 1000)`)}], { stdio: 'ignore' });`,
-        "console.log(child.pid);",
+        "console.log(String(child.pid));",
         "setInterval(() => {}, 1000);",
     ].join("\n");
 

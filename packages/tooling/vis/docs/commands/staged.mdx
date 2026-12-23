@@ -138,6 +138,12 @@ A cancel happens when another task fails, when vis receives `SIGINT` (Ctrl+C), `
 
 A task's process group is also a session of its own, so a task has no controlling terminal (`/dev/tty`) and does not stop with vis on Ctrl+Z. A process that starts its own session (`setsid`) leaves the group and is not reached. On Windows vis ends the process tree of each task with `taskkill /T /F`.
 
+## One run per worktree
+
+A run holds an exclusive lock on `vis-staged.lock` in the worktree's git directory (`git rev-parse --absolute-git-dir`, so every linked worktree has its own) from before it reads the repository until its cleanup is done. A second `vis staged` in the same worktree waits up to half a second for the first to end, then prints one line naming the lock file and exits 1. The lock belongs to the process, so a run that crashes or is killed leaves nothing stale behind, and the file itself is harmless without it.
+
+If the lock cannot be taken (a file system without file locks, or the native addon missing), vis prints one warning and runs without it. A commit is never refused for that.
+
 ## Long file lists
 
 A command receives the matched files as trailing arguments. When they do not fit in one command line, vis runs the command several times, each with a chunk of the list. The `maxArgLength` option sets the cap for one command line: 131,072 characters on Linux and macOS, and 8,000 on Windows. A `.cmd` shim (pnpm, npx, most tools in `node_modules/.bin`) runs through `cmd.exe`, which rejects lines over 8,191 characters. On Windows each path is counted as `cmd.exe` receives it: quoted, with special characters escaped, and with the `cmd.exe /d /s /c` wrapper added.
