@@ -666,11 +666,7 @@ fn plan_effects(context: &Context, husky: &'static str, directory: &str, hooks: 
 
     check_target(cwd, directory, &plan.hooks)?;
 
-    let install_command = if directory == DEFAULT_HOOKS_DIRECTORY {
-        VIS_HOOK_INSTALL.to_owned()
-    } else {
-        format!("{VIS_HOOK_INSTALL} --hooks-dir {directory}")
-    };
+    let install_command = install_command(directory);
 
     plan_package_json(cwd, context, &install_command)?;
 
@@ -694,11 +690,7 @@ struct Late(String);
 fn finish(context: &Context, plan: &Plan, out: &mut String) -> Result<(), Late> {
     let cwd = &context.cwd;
     let path = cwd.join("package.json");
-    let install_command = if plan.directory == DEFAULT_HOOKS_DIRECTORY {
-        VIS_HOOK_INSTALL.to_owned()
-    } else {
-        format!("{VIS_HOOK_INSTALL} --hooks-dir {}", plan.directory)
-    };
+    let install_command = install_command(&plan.directory);
 
     let late = |what: &str, reason: &dyn std::fmt::Display| {
         Late(format!("{what}: {reason} (the package manager has already run, and {}/ is still there)", plan.husky))
@@ -738,6 +730,15 @@ fn finish(context: &Context, plan: &Plan, out: &mut String) -> Result<(), Late> 
     out.push_str(&format!("Removed {}/\n", plan.husky));
 
     Ok(())
+}
+
+/// What replaces a husky call in a script: `vis hook install`, naming the directory when it is not the default.
+fn install_command(directory: &str) -> String {
+    if directory == DEFAULT_HOOKS_DIRECTORY {
+        VIS_HOOK_INSTALL.to_owned()
+    } else {
+        format!("{VIS_HOOK_INSTALL} --hooks-dir {directory}")
+    }
 }
 
 fn hooks_count(count: usize) -> String {

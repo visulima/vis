@@ -262,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_library_of_white_space_is_javascripts() {
+    fn white_space_is_javascripts() {
         // U+00A0 and U+FEFF are white space to JavaScript, U+0085 is not.
         assert_eq!(rewritten("npx\u{a0}husky", "V").as_deref(), Some("V"));
         assert_eq!(rewritten("\u{feff}husky", "V").as_deref(), Some("\u{feff}V"));
