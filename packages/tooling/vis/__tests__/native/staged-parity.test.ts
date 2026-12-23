@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { acquireRunLock, busyMessage, runLockPath } from "../../src/staged/run-lock";
+import { backupsOf } from "./backup-refs";
 import { SHORT_COLOUR_ENVIRONMENTS } from "./colour-environments";
 import { tree } from "./destructive-parity-harness";
 import { ISOLATED_GIT, NODE_FALLBACK } from "./hook-git-harness";
@@ -103,24 +104,6 @@ const setUp = (root: string, c: Case): void => {
 
 const STASH_MESSAGE = /vis_staged_automatic_backup-\d+-\d+-[0-9a-f]{6}/g;
 
-const BACKUP_REF = /(?<=refs\/worktree\/vis-staged\/)\d+-\d+-[0-9a-f]{6}/g;
-
-/** The backups a run left: each ref with the trees of the working tree and of the index, the parents and the message. */
-const backupsOf = (root: string): string =>
-    git(root, "for-each-ref", "--format=%(refname)", "refs/worktree/vis-staged/")
-        .split("\n")
-        .filter(Boolean)
-        .map((reference) => [
-            reference,
-            git(root, "rev-parse", `${reference}^{tree}`).trim(),
-            git(root, "rev-parse", `${reference}^2^{tree}`).trim(),
-            git(root, "log", "-1", "--format=%P", reference).trim(),
-            git(root, "log", "-1", "--format=%s", reference).trim(),
-        ].join(" "))
-        .join("\n")
-        .replaceAll(BACKUP_REF, "<BACKUP>")
-        .replaceAll(STASH_MESSAGE, "<BACKUP>");
-
 interface Outcome {
     index: string;
     porcelain: string;
@@ -136,7 +119,7 @@ const outcome = (result: { status: number | null; stderr: string; stdout: string
     return {
         index: git(root, "ls-files", "-s"),
         porcelain: git(root, "status", "--porcelain=v1", "-uall"),
-        refs: backupsOf(root),
+        refs: backupsOf(git, root),
         stash: git(root, "stash", "list").replaceAll(STASH_MESSAGE, "<BACKUP>"),
         status: result.status,
         // The frames of a stack trace name the async call chain, whose depth differs from one run of Node to the next.

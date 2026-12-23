@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { isAlive, readPid, sleep, waitFor } from "../staged/helpers/process-tree";
+import { BACKUP_COMMIT, BACKUP_REF, backupsOf } from "./backup-refs";
 import { tree } from "./destructive-parity-harness";
 import { ISOLATED_GIT } from "./hook-git-harness";
 import type { Files } from "./workspace-parity-harness";
@@ -74,27 +75,6 @@ const CONFIG = `{ "*.txt": "sh ./task.sh" }`;
 const COMMITTED: Files = { "a.txt": "a\n", "task.sh": TASK };
 
 const STASH_MESSAGE = /vis_staged_automatic_backup-\d+-\d+-[0-9a-f]{6}/g;
-
-const BACKUP_REF = /(?<=refs\/worktree\/vis-staged\/)\d+-\d+-[0-9a-f]{6}/g;
-
-/** The hint names the commit of the backup, whose message holds a pid and a time. */
-const BACKUP_COMMIT = /(?<=\(commit )[0-9a-f]{7}(?=\))|(?<=--index )[0-9a-f]{40}/g;
-
-/** The backups a run left: each ref with the trees of the working tree and of the index, the parents and the message. */
-const backupsOf = (root: string): string =>
-    git(root, "for-each-ref", "--format=%(refname)", "refs/worktree/vis-staged/")
-        .split("\n")
-        .filter(Boolean)
-        .map((reference) => [
-            reference,
-            git(root, "rev-parse", `${reference}^{tree}`).trim(),
-            git(root, "rev-parse", `${reference}^2^{tree}`).trim(),
-            git(root, "log", "-1", "--format=%P", reference).trim(),
-            git(root, "log", "-1", "--format=%s", reference).trim(),
-        ].join(" "))
-        .join("\n")
-        .replaceAll(BACKUP_REF, "<BACKUP>")
-        .replaceAll(STASH_MESSAGE, "<BACKUP>");
 
 const RANGE = ["--diff", "HEAD"];
 
@@ -228,7 +208,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         return {
             index: git(root, "ls-files", "-s"),
             porcelain: git(root, "status", "--porcelain=v1", "-uall"),
-            refs: backupsOf(root),
+            refs: backupsOf(git, root),
             signal: settled.signal,
             stash: git(root, "stash", "list").replaceAll(STASH_MESSAGE, "<BACKUP>"),
             status: settled.status,
