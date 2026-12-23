@@ -79,7 +79,7 @@ describe("native command manifest", () => {
         // The handlers that read `rawUnknown` are all tolerant, and nothing else is: no command is flagged on a guess.
         // `help` is appended by `Cli.run`, not by `register-commands.ts`, so it is not among the registered commands.
         expect(passthrough.toSorted()).toStrictEqual(
-            [...new Set([...withPositional, "help", "create", "exec", "generate", "pm", "remove", "run", "secrets", "unlink", "why", "x"])].toSorted(),
+            [...new Set([...withPositional, "create", "exec", "generate", "help", "pm", "remove", "run", "secrets", "unlink", "why", "x"])].toSorted(),
         );
         expect(passthrough).toHaveLength(46);
         expect(manifest.commands.filter((command) => command.passthrough === false)).toStrictEqual([]);
