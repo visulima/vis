@@ -47,6 +47,10 @@ fn declines(command: &manifest::Command, tokens: &[&str]) -> bool {
     matches!(outcome(command, tokens), Outcome::Decline)
 }
 
+fn passes_through(command: &manifest::Command, tokens: &[&str]) -> bool {
+    matches!(outcome(command, tokens), Outcome::Passthrough)
+}
+
 /// The listing's own options, as the manifest declares them.
 fn list() -> manifest::Command {
     let manifest = Manifest::load();
@@ -314,7 +318,7 @@ fn a_report_that_needs_javascript_string_rules_goes_to_node() {
 #[test]
 fn a_command_with_a_positional_leaves_the_tokens_it_does_not_know_to_its_handler() {
     let probe = command(&format!(
-        r#"{{"name":"probe","argument":{{"name":"target","type":"string"}},"options":[{}]}}"#,
+        r#"{{"name":"probe","argument":{{"name":"target","type":"string"}},"passthrough":true,"options":[{}]}}"#,
         option_json("json", "boolean", "")
     ));
 
@@ -322,8 +326,135 @@ fn a_command_with_a_positional_leaves_the_tokens_it_does_not_know_to_its_handler
     assert_eq!(parsed(&probe, &["build", "--json"]).passed(), ["json", "positional:target"]);
 
     for shape in [&["--frobnicate"][..], &["a", "b"], &["-x"], &["--jsn"]] {
-        assert!(declines(&probe, shape), "{shape:?}");
+        assert!(passes_through(&probe, shape), "{shape:?}");
     }
+
+    // A shape that is no unknown token but one `clap` refuses (`--format` with no value) is not judged either.
+    let valued = command(&format!(
+        r#"{{"name":"probe","argument":{{"name":"target","type":"string"}},"passthrough":true,"options":[{}]}}"#,
+        option_json("format", "string", "")
+    ));
+
+    assert!(declines(&valued, &["--format"]));
+}
+
+#[test]
+fn a_command_whose_handler_reads_the_unknown_tokens_is_tolerant_without_a_positional() {
+    // `passthrough` is the manifest's word; a positional alone makes a command tolerant as well.
+    let flagged = command(r#"{"name":"probe","passthrough":true}"#);
+    let positional = command(r#"{"name":"probe","argument":{"name":"target","type":"string"}}"#);
+    let neither = command(r#"{"name":"probe"}"#);
+
+    assert!(!is_strict(&flagged));
+    assert!(!is_strict(&positional));
+    assert!(is_strict(&neither));
+
+    for tolerant in [&flagged, &positional] {
+        assert!(passes_through(tolerant, &["--frobnicate"]));
+        assert!(passes_through(tolerant, &["--debug", "--frobnicate"]));
+    }
+
+    // A tolerant command never prints an error, whatever the tokens: no shape of an unknown token is a rejection.
+    for shape in [&["--zzz"][..], &["zzz"], &["-zzz"], &["--"], &["--zzz", "--json", "x"], &["--ZZZ=1"], &["--ärger"]]
+    {
+        assert!(!matches!(outcome(&flagged, shape), Outcome::Rejected(_)), "{shape:?}");
+    }
+}
+
+#[test]
+fn every_command_is_strict_or_tolerant_as_the_manifest_says() {
+    let manifest = Manifest::load();
+    let mut tolerant = 0;
+
+    assert_eq!(manifest.commands.len(), 144);
+
+    for command in &manifest.commands {
+        let path = command.path_string();
+
+        assert_eq!(is_strict(command), !command.passthrough, "{path}");
+
+        // A positional is what makes cerebro tolerant, so the generator must have flagged it.
+        if command.argument.is_some() || !command.arguments.is_empty() {
+            assert!(command.passthrough, "{path} has a positional");
+        }
+
+        tolerant += usize::from(command.passthrough);
+    }
+
+    // 46 commands declare a positional, and the ten that read `rawUnknown` are among them.
+    assert_eq!(tolerant, 46);
+
+    for name in ["create", "exec", "generate", "pm", "remove", "run", "secrets", "unlink", "why", "x"] {
+        let command = manifest.by_key(name).unwrap();
+
+        assert!(command.passthrough, "{name}");
+    }
+}
+
+#[test]
+fn a_token_no_command_knows_is_an_error_for_a_strict_command_and_a_hand_over_for_a_tolerant_one() {
+    let manifest = Manifest::load();
+
+    for command in &manifest.commands {
+        let path = command.path();
+        let result = parse(&path, &words(&["--no-such-option-anywhere"]));
+
+        if command.passthrough {
+            assert!(matches!(result, Outcome::Passthrough), "{path:?} must hand over: {result:?}");
+        } else {
+            match result {
+                Outcome::Rejected(rejection) => {
+                    assert_eq!(rejection.text, "Found unknown option \"--no-such-option-anywhere\"", "{path:?}");
+                }
+                other => panic!("{path:?} must reject: {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn the_table_of_strict_and_tolerant_commands() {
+    // (command path, tokens, what Node does with them)
+    let table: [(&[&str], &[&str], Option<&str>); 14] = [
+        // Strict: Node's error, in Node's words.
+        (&["list"], &["--frobnicate"], Some("Found unknown option \"--frobnicate\"")),
+        (&["graph"], &["extra"], Some("Found unknown argument \"extra\"")),
+        (&["status"], &["--zzz", "word"], Some("Found unknown option \"--zzz\"\nFound unknown argument \"word\"")),
+        (&["clean"], &["-x"], Some("Found unknown argument \"-x\"")),
+        (&["cache", "list"], &["--nope"], Some("Found unknown option \"--nope\"")),
+        (&["doctor"], &["--nope=1"], Some("Found unknown option \"--nope=1\"")),
+        // Tolerant: the handler reads what the tree does not know.
+        (&["run"], &["--frobnicate"], None),
+        (&["exec"], &["--frobnicate", "x"], None),
+        (&["create"], &["--template", "x", "--zzz"], None),
+        (&["why"], &["a", "b", "--zzz"], None),
+        (&["check"], &["--zzz"], None),
+        (&["pm"], &["list", "--depth", "0", "--zzz"], None),
+        (&["secrets"], &["--zzz"], None),
+        (&["cache", "hash"], &["--zzz"], None),
+    ];
+
+    for (path, tokens, expected) in table {
+        let result = parse(path, &words(tokens));
+
+        match (expected, result) {
+            (Some(text), Outcome::Rejected(rejection)) => assert_eq!(rejection.text, text, "{path:?} {tokens:?}"),
+            (None, Outcome::Passthrough) => {}
+            (_, other) => panic!("{path:?} {tokens:?}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_tolerant_command_answers_what_it_knows_and_hands_over_only_what_it_does_not() {
+    // `why` takes one word as its positional and the options it declares; those are no unknown tokens.
+    assert!(matches!(parse(&["why"], &words(&["a"])), Outcome::Parsed(_)));
+    assert!(matches!(parse(&["why"], &words(&["a", "--dev"])), Outcome::Parsed(_)));
+    // A second word is one more token for the handler (`rawUnknown`), as an option the command lacks is.
+    assert!(matches!(parse(&["why"], &words(&["a", "b"])), Outcome::Passthrough));
+    assert!(matches!(parse(&["why"], &words(&["a", "--zzz"])), Outcome::Passthrough));
+    // A shape `clap` refuses for another reason is a decline, not an unknown token.
+    assert!(matches!(parse(&["run"], &words(&["--parallel"])), Outcome::Decline));
 }
 
 #[test]

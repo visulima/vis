@@ -19,7 +19,7 @@
  * (CI runs it through the package's tests); `check:command-manifest-drift` is the local equivalent.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -30,6 +30,7 @@ const OUTPUT_FILE = resolve(PACKAGE_ROOT, "native/cli/src/manifest.json");
 const CLI_MAIN = resolve(PACKAGE_ROOT, "src/cli-main.ts");
 const CLI_EXEC = resolve(PACKAGE_ROOT, "src/cli-exec.ts");
 const BIN = resolve(PACKAGE_ROOT, "src/bin.ts");
+const COMMANDS_DIR = resolve(PACKAGE_ROOT, "src/commands");
 const SCRATCH_ROOT = resolve(PACKAGE_ROOT, "node_modules/.cache/vis-command-manifest");
 
 /**
@@ -63,7 +64,45 @@ const LEAN_GLOBAL_OPTIONS = [
     { description: "Target JS runtime: node (default) or bun. Overrides VIS_RUNTIME; falls back to lockfile detection.", name: "runtime", type: String },
 ];
 
+/**
+ * Commands whose handler reads `rawUnknown`: the tokens cerebro did not recognise, which it hands to a command
+ * instead of rejecting them. Each of them also declares a positional, which is what makes cerebro tolerant, so
+ * today this list adds nothing to the `argument` rule below; it is kept because it is the other half of the same
+ * fact, and `assertMirrorsSources` fails when a handler starts or stops reading `rawUnknown` without this list
+ * following. Full command paths, one per command directory under `src/commands`.
+ */
+const RAW_UNKNOWN_COMMANDS = ["create", "exec", "generate", "pm", "remove", "run", "secrets", "unlink", "why", "x"];
+
+/** The command directories under `src/commands` with a source file that reads `rawUnknown`. */
+const directoriesReadingRawUnknown = (): string[] => {
+    const found: string[] = [];
+
+    for (const entry of readdirSync(COMMANDS_DIR, { withFileTypes: true })) {
+        if (!entry.isDirectory()) {
+            continue;
+        }
+
+        const reads = readdirSync(resolve(COMMANDS_DIR, entry.name), { recursive: true, withFileTypes: true }).some(
+            (file) => file.isFile() && file.name.endsWith(".ts") && readFileSync(resolve(file.parentPath, file.name), "utf8").includes("rawUnknown"),
+        );
+
+        if (reads) {
+            found.push(entry.name);
+        }
+    }
+
+    return found.toSorted();
+};
+
 const assertMirrorsSources = (): void => {
+    const reading = directoriesReadingRawUnknown();
+
+    if (reading.join(",") !== RAW_UNKNOWN_COMMANDS.toSorted().join(",")) {
+        throw new Error(
+            `generate-command-manifest: the handlers reading rawUnknown (${reading.join(", ")}) differ from RAW_UNKNOWN_COMMANDS (${RAW_UNKNOWN_COMMANDS.join(", ")}). Update the script.`,
+        );
+    }
+
     const declared = [...readFileSync(CLI_MAIN, "utf8").matchAll(/cli\.addGlobalOption\(\{[\s\S]*?name: "([^"]+)"/g)].map((match) => match[1]);
     const mirrored = EXTRA_GLOBAL_OPTIONS.map((option) => option.name);
 
@@ -235,6 +274,17 @@ const serializeArgument = (argument: RawArgument) => {
     });
 };
 
+const fullPath = (command: RawCommand): string => [...(command.commandPath ?? []), command.name].join(" ");
+
+/**
+ * Whether cerebro hands the tokens it does not know to the command's handler (as `rawUnknown`) instead of
+ * rejecting them with `Found unknown option` / `Found unknown argument`. It does so for a command that declares a
+ * positional; the commands that read `rawUnknown` are listed as well. The native parser must never judge such a
+ * token: it hands the run to Node.
+ */
+const isPassthrough = (command: RawCommand): boolean =>
+    command.argument !== undefined || (command.arguments?.length ?? 0) > 0 || RAW_UNKNOWN_COMMANDS.includes(fullPath(command));
+
 const serializeCommand = (command: RawCommand, keys: string[]) => {
     const serialized: Record<string, unknown> = compact({
         alias: toList(command.alias),
@@ -253,6 +303,7 @@ const serializeCommand = (command: RawCommand, keys: string[]) => {
         lean: LEAN_COMMANDS.includes(command.name) && (command.commandPath ?? []).length === 0,
         name: command.name,
         options: command.options?.map((option) => serializeOption(option)),
+        passthrough: isPassthrough(command),
     });
 
     // cerebro prints ` [options]` in the usage line whenever `options` is defined, even
@@ -296,6 +347,13 @@ export const buildManifest = async (): Promise<string> => {
 
         for (const [key, command] of registry) {
             keysByCommand.set(command, [...(keysByCommand.get(command) ?? []), key]);
+        }
+
+        const registered = new Set([...keysByCommand.keys()].map((command) => fullPath(command)));
+        const missing = RAW_UNKNOWN_COMMANDS.filter((path) => !registered.has(path));
+
+        if (missing.length > 0) {
+            throw new Error(`generate-command-manifest: RAW_UNKNOWN_COMMANDS names commands that are not registered: ${missing.join(", ")}. Update the script.`);
         }
 
         const help = registry.get("help");

@@ -14,6 +14,7 @@ interface ManifestCommand {
     description: string;
     name: string;
     options?: { name: string }[];
+    passthrough?: boolean;
 }
 
 const fullPath = (command: { commandPath?: string[]; name: string }): string => [...(command.commandPath ?? []), command.name].join(" ");
@@ -58,5 +59,29 @@ describe("native command manifest", () => {
             .map((command) => fullPath(command));
 
         expect(optionDrift).toStrictEqual([]);
+    });
+
+    it("marks a command as passthrough when it declares a positional or its handler reads rawUnknown", async () => {
+        expect.assertions(4);
+
+        const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8")) as { commands: ManifestCommand[] };
+        const cli = createCerebro("vis", { packageName: "vis", packageVersion: "0.0.0-test" });
+        const { default: registerCommands } = await import("../../src/register-commands");
+
+        registerCommands(cli);
+
+        const registered = [...new Set(cli.getCommands().values())] as (Command & { argument?: unknown; arguments?: unknown[] })[];
+        const withPositional = registered.filter((command) => command.argument !== undefined || (command.arguments?.length ?? 0) > 0).map((command) => fullPath(command));
+        const passthrough = manifest.commands.filter((command) => command.passthrough === true).map((command) => fullPath(command));
+
+        // cerebro hands the tokens it does not know to a command with a positional; the manifest says so for each of them.
+        expect(withPositional.filter((path) => !passthrough.includes(path))).toStrictEqual([]);
+        // The handlers that read `rawUnknown` are all tolerant, and nothing else is: no command is flagged on a guess.
+        // `help` is appended by `Cli.run`, not by `register-commands.ts`, so it is not among the registered commands.
+        expect(passthrough.toSorted()).toStrictEqual(
+            [...new Set([...withPositional, "help", "create", "exec", "generate", "pm", "remove", "run", "secrets", "unlink", "why", "x"])].toSorted(),
+        );
+        expect(passthrough).toHaveLength(46);
+        expect(manifest.commands.filter((command) => command.passthrough === false)).toStrictEqual([]);
     });
 });
