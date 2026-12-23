@@ -30,6 +30,11 @@
 //! a second, then prints one line and exits 1) while sibling worktrees do not wait for each other. A run it hands to
 //! Node gives the lock up first, and Node takes it again.
 //!
+//! A run that makes a backup also records itself in a state file of the git directory ([`state`]), before it changes
+//! anything, and removes it together with the backup ref. A run that was killed leaves it behind, and the next run that
+//! holds the lock reports it with the text Node prints (and does nothing else about it: no file is restored). The
+//! binary hides no unstaged hunk, so what it records as hidden is always empty.
+//!
 //! A SIGINT, SIGTERM or SIGHUP cancels the run as it does in Node ([`cancel`]): the warning line, the signal sent to the
 //! whole process group of every task, then the usual failure path (the rollback of `--revert`, the cleanup and the
 //! hint about the backup) once the groups are gone, and exit status 1. A second signal ends every group with SIGKILL
@@ -48,6 +53,7 @@ mod cancel;
 mod git;
 mod glob;
 mod render;
+mod state;
 mod tasks;
 
 use std::cell::Cell;
@@ -71,6 +77,7 @@ use crate::vis_config::{convert_default_export, object_properties, ConfigState};
 use args::{Concurrency, Options};
 use git::{Backup, Failure, Git};
 use render::{Renderer, Status};
+use state::State;
 
 /// The variable Node reads the concurrency from when `--concurrent` is not given.
 const CONCURRENT_ENV_VAR: &str = "VIS_STAGED_CONCURRENT";
@@ -372,6 +379,8 @@ struct Run<'a> {
     renderer: Renderer,
     /// The backup, while it exists.
     backup: Option<Backup>,
+    /// The recovery state this run wrote, until it is removed together with the backup.
+    state_path: Option<PathBuf>,
     revert_applied: bool,
     /// Whether the warning about a signal has been printed.
     warned: Cell<bool>,
@@ -401,9 +410,73 @@ impl Run<'_> {
         git::apply_backup(&self.git, &backup).map_err(|_| Failure {
             message: format!("Revert failed while restoring the backup. {}", git::describe_backup(&backup)),
         })?;
-        git::drop_backup(&self.git, &backup)?;
-        self.backup = None;
+        self.drop_backup(&backup)?;
         self.revert_applied = true;
+
+        Ok(())
+    }
+
+    /// Writes the record of this run next to the backup, before anything is changed. It fails open: when the record
+    /// cannot be written the run goes on with one warning and without it, because the backup ref protects the user's
+    /// changes either way and a commit is never refused for this. This path hides no hunk, so none is listed as hidden.
+    fn record_state(&mut self, backup: &Backup) {
+        let attempt = (|| -> Result<PathBuf, String> {
+            let unstaged = self
+                .git
+                .checked(&["diff", "--name-only", "--no-relative", "-z"], None)
+                .map_err(|failure| failure.message)?;
+            let unstaged_paths = unstaged
+                .stdout
+                .split(|byte| *byte == 0)
+                .filter(|path| !path.is_empty())
+                .map(|path| String::from_utf8_lossy(path).into_owned())
+                .collect();
+            let started_at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(0));
+
+            state::write(
+                &self.plan.git_directory,
+                &State {
+                    backup_commit: backup.sha.clone(),
+                    backup_ref: backup.reference.clone(),
+                    foreign_index: backup.foreign_index,
+                    hide_all: false,
+                    hidden_paths: Vec::new(),
+                    index_tree: backup.index_tree.clone(),
+                    pid: i64::from(std::process::id()),
+                    started_at,
+                    unborn: backup.unborn,
+                    unstaged_paths,
+                },
+            )
+            .map_err(|error| error.to_string())
+        })();
+
+        match attempt {
+            Ok(path) => self.state_path = Some(path),
+            Err(detail) => self.renderer.warn(&format!(
+                "Cannot record the recovery state in {} ({detail}); continuing without it.",
+                self.plan.git_directory.display()
+            )),
+        }
+    }
+
+    /// Deletes the state file and the backup ref, and forgets the backup. The file goes first: a run that dies between
+    /// the two leaves a ref without a record (what it always was), never a record that points at a ref that is gone.
+    fn drop_backup(&mut self, backup: &Backup) -> Result<(), Failure> {
+        if let Some(path) = self.state_path.take() {
+            if let Err(error) = state::remove(&path) {
+                self.renderer.warn(&format!(
+                    "Cannot remove the recovery state {} ({error}); the next run will report it. Delete it with: rm {}",
+                    path.display(),
+                    path.display()
+                ));
+            }
+        }
+
+        git::drop_backup(&self.git, backup)?;
+        self.backup = None;
 
         Ok(())
     }
@@ -539,8 +612,7 @@ impl Run<'_> {
         let Some(backup) = self.backup.clone() else { return Ok(()) };
 
         if success || git::backup_is_restored(&self.git, &self.plan.git_directory, &backup)? {
-            git::drop_backup(&self.git, &backup)?;
-            self.backup = None;
+            self.drop_backup(&backup)?;
         }
 
         Ok(())
@@ -556,12 +628,29 @@ fn execute(plan: &Plan) -> i32 {
         git: Git::new(&plan.cwd, &plan.search),
         renderer,
         backup: None,
+        state_path: None,
         revert_applied: false,
         warned: Cell::new(false),
     };
 
     if let Some(warning) = &plan.lock_warning {
         run.renderer.warn(warning);
+    }
+
+    // Only under the lock: a state file of a run that holds it is live, and not ours to read or to report.
+    let holds_lock = plan._lock.is_some();
+
+    if holds_lock {
+        match state::find_leftovers(&plan.git_directory) {
+            Ok(leftovers) => {
+                for leftover in &leftovers {
+                    run.renderer.warn(&state::describe_leftover(leftover));
+                }
+            }
+            Err(error) => run
+                .renderer
+                .warn(&format!("Cannot look for recovery state in {} ({error}).", plan.git_directory.display())),
+        }
     }
 
     // From the first change on (the backup), a signal cancels the run and does not end it half done. Before it the
@@ -572,6 +661,11 @@ fn execute(plan: &Plan) -> i32 {
     let started = (|| -> Result<String, Failure> {
         if !options.no_stash && options.diff.is_none() {
             run.backup = git::create_backup(&run.git, &plan.git_directory)?;
+
+            // The record follows the backup and comes before the first change: the tasks.
+            if let Some(backup) = run.backup.clone().filter(|_| holds_lock) {
+                run.record_state(&backup);
+            }
         }
 
         let head = run.git.run(&["rev-parse", "HEAD^{tree}"], None);

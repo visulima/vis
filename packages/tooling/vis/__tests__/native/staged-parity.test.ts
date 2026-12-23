@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -109,11 +109,36 @@ interface Outcome {
     porcelain: string;
     refs: string;
     stash: string;
+    /** The recovery state files in the git directory, by name. */
+    states: Record<string, string>;
     status: number | null;
     stderr: string;
     stdout: string;
     tree: Record<string, string>;
 }
+
+/**
+ * The recovery state files of a worktree, by name. What differs by run is normalised as it is for a backup: the id in the
+ * name (a pid, a time and six hex digits), the pid, the time, and the commit, whose message holds the id.
+ */
+/** The id of a real run: a pid, a time in milliseconds and six hex digits. The ids of the made-up leftovers are shorter. */
+const RUN_ID = /\d+-\d{13}-[0-9a-f]{6}/g;
+
+const statesOf = (root: string): Record<string, string> =>
+    Object.fromEntries(
+        readdirSync(join(root, ".git"))
+            .filter((name) => name.startsWith("vis-staged.state-"))
+            .toSorted()
+            .map((name) => [
+                name.replaceAll(RUN_ID, "<BACKUP>"),
+                readFileSync(join(root, ".git", name), "utf8")
+                    .replaceAll(root, "<ROOT>")
+                    .replaceAll(RUN_ID, "<BACKUP>")
+                    .replaceAll(/"pid": \d+/g, '"pid": <PID>')
+                    .replaceAll(/"startedAt": \d+/g, '"startedAt": <TIME>')
+                    .replaceAll(/"backupCommit": "[0-9a-f]+"/g, '"backupCommit": "<COMMIT>"'),
+            ]),
+    );
 
 const outcome = (result: { status: number | null; stderr: string; stdout: string }, root: string): Outcome => {
     return {
@@ -121,6 +146,7 @@ const outcome = (result: { status: number | null; stderr: string; stdout: string
         porcelain: git(root, "status", "--porcelain=v1", "-uall"),
         refs: backupsOf(git, root),
         stash: git(root, "stash", "list").replaceAll(STASH_MESSAGE, "<BACKUP>"),
+        states: statesOf(root),
         status: result.status,
         // The frames of a stack trace name the async call chain, whose depth differs from one run of Node to the next.
         stderr: Harness.normalize(result.stderr, root).replaceAll(/\(\d+ms\)/g, "(Nms)").replaceAll(/^ {4}at .*\n/gm, ""),
@@ -474,6 +500,8 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(killed.status).toBeNull();
             expect(after.refs).toContain("<BACKUP>");
             expect(after.stash).toBe("");
+            // The run left its recovery state behind with the ref; deleting the ref is deleting the record's subject, not the record.
+            expect(Object.keys(after.states)).toStrictEqual(["vis-staged.state-<BACKUP>.json"]);
 
             const [reference] = git(root, "for-each-ref", "--format=%(refname)", "refs/worktree/vis-staged/").trim().split("\n");
             const sha = git(root, "rev-parse", reference ?? "").trim();
@@ -483,7 +511,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             git(root, "stash", "apply", "--index", sha);
             git(root, "update-ref", "-d", reference ?? "");
 
-            expect({ ...stateOf(root), refs: "" }).toStrictEqual({ ...before, refs: "" });
+            expect({ ...stateOf(root), refs: "", states: {} }).toStrictEqual({ ...before, refs: "", states: {} });
         });
 
         it("puts the working tree back with --revert", () => {
@@ -838,6 +866,63 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             delegation(plain, {}, { launcher: false });
         });
     });
+    describe("a leftover recovery state of a run that did not finish", () => {
+        /** A state file as a run writes it, for a backup that does not need to exist: a run on a range never reads it. */
+        const stateFile = (id: string, overrides: Record<string, unknown> = {}): string =>
+            `${JSON.stringify(
+                {
+                    backupCommit: "a".repeat(40),
+                    backupRef: `refs/worktree/vis-staged/${id}`,
+                    foreignIndex: false,
+                    hiddenPaths: ["a.txt"],
+                    hideAll: false,
+                    indexTree: "b".repeat(40),
+                    pid: 4242,
+                    startedAt: 1_766_487_600_123,
+                    unborn: false,
+                    unstagedPaths: ["b.txt"],
+                    version: 1,
+                    ...overrides,
+                },
+                undefined,
+                2,
+            )}\n`;
+
+        const leaving = (files: Record<string, string>) => (root: string) => {
+            for (const [name, content] of Object.entries(files)) {
+                writeFileSync(join(root, ".git", name), content);
+            }
+        };
+
+        const many = Array.from({ length: 13 }, (_, index) => `dir with space/file ${index}.txt`);
+
+        it.each([
+            ["a state with hidden and visible unstaged paths", { "vis-staged.state-1-1-aaaaaa.json": stateFile("1-1-aaaaaa") }],
+            ["a state of a commit hook's temporary index and an unborn branch", { "vis-staged.state-1-1-aaaaaa.json": stateFile("1-1-aaaaaa", { foreignIndex: true, unborn: true }) }],
+            ["a --hide-all state with more paths than a report lists", { "vis-staged.state-1-1-aaaaaa.json": stateFile("1-1-aaaaaa", { hiddenPaths: [], hideAll: true, unstagedPaths: many }) }],
+            ["several leftovers, in the order of their names", { "vis-staged.state-1-1-aaaaaa.json": stateFile("1-1-aaaaaa", { pid: 1 }), "vis-staged.state-1-1-bbbbbb.json": stateFile("1-1-bbbbbb", { pid: 2 }) }],
+            ["a corrupt state and one of an unknown version", { "vis-staged.state-1-1-aaaaaa.json": "{ not json", "vis-staged.state-1-1-bbbbbb.json": JSON.stringify({ version: 9 }) }],
+            ["a half-written temporary file, which is swept", { "vis-staged.state-1-1-aaaaaa.json.tmp": "{" }],
+        ])("prints one report per leftover, as Node does, and keeps the file: %s", (_name, files) => {
+            expect.hasAssertions();
+
+            const native = parity({ config: append, prepare: leaving(files) });
+
+            expect(native.status).toBe(0);
+            expect(Object.keys(native.states)).toStrictEqual(Object.keys(files).filter((name) => name.endsWith(".json")));
+        });
+
+        it("keeps quiet on a quiet run, and removes only the state of its own", () => {
+            expect.hasAssertions();
+
+            const native = parity({ args: QUIET, config: append, prepare: leaving({ "vis-staged.state-1-1-aaaaaa.json": stateFile("1-1-aaaaaa") }) });
+
+            expect(native.stderr).toBe("");
+            expect(Object.keys(native.states)).toStrictEqual(["vis-staged.state-1-1-aaaaaa.json"]);
+            expect(native.refs).toBe("");
+        });
+    });
+
     describe("the run lock of the worktree", () => {
         // The lock is held by this process (the runs below are spawned synchronously), through the same addon Node uses.
         const held = async (root: string) => {

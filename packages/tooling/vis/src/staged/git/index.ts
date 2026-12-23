@@ -4,6 +4,8 @@ import { isAccessibleSync } from "@visulima/fs";
 import { join, relative as relativePath } from "@visulima/path";
 
 import { GitError, RestoreOriginalStateError } from "../errors";
+import type { RecoveryState } from "../recovery-state";
+import { removeRecoveryState, STATE_VERSION, writeRecoveryState } from "../recovery-state";
 import type { RunOptions } from "../types";
 import {
     capturePatch,
@@ -12,6 +14,7 @@ import {
     getIntentToAddPaths,
     getMergeOwnPaths,
     getPartiallyStagedFiles,
+    getUnstagedPaths,
     getUntrackedFiles,
     removeFromIndex,
     splitMergeIncoming,
@@ -66,7 +69,22 @@ export class GitWorkflow {
     /** Emitted by `prepare()` when we skip the backup but still have partially-staged files — the caller can surface this to the user. */
     public warnings: string[] = [];
 
+    /**
+     * Whether `prepare()` writes the recovery state of the run. Only a run that holds the run lock of the worktree may:
+     * the files are told apart from a dead run's by the lock, so a run without it touches none.
+     */
+    public recordRecoveryState = false;
+
+    /** Writes the recovery state; replaceable for tests. */
+    public writeRecoveryState: (gitDirectory: string, state: RecoveryState) => string = writeRecoveryState;
+
+    /** A line to show once the cleanup is done, when the state file could not be removed with the backup. */
+    public cleanupWarning: string | undefined;
+
     private readonly cwd: string;
+
+    /** The state file this run wrote, until it is removed together with the backup. */
+    private statePath: string | null = null;
 
     /** True once a `revert()` has begun writing. A cut-off rollback may already have put the unstaged deltas back. */
     private rollbackStarted = false;
@@ -147,6 +165,9 @@ export class GitWorkflow {
         // a run that dies at any point leaves the user's index and working tree recoverable from that ref.
         if (this.shouldStash) {
             this.backup = await createBackup(this.workTree, this.gitDir);
+
+            // The record follows the backup and comes before the first change: the intent-to-add removal, the hide and every task.
+            await this.recordState();
         } else if (this.partiallyStaged.length > 0) {
             // Without a backup, a failed re-apply of the captured patch leaves the user with no recovery route.
             this.warnings.push(
@@ -388,16 +409,55 @@ export class GitWorkflow {
         return this.backup === null ? null : describeBackup(this.backup);
     }
 
-    private async hideUnstagedChanges(): Promise<void> {
+    /** The files whose unstaged changes `hideUnstagedChanges()` takes out of the working tree. */
+    private hideCandidates(): string[] {
         // `stagedFiles` holds absolute paths; `partiallyStaged` holds worktree-relative paths from `git status`.
         // Match by normalized relative path to avoid basename collisions that would incorrectly flag siblings in other directories.
         const stagedRelative = new Set(this.stagedFiles.map((path) => relativePath(this.workTree, path)));
 
-        const candidatesRelative = this.shouldHideUnstaged
+        return this.shouldHideUnstaged
             ? [...stagedRelative]
             : this.shouldHidePartial
                 ? this.partiallyStaged.filter((path) => stagedRelative.has(path))
                 : [];
+    }
+
+    /**
+     * Writes the record of this run (see {@link RecoveryState}) next to the backup, before anything is changed. It
+     * fails open: when the record cannot be written, the run goes on with one warning and without it, because the
+     * backup ref protects the user's changes either way and a commit is never refused for this.
+     */
+    private async recordState(): Promise<void> {
+        if (!this.recordRecoveryState || this.backup === null) {
+            return;
+        }
+
+        try {
+            const hidden = this.shouldHideAll ? [] : this.hideCandidates();
+            const hiddenSet = new Set(hidden);
+            const unstagedNow = await getUnstagedPaths(this.workTree);
+            const unstaged = unstagedNow.filter((path) => !hiddenSet.has(path));
+
+            this.statePath = this.writeRecoveryState(this.gitDir, {
+                backupCommit: this.backup.sha,
+                backupRef: this.backup.ref,
+                foreignIndex: this.backup.foreignIndex === true,
+                hiddenPaths: hidden,
+                hideAll: this.shouldHideAll,
+                indexTree: this.backup.indexTree,
+                pid: process.pid,
+                startedAt: Date.now(),
+                unborn: this.backup.unborn,
+                unstagedPaths: this.shouldHideAll ? [] : unstaged,
+                version: STATE_VERSION,
+            });
+        } catch (error) {
+            this.warnings.push(`Cannot record the recovery state in ${this.gitDir} (${error instanceof Error ? error.message : String(error)}); continuing without it.`);
+        }
+    }
+
+    private async hideUnstagedChanges(): Promise<void> {
+        const candidatesRelative = this.hideCandidates();
 
         if (candidatesRelative.length === 0) {
             return;
@@ -464,8 +524,21 @@ export class GitWorkflow {
         }
     }
 
-    /** Deletes the backup ref and forgets the backup, so later steps never try to drop it again. */
+    /**
+     * Deletes the state file and the backup ref, and forgets the backup, so later steps never try to drop it again. The
+     * file goes first: a run that dies between the two leaves a ref without a record (what it always was), never a
+     * record that points at a ref that is gone.
+     */
     private async dropBackup(): Promise<void> {
+        if (this.statePath !== null) {
+            try {
+                removeRecoveryState(this.statePath);
+                this.statePath = null;
+            } catch (error) {
+                this.cleanupWarning = `Cannot remove the recovery state ${this.statePath} (${error instanceof Error ? error.message : String(error)}); the next run will report it. Delete it with: rm ${this.statePath}`;
+            }
+        }
+
         await dropBackup(this.workTree, this.backup);
         this.backup = null;
     }
