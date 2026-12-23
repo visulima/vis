@@ -18,7 +18,14 @@ import {
     updateIndexAgain,
 } from "./diff";
 import { assertGitVersion, getGitDirectory, getWorkTree, git, headTreeSha, isGitRepo, writeIndexTree } from "./exec";
-import { applyBackupStash, createBackupStash, createHideAllStash, dropBackupStash, popHideAllStash, readBackupTrees, snapshotWorkingTree } from "./stash";
+import type { Backup } from "./stash";
+import { applyBackup, createBackup, createHideAllStash, describeBackup, dropBackup, popHideAllStash, readBackupTrees, snapshotTrees } from "./stash";
+
+/**
+ * The files git keeps in its directory while an operation is half done. A run must leave them as it found them:
+ * they say which commit a `git commit` is about to finish.
+ */
+const MID_OPERATION_FILES = ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"] as const;
 
 interface MergeFile {
     readonly body: Buffer | null;
@@ -28,7 +35,7 @@ interface MergeFile {
 
 /**
  * Encapsulates the full git side-effect sequence around task execution:
- * take a backup stash, hide unstaged deltas, run tasks, re-stage fixes,
+ * take a backup (a private ref, not a stash entry), hide unstaged deltas, run tasks, re-stage fixes,
  * reapply hidden deltas, and revert on failure. Mirrors lint-staged's
  * GitWorkflow state machine with equivalent flag behavior.
  */
@@ -56,16 +63,22 @@ export class GitWorkflow {
     /** Becomes true after a successful `revert()` so the caller can skip the unstaged-patch re-apply that would duplicate the restored deltas. */
     public revertApplied = false;
 
-    /** Emitted by `prepare()` when we skip the backup stash but still have partially-staged files — the caller can surface this to the user. */
+    /** Emitted by `prepare()` when we skip the backup but still have partially-staged files — the caller can surface this to the user. */
     public warnings: string[] = [];
 
     private readonly cwd: string;
+
+    /** True once a `revert()` has begun writing. A cut-off rollback may already have put the unstaged deltas back. */
+    private rollbackStarted = false;
+
+    /** True once the intent-to-add markers are back in the index. */
+    private intentToAddRestored = false;
 
     private readonly options: RunOptions;
 
     private patch: Buffer | null = null;
 
-    private backupStashSha: string | null = null;
+    private backup: Backup | null = null;
 
     private merge: MergeFile[] = [];
 
@@ -77,7 +90,7 @@ export class GitWorkflow {
 
     private readonly shouldHideAll: boolean;
 
-    /** Sha of the hide-all push stash (if `--hide-all` is set), tracked separately from the create+store backup. */
+    /** Sha of the hide-all push stash (if `--hide-all` is set), tracked separately from the backup (a private ref, not a stash entry). */
     private hideAllStashSha: string | null = null;
 
     /** Paths that were `git add -N`'d (intent-to-add) — removed from the index before stashing, restored after. */
@@ -128,23 +141,25 @@ export class GitWorkflow {
 
         this.snapshotMergeState();
 
-        // Intent-to-add entries crash `git stash create` with "Entry '...' not uptodate. Cannot merge." — lint-staged issue #990.
-        // Remove them from the index before stashing; applyModifications re-marks them with `--intent-to-add`
-        // afterwards so the user's "declared but not yet committed" state is preserved.
         this.intentToAddPaths = await getIntentToAddPaths(this.workTree);
 
-        if (this.intentToAddPaths.length > 0) {
-            await removeFromIndex(this.intentToAddPaths, { cwd: this.workTree });
-        }
-
+        // The backup is written, and its ref exists, before anything below touches the index or a file: from here on
+        // a run that dies at any point leaves the user's index and working tree recoverable from that ref.
         if (this.shouldStash) {
-            this.backupStashSha = await createBackupStash(this.workTree);
+            this.backup = await createBackup(this.workTree, this.gitDir);
         } else if (this.partiallyStaged.length > 0) {
-            // Without a backup stash, a failed re-apply of the captured patch leaves the user with no recovery route.
+            // Without a backup, a failed re-apply of the captured patch leaves the user with no recovery route.
             this.warnings.push(
                 "Running with --no-stash on partially-staged files — unstaged deltas will be captured to a patch, "
                 + "but if re-applying the patch fails after tasks run the changes cannot be recovered.",
             );
+        }
+
+        // Intent-to-add entries crash `git stash push` ("Entry '...' not uptodate. Cannot merge.", lint-staged issue #990)
+        // and cannot be written to a tree. Remove them from the index; applyModifications re-marks them with
+        // `--intent-to-add` afterwards so the user's "declared but not yet committed" state is preserved.
+        if (this.intentToAddPaths.length > 0) {
+            await removeFromIndex(this.intentToAddPaths, { cwd: this.workTree });
         }
 
         if (this.shouldHideAll) {
@@ -192,16 +207,10 @@ export class GitWorkflow {
             }
         }
 
-        // Intent-to-add paths were removed from the index in prepare() so the backup stash could serialise.
+        // Intent-to-add paths were removed from the index in prepare(), where git cannot stash them.
         // Re-mark them with `--intent-to-add` to preserve the user's original declaration — promoting them to a
         // real staged add would commit content the user hadn't yet approved for commit.
-        if (this.intentToAddPaths.length > 0) {
-            try {
-                await git(["add", "--intent-to-add", "--", ...this.intentToAddPaths], { cwd: this.workTree });
-            } catch {
-                // Best effort — if a task deleted the file, the re-mark has no target and can be skipped.
-            }
-        }
+        await this.restoreIntentToAdd();
 
         this.postTaskIndexTree = await writeIndexTree(this.workTree);
     }
@@ -218,7 +227,7 @@ export class GitWorkflow {
 
     /**
      * Re-applies the hidden unstaged patch. Falls back to 3-way on conflict.
-     * Skips silently when `revert()` already restored the working tree from the backup stash,
+     * Skips silently when `revert()` already restored the working tree from the backup,
      * since the stash already carries those deltas and re-applying would duplicate them.
      * When `--hide-all` is active this is also a no-op — the `popHideAllStash()` call in
      * `cleanup()` handles restore for that mode.
@@ -231,6 +240,18 @@ export class GitWorkflow {
         const { patch } = this;
 
         const applyArguments: ReadonlyArray<string> = ["apply", "--whitespace=nowarn", "--recount", "--unidiff-zero"];
+
+        // A rollback that was cut off may already have put the hidden hunks back with the rest of the working tree, and
+        // applying them again would duplicate them. They are there when the patch can be taken out again.
+        if (this.rollbackStarted) {
+            const alreadyThere = await git([...applyArguments, "--reverse", "--check"], { cwd: this.workTree, input: patch, lenient: true });
+
+            if (alreadyThere.exitCode === 0) {
+                this.patch = null;
+
+                return;
+            }
+        }
 
         let firstError: string | undefined;
 
@@ -250,7 +271,7 @@ export class GitWorkflow {
             const detail = error instanceof GitError && error.stderr ? error.stderr : String(error);
 
             throw new RestoreOriginalStateError(
-                "Failed to re-apply unstaged changes after running tasks. Original changes remain in the backup stash — recover with `git stash list` and `git stash apply`.\n"
+                `Failed to re-apply unstaged changes after running tasks. Original changes remain in the backup. ${this.backup === null ? "" : describeBackup(this.backup)}\n`
                 + `First attempt: ${firstError ?? "(no stderr)"}\nSecond attempt: ${detail}`,
                 { cause: error as Error },
             );
@@ -260,22 +281,19 @@ export class GitWorkflow {
     }
 
     /**
-     * Drops the backup stash once the working tree and index hold exactly what
+     * Drops the backup once the working tree and index hold exactly what
      * the backup holds, so nothing is lost by dropping it. Otherwise the backup
      * is kept. Call only after the hidden unstaged changes have been put back.
      */
     public async releaseBackupIfRestored(): Promise<void> {
-        if (this.backupStashSha === null) {
+        if (this.backup === null) {
             return;
         }
 
-        const backup = await readBackupTrees(this.workTree, this.backupStashSha);
+        const backup = await readBackupTrees(this.workTree, this.backup.sha);
+        const now = await snapshotTrees(this.workTree, this.gitDir);
 
-        // Sequential on purpose: running both git commands at once fights over `index.lock`.
-        const worktreeTree = await snapshotWorkingTree(this.workTree);
-        const indexTree = await writeIndexTree(this.workTree);
-
-        if (worktreeTree !== backup.worktreeTree || indexTree !== backup.indexTree) {
+        if (now.worktreeTree !== backup.worktreeTree || now.indexTree !== backup.indexTree) {
             return;
         }
 
@@ -294,16 +312,20 @@ export class GitWorkflow {
         await this.revert();
     }
 
-    /** Restores index + working tree from the backup stash and drops it. */
+    /** Restores index + working tree from the backup and drops it. */
     public async revert(): Promise<void> {
-        if (this.backupStashSha === null) {
+        if (this.backup === null) {
             return;
         }
 
         try {
-            await applyBackupStash(this.workTree, this.backupStashSha);
+            await applyBackup(this.workTree, this.backup, {
+                beforeFirstChange: () => {
+                    this.rollbackStarted = true;
+                },
+            });
         } catch (error) {
-            throw new RestoreOriginalStateError("Revert failed while restoring the backup stash. Use `git stash list` to recover manually.", {
+            throw new RestoreOriginalStateError(`Revert failed while restoring the backup. ${describeBackup(this.backup)}`, {
                 cause: error as Error,
             });
         }
@@ -312,19 +334,13 @@ export class GitWorkflow {
 
         // Restore the intent-to-add markers we removed in prepare() — on a revert we want the
         // pre-run state exactly, including the declarative "planned to add" index entries.
-        if (this.intentToAddPaths.length > 0) {
-            try {
-                await git(["add", "--intent-to-add", "--", ...this.intentToAddPaths], { cwd: this.workTree });
-            } catch {
-                // Best effort — if the file was also deleted between prepare and revert, there's nothing sensible to mark.
-            }
-        }
+        await this.restoreIntentToAdd();
 
         this.revertApplied = true;
     }
 
     /**
-     * On success, drops the backup stash and pops the hide-all stash (if any).
+     * On success, drops the backup and pops the hide-all stash (if any).
      * On failure, puts back any hidden unstaged changes, then drops the backup
      * only if the repo is back at the state it holds. Otherwise the backup stays
      * so the user can recover manually.
@@ -347,6 +363,9 @@ export class GitWorkflow {
             }
         }
 
+        // A run that ended before `applyModifications`, or while `--hide-all` kept the files away, has not marked them yet.
+        await this.restoreIntentToAdd();
+
         // revert() already dropped the backup, so there is nothing left to decide.
         if (this.revertApplied) {
             return;
@@ -362,15 +381,11 @@ export class GitWorkflow {
     }
 
     /**
-     * Returns a user-facing hint that points at the backup stash when
+     * Returns a user-facing hint that points at the backup when
      * tasks failed and we kept it around (no --revert).
      */
     public recoveryHint(): string | null {
-        if (this.backupStashSha === null) {
-            return null;
-        }
-
-        return `Backup stash is preserved (sha ${this.backupStashSha.slice(0, 7)}) — restore with: git stash apply --index ${this.backupStashSha}`;
+        return this.backup === null ? null : describeBackup(this.backup);
     }
 
     private async hideUnstagedChanges(): Promise<void> {
@@ -403,7 +418,7 @@ export class GitWorkflow {
             return;
         }
 
-        this.merge = (["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG"] as const).map((name) => {
+        this.merge = MID_OPERATION_FILES.map((name) => {
             const target = join(this.gitDir, name);
 
             if (isAccessibleSync(target)) {
@@ -435,9 +450,23 @@ export class GitWorkflow {
         }
     }
 
-    /** Drops the backup stash and forgets its sha, so later steps never try to drop it again. */
+    /** Puts the `git add --intent-to-add` markers removed in `prepare()` back, once. A file that is gone has nothing to mark. */
+    private async restoreIntentToAdd(): Promise<void> {
+        if (this.intentToAddPaths.length === 0 || this.intentToAddRestored) {
+            return;
+        }
+
+        try {
+            await git(["add", "--intent-to-add", "--", ...this.intentToAddPaths], { cwd: this.workTree });
+            this.intentToAddRestored = true;
+        } catch {
+            // Best effort: a file a task deleted has no target, and `--hide-all` may have the file away; cleanup tries again.
+        }
+    }
+
+    /** Deletes the backup ref and forgets the backup, so later steps never try to drop it again. */
     private async dropBackup(): Promise<void> {
-        await dropBackupStash(this.workTree, this.backupStashSha);
-        this.backupStashSha = null;
+        await dropBackup(this.workTree, this.backup);
+        this.backup = null;
     }
 }

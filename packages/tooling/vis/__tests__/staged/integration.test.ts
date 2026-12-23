@@ -31,6 +31,9 @@ let savedGitEnv: Record<string, string | undefined>;
 
 const sh = (args: string[], cwd: string): string => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
+/** The backup refs a run leaves behind, one per line: private to the worktree, never in the shared stash list. */
+const backupRefs = (cwd: string): string => sh(["for-each-ref", "--format=%(refname)", "refs/worktree/vis-staged/"], cwd);
+
 const initRepo = (): string => {
     // eslint-disable-next-line sonarjs/pseudo-random -- temp-dir suffix in tests, not security-sensitive
     const directory = join(tmpdir(), `vis-staged-integration-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
@@ -231,7 +234,7 @@ describe("runStaged — integration", () => {
     // Windows cold runners need ~10s for the git stash dance plus child-process
     // spawn; bump well past vitest's 5s default to absorb that variance.
     it("preserves unstaged deltas on a partially-staged file across a successful run", { timeout: 30_000 }, async () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
         writeFileSync(join(root, "a.txt"), "line-1\n");
         sh(["add", "a.txt"], root);
@@ -264,6 +267,7 @@ describe("runStaged — integration", () => {
         // After the run, the working tree is back to staged + unstaged combined.
         expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("line-1 staged\nunstaged-hunk\n");
         // No residual backup stash on success.
+        expect(backupRefs(root)).toBe("");
         expect(sh(["stash", "list"], root)).toBe("");
     });
 
@@ -347,11 +351,12 @@ describe("runStaged — integration", () => {
         // Revert restores staged + unstaged content from the backup stash.
         expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("initial\nstaged-change\nunstaged-change\n");
         // Stash is dropped after a successful revert.
+        expect(backupRefs(root)).toBe("");
         expect(sh(["stash", "list"], root)).toBe("");
     });
 
-    it("leaves the backup stash in place on failure without --revert when the task changed files", async () => {
-        expect.assertions(2);
+    it("leaves the backup ref in place on failure without --revert when the task changed files", async () => {
+        expect.assertions(3);
 
         writeFileSync(join(root, "a.txt"), "x\n");
         sh(["add", "a.txt"], root);
@@ -379,11 +384,13 @@ describe("runStaged — integration", () => {
         });
 
         expect(result.success).toBe(false);
-        expect(sh(["stash", "list"], root)).toMatch(/vis_staged_automatic_backup/);
+        expect(backupRefs(root)).toMatch(/^refs\/worktree\/vis-staged\/\d+-\d+-[0-9a-f]{6}$/);
+        // The backup never enters the shared stash list.
+        expect(sh(["stash", "list"], root)).not.toMatch(/vis_staged_automatic_backup/);
     });
 
-    it("restores the original changes and drops the backup stash when tasks revert every staged change", async () => {
-        expect.assertions(3);
+    it("restores the original changes and drops the backup when tasks revert every staged change", async () => {
+        expect.assertions(4);
 
         writeFileSync(join(root, "a.txt"), "original\n");
         sh(["add", "a.txt"], root);
@@ -409,6 +416,7 @@ describe("runStaged — integration", () => {
 
         expect(result.success).toBe(false);
         expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("modified\n");
+        expect(backupRefs(root)).toBe("");
         expect(sh(["stash", "list"], root)).toBe("");
     });
 
@@ -464,10 +472,10 @@ describe("runStaged — integration", () => {
     });
 
     it.each([
-        ["drops the backup stash after a failure when the task left the repo untouched", "y\n"],
+        ["drops the backup after a failure when the task left the repo untouched", "y\n"],
         ["restores hidden unstaged hunks and drops the backup after a read-only task fails", "y\nz\n"],
     ])("%s", async (_title, worktreeContent) => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         writeFileSync(join(root, "a.txt"), "x\n");
         sh(["add", "a.txt"], root);
@@ -493,11 +501,12 @@ describe("runStaged — integration", () => {
 
         expect(result.success).toBe(false);
         expect(readFileSync(join(root, "a.txt"), "utf8")).toBe(worktreeContent);
+        expect(backupRefs(root)).toBe("");
         expect(sh(["stash", "list"], root)).toBe("");
     });
 
     it("keeps untracked files hidden by --hide-all when a task reverts every staged change", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         writeFileSync(join(root, "a.txt"), "original\n");
         sh(["add", "a.txt"], root);
@@ -527,7 +536,9 @@ describe("runStaged — integration", () => {
         // The hide-all stash is popped on the way out, so the untracked file is back where the user left it.
         expect(readFileSync(join(root, "untracked.txt"), "utf8")).toBe("keep me\n");
         // The original changes stay recoverable from the backup, and the run tells the user where it is.
-        expect(sh(["stash", "list"], root)).toMatch(/vis_staged_automatic_backup/);
+        expect(backupRefs(root)).toMatch(/^refs\/worktree\/vis-staged\/\d+-\d+-[0-9a-f]{6}$/);
+        // The backup never enters the shared stash list.
+        expect(sh(["stash", "list"], root)).not.toMatch(/vis_staged_automatic_backup/);
     });
 
     it("runs correctly when invoked from a subdirectory of the repo", async () => {
@@ -988,6 +999,7 @@ describe("runStaged — integration", () => {
         }
 
         // No backup stash left behind on success.
+        expect(backupRefs(root)).toBe("");
         expect(sh(["stash", "list"], root)).toBe("");
     });
 
@@ -1518,8 +1530,8 @@ describe("runStaged — integration", () => {
         expect(result.success).toBe(false);
         // revert: true restores the pre-run combined content (staged + unstaged).
         expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged-change\nunstaged-change\n");
-        // No vis backup stash left behind — revert dropped it.
-        expect(sh(["stash", "list"], root)).not.toMatch(/vis_staged_automatic_backup/);
+        // No backup left behind — revert dropped it.
+        expect(backupRefs(root)).toBe("");
         // Our SIGINT handler removed itself during cleanup.
         expect(process.listeners("SIGINT").filter((fn) => !preListeners.has(fn))).toStrictEqual([]);
     });

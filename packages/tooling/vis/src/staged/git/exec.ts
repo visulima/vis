@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+
 import { x } from "tinyexec";
 
 import { GitError } from "../errors";
@@ -50,6 +52,49 @@ export const git = async (args: ReadonlyArray<string>, options: GitExecOptions):
         stderr: result.stderr,
         stdout: result.stdout,
     };
+};
+
+export interface GitBytesResult {
+    readonly exitCode: number;
+    readonly stderr: string;
+    readonly stdout: Buffer;
+}
+
+/**
+ * Like {@link git}, but the output and the input are bytes. A path that is not valid UTF-8 (a Linux file name can be
+ * any bytes) does not survive a trip through a string, and the backup must name exactly the paths git does.
+ */
+export const gitBytes = async (args: ReadonlyArray<string>, options: Omit<GitExecOptions, "input"> & { readonly input?: Buffer | string }): Promise<GitBytesResult> => {
+    const result = await new Promise<GitBytesResult>((resolve, reject) => {
+        const child = spawn("git", [...args], {
+            cwd: options.cwd,
+            env: options.env ? { ...process.env, ...options.env } : process.env,
+            stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+        });
+        const out: Buffer[] = [];
+        const err: Buffer[] = [];
+
+        child.stdout?.on("data", (chunk: Buffer) => out.push(chunk));
+        child.stderr?.on("data", (chunk: Buffer) => err.push(chunk));
+        child.on("error", reject);
+        child.on("close", (code) => {
+            resolve({ exitCode: code ?? 1, stderr: Buffer.concat(err).toString("utf8"), stdout: Buffer.concat(out) });
+        });
+
+        if (options.input !== undefined) {
+            // A `git` that exits before it reads its input closes the pipe; its exit code is the answer, not the EPIPE.
+            child.stdin?.on("error", () => {});
+            child.stdin?.end(options.input);
+        }
+    });
+
+    if (result.exitCode !== 0 && !options.lenient) {
+        const preview = result.stderr.length > MAX_STDERR_PREVIEW ? `${result.stderr.slice(0, MAX_STDERR_PREVIEW)}…` : result.stderr;
+
+        throw new GitError(`git ${args.join(" ")} failed with exit code ${result.exitCode}: ${preview.trim()}`, result.stderr);
+    }
+
+    return result;
 };
 
 /** Convenience: returns trimmed stdout from a successful git invocation. */

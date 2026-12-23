@@ -98,11 +98,11 @@ const PATH_BATCH_SIZE = 500;
  * with status `A` for intent-to-add entries (regular worktree-vs-index diffs
  * show a real blob sha for unstaged edits).
  *
- * The caller temporarily unstages them before the backup stash runs, and
+ * The caller temporarily unstages them once the backup is written, and
  * restores the intent-to-add state in cleanup. See lint-staged issue #990.
  */
-export const getIntentToAddPaths = async (cwd: string): Promise<string[]> => {
-    const { stdout } = await git(["diff-files", "--raw", "-z"], { cwd });
+export const getIntentToAddPaths = async (cwd: string, env?: Record<string, string>): Promise<string[]> => {
+    const { stdout } = await git(["diff-files", "--raw", "-z"], { cwd, env });
     const tokens = stdout.split("\u0000").filter((token) => token.length > 0);
     const paths: string[] = [];
 

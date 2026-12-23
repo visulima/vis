@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { acquireRunLock, busyMessage, runLockPath } from "../../src/staged/run-lock";
+import { backupsOf } from "./backup-refs";
 import { SHORT_COLOUR_ENVIRONMENTS } from "./colour-environments";
 import { tree } from "./destructive-parity-harness";
 import { ISOLATED_GIT, NODE_FALLBACK } from "./hook-git-harness";
@@ -22,10 +23,11 @@ import { binary, Harness, nodeEntry, workspaceFiles } from "./workspace-parity-h
  * the second prints nothing, so its cases prove themselves by what they leave in the index, the working tree and the
  * stash list.
  *
- * Both sides run on identical repositories (the commits are made with a pinned identity and clock, so the backup stash
- * of a failed run has the same sha on both) and are compared on stdout, stderr, the exit status, every file with its
- * mode, the index, `git status` and the stash list. The only things normalised are the duration of a task, which is a
- * clock reading, and the pid and time inside the message of the backup stash.
+ * Both sides run on identical repositories (the commits are made with a pinned identity and clock, so the backup of a
+ * failed run has the same trees and parents on both) and are compared on stdout, stderr, the exit status, every file
+ * with its mode, the index, `git status`, the stash list and the backup refs (their trees, their parents and their
+ * message). The only things normalised are the duration of a task, which is a clock reading, and the pid and time inside
+ * the name of a backup ref and the message of its commit.
  */
 
 const harness = new Harness(["staged"]);
@@ -105,6 +107,7 @@ const STASH_MESSAGE = /vis_staged_automatic_backup-\d+-\d+-[0-9a-f]{6}/g;
 interface Outcome {
     index: string;
     porcelain: string;
+    refs: string;
     stash: string;
     status: number | null;
     stderr: string;
@@ -116,6 +119,7 @@ const outcome = (result: { status: number | null; stderr: string; stdout: string
     return {
         index: git(root, "ls-files", "-s"),
         porcelain: git(root, "status", "--porcelain=v1", "-uall"),
+        refs: backupsOf(git, root),
         stash: git(root, "stash", "list").replaceAll(STASH_MESSAGE, "<BACKUP>"),
         status: result.status,
         // The frames of a stack trace name the async call chain, whose depth differs from one run of Node to the next.
@@ -196,6 +200,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(native.status).toBe(0);
             expect(native.stderr).toBe("> Running staged tasks on 1 file across 1 pattern\n> *.txt — 1 file\n  ✓ sh -c 'printf X >> \"$1\"' sh (Nms)\n✓ *.txt — 1 file\n");
             expect(native.porcelain).toBe("MM a.txt\n");
+            expect(native.refs).toBe("");
             expect(native.stash).toBe("");
         });
 
@@ -404,6 +409,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             const native = parity({ args: [...RANGE, "--revert"], config: `{ "*.txt": "sh -c 'printf X >> a.txt; exit 1' sh" }` });
 
             expect(native.stderr).toContain("Reverting working tree from backup stash.\n");
+            expect(native.refs).toBe("");
             expect(native.stash).toBe("");
         });
 
@@ -437,6 +443,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(native.status).toBe(0);
             expect(native.stderr).toBe("");
             expect(native.porcelain).toBe("M  a.txt\n");
+            expect(native.refs).toBe("");
             expect(native.stash).toBe("");
         });
 
@@ -447,10 +454,36 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             const changed = parity({ args: QUIET, config: `{ "*.txt": "sh -c 'printf X >> a.txt; exit 1' sh" }` });
 
             expect(clean.status).toBe(1);
-            expect(clean.stash).toBe("");
+            expect(clean.refs).toBe("");
             expect(changed.status).toBe(1);
-            expect(changed.stash).toContain("<BACKUP>");
+            expect(changed.refs).toContain("<BACKUP>");
+            expect(changed.stash).toBe("");
             expect(changed.stderr).toBe("");
+        });
+
+        it("leaves the backup ref, and the commands of its hint put everything back, when the run is killed in the middle", () => {
+            expect.hasAssertions();
+
+            // The command ends its own parent, the binary: nothing of the cleanup runs.
+            const c: Case = { args: QUIET, config: `{ "*.txt": "sh -c 'kill -9 $PPID' sh" }`, unstaged: { "u.txt": "untracked\n" } };
+            const [, root] = pairOf(c);
+            const before = stateOf(root);
+            const killed = harness.runNative(QUIET, root, environmentOf(c));
+            const after = outcome(killed, root);
+
+            expect(killed.status).toBeNull();
+            expect(after.refs).toContain("<BACKUP>");
+            expect(after.stash).toBe("");
+
+            const [reference] = git(root, "for-each-ref", "--format=%(refname)", "refs/worktree/vis-staged/").trim().split("\n");
+            const sha = git(root, "rev-parse", reference ?? "").trim();
+
+            // The commands of the hint, word for word.
+            git(root, "reset", "--hard");
+            git(root, "stash", "apply", "--index", sha);
+            git(root, "update-ref", "-d", reference ?? "");
+
+            expect({ ...stateOf(root), refs: "" }).toStrictEqual({ ...before, refs: "" });
         });
 
         it("puts the working tree back with --revert", () => {
@@ -458,6 +491,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             const native = parity({ args: [...QUIET, "--revert"], config: `{ "*.txt": "sh -c 'printf X >> a.txt; exit 1' sh" }` });
 
+            expect(native.refs).toBe("");
             expect(native.stash).toBe("");
             expect(native.tree["a.txt"]).toBe(`file 644 ${Buffer.from("a\nb\n").toString("hex")}`);
         });
@@ -470,6 +504,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(native.status).toBe(1);
             expect(native.stderr).toBe("All staged changes were reverted by tasks. Re-stage changes or rerun with --allow-empty.\n");
             expect(native.porcelain).toBe("M  a.txt\n");
+            expect(native.refs).toBe("");
             expect(native.stash).toBe("");
         });
 
@@ -484,6 +519,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             const native = parity({ args: [...QUIET, "--no-stash"], config: append });
 
+            expect(native.refs).toBe("");
             expect(native.stash).toBe("");
             expect(native.porcelain).toBe("M  a.txt\n");
         });
@@ -714,6 +750,66 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             expect(declined.status).toBe(70);
             expect(declined.stdout).toBe("");
+        });
+
+        it("hands a repository without a commit to Node, which backs it up on an empty root commit", () => {
+            expect.hasAssertions();
+
+            const config = { ...plain, config: `{ "*.txt": "sh -c 'printf X >> a.txt; exit 1' sh" }` };
+            const prepared = (): [string, string] => {
+                const pair = harness.pair(filesOf(config));
+
+                for (const root of pair) {
+                    git(root, "init", "-q", "-b", "main");
+                    git(root, "add", "-A");
+                }
+
+                return pair;
+            };
+            const [nodeRoot, nativeRoot] = prepared();
+            const node = harness.runNode(QUIET, nodeRoot, environmentOf(config));
+            const delegated = harness.runNative(QUIET, nativeRoot, { ...environmentOf(config), ...NODE_FALLBACK });
+
+            expect(outcome(delegated, nativeRoot)).toStrictEqual(outcome(node, nodeRoot));
+            expect(outcome(delegated, nativeRoot).refs).toContain("<BACKUP>");
+            expect(outcome(delegated, nativeRoot).status).toBe(1);
+        });
+
+        it("does not answer a cherry-pick, a revert or a rebase in progress, and Node keeps the state files through a failed run", () => {
+            expect.hasAssertions();
+
+            const operation = (command: string[]) => (root: string) => {
+                git(root, "reset", "-q", "--hard");
+                git(root, "checkout", "-q", "-b", "other");
+                write(root, { "a.txt": "other\n" });
+                git(root, "commit", "-q", "-am", "other");
+                git(root, "checkout", "-q", "main");
+                write(root, { "a.txt": "main\n" });
+                git(root, "commit", "-q", "-am", "main");
+                write(root, { "a.txt": "main later\n" });
+                git(root, "commit", "-q", "-am", "later");
+
+                try {
+                    git(root, ...command);
+                } catch {
+                    // The conflict is what leaves the operation half done.
+                }
+
+                // Resolved, as a hook sees it when the user runs `git <operation> --continue`.
+                write(root, { "a.txt": "resolved\n" });
+                git(root, "add", "a.txt");
+            };
+            const failing = `{ "*.txt": "sh -c 'printf X >> a.txt; exit 1' sh" }`;
+
+            for (const [file, command] of [
+                ["CHERRY_PICK_HEAD", ["cherry-pick", "other"]],
+                ["REVERT_HEAD", ["revert", "--no-edit", "HEAD~1"]],
+                ["REBASE_HEAD", ["rebase", "other"]],
+            ] as const) {
+                const result = delegation({ ...plain, args: [...QUIET, "--revert"], config: failing, prepare: operation([...command]) });
+
+                expect(result.porcelain, file).toBe("M  a.txt\n");
+            }
         });
 
         it.each([

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { isAlive, readPid, sleep, waitFor } from "../staged/helpers/process-tree";
+import { BACKUP_COMMIT, BACKUP_REF, backupsOf } from "./backup-refs";
 import { tree } from "./destructive-parity-harness";
 import { ISOLATED_GIT } from "./hook-git-harness";
 import type { Files } from "./workspace-parity-harness";
@@ -207,11 +208,12 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         return {
             index: git(root, "ls-files", "-s"),
             porcelain: git(root, "status", "--porcelain=v1", "-uall"),
+            refs: backupsOf(git, root),
             signal: settled.signal,
             stash: git(root, "stash", "list").replaceAll(STASH_MESSAGE, "<BACKUP>"),
             status: settled.status,
             // The frames of a stack trace name the async call chain of Node, whose depth differs from one run to the next.
-            stderr: Harness.normalize(settled.stderr, root).replaceAll(/\(\d+ms\)/g, "(Nms)").replaceAll(/^ {4}at .*\n/gm, ""),
+            stderr: Harness.normalize(settled.stderr, root).replaceAll(/\(\d+ms\)/g, "(Nms)").replaceAll(/^ {4}at .*\n/gm, "").replaceAll(BACKUP_REF, "<BACKUP>").replaceAll(BACKUP_COMMIT, "<SHA>"),
             tree: tree(root),
         };
     };
@@ -277,17 +279,19 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             const native = await parity({ args: ["--quiet", "--revert"], cancel: signalRun(signal), mode: "hang" });
 
             expect(native.status).toBe(1);
+            expect(native.refs).toBe("");
             expect(native.stash).toBe("");
             expect(native.tree["a.txt"]).toContain(Buffer.from("a\nb\n").toString("hex"));
         });
 
-        it("keeps the backup stash when the run is not reverted", async () => {
+        it("keeps the backup when the run is not reverted", async () => {
             expect.hasAssertions();
 
             const native = await parity({ args: ["--quiet"], cancel: signalRun("SIGTERM"), mode: "modify-hang" });
 
             expect(native.status).toBe(1);
-            expect(native.stash).toContain("<BACKUP>");
+            expect(native.refs).toContain("<BACKUP>");
+            expect(native.stash).toBe("");
         });
     });
 
@@ -317,7 +321,8 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             expect(native.signal).toBe("SIGTERM");
             // The run did not get to its rollback: the backup is what is left of it.
-            expect(native.stash).toContain("<BACKUP>");
+            expect(native.refs).toContain("<BACKUP>");
+            expect(native.stash).toBe("");
         });
     });
 
@@ -338,6 +343,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             await sleep(300);
 
             expect(native.status).toBe(1);
+            expect(native.refs).toBe("");
             expect(native.stash).toBe("");
             expect(native.tree["a.txt"]).toContain(Buffer.from("a\nb\n").toString("hex"));
         });

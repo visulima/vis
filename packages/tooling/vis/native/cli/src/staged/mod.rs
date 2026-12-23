@@ -1,10 +1,10 @@
 //! `vis staged` — the native path for a plain-command config.
 //!
 //! The Node command (`src/commands/staged/handler.ts`, `src/staged/`) takes the staged files, matches them against the
-//! patterns of the `staged` block of `vis.config`, makes a backup stash, runs each pattern's commands over its files,
-//! re-stages what the commands changed, and drops the backup (or keeps it, and says so, when the run failed). Its output
-//! is the plain renderer's lines on stderr, and its result is the exit status plus the state of the index, the working
-//! tree and the stash list.
+//! patterns of the `staged` block of `vis.config`, makes a backup (a stash-shaped commit under a private per-worktree
+//! ref, never a stash entry), runs each pattern's commands over its files, re-stages what the commands changed, and
+//! drops the backup (or keeps it, and says so, when the run failed). Its output is the plain renderer's lines on
+//! stderr, and its result is the exit status plus the state of the index, the working tree and the backup ref.
 //!
 //! The binary answers a run only when it can reproduce all of that, and it decides before it changes anything: the
 //! whole of [`prepare`] reads and never writes, and a `None` from it hands the invocation to Node untouched. What it
@@ -22,8 +22,8 @@
 //!   several workers in the order the config declares them, which is the order this path runs them in, but starting
 //!   them side by side needs a way to end the others when one fails, which this path does not have yet;
 //! - files that are valid UTF-8, none of them partially staged (Node would hide the unstaged part with a patch,
-//!   `git checkout` and `git apply`), no intent-to-add entry, no conflict, no merge in progress and a repository with
-//!   a commit.
+//!   `git checkout` and `git apply`), no intent-to-add entry, no conflict, no operation in progress (a merge, a
+//!   cherry-pick, a revert or a rebase) and a repository with a commit.
 //!
 //! The run holds the exclusive lock on `<git-dir>/vis-staged.lock` ([`vis_core::run_lock`]) from before it reads the
 //! state of the repository until it ends, as Node does, so two runs in one worktree take turns (the second waits half
@@ -69,7 +69,7 @@ use crate::process::Kind;
 use crate::term::piped_stdout_colour_level;
 use crate::vis_config::{convert_default_export, object_properties, ConfigState};
 use args::{Concurrency, Options};
-use git::{Failure, Git};
+use git::{Backup, Failure, Git};
 use render::{Renderer, Status};
 
 /// The variable Node reads the concurrency from when `--concurrent` is not given.
@@ -283,7 +283,7 @@ fn prepare(args: &[String], why: &mut Handover) -> Option<Plan> {
         .collect::<Option<_>>()?;
     let partial = if staged.is_empty() { Vec::new() } else { git::partially_staged(&git)? };
 
-    if git::MERGE_FILES.iter().any(|name| git_directory.join(name).exists())
+    if git::MID_OPERATION_FILES.iter().any(|name| git_directory.join(name).exists())
         || git::has_unmerged(&git)?
         || !git::intent_to_add(&git)?.is_empty()
     {
@@ -370,8 +370,8 @@ struct Run<'a> {
     plan: &'a Plan,
     git: Git,
     renderer: Renderer,
-    /// The sha of the backup stash, while it exists.
-    backup: Option<String>,
+    /// The backup, while it exists.
+    backup: Option<Backup>,
     revert_applied: bool,
     /// Whether the warning about a signal has been printed.
     warned: Cell<bool>,
@@ -396,13 +396,12 @@ impl Run<'_> {
 
     /// `revert`: the index and the working tree back from the backup, which is then dropped. Nothing to do without one.
     fn revert(&mut self) -> Result<(), Failure> {
-        let Some(sha) = self.backup.clone() else { return Ok(()) };
+        let Some(backup) = self.backup.clone() else { return Ok(()) };
 
-        git::apply_backup(&self.git, &sha).map_err(|_| Failure {
-            message: "Revert failed while restoring the backup stash. Use `git stash list` to recover manually."
-                .to_owned(),
+        git::apply_backup(&self.git, &backup).map_err(|_| Failure {
+            message: format!("Revert failed while restoring the backup. {}", git::describe_backup(&backup)),
         })?;
-        git::drop_backup(&self.git, &sha)?;
+        git::drop_backup(&self.git, &backup)?;
         self.backup = None;
         self.revert_applied = true;
 
@@ -528,19 +527,19 @@ impl Run<'_> {
         Ok(true)
     }
 
-    /// `cleanup`: the merge files the tasks left behind are removed, and the backup is dropped when the run went well,
-    /// or when the repository holds exactly what it holds.
+    /// `cleanup`: the operation files the tasks left behind are removed, and the backup is dropped when the run went
+    /// well, or when the repository holds exactly what it holds.
     fn cleanup(&mut self, success: bool) -> Result<(), Failure> {
-        git::remove_merge_state(&self.plan.git_directory);
+        git::remove_mid_operation_state(&self.plan.git_directory);
 
         if self.revert_applied {
             return Ok(());
         }
 
-        let Some(sha) = self.backup.clone() else { return Ok(()) };
+        let Some(backup) = self.backup.clone() else { return Ok(()) };
 
-        if success || git::backup_is_restored(&self.git, &sha)? {
-            git::drop_backup(&self.git, &sha)?;
+        if success || git::backup_is_restored(&self.git, &self.plan.git_directory, &backup)? {
+            git::drop_backup(&self.git, &backup)?;
             self.backup = None;
         }
 
@@ -572,7 +571,7 @@ fn execute(plan: &Plan) -> i32 {
     // `prepare()`: the backup comes first, and is the first thing that changes anything.
     let started = (|| -> Result<String, Failure> {
         if !options.no_stash && options.diff.is_none() {
-            run.backup = git::create_backup(&run.git)?;
+            run.backup = git::create_backup(&run.git, &plan.git_directory)?;
         }
 
         let head = run.git.run(&["rev-parse", "HEAD^{tree}"], None);
@@ -641,11 +640,8 @@ fn execute(plan: &Plan) -> i32 {
     }
 
     if !success {
-        if let Some(sha) = &run.backup {
-            run.renderer.warn(&format!(
-                "Backup stash is preserved (sha {}) \u{2014} restore with: git stash apply --index {sha}",
-                &sha[..sha.len().min(7)]
-            ));
+        if let Some(backup) = &run.backup {
+            run.renderer.warn(&git::describe_backup(backup));
         }
     }
 

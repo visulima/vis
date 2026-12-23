@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "@visulima/path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { createHideAllStash, dropBackupStash, popHideAllStash } from "../../src/staged/git/stash";
+import { createHideAllStash, popHideAllStash } from "../../src/staged/git/stash";
 
 // Git exports these into a hook's environment, so they leak in when this suite
 // runs from the repo's own pre-commit hook and point every temp-repo command at
@@ -100,8 +100,8 @@ describe("staged stash", () => {
             expect(git(["rev-parse", "stash@{0}"], root)).toBe(theirSha);
         });
 
-        it("should resolve its own entry when another checkout pushes on top", async () => {
-            expect.assertions(4);
+        it("should resolve its own entry when another checkout pushes on top, and drop only that one", async () => {
+            expect.assertions(5);
 
             writeFileSync(join(root, "tracked.txt"), "our work\n");
 
@@ -121,28 +121,7 @@ describe("staged stash", () => {
 
             expect(readFileSync(join(root, "tracked.txt"), "utf8")).toBe("our work\n");
             expect(git(["stash", "list"], root)).toContain("their-stash");
-        });
-    });
-
-    describe(dropBackupStash, () => {
-        it("should drop only its own entry when the stack shifted underneath it", async () => {
-            expect.assertions(3);
-
-            writeFileSync(join(root, "tracked.txt"), "our work\n");
-
-            const ourSha = await createHideAllStash(root);
-            const worktree = addWorktree("other");
-
-            writeFileSync(join(worktree, "tracked.txt"), "their work\n");
-            git(["stash", "push", "-q", "-m", "their-stash"], worktree);
-
-            const theirSha = git(["rev-parse", "stash@{0}"], root);
-
-            await dropBackupStash(root, ourSha);
-
             expect(stashEntries(root)).toHaveLength(1);
-            expect(git(["rev-parse", "stash@{0}"], root)).toBe(theirSha);
-            expect(git(["stash", "list"], root)).toContain("their-stash");
         });
     });
 });
