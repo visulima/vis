@@ -113,7 +113,7 @@ const handedOverArgumentSets: string[][] = [
 const repeatedArgumentSets: string[][] = [["--json", "--json"], ["--format", "json", "--format", "table"], ["--format=table", "--json"], ["--json", "--format=table"], ["--format=json", "--format=table", "--format=json"]];
 
 /** Fixtures where the binary cannot answer anything: a config file is Node's, and a workspace without a lockfile has no root for it. */
-const nodeOnlyFixtures = new Set(["delegate-vis-config", "delegate-no-lockfile"]);
+const nodeOnlyFixtures = new Set(["delegate-no-lockfile", "delegate-vis-config"]);
 
 const argumentSets: string[][] = [[], ["--json"], ["--format=table"], ["--format=json"], ["--format=ndjson"], ["--deps"], ["--help"]];
 
@@ -218,7 +218,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             const node = runNode(directory, args, true);
             // A non-ASCII option is left to Node (its closeness test runs on UTF-16 units); so is a root the binary cannot read.
             const probe = runNative(directory, args, true, paths.stub);
-            const expectDelegated = nodeOnlyFixtures.has(fixture) || args.some((argument) => argument.startsWith("--") && !/^[\x00-\x7f]*$/.test(argument));
+            const expectDelegated = nodeOnlyFixtures.has(fixture) || args.some((argument) => argument.startsWith("--") && Buffer.byteLength(argument) !== argument.length);
 
             expect(probe.stdout.includes(marker)).toBe(expectDelegated);
 
