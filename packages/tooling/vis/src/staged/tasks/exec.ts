@@ -3,6 +3,7 @@ import { x } from "tinyexec";
 
 import { splitCommandString } from "../../util/command-string";
 import { ConfigError, TaskError } from "../errors";
+import { TaskProcessGroups } from "./process-group";
 
 /**
  * Splits a staged command into argv. An unterminated quote is a
@@ -115,9 +116,15 @@ export interface ExecCommandOptions {
     readonly env?: Record<string, string>;
 
     /**
-     * Signal delivered to the child process when `signal` fires. Defaults to `SIGTERM`
-     * (graceful). Use `SIGKILL` for fast-fail runs where graceful shutdown is not
-     * worth the wait.
+     * Where the task's process group is tracked, so the run can end it on any way out.
+     * A private tracker is used when none is given, which only `signal` can then act on.
+     */
+    readonly groups?: TaskProcessGroups;
+
+    /**
+     * Signal delivered to the task's whole process group when `signal` fires. Defaults to
+     * `SIGTERM` (graceful, `SIGKILL` follows after a grace period). Use `SIGKILL` for
+     * fast-fail runs where graceful shutdown is not worth the wait.
      */
     readonly killSignal?: NodeJS.Signals;
     readonly maxArgLength?: number;
@@ -155,6 +162,7 @@ export const execCommand = async (command: string, files: ReadonlyArray<string>,
     const chunks = options.verbatim === true ? [[]] : chunkFiles(files, prefixLength, options.maxArgLength ?? DEFAULT_MAX_ARG_LENGTH);
     const started = Date.now();
     const outputs: string[] = [];
+    const groups = options.groups ?? new TaskProcessGroups();
 
     for (const chunk of chunks) {
         if (options.signal?.aborted === true) {
@@ -164,19 +172,49 @@ export const execCommand = async (command: string, files: ReadonlyArray<string>,
         const proc = x(program, [...baseArgs, ...chunk], {
             nodeOptions: {
                 cwd: options.cwd,
+                // Its own process group (and session) on unix, so a cancel reaches the grandchildren too and
+                // not only the direct child. Not on Windows: `detached` would open a console window per task,
+                // and `taskkill /T` walks the tree there instead.
+                ...(groups.usesProcessGroups ? { detached: true } : {}),
                 // Pipe stdout/stderr so we can capture task output for the renderer, but forward `FORCE_COLOR=1`
                 // unless the user has already set it — tools like eslint / prettier check isTTY, which is false
                 // when piped, and drop ANSI styling without this hint. Matches lint-staged / nano-staged behavior.
                 env: buildTaskEnv(options.env, options.cwd),
-                // Signal delivered to the child when `signal` aborts. Defaults to SIGTERM for graceful
-                // shutdown; callers can set SIGKILL via `killSignal` for fast-fail runs.
-                killSignal: options.killSignal ?? "SIGTERM",
                 stdio: ["ignore", "pipe", "pipe"],
             },
-            ...(options.signal === undefined ? {} : { signal: options.signal }),
         });
 
-        const result = await proc;
+        // The abort signal is handled here and not handed to tinyexec: its abort only reaches the direct child.
+        const { pid } = proc;
+        let aborted = false;
+        const onAbort = (): void => {
+            aborted = true;
+
+            if (pid !== undefined) {
+                // eslint-disable-next-line no-void -- the termination is awaited later through `groups.terminateAll`; it never rejects
+                void groups.terminate(pid, options.killSignal ?? "SIGTERM");
+            }
+        };
+
+        if (pid !== undefined) {
+            groups.track(pid);
+        }
+
+        // `x()` spawns synchronously, so the signal cannot have fired since the check at the top of the loop.
+        options.signal?.addEventListener("abort", onAbort, { once: true });
+
+        let result: Awaited<typeof proc>;
+
+        try {
+            result = await proc;
+        } finally {
+            options.signal?.removeEventListener("abort", onAbort);
+
+            if (pid !== undefined) {
+                groups.settle(pid);
+            }
+        }
+
         const merged = [result.stdout, result.stderr].filter((s) => s.length > 0).join("\n");
 
         if (merged.length > 0) {
@@ -188,8 +226,8 @@ export const execCommand = async (command: string, files: ReadonlyArray<string>,
         // this guard, a SIGTERM'd child under `signal` falls through as success.
         const signalCode = proc.process?.signalCode ?? null;
 
-        if (proc.aborted || signalCode !== null || result.exitCode === undefined) {
-            const reason = proc.aborted
+        if (aborted || signalCode !== null || result.exitCode === undefined) {
+            const reason = aborted
                 ? "Task aborted by earlier failure."
                 : signalCode === null
                     ? merged.trim() || `Task exited without a numeric status code.`

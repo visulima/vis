@@ -9,10 +9,14 @@ import { mergeIncomingNotice } from "./git/diff";
 import { applyIgnore } from "./match";
 import { pickRenderer } from "./renderer";
 import { buildTaskGraph } from "./tasks/build";
+import { TaskProcessGroups } from "./tasks/process-group";
 import { runTasks } from "./tasks/run";
 import type { RunOptions, RunResult } from "./types";
 
 const DEFAULT_CONCURRENT = true;
+
+/** Signals that cancel the run and restore state. SIGHUP is the terminal closing under a running commit. */
+const INTERRUPT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 /**
  * True when the current cwd's filesystem is case-insensitive (HFS+/APFS on
@@ -71,27 +75,52 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
 
     const workflow = new GitWorkflow({ ...options, cwd });
 
-    // External abort — fired by SIGINT/SIGTERM handlers so in-flight tasks cancel and the cleanup/restore path runs.
+    // The process group of every spawned task. Tasks are detached from the terminal's foreground group, so a
+    // Ctrl+C no longer reaches them by itself: every way out below ends their groups explicitly.
+    const groups = new TaskProcessGroups();
+
+    // External abort — fired by SIGINT/SIGTERM/SIGHUP handlers so in-flight tasks cancel and the cleanup/restore path runs.
     const externalAborter = new AbortController();
     let interrupted = false;
 
+    const removeSignalListeners = (): void => {
+        for (const signal of INTERRUPT_SIGNALS) {
+            process.removeListener(signal, onInterrupt);
+        }
+    };
+
     const onInterrupt = (signal: NodeJS.Signals): void => {
         if (interrupted) {
-            // Second Ctrl+C — fall through to default behaviour and exit the process.
-            process.removeListener("SIGINT", onInterrupt);
-            process.removeListener("SIGTERM", onInterrupt);
+            // Second Ctrl+C — nothing may outlive vis, so kill every task group before falling through to the default behaviour.
+            removeSignalListeners();
+            groups.killAllSync();
             process.kill(process.pid, signal);
 
             return;
         }
 
         interrupted = true;
-        renderer.warn({ message: `Received ${signal} — cancelling staged tasks and restoring state. Press Ctrl+C again to abort.` });
+
+        try {
+            renderer.warn({ message: `Received ${signal} — cancelling staged tasks and restoring state. Press Ctrl+C again to abort.` });
+        } catch {
+            // SIGHUP means the terminal is gone, so the message may have nowhere to go; cancelling matters more.
+        }
+
+        // Forward what the terminal would have delivered to the tasks (or `--force-kill`'s SIGKILL) to their whole group.
+        // eslint-disable-next-line no-void -- awaited through `stopTaskGroups` on the way out; it never rejects
+        void groups.terminateAll(options.killSignal ?? signal);
         externalAborter.abort();
     };
 
-    process.on("SIGINT", onInterrupt);
-    process.on("SIGTERM", onInterrupt);
+    for (const signal of INTERRUPT_SIGNALS) {
+        process.on(signal, onInterrupt);
+    }
+
+    // Ends whatever a task left running. Called before anything rolls the working tree back, and for good on a failed run.
+    const stopTaskGroups = async (): Promise<void> => {
+        await groups.terminateAll(options.killSignal);
+    };
 
     let runResult: RunResult = { failedCommands: [], ranTasks: false, success: true };
     let workflowPrepared = false;
@@ -159,12 +188,18 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
             continueOnError: options.continueOnError === true,
             cwd,
             externalSignal: externalAborter.signal,
+            groups,
             killSignal: options.killSignal,
             maxArgLength: options.maxArgLength,
             verbose: options.verbose,
         });
 
         runResult = { failedCommands, ranTasks: true, success };
+
+        if (!success) {
+            // A failed or cancelled task may have left grandchildren behind; they must not write after the rollback below.
+            await stopTaskGroups();
+        }
 
         if (success) {
             // `--diff` operates on a git range, not the index, so there's nothing to re-stage and no meaningful empty-commit check.
@@ -178,6 +213,7 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
 
                 if (options.allowEmpty !== true && workflow.postTaskIndexMatchesHead()) {
                     // The commit would be empty and is aborted, so put the original changes back from the backup first.
+                    await stopTaskGroups();
                     await workflow.revertForEmptyCommit();
 
                     throw new ApplyEmptyCommitError("All staged changes were reverted by tasks. Re-stage changes or rerun with --allow-empty.");
@@ -205,8 +241,16 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
 
         throw error_;
     } finally {
-        process.removeListener("SIGINT", onInterrupt);
-        process.removeListener("SIGTERM", onInterrupt);
+        if (finalSuccess) {
+            // What a successful task left running is the task's own business, as it always was.
+            groups.clear();
+        } else {
+            // Thrown error or any other unsuccessful end: nothing may keep writing while cleanup restores the tree.
+            await stopTaskGroups();
+        }
+
+        // Only now: a Ctrl+C while a stubborn group is still being killed has to reach the handler above, not the default one.
+        removeSignalListeners();
 
         if (workflowPrepared) {
             try {
