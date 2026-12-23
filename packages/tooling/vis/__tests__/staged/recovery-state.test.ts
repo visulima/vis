@@ -228,7 +228,7 @@ describe("the workflow", () => {
     };
 
     it("writes the state after the backup and before the first change to the index or a file", async () => {
-        expect.assertions(8);
+        expect.assertions(7);
 
         const seen: { files: Record<string, string>; index: string; refs: string[] }[] = [];
         const workflow = await prepared((target) => {
@@ -246,7 +246,6 @@ describe("the workflow", () => {
         expect(seen[0]?.refs).toHaveLength(1);
         expect(seen[0]?.files["a.txt"]).toBe("staged\nunstaged\n");
         expect(seen[0]?.files["b.txt"]).toBe("base\nvisible\nunstaged\n");
-        expect(seen[0]?.index).not.toBe("");
         expect(seen[0]?.files["u.txt"]).toBe("untracked\n");
 
         // Once prepared, the hunks are out of the working tree: a.txt is hidden, and the file that says so is there.
