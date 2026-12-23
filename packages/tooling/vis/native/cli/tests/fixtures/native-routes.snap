@@ -50,6 +50,7 @@
 ["--color","dlx"] => surface
 ["--color","docker"] => surface
 ["--color","docker","init"] => surface
+["--color","docker","lint"] => surface
 ["--color","docker","prune"] => surface
 ["--color","doctor"] => surface
 ["--color","exec"] => surface
@@ -236,6 +237,7 @@
 ["--no-color","dlx"] => surface
 ["--no-color","docker"] => surface
 ["--no-color","docker","init"] => surface
+["--no-color","docker","lint"] => surface
 ["--no-color","docker","prune"] => surface
 ["--no-color","doctor"] => surface
 ["--no-color","exec"] => surface
@@ -414,6 +416,7 @@
 ["--quiet","dlx"] => surface
 ["--quiet","docker"] => surface
 ["--quiet","docker","init"] => surface
+["--quiet","docker","lint"] => surface
 ["--quiet","docker","prune"] => surface
 ["--quiet","doctor"] => surface
 ["--quiet","exec"] => surface
@@ -1567,7 +1570,36 @@
 ["docker","init","target"] => docker init
 ["docker","init","target","--help"] => surface
 ["docker","init","target","other"] => docker init
-["docker","lint"] => surface
+["docker","lint"] => docker lint
+["docker","lint",""] => docker lint
+["docker","lint","--"] => docker lint
+["docker","lint","--","--help"] => docker lint
+["docker","lint","--config","c.yaml"] => docker lint
+["docker","lint","--config=c.yaml"] => docker lint
+["docker","lint","--fix"] => docker lint
+["docker","lint","--format","json"] => docker lint
+["docker","lint","--help"] => surface
+["docker","lint","--install"] => docker lint
+["docker","lint","--json"] => docker lint
+["docker","lint","--json","--json=1"] => docker lint
+["docker","lint","--json","Dockerfile"] => docker lint
+["docker","lint","--no-color"] => docker lint
+["docker","lint","--no-color","-h"] => surface
+["docker","lint","--unknown"] => docker lint
+["docker","lint","--version"] => docker lint
+["docker","lint","--version","--help"] => surface
+["docker","lint","-h"] => surface
+["docker","lint","-x"] => docker lint
+["docker","lint","123"] => docker lint
+["docker","lint","a","b"] => docker lint
+["docker","lint","apps/web/Dockerfile"] => docker lint
+["docker","lint","bloom","status"] => docker lint
+["docker","lint","bloom","status","--help"] => surface
+["docker","lint","list"] => docker lint
+["docker","lint","status","--help"] => surface
+["docker","lint","target"] => docker lint
+["docker","lint","target","--help"] => surface
+["docker","lint","target","other"] => docker lint
 ["docker","list"] => surface
 ["docker","prune"] => docker prune
 ["docker","prune","--"] => docker prune

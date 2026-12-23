@@ -1,7 +1,7 @@
-//! What `vis docker init` and `vis docker prune` share: the context they answer in, and the shape of the plain text
+//! What `vis docker init`, `vis docker prune` and `vis docker lint` share: the context they answer in, and the shape of the plain text
 //! they take as a value.
 //!
-//! Both run in the context the other read-only commands answer: a unix CI run with neither stream on a terminal, none of
+//! All three run in the context the other read-only commands answer: a unix CI run with neither stream on a terminal, none of
 //! the settings that change what Node prints, the root of a pnpm workspace as Node's search finds it, and a
 //! `vis.config` that is absent or a literal whose keys cannot change the projects (see [`crate::config_workspace`]).
 
