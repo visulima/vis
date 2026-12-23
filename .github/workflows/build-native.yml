@@ -277,7 +277,7 @@ jobs:
             # --- Build each package when cache missed ---
             # Cache keys are derived from native sources, so cache hits short-circuit
             # unchanged packages. Removing the files-changed gate ensures that PRs
-            # whose diff misses native sources still produce artifacts for test.yml.
+            # whose diff misses native sources still produce artifacts for the Test job.
             #
             # The four napi addons are independent cargo workspaces in separate
             # working directories, so they build concurrently via `parallel:` (each

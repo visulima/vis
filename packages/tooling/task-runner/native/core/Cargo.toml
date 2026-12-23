@@ -49,7 +49,7 @@ windows-sys = { version = "0.101", features = [
 # `criterion` via the package rename), so the bench sources are unchanged. Plain
 # `cargo bench` falls back to vanilla criterion locally; under `cargo codspeed`
 # (the CodSpeed CI path in .github/workflows/codspeed.yml) it emits instrumented
-# measurements. Pinned to the 4.x line to match `CodSpeedHQ/action@v4`.
+# measurements. Pinned to the 6.x line.
 criterion = { package = "codspeed-criterion-compat", version = "6", default-features = false, features = [ "cargo_bench_support" ] }
 
 # Native micro-benchmarks (criterion), measuring our Rust hot paths directly — the
