@@ -11,7 +11,9 @@
 //! * A command with no positional is **strict**. Node prints one line for every token from the first unknown one to
 //!   the end of the arguments and exits 1 (see [`suggest`]); [`Outcome::Rejected`] carries that text.
 //! * A command with a positional is **tolerant**. Node hands the tokens it does not know to the handler, which
-//!   decides, so the tree never judges them: any `clap` error is [`Outcome::Decline`].
+//!   decides, so the tree never judges them: a token it does not know is [`Outcome::Passthrough`], and any other
+//!   `clap` error is [`Outcome::Decline`]. Both are a hand-over to Node, which the caller makes before anything
+//!   else happens. The manifest says which commands are tolerant (`passthrough`, see [`is_strict`]).
 //!
 //! `clap` is stricter than Node in a few places, and Node accepts what it rejects: an option that needs a value and
 //! gets none (`--format`), a value on a flag (`--json=1`), a value that looks like an option (`--format -x`). Every
@@ -47,6 +49,9 @@ pub(crate) enum Outcome {
     Parsed(Parsed),
     /// A strict command was given tokens it does not know. The run exits 1.
     Rejected(Rejection),
+    /// A tolerant command was given a token it does not know. Node's handler reads those tokens (`rawUnknown`), so
+    /// the run is Node's, whole, and no error is printed.
+    Passthrough,
     /// Not a shape the tree decides: Node answers it.
     Decline,
 }
@@ -91,9 +96,13 @@ impl Parsed {
     }
 }
 
-/// A command with no positional rejects what it does not know; one with a positional leaves that to its handler.
+/// A command with no positional rejects what it does not know; one with a positional, or one whose handler reads the
+/// tokens it does not know (`passthrough` in the manifest), leaves that to its handler.
+///
+/// A positional makes a command tolerant whatever the flag says, so that a manifest that forgot the flag can only
+/// make the tree hand a run over, never print an error Node does not.
 pub(crate) fn is_strict(command: &manifest::Command) -> bool {
-    command.argument.is_none() && command.arguments.is_empty()
+    !command.passthrough && command.argument.is_none() && command.arguments.is_empty()
 }
 
 /// The id of a positional. Prefixed because an option and a positional may share a name (`dlx` has both `package`s).
@@ -188,6 +197,12 @@ fn matches(tree: &Command, tokens: &[String]) -> Result<ArgMatches, clap::Error>
     tree.clone().try_get_matches_from(std::iter::once(String::new()).chain(tokens.iter().cloned()))
 }
 
+/// What `clap` says of a token the command does not take: one it has no option for, or a word after its positional
+/// is full. Node reads both as tokens it does not know (the second is one more `rawUnknown` entry).
+fn is_extra_token(kind: ErrorKind) -> bool {
+    matches!(kind, ErrorKind::UnknownArgument | ErrorKind::TooManyValues)
+}
+
 fn is_unknown(result: Result<ArgMatches, clap::Error>) -> bool {
     result.is_err_and(|error| error.kind() == ErrorKind::UnknownArgument)
 }
@@ -243,6 +258,8 @@ fn parse_command(command: &manifest::Command, globals: &[OptionDef], tokens: &[S
 
     match matches(&tree, tokens) {
         Ok(found) if !strict || !tokens.iter().any(|token| token == "--") => Outcome::Parsed(Parsed(found)),
+        // A tolerant command is never told it is wrong: Node's handler reads what the tree does not know.
+        Err(error) if !strict && is_extra_token(error.kind()) => Outcome::Passthrough,
         Err(error) if !strict || error.kind() != ErrorKind::UnknownArgument => Outcome::Decline,
         // A strict command given tokens it does not know (or a bare `--`).
         _ => reject(&tree, command, globals, tokens).map_or(Outcome::Decline, Outcome::Rejected),

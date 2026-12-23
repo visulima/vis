@@ -39,6 +39,10 @@ pub struct Command {
     pub options: Option<Vec<OptionDef>>,
     pub argument: Option<ArgDef>,
     pub arguments: Vec<ArgDef>,
+    /// Node hands the tokens this command does not know to its handler (`rawUnknown`) instead of rejecting them,
+    /// so the native parser never judges them. True for every command with a positional, and for the commands
+    /// whose handler reads `rawUnknown`; the generator derives it.
+    pub passthrough: bool,
     pub env: Vec<EnvDef>,
     pub examples: Vec<Example>,
 }
@@ -55,6 +59,11 @@ pub struct OptionDef {
     pub kind: String,
     #[serde(rename = "typeLabel")]
     pub type_label: Option<String>,
+    /// The value Node uses when the option is not given: a boolean, a number, a string or an array of those.
+    #[serde(rename = "defaultValue")]
+    pub default_value: Option<serde_json::Value>,
+    /// The options that cannot be given together with this one (`update --latest` and `--target`).
+    pub conflicts: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -356,6 +365,97 @@ mod tests {
             assert_eq!(Leaf::scan(&crlf, path), Leaf::scan(&lf, path), "{path:?}");
             assert!(Leaf::scan(&crlf, path).is_some(), "{path:?}");
         }
+    }
+
+    fn option<'a>(command: &'a Command, name: &str) -> &'a OptionDef {
+        command.options.iter().flatten().find(|option| option.name == name).unwrap_or_else(|| panic!("--{name}"))
+    }
+
+    #[test]
+    fn the_defaults_of_the_options_are_read() {
+        let run = Leaf::load(&["run"]).unwrap().command;
+        let ci = Leaf::load(&["ci"]).unwrap().command;
+
+        assert_eq!(option(&run, "parallel").default_value, Some(serde_json::json!(3)));
+        assert_eq!(option(&run, "cache").default_value, Some(serde_json::json!(true)));
+        assert_eq!(option(&ci, "downstream").default_value, Some(serde_json::json!("deep")));
+        assert_eq!(option(&ci, "upstream").default_value, Some(serde_json::json!("none")));
+        // An option with no default says nothing, and so does `list`'s `--json`.
+        assert_eq!(option(&run, "dry-run").default_value, None);
+        assert_eq!(option(&Leaf::load(&["list"]).unwrap().command, "json").default_value, None);
+    }
+
+    #[test]
+    fn the_conflicts_of_the_options_are_read() {
+        let update = Leaf::load(&["update"]).unwrap().command;
+
+        assert_eq!(option(&update, "latest").conflicts, ["target"]);
+        assert_eq!(option(&update, "target").conflicts, ["latest"]);
+        assert_eq!(option(&update, "dev").conflicts, ["prod"]);
+        assert_eq!(option(&update, "prod").conflicts, ["dev"]);
+        assert_eq!(option(&Leaf::load(&["why"]).unwrap().command, "prod").conflicts, ["dev"]);
+        assert!(option(&update, "actions").conflicts.is_empty());
+    }
+
+    #[test]
+    fn every_default_and_conflict_of_the_manifest_is_read_and_names_an_option_of_the_command() {
+        let manifest = Manifest::load();
+        let (mut defaults, mut conflicts) = (0, 0);
+
+        for command in &manifest.commands {
+            let own: Vec<&str> = command.options.iter().flatten().map(|option| option.name.as_str()).collect();
+
+            for option in command.options.iter().flatten() {
+                defaults += usize::from(option.default_value.is_some());
+                conflicts += option.conflicts.len();
+
+                for other in &option.conflicts {
+                    assert!(
+                        own.contains(&other.as_str()),
+                        "{} --{} conflicts with --{other}",
+                        command.path_string(),
+                        option.name
+                    );
+                }
+            }
+        }
+
+        // What the generator wrote, none lost on the way in.
+        let text: serde_json::Value = serde_json::from_str(MANIFEST_JSON).unwrap();
+        let count = |key: &str| {
+            text["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|command| command["options"].as_array().into_iter().flatten())
+                .map(|option| match &option[key] {
+                    serde_json::Value::Array(list) => list.len(),
+                    serde_json::Value::Null => 0,
+                    _ => 1,
+                })
+                .sum::<usize>()
+        };
+
+        assert_eq!((defaults, conflicts), (count("defaultValue"), count("conflicts")));
+        assert!(defaults > 0 && conflicts > 0);
+    }
+
+    #[test]
+    fn the_passthrough_flag_is_read() {
+        let manifest = Manifest::load();
+
+        for tolerant in ["run", "exec", "why", "pm", "create", "secrets"] {
+            assert!(manifest.by_key(tolerant).unwrap().passthrough, "{tolerant}");
+            assert!(Leaf::load(&[tolerant]).unwrap().command.passthrough, "{tolerant}");
+        }
+
+        for strict in ["list", "graph", "status", "clean", "doctor"] {
+            assert!(!manifest.by_key(strict).unwrap().passthrough, "{strict}");
+            assert!(!Leaf::load(&[strict]).unwrap().command.passthrough, "{strict}");
+        }
+
+        assert!(Leaf::load(&["cache", "hash"]).unwrap().command.passthrough);
+        assert!(!Leaf::load(&["cache", "list"]).unwrap().command.passthrough);
     }
 
     #[test]

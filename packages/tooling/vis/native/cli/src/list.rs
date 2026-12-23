@@ -385,7 +385,8 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
 
                 (None, Some(rejection.text))
             }
-            Outcome::Decline => return None,
+            // `list` has no positional, so it is strict and a tolerant outcome cannot happen; it is Node's if it did.
+            Outcome::Passthrough | Outcome::Decline => return None,
         };
 
         if !output_settings_are_default() {
@@ -444,7 +445,7 @@ mod tests {
         match clap_tree::parse(&["list"], &argv(list)) {
             Outcome::Parsed(parsed) => format_of(&parsed).map(Ok),
             Outcome::Rejected(rejection) => format_of(&rejection.before).map(|_| Err(rejection.text)),
-            Outcome::Decline => None,
+            Outcome::Passthrough | Outcome::Decline => None,
         }
     }
 
