@@ -29,21 +29,27 @@
 //! a second, then prints one line and exits 1) while sibling worktrees do not wait for each other. A run it hands to
 //! Node gives the lock up first, and Node takes it again.
 //!
+//! A SIGINT, SIGTERM or SIGHUP cancels the run as it does in Node ([`cancel`]): the warning line, the signal sent to the
+//! whole process group of every task, then the usual failure path (the rollback of `--revert`, the cleanup and the
+//! hint about the backup) once the groups are gone, and exit status 1. A second signal ends every group with SIGKILL
+//! and then the process with that signal. Every way out of a run that did not succeed ends the groups before it rolls
+//! anything back. A task's descendant that makes a session or group of its own is out of reach, in both.
+//!
 //! What it does not reproduce, and where it differs from Node:
 //!
 //! - an error the git commands raise in the middle of a `--diff` run that is not quiet (they only fail on a broken
 //!   repository): Node prints the message and a stack trace, the binary prints the message in red and exits 1. A quiet
 //!   run prints the message alone in both;
-//! - a signal sent to the process: the backup ref stays where it is, which is the safe state, but Node's warning and
-//!   its orderly cleanup are not reproduced;
 //! - `�` where a task's output holds a multi-byte character that Node's stream decoder splits across two chunks.
 
 mod args;
+mod cancel;
 mod git;
 mod glob;
 mod render;
 mod tasks;
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::env;
 use std::ffi::OsString;
@@ -365,9 +371,27 @@ struct Run<'a> {
     /// The backup, while it exists.
     backup: Option<Backup>,
     revert_applied: bool,
+    /// Whether the warning about a signal has been printed.
+    warned: Cell<bool>,
 }
 
 impl Run<'_> {
+    /// The signal that cancelled the run, if one came. The first sight of it prints Node's warning, which is why the
+    /// run looks at it from the places where it can print.
+    fn observe(&self) -> Option<i32> {
+        let signal = cancel::received()?;
+
+        if !self.warned.replace(true) {
+            let name = tasks::signal_name(signal).map_or_else(|| signal.to_string(), str::to_owned);
+
+            self.renderer.warn(&format!(
+                "Received {name} \u{2014} cancelling staged tasks and restoring state. Press Ctrl+C again to abort."
+            ));
+        }
+
+        Some(signal)
+    }
+
     /// `revert`: the index and the working tree back from the backup, which is then dropped. Nothing to do without one.
     fn revert(&mut self) -> Result<(), Failure> {
         let Some(backup) = self.backup.clone() else { return Ok(()) };
@@ -386,8 +410,11 @@ impl Run<'_> {
     /// failed every later one is shown as skipped. Whether the run succeeded.
     fn run_tasks(&self) -> bool {
         let mut cancelled = false;
+        let observe = || self.observe();
 
         for pattern in &self.plan.patterns {
+            cancelled = cancelled || observe().is_some();
+
             if cancelled {
                 for task in &pattern.tasks {
                     self.renderer.command_end(&task.title, Status::Skipped, 0, None, None);
@@ -403,6 +430,8 @@ impl Run<'_> {
             let mut status = Status::Success;
 
             for task in &pattern.tasks {
+                cancelled = cancelled || observe().is_some();
+
                 if cancelled {
                     self.renderer.command_end(&task.title, Status::Skipped, 0, None, None);
 
@@ -415,7 +444,21 @@ impl Run<'_> {
 
                 self.renderer.command_start(&task.title);
 
-                let outcome = tasks::run(&task.words, &pattern.files, &self.plan.cwd, &self.plan.search);
+                let outcome = tasks::run(&task.words, &pattern.files, &self.plan.cwd, &self.plan.search, &observe);
+
+                // A command the cancel reached counts as skipped, not failed: the cause is the signal, and the
+                // command's own exit status says nothing.
+                if outcome.cancelled {
+                    self.renderer.command_end(&task.title, Status::Skipped, outcome.duration_ms, None, None);
+
+                    cancelled = true;
+
+                    if status == Status::Success {
+                        status = Status::Skipped;
+                    }
+
+                    break;
+                }
 
                 if outcome.failed {
                     // Only a command that ran and ended badly has its message printed twice: as the error and as the output.
@@ -443,7 +486,8 @@ impl Run<'_> {
             self.renderer.pattern_end(&pattern.title, status);
         }
 
-        !cancelled
+        // A signal counts as a failure of the run even when no command failed.
+        !cancelled && observe().is_none()
     }
 
     /// What follows the tasks: for a run on the index, `applyModifications` and the empty-commit check; on a failed
@@ -468,7 +512,9 @@ impl Run<'_> {
         let post_tree = self.git.out(&["write-tree"])?;
 
         if !post_tree.is_empty() && !head_tree.is_empty() && post_tree == head_tree {
-            // The commit would be empty and is aborted: the original changes go back from the backup first.
+            // The commit would be empty and is aborted: the original changes go back from the backup first, and nothing
+            // a task left running may write over them.
+            cancel::stop_groups(libc::SIGTERM);
             self.revert()?;
             self.renderer
                 .error("All staged changes were reverted by tasks. Re-stage changes or rerun with --allow-empty.");
@@ -503,11 +549,22 @@ impl Run<'_> {
 fn execute(plan: &Plan) -> i32 {
     let options = &plan.options;
     let renderer = Renderer::new(options.quiet, options.verbose, plan.colour);
-    let mut run = Run { plan, git: Git::new(&plan.cwd, &plan.search), renderer, backup: None, revert_applied: false };
+    let mut run = Run {
+        plan,
+        git: Git::new(&plan.cwd, &plan.search),
+        renderer,
+        backup: None,
+        revert_applied: false,
+        warned: Cell::new(false),
+    };
 
     if let Some(warning) = &plan.lock_warning {
         run.renderer.warn(warning);
     }
+
+    // From the first change on (the backup), a signal cancels the run and does not end it half done. Before it the
+    // run has changed nothing, and the default action is the right one.
+    cancel::install();
 
     // `prepare()`: the backup comes first, and is the first thing that changes anything.
     let started = (|| -> Result<String, Failure> {
@@ -547,6 +604,11 @@ fn execute(plan: &Plan) -> i32 {
 
         let ran_ok = run.run_tasks();
 
+        if !ran_ok {
+            // A failed or cancelled task may have left grandchildren behind; they must not write after the rollback.
+            cancel::stop_groups(libc::SIGTERM);
+        }
+
         run.finish_tasks(ran_ok, &head_tree)
     })();
     let success = match &body {
@@ -557,6 +619,19 @@ fn execute(plan: &Plan) -> i32 {
             false
         }
     };
+
+    // The groups of a run that did not succeed are ended whatever ended it (an error included) before the cleanup
+    // restores anything. A successful run leaves what its tasks started to them, as it always did.
+    let signalled = run.observe();
+
+    if success && signalled.is_none() {
+        cancel::forget();
+    } else {
+        cancel::stop_groups(signalled.unwrap_or(libc::SIGTERM));
+    }
+
+    // Only now: a signal during the cleanup takes its default action, as in Node, where the listeners are gone by then.
+    cancel::release();
 
     if run.cleanup(success).is_err() {
         run.renderer.error("Cleanup failed.");

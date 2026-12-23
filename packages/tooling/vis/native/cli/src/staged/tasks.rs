@@ -5,15 +5,22 @@
 //! run, and with the output of both streams captured. Node starts it through `tinyexec`, which looks the program up
 //! on a `PATH` it extends: every `node_modules/.bin` from the working directory up, then the directory of the Node
 //! executable, then the same `node_modules/.bin` chain again and the inherited `PATH` ([`search_path`]).
+//!
+//! Each command is the leader of a process group of its own (see [`cancel`]), and is waited for in a loop that also
+//! watches for a cancel, so that a signal ends the command's whole tree while the run is still looking.
 
 use std::env;
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant};
 
+use super::cancel;
 use crate::js::is_js_whitespace;
 
 /// The argument budget of one invocation (`DEFAULT_MAX_ARG_LENGTH` for a unix platform).
@@ -178,7 +185,7 @@ pub(super) fn resolve(program: &str, search: &OsStr, cwd: &Path) -> Option<PathB
 }
 
 /// `NodeJS.Signals` name of a signal number, for the ones a task commonly dies of.
-fn signal_name(signal: i32) -> Option<&'static str> {
+pub(super) fn signal_name(signal: i32) -> Option<&'static str> {
     [
         (libc::SIGHUP, "SIGHUP"),
         (libc::SIGINT, "SIGINT"),
@@ -209,11 +216,126 @@ pub(super) struct Outcome {
     /// Whether a failure is a `TaskError` (the command ran and ended badly), whose message Node also shows as the output,
     /// rather than an error of starting it.
     pub task_error: bool,
+    /// Whether the command was ended because the run was cancelled (`aborted` in `execCommand`), which is not a failure
+    /// of its own.
+    pub cancelled: bool,
+}
+
+/// The message of the `TaskError` a cancelled command throws.
+const ABORTED: &str = "Task aborted by earlier failure.";
+
+/// How a command that was started came to an end.
+struct Ran {
+    status: Option<ExitStatus>,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    cancelled: bool,
+}
+
+/// How often the run looks for a cancel while a command runs.
+const WATCH: Duration = Duration::from_millis(10);
+
+/// After a cancel, how long to wait for the output of a command whose group is gone: a descendant that left the group
+/// can still hold the pipes open, and a cancelled command's output is not shown.
+const OUTPUT_PATIENCE: Duration = Duration::from_millis(250);
+
+/// Starts `command` in a process group of its own, captures both streams, and waits for it. While it runs, a cancel
+/// (`observe` names the signal) is sent to every group, and the command then counts as aborted whatever it exits with.
+/// The group stays tracked until the command has closed with nothing left in it.
+fn execute(command: &mut Command, observe: &dyn Fn() -> Option<i32>) -> std::io::Result<Ran> {
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+
+    let mut child = command.spawn()?;
+    let group = i32::try_from(child.id()).unwrap_or(0);
+
+    cancel::track(group);
+
+    let (sender, receiver) = channel();
+    let pipes: [Option<Box<dyn Read + Send>>; 2] = [
+        child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+        child.stderr.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+    ];
+
+    for (which, pipe) in pipes.into_iter().enumerate() {
+        let sender = sender.clone();
+
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+
+            let _ = sender.send((which, bytes));
+        });
+    }
+
+    drop(sender);
+
+    let mut status: Option<ExitStatus> = None;
+    let mut streams: [Option<Vec<u8>>; 2] = [None, None];
+    let mut cancelled = false;
+    let mut give_up_at: Option<Instant> = None;
+
+    loop {
+        if !cancelled {
+            if let Some(signal) = observe() {
+                cancelled = true;
+
+                // The leader is ours: reap it while the groups are going down, or its zombie keeps the group alive.
+                cancel::terminate_all(signal, &mut || {
+                    if status.is_none() {
+                        status = child.try_wait().ok().flatten();
+                    }
+                });
+            }
+        }
+
+        if status.is_none() {
+            status = child.try_wait()?;
+        }
+
+        match receiver.recv_timeout(WATCH) {
+            Ok((which, bytes)) => streams[which] = Some(bytes),
+            Err(RecvTimeoutError::Timeout) => {}
+            // A reader that is gone has nothing more to say.
+            Err(RecvTimeoutError::Disconnected) => {
+                streams.iter_mut().for_each(|stream| {
+                    stream.get_or_insert_with(Vec::new);
+                });
+            }
+        }
+
+        if status.is_some() && streams.iter().all(Option::is_some) {
+            break;
+        }
+
+        if cancelled && status.is_some() && !cancel::group_exists(group) {
+            let deadline = *give_up_at.get_or_insert_with(|| Instant::now() + OUTPUT_PATIENCE);
+
+            if Instant::now() >= deadline {
+                break;
+            }
+        }
+    }
+
+    cancel::settle(group);
+
+    let [stdout, stderr] = streams;
+
+    Ok(Ran { status, stdout: stdout.unwrap_or_default(), stderr: stderr.unwrap_or_default(), cancelled })
 }
 
 /// Runs `words` (program and leading arguments) once per chunk of `files` in `cwd`, as `execCommand` does, and stops
-/// at the first chunk that fails. A failure's `text` is the message `TaskError` carries.
-pub(super) fn run(words: &[String], files: &[String], cwd: &Path, search: &OsStr) -> Outcome {
+/// at the first chunk that fails. A failure's `text` is the message `TaskError` carries. `observe` returns the signal
+/// that cancelled the run, once there is one.
+pub(super) fn run(
+    words: &[String],
+    files: &[String],
+    cwd: &Path,
+    search: &OsStr,
+    observe: &dyn Fn() -> Option<i32>,
+) -> Outcome {
     let started = Instant::now();
     let program = &words[0];
     let prefix = program.len() + words[1..].iter().map(|word| word.len() + 1).sum::<usize>();
@@ -225,21 +347,22 @@ pub(super) fn run(words: &[String], files: &[String], cwd: &Path, search: &OsStr
             text,
             failed: true,
             task_error,
+            cancelled: false,
         };
+        let aborted = || Outcome { cancelled: true, ..failure(ABORTED.to_owned(), true) };
+
+        if observe().is_some() {
+            return aborted();
+        }
+
         let Some(path) = resolve(program, search, cwd) else {
             return failure(format!("spawn {program} ENOENT"), false);
         };
 
-        let result = Command::new(&path)
-            .arg0(program)
-            .args(&words[1..])
-            .args(&chunk)
-            .current_dir(cwd)
-            .env("PATH", search)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output();
+        let result = execute(
+            Command::new(&path).arg0(program).args(&words[1..]).args(&chunk).current_dir(cwd).env("PATH", search),
+            observe,
+        );
         let output = match result {
             Ok(output) => output,
             Err(error) => {
@@ -255,6 +378,10 @@ pub(super) fn run(words: &[String], files: &[String], cwd: &Path, search: &OsStr
             }
         };
 
+        if output.cancelled {
+            return aborted();
+        }
+
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         let merged = [stdout.as_ref(), stderr.as_ref()]
@@ -268,7 +395,9 @@ pub(super) fn run(words: &[String], files: &[String], cwd: &Path, search: &OsStr
             outputs.push(merged.clone());
         }
 
-        match (output.status.code(), output.status.signal()) {
+        let status = output.status.expect("a command that was not cancelled has closed");
+
+        match (status.code(), status.signal()) {
             (Some(0), _) => {}
             (Some(code), _) => {
                 let trimmed = crate::js::trim(&merged);
@@ -290,7 +419,13 @@ pub(super) fn run(words: &[String], files: &[String], cwd: &Path, search: &OsStr
         }
     }
 
-    Outcome { duration_ms: started.elapsed().as_millis(), text: outputs.join("\n"), failed: false, task_error: false }
+    Outcome {
+        duration_ms: started.elapsed().as_millis(),
+        text: outputs.join("\n"),
+        failed: false,
+        task_error: false,
+        cancelled: false,
+    }
 }
 
 #[cfg(test)]
