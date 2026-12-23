@@ -64,7 +64,7 @@ fn every_command_builds_a_tree_clap_accepts() {
         let globals = if command.lean { &manifest.lean_global_options } else { &manifest.global_options };
         let tree = build(command, globals).unwrap_or_else(|| panic!("{} has no tree", command.path_string()));
 
-        // `positional ids are prefixed`: `dlx` has an option and a positional that are both `package`.
+        // Positional ids are prefixed: `dlx` has an option and a positional that are both `package`.
         tree.debug_assert();
     }
 }

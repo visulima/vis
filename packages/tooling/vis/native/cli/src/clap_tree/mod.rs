@@ -234,12 +234,12 @@ fn reads_differently(command: &manifest::Command, globals: &[OptionDef], tokens:
 
 /// Parses `tokens` against `command`'s tree.
 fn parse_command(command: &manifest::Command, globals: &[OptionDef], tokens: &[String]) -> Outcome {
-    let Some(tree) = build(command, globals) else { return Outcome::Decline };
-    let strict = is_strict(command);
-
     if reads_differently(command, globals, tokens) {
         return Outcome::Decline;
     }
+
+    let Some(tree) = build(command, globals) else { return Outcome::Decline };
+    let strict = is_strict(command);
 
     match matches(&tree, tokens) {
         Ok(found) if !strict || !tokens.iter().any(|token| token == "--") => Outcome::Parsed(Parsed(found)),
