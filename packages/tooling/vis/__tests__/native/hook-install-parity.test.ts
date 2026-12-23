@@ -308,6 +308,15 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             delegation(workspaceFiles({ ".vis/hooks/config.json": `${config}\n` }));
         });
 
+        it("a dispatcher directory that is a link is Node's error", () => {
+            expect.hasAssertions();
+
+            const result = delegation(workspaceFiles({ ".vis/hooks/_": { link: "../../elsewhere" }, "elsewhere/keep": "x\n" }));
+
+            expect(result.node.status).toBe(1);
+            expect(result.node.stderr).toContain("expected 'dir', got 'symlink'");
+        });
+
         it("a pre-commit that is a broken symbolic link is declined", () => {
             expect.hasAssertions();
 

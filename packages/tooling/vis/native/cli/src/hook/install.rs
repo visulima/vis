@@ -198,6 +198,15 @@ pub(super) fn plan_dispatch(cwd: &Path, directory: &str, existing: &str) -> Opti
         return None;
     }
 
+    // `ensureDirSync` of the `_` directory refuses a link or a file where it belongs, and writing through a link would put the
+    // dispatcher somewhere else.
+    match fs::symlink_metadata(top_level.join(&target)) {
+        Ok(metadata) if !metadata.is_dir() => return None,
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return None,
+    }
+
     // `dispatcherDirectories`: one checkout, the one this runs in.
     if checkout_roots(&top_level)? != [top_level.clone()] {
         return None;

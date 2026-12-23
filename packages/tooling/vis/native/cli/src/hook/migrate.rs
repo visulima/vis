@@ -32,10 +32,14 @@
 //! nothing can be handed over (Node would run it a second time and read a husky directory that may be half removed), so
 //! a failure there is a write error with the lines printed so far, which Node words as an uncaught exception.
 //!
-//! The package manager is started as Node starts it (`spawnSync` with piped streams): the same arguments, working
-//! directory and environment (Node's own startup adds `CEREBRO_OUTPUT_LEVEL` and `VIS_MONOREPO_ROOT`), a closed standard
-//! input, and at most one MiB of output between the two streams, after which it is ended with `SIGTERM` as Node ends
-//! it. The text of what it printed on stderr reaches the output only when it fails.
+//! The package manager is started as Node starts it (`spawnSync` with piped streams): the same arguments and working
+//! directory, the environment of the run with what Node's own startup adds (`CEREBRO_OUTPUT_LEVEL` and
+//! `VIS_MONOREPO_ROOT`; the launcher's own variables stay in it, as they do for every native command that runs a child),
+//! and a closed standard input. It is waited for until it has exited and both pipes are at end of file, so a process it
+//! left running in the background is waited for as well. At most one MiB of output between the two streams is kept: past
+//! it the manager is ended with `SIGTERM` and the pipes are closed, as Node does (where exactly the captured text ends
+//! depends on the size of the reads, which neither side fixes). The text of what it printed on stderr reaches the
+//! output only when it fails.
 
 use std::env;
 use std::ffi::OsString;
@@ -480,8 +484,8 @@ fn set_non_blocking(descriptor: libc::c_int) {
     }
 }
 
-/// Reads what a non-blocking pipe holds now. `false` once it is closed.
-fn drain(pipe: &mut impl Read, keep: Option<&mut Vec<u8>>, total: &mut usize) -> bool {
+/// Reads what a non-blocking pipe holds now, up to the chunk that takes `total` past `limit`. `false` once it is closed.
+fn drain(pipe: &mut impl Read, keep: Option<&mut Vec<u8>>, total: &mut usize, limit: usize) -> bool {
     let mut buffer = [0_u8; 65536];
     let mut keep = keep;
 
@@ -493,6 +497,10 @@ fn drain(pipe: &mut impl Read, keep: Option<&mut Vec<u8>>, total: &mut usize) ->
 
                 if let Some(keep) = keep.as_deref_mut() {
                     keep.extend_from_slice(&buffer[..read]);
+                }
+
+                if *total > limit {
+                    return true;
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
@@ -535,9 +543,18 @@ fn remove_husky_package(program: &str, args: &[&str], cwd: &Path, limit: usize) 
     let mut kept = Vec::new();
     let mut total = 0;
     let mut open = [true, true];
-    let mut ended = false;
+    let mut exited: Option<Option<ExitStatus>> = None;
 
+    // `spawnSync` is done when the child has exited and both pipes have reached end of file: a process the manager left
+    // running in the background, which still holds them, is waited for as well.
     let status: Option<ExitStatus> = loop {
+        if !open[0] && !open[1] {
+            break match exited {
+                Some(status) => status,
+                None => child.wait().ok(),
+            };
+        }
+
         let mut descriptors = Vec::with_capacity(2);
 
         if open[0] {
@@ -548,33 +565,29 @@ fn remove_husky_package(program: &str, args: &[&str], cwd: &Path, limit: usize) 
             descriptors.push(libc::pollfd { fd: stderr.as_raw_fd(), events: libc::POLLIN, revents: 0 });
         }
 
-        if descriptors.is_empty() {
-            break child.wait().ok();
-        }
-
         // SAFETY: `descriptors` is a valid array of `pollfd` of the length given.
         unsafe { libc::poll(descriptors.as_mut_ptr(), descriptors.len() as libc::nfds_t, 20) };
 
-        open[0] = open[0] && drain(&mut stdout, None, &mut total);
-        open[1] = open[1] && drain(&mut stderr, Some(&mut kept), &mut total);
+        open[0] = open[0] && drain(&mut stdout, None, &mut total, limit);
+        open[1] = open[1] && drain(&mut stderr, Some(&mut kept), &mut total, limit);
 
-        if total > limit && !ended {
-            ended = true;
-
+        if total > limit {
+            // Node ends the child with `SIGTERM` and closes both pipes: what has been read is what is kept.
             // SAFETY: the child is ours and has not been waited for; `kill` only sends the signal.
             unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+
+            drop(stdout);
+            drop(stderr);
+
+            break child.wait().ok();
         }
 
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                // What is left in the pipes, which is all `spawnSync` reads once the child is gone.
-                drain(&mut stdout, None, &mut total);
-                drain(&mut stderr, Some(&mut kept), &mut total);
-
-                break Some(status);
-            }
-            Ok(None) => {}
-            Err(_) => break None,
+        if exited.is_none() {
+            exited = match child.try_wait() {
+                Ok(Some(status)) => Some(Some(status)),
+                Ok(None) => None,
+                Err(_) => Some(None),
+            };
         }
     };
 
@@ -687,18 +700,20 @@ fn finish(context: &Context, plan: &Plan, out: &mut String) -> Result<(), Late> 
         format!("{VIS_HOOK_INSTALL} --hooks-dir {}", plan.directory)
     };
 
-    // The manager has just edited the file, so it is read again, with the same rules as before.
-    let present = accessible(&path).map_err(|reason| Late(format!("package.json: {reason}")))?;
+    let late = |what: &str, reason: &dyn std::fmt::Display| {
+        Late(format!("{what}: {reason} (the package manager has already run, and {}/ is still there)", plan.husky))
+    };
 
-    if present {
-        let text = read_text(&path).map_err(|reason| Late(format!("package.json: {reason}")))?;
+    // The manager has just edited the file, so it is read again, with the same rules as before.
+    if accessible(&path).map_err(|reason| late("package.json", &reason))? {
+        let text = read_text(&path).map_err(|reason| late("package.json", &reason))?;
         let cleaned = clean_scripts(&text, context.use_editorconfig, &path, &install_command)
-            .map_err(|reason| Late(format!("package.json: {reason}")))?;
+            .map_err(|reason| late("package.json", &reason))?;
 
         if let Some(cleaned) = cleaned {
-            let mut file = fs_write::open_for_write(&path).map_err(|error| Late(format!("package.json: {error}")))?;
+            let mut file = fs_write::open_for_write(&path).map_err(|error| late("package.json", &error))?;
 
-            fs_write::overwrite(&mut file, &cleaned.text).map_err(|error| Late(format!("package.json: {error}")))?;
+            fs_write::overwrite(&mut file, &cleaned.text).map_err(|error| late("package.json", &error))?;
 
             out.push_str("Updated package.json scripts:\n");
 
@@ -708,11 +723,17 @@ fn finish(context: &Context, plan: &Plan, out: &mut String) -> Result<(), Late> 
         }
     }
 
-    match fs::remove_dir_all(cwd.join(plan.husky)) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(Late(format!("{}/: {error}", plan.husky))),
-    }
+    // `rmSync(path, { force: true, recursive: true })`: a directory with all it holds, a file or a link on its own, nothing
+    // when it is not there.
+    let husky_path = cwd.join(plan.husky);
+    let removed = match fs::symlink_metadata(&husky_path) {
+        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&husky_path),
+        Ok(_) => fs::remove_file(&husky_path),
+        Err(error) if is_missing(&error) => Ok(()),
+        Err(error) => Err(error),
+    };
+
+    removed.map_err(|error| late(plan.husky, &error))?;
 
     out.push_str(&format!("Removed {}/\n", plan.husky));
 
@@ -1257,6 +1278,23 @@ mod tests {
         assert_eq!(removal("yes x | head -c 200000; sleep 5", 1000), Removal::Failed(Some(String::new())));
         // A child that is done before the signal counts as it ended.
         assert_eq!(removal("printf 'x' ; exit 0", 1000), Removal::Removed);
+    }
+
+    #[test]
+    fn a_process_the_manager_left_running_is_waited_for() {
+        assert_eq!(
+            removal("(sleep 0.3; echo late >&2) & echo early >&2; exit 1", MAX_BUFFER),
+            Removal::Failed(Some("early\nlate".into()))
+        );
+    }
+
+    #[test]
+    fn what_is_kept_ends_with_the_read_that_passed_the_limit() {
+        let Removal::Failed(Some(text)) = removal("yes x | head -c 3000000 >&2", 1000) else {
+            panic!("the manager is ended past the limit");
+        };
+
+        assert!(text.len() >= 1000 && text.len() <= 1000 + 65536, "{}", text.len());
     }
 
     #[test]
