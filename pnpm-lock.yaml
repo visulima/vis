@@ -508,6 +508,7 @@ catalogs:
       version: 4.6.7
 
 overrides:
+  domutils@<4.1.0: '>=4.1.0 <5'
   picomatch: 4.0.7
   fsevents:optional: '-'
   dtrace-provider:optional: '-'
@@ -1215,7 +1216,7 @@ importers:
         version: 6.1.1
       '@visulima/secret-scanner':
         specifier: 2.1.0
-        version: link:../secret-scanner
+        version: 2.1.0(@aws-sdk/client-sts@3.1194.0)(@azure/storage-blob@12.34.0(supports-color@7.2.0))(@grpc/grpc-js@1.14.7)(google-auth-library@11.4.1(supports-color@7.2.0))(mongodb@7.10.1(socks@2.8.11))(mysql2@3.27.0(@types/node@26.6.12))(pg@8.23.1)
       '@visulima/source-map':
         specifier: 3.0.1
         version: 3.0.1
@@ -5630,6 +5631,85 @@ packages:
       vue-tsc:
         optional: true
 
+  '@visulima/secret-scanner-binding-darwin-arm64@2.1.0':
+    resolution: {integrity: sha512-tNUEj6C6rGGL93mU2apLdO1H/92baN447JHzzJZZBYLuSSBKhYmqbZpn+tecfC4DuGk2P9ZLEYq4a8RR2AeJVg==}
+    engines: {node: ^22.14.0 || >=24.10.0}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@visulima/secret-scanner-binding-darwin-x64@2.1.0':
+    resolution: {integrity: sha512-/tFXdh9l97RVwzjZi9tyKFGgA/WcCm7iE6a9GMxY5Jl2pmi8pD/s2ogvr+XlNG85DiXDJRjCLZhTlZQ50chLOw==}
+    engines: {node: ^22.14.0 || >=24.10.0}
+    cpu: [x64]
+    os: [darwin]
+
+  '@visulima/secret-scanner-binding-linux-arm64-gnu@2.1.0':
+    resolution: {integrity: sha512-QMRKmjG8zrVFbzei1RzQB/OMBBKDruASrrbvLB9WEdistwmMkLo5Vjfw4vopu8gNAAwO53IELM570YzC09CHCw==}
+    engines: {node: ^22.14.0 || >=24.10.0}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@visulima/secret-scanner-binding-linux-arm64-musl@2.1.0':
+    resolution: {integrity: sha512-Vetk7WkLdAmbtxpSh4UwXCsOQJRp3nB22j2a+DomrwyuaZ4dt1IhOSBq+EEuYMZmwNvPdHOSUPc/XcbEGiFAuA==}
+    engines: {node: ^22.14.0 || >=24.10.0}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@visulima/secret-scanner-binding-linux-x64-gnu@2.1.0':
+    resolution: {integrity: sha512-2zfuDxyTrMNH3Fk2XiaxfDHPAUKfeh4IQziNAWpSPTCNWAOzW0No7zrO5eR8XT1OrH7oUML49SqEqDxOzZ/NBw==}
+    engines: {node: ^22.14.0 || >=24.10.0}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@visulima/secret-scanner-binding-linux-x64-musl@2.1.0':
+    resolution: {integrity: sha512-uEFhkMQGnWx2WwO2KQjupg85no+1+FY/g+8K8TNCpB3U7IwATTyvpnDLYGttw6R9RDtA+HyesD46NPnE8uImMA==}
+    engines: {node: ^22.14.0 || >=24.10.0}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@visulima/secret-scanner-binding-win32-arm64-msvc@2.1.0':
+    resolution: {integrity: sha512-zrVDnE1NREJxHauCagAJZpbF8nUtgjThg6FXuT+4eqo+l07FIX5HkRpXsS5wE57AdsvUagkF80qx9fDoLjD1fw==}
+    engines: {node: ^22.14.0 || >=24.10.0}
+    cpu: [arm64]
+    os: [win32]
+
+  '@visulima/secret-scanner-binding-win32-x64-msvc@2.1.0':
+    resolution: {integrity: sha512-77zu4yOjTpsUT8x5Dz38JY0y5xhcOe9C/J5t1yD2+4zeLIX+wt1mmpcu9CL9mFZTAvuQ4pMQnt/VMlHVwUm7xQ==}
+    engines: {node: ^22.14.0 || >=24.10.0}
+    cpu: [x64]
+    os: [win32]
+
+  '@visulima/secret-scanner@2.1.0':
+    resolution: {integrity: sha512-ISo5uDnIZU/K5rE5cbufLiIAvtC6hbmwotl8SF18CC+qgcEseprO5gihyI8/zoKQkaoXpDtEOik3FWEPMOD5rA==}
+    engines: {node: ^22.14.0 || >=24.10.0}
+    peerDependencies:
+      '@aws-sdk/client-sts': '*'
+      '@azure/storage-blob': '*'
+      '@grpc/grpc-js': '*'
+      google-auth-library: '*'
+      mongodb: '*'
+      mysql2: '*'
+      pg: '*'
+    peerDependenciesMeta:
+      '@aws-sdk/client-sts':
+        optional: true
+      '@azure/storage-blob':
+        optional: true
+      '@grpc/grpc-js':
+        optional: true
+      google-auth-library:
+        optional: true
+      mongodb:
+        optional: true
+      mysql2:
+        optional: true
+      pg:
+        optional: true
+
   '@visulima/source-map@3.0.1':
     resolution: {integrity: sha512-QUiGgpxcLrPj6AyLc0eIe/A+sVppDzex7/TR9yDMMUlt5T6dXn1ui7IfIyzbQ8gJv4cCFzqxGK3PR0p3OVZ1Ow==}
     engines: {node: ^22.14.0 || >=24.10.0}
@@ -6704,18 +6784,28 @@ packages:
     resolution: {integrity: sha512-35mSku4ZXK0vfCuHEDAwt55dg2jNajHZ1odvF+8SSr82EsZY4QmXfuWso8oEd8zRhVObSN18aM0CjSdoBX7zIw==}
     engines: {node: '>=0.10.0'}
 
-  dom-serializer@2.0.0:
-    resolution: {integrity: sha512-wIkAryiqt/nV5EQKqQpo3SToSOV9J0DnbJqwK7Wv/Trc92zIAYZ4FlMu+JPFW1DfGFt81ZTCGgDEabffXeLyJg==}
+  dom-serializer@3.2.0:
+    resolution: {integrity: sha512-qSwy2wBIDAEcElArdIvo2TIarfWJuyKrtmNFPQ43l3ADeEdvXxTcmjFKb+Xw+1ryolATMQLCsecVnypTnFeHKg==}
+    engines: {node: '>=20.19.0'}
 
   domelementtype@2.3.0:
     resolution: {integrity: sha512-OLETBj6w0OsagBwdXnPdN0cnMfF9opN69co+7ZrbfPGrdpPVNBUj02spi6B1N7wChLQiPn4CSH/zJvXw56gmHw==}
+
+  domelementtype@3.0.0:
+    resolution: {integrity: sha512-umCQid3jKbDmVjx8jGaW7uUykm4DEUeyV21hPxNMo2nV955DhUThwqyOIDtreepP31hl84X7G5U9ZfsWvIB3Pg==}
+    engines: {node: '>=20.19.0'}
 
   domhandler@5.0.3:
     resolution: {integrity: sha512-cgwlv/1iFQiFnU96XXgROh8xTeetsnJiDsTc7TYCLFd9+/WNkIqPTxiM/8pSd8VIrhXGTf1Ny1q1hquVqDJB5w==}
     engines: {node: '>= 4'}
 
-  domutils@3.2.2:
-    resolution: {integrity: sha512-6kZKyUajlDuqlHKVX1w7gyslj9MPIXzIFiz/rGu35uC1wMi+kMhQwGhl4lt9unC9Vb9INnY9Z3/ZA3+FhASLaw==}
+  domhandler@6.0.1:
+    resolution: {integrity: sha512-gYzvtM72ZtxQO0T048kd6HWSbbGCNOUwcnfQ01cqIJ4X2IYKFFHZ5mKvrQETcFXxsRObZulDaKmy//R7TPtsBg==}
+    engines: {node: '>=20.19.0'}
+
+  domutils@4.1.2:
+    resolution: {integrity: sha512-oSgrKh9KaGyxAsJSThQksmgAExC1H+pns6jiR63KYshmOIO96L5mt77RwcjsVT9SyRH/AyjLOVqORK49HQ+XAg==}
+    engines: {node: '>=20.19.0'}
 
   dot-prop@5.3.0:
     resolution: {integrity: sha512-QM8q3zDe58hqUqjraQOmzZ1LIH9SWQJTlEKCH4kJ2oQvLZk7RbQXvtDM2XEq3fwkV9CCvvH4LA0AV+ogFsBM2Q==}
@@ -6780,10 +6870,6 @@ packages:
   enhanced-resolve@5.27.3:
     resolution: {integrity: sha512-2NjfiEb9rnQdwYRribMsOKy+XV7pCs4tMw3Irqmdfw6re4dHxGdTkrbdXH54kdkOy2SOPN191ORPDpWN4K9zQQ==}
     engines: {node: '>=10.13.0'}
-
-  entities@4.5.0:
-    resolution: {integrity: sha512-V0hjH4dGPh9Ao5p0MoRY6BVqtwCjhz6vI5LT8AJ55H+4g9/4vbHx1I54fS0XuclLhDHArPQCiMjDxjaL8fPxhw==}
-    engines: {node: '>=0.12'}
 
   entities@7.0.1:
     resolution: {integrity: sha512-TWrgLOFUQTH994YUyl1yT4uyavY5nNB5muff+RtWaqNVCAK408b5ZnnbNAUEWLTCpum9w6arT70i1XdQ4UeOPA==}
@@ -14814,6 +14900,50 @@ snapshots:
       - json5
       - smol-toml
 
+  '@visulima/secret-scanner-binding-darwin-arm64@2.1.0':
+    optional: true
+
+  '@visulima/secret-scanner-binding-darwin-x64@2.1.0':
+    optional: true
+
+  '@visulima/secret-scanner-binding-linux-arm64-gnu@2.1.0':
+    optional: true
+
+  '@visulima/secret-scanner-binding-linux-arm64-musl@2.1.0':
+    optional: true
+
+  '@visulima/secret-scanner-binding-linux-x64-gnu@2.1.0':
+    optional: true
+
+  '@visulima/secret-scanner-binding-linux-x64-musl@2.1.0':
+    optional: true
+
+  '@visulima/secret-scanner-binding-win32-arm64-msvc@2.1.0':
+    optional: true
+
+  '@visulima/secret-scanner-binding-win32-x64-msvc@2.1.0':
+    optional: true
+
+  '@visulima/secret-scanner@2.1.0(@aws-sdk/client-sts@3.1194.0)(@azure/storage-blob@12.34.0(supports-color@7.2.0))(@grpc/grpc-js@1.14.7)(google-auth-library@11.4.1(supports-color@7.2.0))(mongodb@7.10.1(socks@2.8.11))(mysql2@3.27.0(@types/node@26.6.12))(pg@8.23.1)':
+    dependencies:
+      ignore: 7.0.18
+    optionalDependencies:
+      '@aws-sdk/client-sts': 3.1194.0
+      '@azure/storage-blob': 12.34.0(supports-color@7.2.0)
+      '@grpc/grpc-js': 1.14.7
+      '@visulima/secret-scanner-binding-darwin-arm64': 2.1.0
+      '@visulima/secret-scanner-binding-darwin-x64': 2.1.0
+      '@visulima/secret-scanner-binding-linux-arm64-gnu': 2.1.0
+      '@visulima/secret-scanner-binding-linux-arm64-musl': 2.1.0
+      '@visulima/secret-scanner-binding-linux-x64-gnu': 2.1.0
+      '@visulima/secret-scanner-binding-linux-x64-musl': 2.1.0
+      '@visulima/secret-scanner-binding-win32-arm64-msvc': 2.1.0
+      '@visulima/secret-scanner-binding-win32-x64-msvc': 2.1.0
+      google-auth-library: 11.4.1(supports-color@7.2.0)
+      mongodb: 7.10.1(socks@2.8.11)
+      mysql2: 3.27.0(@types/node@26.6.12)
+      pg: 8.23.1
+
   '@visulima/source-map@3.0.1':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
@@ -15677,7 +15807,7 @@ snapshots:
       boolbase: 1.0.0
       css-what: 8.1.0
       domhandler: 5.0.3
-      domutils: 3.2.2
+      domutils: 4.1.2
       nth-check: 2.1.1
 
   css-tree@2.2.1:
@@ -15802,23 +15932,29 @@ snapshots:
     dependencies:
       esutils: 2.0.3
 
-  dom-serializer@2.0.0:
+  dom-serializer@3.2.0:
     dependencies:
-      domelementtype: 2.3.0
-      domhandler: 5.0.3
-      entities: 4.5.0
+      domelementtype: 3.0.0
+      domhandler: 6.0.1
+      entities: 9.0.0
 
   domelementtype@2.3.0: {}
+
+  domelementtype@3.0.0: {}
 
   domhandler@5.0.3:
     dependencies:
       domelementtype: 2.3.0
 
-  domutils@3.2.2:
+  domhandler@6.0.1:
     dependencies:
-      dom-serializer: 2.0.0
-      domelementtype: 2.3.0
-      domhandler: 5.0.3
+      domelementtype: 3.0.0
+
+  domutils@4.1.2:
+    dependencies:
+      dom-serializer: 3.2.0
+      domelementtype: 3.0.0
+      domhandler: 6.0.1
 
   dot-prop@5.3.0:
     dependencies:
@@ -15874,8 +16010,6 @@ snapshots:
     dependencies:
       graceful-fs: 4.2.12
       tapable: 2.3.6
-
-  entities@4.5.0: {}
 
   entities@7.0.1: {}
 
@@ -17209,7 +17343,7 @@ snapshots:
     dependencies:
       domelementtype: 2.3.0
       domhandler: 5.0.3
-      domutils: 3.2.2
+      domutils: 4.1.2
       entities: 7.0.1
 
   http-cache-semantics@4.3.0: {}

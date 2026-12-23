@@ -3,7 +3,7 @@
   "dependencies": {
     "@eslint/js": "7.8.9",
     "eslint": "7.8.9",
-    "next": "1.2.3",
+    "next": "15.5.29",
     "react": "4.5.6"
   }
 }
