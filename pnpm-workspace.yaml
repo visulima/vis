@@ -745,6 +745,8 @@ minimumReleaseAgeExclude:
   - '@visulima/*'
 
 overrides:
+  # domutils <4.1.0 is quadratic on deeply nested nodes; no 3.x or 2.x release carries the fix.
+  "domutils@<4.1.0": ">=4.1.0 <5"
   # Pin the two packages we patch to a single version. Lock-file maintenance re-resolves
   # everything to the newest match, which moved picomatch to 4.0.5 and orphaned the
   # 4.0.4-keyed patch — ERR_PNPM_UNUSED_PATCH failed the job every 3 hours. Pinning also
