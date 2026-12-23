@@ -2,6 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 
 import { join } from "@visulima/path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -266,7 +267,8 @@ describe.skipIf(!addonLoads)("acquireRunLock and runStaged — the real lock", (
 
             expect(result.success).toBe(false);
             expect(ran).not.toHaveBeenCalled();
-            expect(stderr.join("")).toBe(`${busyMessage(join(gitDirectory, "vis-staged.lock"))}\n`);
+            // The renderer colours an error when the runner forces colour (CI sets FORCE_COLOR).
+            expect(stripVTControlCharacters(stderr.join(""))).toBe(`${busyMessage(join(gitDirectory, "vis-staged.lock"))}\n`);
             // The run that holds the lock is untouched.
             await expect(isFree()).resolves.toBe(false);
 
