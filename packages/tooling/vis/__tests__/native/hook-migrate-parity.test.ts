@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -18,8 +18,8 @@ import { binary, Harness, nodeEntry, workspaceFiles } from "./workspace-parity-h
  * `vis hook migrate` exists twice: the Node handler (`src/commands/hook/{handler,migrate,install}.ts`) and the native one
  * (`native/cli/src/hook/migrate.rs`), which answers the husky branch. Both run on identical repositories with a stub package
  * manager on `PATH`, and the outcome compared is what the command prints, its exit status, every file with its permission
- * bits, `core.hooksPath`, and what the stub logged: the arguments, working directory and whole environment the package
- * manager was started with. A shape the binary does not answer must be handed to Node before the package manager runs and
+ * bits, `core.hooksPath`, and what the stub logged: the arguments, working directory and environment the package
+ * manager was started with (the launcher's own variables, which every native command that runs a child leaves in, are not dumped). A shape the binary does not answer must be handed to Node before the package manager runs and
  * before it prints or changes anything (`delegation`).
  */
 
@@ -536,6 +536,8 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             ["prints white space only JavaScript trims", { STUB_EXIT: "1", STUB_STDERR_PRINTF: String.raw`\357\273\277x\302\205` }],
             ["succeeds and prints on stderr", { STUB_STDERR: "warn: deprecated" }],
             ["prints more than a MiB and is ended", { STUB_FLOOD: "1" }],
+            ["leaves a process running that prints on stderr later", { STUB_EXIT: "1", STUB_RUN: "(sleep 1; echo late >&2) &", STUB_STDERR: "early" }],
+            ["replaces the husky directory with a file", { STUB_RUN: "rm -rf .husky; echo x > .husky" }],
         ])("a package manager that %s", (_title, stub) => {
             expect.hasAssertions();
 
@@ -558,6 +560,30 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             const { nativeRoot } = parity(workspaceFiles(HUSKY_DIRECTORY), [], { stub: { STUB_EXIT: "1" } });
 
             expect(existsSync(join(nativeRoot, ".husky"))).toBe(false);
+        });
+    });
+
+    describe("a package manager that fills stderr", () => {
+        it("is ended past a MiB, and what it printed is kept up to there", () => {
+            expect.hasAssertions();
+
+            // Where Node's captured text ends depends on the size of its reads, so only the bound is compared.
+            const [, nativeRoot] = harness.pair(workspaceFiles(HUSKY_DIRECTORY));
+
+            prepare(nativeRoot, {});
+
+            // The warning holds more than a MiB, which the harness's own `spawnSync` would cut off.
+            const native = spawnSync(binary as string, ["hook", "migrate"], {
+                cwd: nativeRoot,
+                encoding: "utf8",
+                env: Harness.environment({ ...ISOLATED_GIT, PATH: `${bindir}${delimiter}${process.env["PATH"]}`, STUB_EXIT: "1", STUB_LOG: newLog(), STUB_RUN: "yes x | head -c 3000000 >&2" }),
+                maxBuffer: 16 * 1024 * 1024,
+            });
+
+            expect(native.status).toBe(0);
+            expect(native.stdout).toContain("Warning: failed to remove husky via pnpm (x\nx");
+            expect(native.stdout.length).toBeGreaterThan(1_000_000);
+            expect(native.stdout.length).toBeLessThan(1_300_000);
         });
     });
 
@@ -754,6 +780,21 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect.hasAssertions();
 
             delegation(workspaceFiles({ ".config/husky/pre-commit": "x\n" }), ["--hooks-dir", directory]);
+        });
+
+        it("a dispatcher directory that is a link: Node refuses it, and writing through it would put the dispatcher elsewhere", () => {
+            expect.hasAssertions();
+
+            const result = delegation(workspaceFiles({ ...HUSKY_DIRECTORY, ".vis/hooks/_": { link: "../../elsewhere" }, "elsewhere/keep": "x\n" }));
+
+            expect(result.node.status).toBe(1);
+            expect(result.node.stderr).toContain("expected 'dir', got 'symlink'");
+        });
+
+        it("a dispatcher directory that is a file", () => {
+            expect.hasAssertions();
+
+            delegation(workspaceFiles({ ...HUSKY_DIRECTORY, ".vis/hooks/_": "file" }));
         });
 
         it("a pre-1.0 .vis-hooks directory is moved by Node", () => {

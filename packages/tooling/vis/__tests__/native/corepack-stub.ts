@@ -53,6 +53,7 @@ const corepackStubSource = (sink: "log" | "stdout"): string => {
  * same dump as the `corepack` stub (arguments, working directory, sorted environment) appended to `$STUB_LOG`, and knobs
  * for what the manager does next. `STUB_WRITE_PACKAGE` replaces `package.json` (a manager edits it), `STUB_FLOOD` prints
  * two MiB on stdout, `STUB_STDERR_PRINTF` prints a `printf` format on stderr (for bytes that are not UTF-8),
+ * `STUB_RUN` is shell text the stub evaluates (a process left in the background, a directory replaced by a file),
  * `STUB_STDERR` and `STUB_STDOUT` print a line, and `STUB_EXIT` is the exit status.
  */
 const packageManagerStubSource = (name: string): string =>
@@ -64,6 +65,7 @@ const packageManagerStubSource = (name: string): string =>
         `  env | grep -Ev '^(${NOT_DUMPED.join("|")})=' | sort`,
         '} >> "$STUB_LOG"',
         'if [ -n "$STUB_WRITE_PACKAGE" ]; then printf \'%s\' "$STUB_WRITE_PACKAGE" > package.json; fi',
+        'if [ -n "$STUB_RUN" ]; then eval "$STUB_RUN"; fi',
         'if [ -n "$STUB_FLOOD" ]; then yes x | head -c 2097152; fi',
         'if [ -n "$STUB_STDERR_PRINTF" ]; then printf "$STUB_STDERR_PRINTF" >&2; fi',
         'if [ -n "$STUB_STDERR" ]; then echo "$STUB_STDERR" >&2; fi',
