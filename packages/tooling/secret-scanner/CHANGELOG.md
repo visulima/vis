@@ -1,3 +1,13 @@
+## @visulima/secret-scanner [2.1.1](https://github.com/visulima/vis/compare/@visulima/secret-scanner@2.1.0...@visulima/secret-scanner@2.1.1) (2026-12-23)
+
+### Bug Fixes
+
+* **deps:** update dependencies, clear audit findings and pin patched Node releases ([#429](https://github.com/visulima/vis/issues/429)) ([ae1091f](https://github.com/visulima/vis/commit/ae1091fa30c36369034729405631519cc7502e4f))
+
+### Code Refactoring
+
+* **native:** move task-runner, secret-scanner and package-manager logic into napi-free core crates ([#102](https://github.com/visulima/vis/issues/102)) ([8440280](https://github.com/visulima/vis/commit/84402805dc753dfd501ff92e6f6eff82bc008ae5))
+
 ## @visulima/secret-scanner [2.1.0](https://github.com/visulima/vis/compare/@visulima/secret-scanner@2.0.3...@visulima/secret-scanner@2.1.0) (2026-11-03)
 
 ### Features
