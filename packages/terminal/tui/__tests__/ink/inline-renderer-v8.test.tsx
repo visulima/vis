@@ -1,4 +1,5 @@
-import delay from "delay";
+import { setTimeout as delay } from "node:timers/promises";
+
 import type { ReactNode } from "react";
 import { memo, startTransition, Suspense, useEffect } from "react";
 import { describe, expect, it } from "vitest";

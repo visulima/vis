@@ -1,7 +1,6 @@
 // The TypeScript implementation of the task graph and its utilities as they were before the graph work moved to the
 // native addon, kept as the oracle `task-graph-parity.test.ts` compares the native path against. Not used at runtime.
 /* eslint-disable */
-import type { TaskGraph } from "../../../src/types";
 
 /**
  * Finds a single cycle in the task graph, if one exists.

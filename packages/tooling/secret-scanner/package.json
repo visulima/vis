@@ -83,7 +83,7 @@
         "test:watch": "vitest"
     },
     "dependencies": {
-        "ignore": "^7.0.12"
+        "ignore": "^7.0.18"
     },
     "devDependencies": {
         "@anolilab/eslint-config": "catalog:lint",
@@ -156,14 +156,14 @@
         }
     },
     "optionalDependencies": {
-        "@visulima/secret-scanner-binding-darwin-arm64": "workspace:*",
-        "@visulima/secret-scanner-binding-darwin-x64": "workspace:*",
-        "@visulima/secret-scanner-binding-linux-arm64-gnu": "workspace:*",
-        "@visulima/secret-scanner-binding-linux-arm64-musl": "workspace:*",
-        "@visulima/secret-scanner-binding-linux-x64-gnu": "workspace:*",
-        "@visulima/secret-scanner-binding-linux-x64-musl": "workspace:*",
-        "@visulima/secret-scanner-binding-win32-arm64-msvc": "workspace:*",
-        "@visulima/secret-scanner-binding-win32-x64-msvc": "workspace:*"
+        "@visulima/secret-scanner-binding-darwin-arm64": "workspace:^0.0.0-alpha.0",
+        "@visulima/secret-scanner-binding-darwin-x64": "workspace:^0.0.0-alpha.0",
+        "@visulima/secret-scanner-binding-linux-arm64-gnu": "workspace:^0.0.0-alpha.0",
+        "@visulima/secret-scanner-binding-linux-arm64-musl": "workspace:^0.0.0-alpha.0",
+        "@visulima/secret-scanner-binding-linux-x64-gnu": "workspace:^0.0.0-alpha.0",
+        "@visulima/secret-scanner-binding-linux-x64-musl": "workspace:^0.0.0-alpha.0",
+        "@visulima/secret-scanner-binding-win32-arm64-msvc": "workspace:^0.0.0-alpha.0",
+        "@visulima/secret-scanner-binding-win32-x64-msvc": "workspace:^0.0.0-alpha.0"
     },
     "engines": {
         "node": "^22.14.0 || >=24.10.0"

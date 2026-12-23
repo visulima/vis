@@ -1,5 +1,6 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import { strip as stripAnsi } from "@visulima/ansi";
-import delay from "delay";
 import React from "react";
 import { describe, expect, it } from "vitest";
 

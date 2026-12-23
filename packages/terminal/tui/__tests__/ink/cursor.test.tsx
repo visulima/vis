@@ -1,5 +1,6 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import { cursorTo } from "@visulima/ansi";
-import delay from "delay";
 import { act, Suspense, useEffect, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 

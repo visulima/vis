@@ -11,7 +11,6 @@ import { dirname, join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import type { NativeRunProject } from "../../index";
 import { nativeRunLookupEntry, nativeRunTaskKeys } from "../../index.js";
 import { Cache } from "../../src/cache";
 import { EmptyLifeCycle } from "../../src/life-cycle";

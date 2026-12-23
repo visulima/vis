@@ -100,7 +100,7 @@
         "@napi-rs/cli": "catalog:dev",
         "@secretlint/secretlint-rule-preset-recommend": "catalog:lint",
         "@semantic-release/exec": "catalog:dev",
-        "@shared/xxh3": "workspace:*",
+        "@shared/xxh3": "workspace:^0.0.0",
         "@total-typescript/ts-reset": "catalog:dev",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:dev",
@@ -132,14 +132,14 @@
         }
     },
     "optionalDependencies": {
-        "@visulima/task-runner-binding-darwin-arm64": "workspace:*",
-        "@visulima/task-runner-binding-darwin-x64": "workspace:*",
-        "@visulima/task-runner-binding-linux-arm64-gnu": "workspace:*",
-        "@visulima/task-runner-binding-linux-arm64-musl": "workspace:*",
-        "@visulima/task-runner-binding-linux-x64-gnu": "workspace:*",
-        "@visulima/task-runner-binding-linux-x64-musl": "workspace:*",
-        "@visulima/task-runner-binding-win32-arm64-msvc": "workspace:*",
-        "@visulima/task-runner-binding-win32-x64-msvc": "workspace:*"
+        "@visulima/task-runner-binding-darwin-arm64": "workspace:^1.0.0-alpha.3",
+        "@visulima/task-runner-binding-darwin-x64": "workspace:^1.0.0-alpha.3",
+        "@visulima/task-runner-binding-linux-arm64-gnu": "workspace:^1.0.0-alpha.3",
+        "@visulima/task-runner-binding-linux-arm64-musl": "workspace:^1.0.0-alpha.3",
+        "@visulima/task-runner-binding-linux-x64-gnu": "workspace:^1.0.0-alpha.3",
+        "@visulima/task-runner-binding-linux-x64-musl": "workspace:^1.0.0-alpha.3",
+        "@visulima/task-runner-binding-win32-arm64-msvc": "workspace:^1.0.0-alpha.3",
+        "@visulima/task-runner-binding-win32-x64-msvc": "workspace:^1.0.0-alpha.3"
     },
     "engines": {
         "node": "^22.14.0 || >=24.10.0"
