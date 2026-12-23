@@ -1,6 +1,6 @@
 import { PassThrough } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 
-import delay from "delay";
 import { useEffect, useRef } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 

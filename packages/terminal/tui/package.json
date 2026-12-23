@@ -345,7 +345,6 @@
         "cli-boxes": "catalog:prod",
         "code-excerpt": "catalog:prod",
         "conventional-changelog-conventionalcommits": "catalog:dev",
-        "delay": "catalog:dev",
         "esbuild": "catalog:build",
         "eslint": "catalog:lint",
         "eslint-plugin-jsx-a11y": "catalog:lint",

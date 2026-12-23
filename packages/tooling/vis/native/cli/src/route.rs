@@ -149,6 +149,7 @@ static ROUTES: &[Route] = &[
     answers(&["docker", "init"], crate::docker_init::run),
     #[cfg(unix)]
     answers(&["docker", "prune"], crate::docker_prune::run),
+    #[cfg(unix)]
     answers(&["advisories", "prune"], crate::advisories_prune::run),
     #[cfg(unix)]
     answers(&["hook", "add"], crate::hook::add::run),

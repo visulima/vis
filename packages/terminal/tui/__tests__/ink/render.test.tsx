@@ -3,11 +3,11 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import process from "node:process";
 import { Writable } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 import url from "node:url";
 
 import { clearScreenAndHomeCursor, eraseLines, eraseScreenAndScrollback, resetTerminal, strip as stripAnsi } from "@visulima/ansi";
 import { boxen } from "@visulima/boxen";
-import delay from "delay";
 import type { ReactElement } from "react";
 import { PureComponent, useEffect, useState } from "react";
 import { describe, expect, it } from "vitest";
