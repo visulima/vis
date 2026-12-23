@@ -46,7 +46,7 @@
 
 use std::io::{self, IoSliceMut, Read};
 use std::os::fd::AsFd;
-use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::io::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -421,9 +421,7 @@ fn accept_and_recv_fd(listener: &OwnedFd, guard: &mut ChildGuard<'_>) -> io::Res
         }
     }
 
-    let conn = accept(listener.as_raw_fd()).map_err(to_io)?;
-    // SAFETY: accept returns an owned fd on success.
-    let conn_owned = unsafe { OwnedFd::from_raw_fd(conn) };
+    let conn_owned = accept(listener).map_err(to_io)?;
 
     // recvmsg with a single SCM_RIGHTS-sized cmsg buffer. nix
     // handles the buffer alignment + cmsg framing for us — the

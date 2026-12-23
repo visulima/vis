@@ -9,7 +9,7 @@ import { Box as TuiBox } from "@visulima/tui/components/box";
 import { Text as TuiText } from "@visulima/tui/components/text";
 import { Box as InkBox, render as inkRender, Text as InkText } from "ink";
 import React from "react";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 const createMockStdout = () => {
     const stream = new PassThrough() as NodeJS.WriteStream;
@@ -153,48 +153,60 @@ const renderOptions = { exitOnCtrlC: false, patchConsole: false };
 
 describe("render (mount + first paint)", () => {
     describe("Simple component", () => {
-        bench("@visulima/tui", () => {
-            const stdout = createMockStdout();
-            const inst = tuiRender(React.createElement(TuiSimpleApp), { ...renderOptions, stdout });
+        test("@visulima/tui", async ({ bench }) => {
+            await bench("@visulima/tui", () => {
+                const stdout = createMockStdout();
+                const inst = tuiRender(React.createElement(TuiSimpleApp), { ...renderOptions, stdout });
 
-            inst.unmount();
+                inst.unmount();
+            }).run();
         });
 
-        bench.skipIf(process.env.CODSPEED_ENV)("ink", () => {
-            const stdout = createMockStdout();
-            const inst = inkRender(React.createElement(InkSimpleApp), { ...renderOptions, stdout });
+        test.skipIf(process.env.CODSPEED_ENV)("ink", async ({ bench }) => {
+            await bench("ink", () => {
+                const stdout = createMockStdout();
+                const inst = inkRender(React.createElement(InkSimpleApp), { ...renderOptions, stdout });
 
-            inst.unmount();
+                inst.unmount();
+            }).run();
         });
 
-        bench.skipIf(process.env.CODSPEED_ENV)("@jrichman/ink", () => {
-            const stdout = createMockStdout();
-            const inst = jrInkRender(React.createElement(JrInkSimpleApp), { ...renderOptions, stdout });
+        test.skipIf(process.env.CODSPEED_ENV)("@jrichman/ink", async ({ bench }) => {
+            await bench("@jrichman/ink", () => {
+                const stdout = createMockStdout();
+                const inst = jrInkRender(React.createElement(JrInkSimpleApp), { ...renderOptions, stdout });
 
-            inst.unmount();
+                inst.unmount();
+            }).run();
         });
     });
 
     describe("Dashboard (borders + multi-panel)", () => {
-        bench("@visulima/tui", () => {
-            const stdout = createMockStdout();
-            const inst = tuiRender(React.createElement(TuiDashboardApp), { ...renderOptions, stdout });
+        test("@visulima/tui", async ({ bench }) => {
+            await bench("@visulima/tui", () => {
+                const stdout = createMockStdout();
+                const inst = tuiRender(React.createElement(TuiDashboardApp), { ...renderOptions, stdout });
 
-            inst.unmount();
+                inst.unmount();
+            }).run();
         });
 
-        bench.skipIf(process.env.CODSPEED_ENV)("ink", () => {
-            const stdout = createMockStdout();
-            const inst = inkRender(React.createElement(InkDashboardApp), { ...renderOptions, stdout });
+        test.skipIf(process.env.CODSPEED_ENV)("ink", async ({ bench }) => {
+            await bench("ink", () => {
+                const stdout = createMockStdout();
+                const inst = inkRender(React.createElement(InkDashboardApp), { ...renderOptions, stdout });
 
-            inst.unmount();
+                inst.unmount();
+            }).run();
         });
 
-        bench.skipIf(process.env.CODSPEED_ENV)("@jrichman/ink", () => {
-            const stdout = createMockStdout();
-            const inst = jrInkRender(React.createElement(JrInkDashboardApp), { ...renderOptions, stdout });
+        test.skipIf(process.env.CODSPEED_ENV)("@jrichman/ink", async ({ bench }) => {
+            await bench("@jrichman/ink", () => {
+                const stdout = createMockStdout();
+                const inst = jrInkRender(React.createElement(JrInkDashboardApp), { ...renderOptions, stdout });
 
-            inst.unmount();
+                inst.unmount();
+            }).run();
         });
     });
 });
@@ -205,9 +217,8 @@ describe("render (rerender)", () => {
         const tuiInst = tuiRender(React.createElement(TuiSimpleApp), { ...renderOptions, stdout: tuiStdout });
         let tuiFrame = 0;
 
-        bench(
-            "@visulima/tui",
-            () => {
+        test("@visulima/tui", async ({ bench }) => {
+            await bench("@visulima/tui", () => {
                 tuiInst.rerender(
                     React.createElement(
                         TuiBox,
@@ -216,17 +227,15 @@ describe("render (rerender)", () => {
                         React.createElement(TuiText, {}, `Counter: ${++tuiFrame}`),
                     ),
                 );
-            },
-            { teardown: () => tuiInst.unmount() },
-        );
+            }).run({ teardown: () => tuiInst.unmount() });
+        });
 
         const inkStdout = createMockStdout();
         const inkInst = inkRender(React.createElement(InkSimpleApp), { ...renderOptions, stdout: inkStdout });
         let inkFrame = 0;
 
-        bench.skipIf(process.env.CODSPEED_ENV)(
-            "ink",
-            () => {
+        test.skipIf(process.env.CODSPEED_ENV)("ink", async ({ bench }) => {
+            await bench("ink", () => {
                 inkInst.rerender(
                     React.createElement(
                         InkBox,
@@ -235,21 +244,19 @@ describe("render (rerender)", () => {
                         React.createElement(InkText, {}, `Counter: ${++inkFrame}`),
                     ),
                 );
-            },
-            {
+            }).run({
                 teardown: () => {
                     inkInst.unmount();
                 },
-            },
-        );
+            });
+        });
 
         const jrStdout = createMockStdout();
         const jrInst = jrInkRender(React.createElement(JrInkSimpleApp), { ...renderOptions, stdout: jrStdout });
         let jrFrame = 0;
 
-        bench.skipIf(process.env.CODSPEED_ENV)(
-            "@jrichman/ink",
-            () => {
+        test.skipIf(process.env.CODSPEED_ENV)("@jrichman/ink", async ({ bench }) => {
+            await bench("@jrichman/ink", () => {
                 jrInst.rerender(
                     React.createElement(
                         JrInkBox,
@@ -258,12 +265,11 @@ describe("render (rerender)", () => {
                         React.createElement(JrInkText, {}, `Counter: ${++jrFrame}`),
                     ),
                 );
-            },
-            {
+            }).run({
                 teardown: () => {
                     jrInst.unmount();
                 },
-            },
-        );
+            });
+        });
     });
 });

@@ -1,5 +1,5 @@
 /* eslint-disable import/no-extraneous-dependencies */
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { StyledLine } from "../src/ink/styled-line";
 
@@ -60,36 +60,48 @@ describe("StyledLine per-character span lookup", () => {
     describe("80 cols, 40 spans", () => {
         const line = buildLine(80, 40);
 
-        bench("getSpan() per char (linear scan)", () => {
-            sumWidthsLinearScan(line);
+        test("getSpan() per char (linear scan)", async ({ bench }) => {
+            await bench("getSpan() per char (linear scan)", () => {
+                sumWidthsLinearScan(line);
+            }).run();
         });
 
-        bench("monotonic span cursor", () => {
-            sumWidthsCursor(line);
+        test("monotonic span cursor", async ({ bench }) => {
+            await bench("monotonic span cursor", () => {
+                sumWidthsCursor(line);
+            }).run();
         });
     });
 
     describe("200 cols, 100 spans", () => {
         const line = buildLine(200, 100);
 
-        bench("getSpan() per char (linear scan)", () => {
-            sumWidthsLinearScan(line);
+        test("getSpan() per char (linear scan)", async ({ bench }) => {
+            await bench("getSpan() per char (linear scan)", () => {
+                sumWidthsLinearScan(line);
+            }).run();
         });
 
-        bench("monotonic span cursor", () => {
-            sumWidthsCursor(line);
+        test("monotonic span cursor", async ({ bench }) => {
+            await bench("monotonic span cursor", () => {
+                sumWidthsCursor(line);
+            }).run();
         });
     });
 
     describe("500 cols, 250 spans", () => {
         const line = buildLine(500, 250);
 
-        bench("getSpan() per char (linear scan)", () => {
-            sumWidthsLinearScan(line);
+        test("getSpan() per char (linear scan)", async ({ bench }) => {
+            await bench("getSpan() per char (linear scan)", () => {
+                sumWidthsLinearScan(line);
+            }).run();
         });
 
-        bench("monotonic span cursor", () => {
-            sumWidthsCursor(line);
+        test("monotonic span cursor", async ({ bench }) => {
+            await bench("monotonic span cursor", () => {
+                sumWidthsCursor(line);
+            }).run();
         });
     });
 });

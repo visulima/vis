@@ -1,17 +1,20 @@
 name: "Preview Release"
 
 on: # yamllint disable-line rule:truthy
-    pull_request:
-        branches:
-            - "main"
+    # Called by build-native.yml for pull requests to main, once its binaries are built.
+    workflow_call: # yamllint disable-line rule:empty-values
+        inputs:
+            native-run-id:
+                description: "Build Native run to take the binaries from."
+                required: true
+                type: "string"
 
 permissions:
     contents: "read" # to fetch code (actions/checkout)
 
-# Preview builds wait on Build Native and can run for many minutes; a new push
-# to the same PR should supersede the in-flight preview rather than stack on it.
+# A new push to the same PR should supersede the in-flight preview rather than stack on it.
 concurrency:
-    group: "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+    group: "preview-release-${{ github.event.pull_request.number || github.ref }}"
     cancel-in-progress: true
 
 env:
@@ -25,10 +28,7 @@ jobs:
         # false) or write the PR comment, so they'd only fail.
         if: "github.repository == 'visulima/vis' && github.event.pull_request.head.repo.full_name == github.repository"
         runs-on: "ubuntu-latest"
-        # Wait-for-Build-Native can burn up to 55 min when runner queues
-        # back up; the publish step is fast (~3 min). 75 absorbs both
-        # with cushion.
-        timeout-minutes: 115
+        timeout-minutes: 30
         permissions:
             # pkg-pr-new publish only writes a PR comment — it does not push commits.
             contents: "read"
@@ -38,7 +38,7 @@ jobs:
 
         steps:
             - name: "Harden Runner"
-              uses: "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              uses: "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               with:
                   egress-policy: "audit"
 
@@ -60,28 +60,22 @@ jobs:
 
             - name: "Setup resources and environment"
               id: "setup"
-              uses: "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              uses: "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
               with:
-                  node-version: "24"
+                  node-version: "24.24.0"
                   install-node-gyp: "true"
                   cache-prefix: "preview-release"
                   # TODO: re-enable once pnpm/npm audit works with unpublished @visulima/task-runner-binding-* packages and pnpm registry config
                   run-signatures-audit: false
                   run-npm-audit: false
 
-            # Publish only after every target of this commit's Build Native run has
-            # finished, with the same loaders, binaries and sidecars a release ships.
+            # Publish with the same loaders, binaries and sidecars a release ships.
             # Any missing artifact fails the job; a preview with a missing binary would
             # be a broken package.
-            - name: "Wait for Build Native"
-              uses: "./.github/actions/wait-for-native-build"
-              with:
-                  ref: "${{ github.event.pull_request.head.sha }}"
-                  github-token: "${{ secrets.GITHUB_TOKEN }}"
-
             - name: "Native release artifacts"
               uses: "./.github/actions/native-release-artifacts"
               with:
+                  run-id: "${{ inputs.native-run-id }}"
                   ref: "${{ github.event.pull_request.head.sha }}"
                   github-token: "${{ secrets.GITHUB_TOKEN }}"
 

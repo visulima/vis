@@ -10,50 +10,16 @@ name: "Install smoke"
 
 on: # yamllint disable-line rule:truthy
     workflow_dispatch: # yamllint disable-line rule:empty-values
-    pull_request:
-        types: ["opened", "synchronize", "reopened"]
-        # Build Native only runs for PRs to these branches, so there is no native build to wait for elsewhere.
-        branches:
-            - "main"
-            - "next"
-        paths:
-            - "packages/tooling/vis/bin/**"
-            - "packages/tooling/vis/npm/**"
-            - "packages/tooling/vis/index.js"
-            - "packages/tooling/vis/package.json"
-            - "packages/tooling/vis/scripts/install-native.cjs"
-            - "packages/tooling/vis/scripts/install-smoke.mjs"
-            - "packages/tooling/vis/native/cli/**"
-            - "packages/tooling/vis/src/runtime/runtime-diagnostics.ts"
-            - "packages/tooling/vis/src/cache/doctor-cache.ts"
-            - "packages/tooling/vis-mcp/**"
-            - ".github/actions/wait-for-native-build/**"
-            - ".github/actions/native-release-artifacts/**"
-            - ".github/actions/native-test-artifacts/**"
-            - ".github/workflows/build-native.yml"
-            - ".github/workflows/install-smoke.yml"
-    push:
-        branches:
-            - "main"
-        paths:
-            - "packages/tooling/vis/bin/**"
-            - "packages/tooling/vis/npm/**"
-            - "packages/tooling/vis/index.js"
-            - "packages/tooling/vis/package.json"
-            - "packages/tooling/vis/scripts/install-native.cjs"
-            - "packages/tooling/vis/scripts/install-smoke.mjs"
-            - "packages/tooling/vis/native/cli/**"
-            - "packages/tooling/vis/src/runtime/runtime-diagnostics.ts"
-            - "packages/tooling/vis/src/cache/doctor-cache.ts"
-            - "packages/tooling/vis-mcp/**"
-            - ".github/actions/wait-for-native-build/**"
-            - ".github/actions/native-release-artifacts/**"
-            - ".github/actions/native-test-artifacts/**"
-            - ".github/workflows/build-native.yml"
-            - ".github/workflows/install-smoke.yml"
+    # Called by build-native.yml once the binaries of its run are built.
+    workflow_call: # yamllint disable-line rule:empty-values
+        inputs:
+            native-run-id:
+                description: "Build Native run to take the binaries from."
+                required: true
+                type: "string"
 
 concurrency:
-    group: "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+    group: "install-smoke-${{ github.event.pull_request.number || github.ref }}"
     cancel-in-progress: true
 
 permissions:
@@ -67,7 +33,7 @@ jobs:
         # Fork PRs are skipped: the artifact download only accepts runs from this repository.
         if: "github.repository == 'visulima/vis' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"
         runs-on: "${{ matrix.os }}"
-        # Above the 80-minute native-build wait, plus artifact download, the build and the package-manager rows.
+        # Above the 80-minute native-build wait of a manual run, plus artifact download, the build and the package-manager rows.
         timeout-minutes: 120
         strategy:
             fail-fast: false
@@ -78,7 +44,7 @@ jobs:
         steps:
             - name: "Harden Runner"
               if: "runner.os == 'Linux'"
-              uses: "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              uses: "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
               with:
                   egress-policy: "audit"
 
@@ -88,9 +54,9 @@ jobs:
                   persist-credentials: false
 
             - name: "Setup resources and environment"
-              uses: "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              uses: "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
               with:
-                  node-version: "24"
+                  node-version: "24.24.0"
                   install-node-gyp: "true"
                   cache-prefix: "install-smoke"
                   skip-playwright: "true"
@@ -99,6 +65,7 @@ jobs:
                   run-npm-audit: false
 
             - name: "Wait for Build Native"
+              if: "inputs.native-run-id == ''"
               uses: "./.github/actions/wait-for-native-build"
               with:
                   ref: "${{ github.event.pull_request.head.sha || github.sha }}"
@@ -109,6 +76,7 @@ jobs:
             - name: "Native release artifacts"
               uses: "./.github/actions/native-release-artifacts"
               with:
+                  run-id: "${{ inputs.native-run-id }}"
                   ref: "${{ github.event.pull_request.head.sha || github.sha }}"
                   github-token: "${{ secrets.GITHUB_TOKEN }}"
 

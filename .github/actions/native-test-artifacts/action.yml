@@ -3,13 +3,17 @@ description: >-
     Wait for the Build Native workflow of a commit, download its host-matching
     native bindings and distribute them into the package roots, so suites that
     load a compiled binding (secret-scanner, task-runner, tui, vis) run against it
-    instead of skipping. Shared by the PR test legs (`test.yml`) and the coverage
+    instead of skipping. Shared by the Test job (`build-native.yml`) and the coverage
     baseline (`coverage-baseline.yml`), so both measure the same thing.
 
 inputs:
     ref:
         description: "Commit whose Build Native run to wait for and download from."
         required: true
+    run-id:
+        description: "Build Native run to download from. Jobs of that run pass their own github.run_id; others leave it empty and are matched by commit."
+        required: false
+        default: ""
     github-token:
         description: "Token for the check-run / artifact API calls (secrets.GITHUB_TOKEN)."
         required: true
@@ -18,6 +22,7 @@ runs:
     using: "composite"
     steps:
         - name: "Wait for Build Native"
+          if: "inputs.run-id == ''"
           uses: "./.github/actions/wait-for-native-build"
           with:
               ref: "${{ inputs.ref }}"
@@ -37,7 +42,12 @@ runs:
           uses: "dawidd6/action-download-artifact@a92c7ae74cf1df8810783758581e485ac3aaa309" # v28
           with:
               workflow: "build-native.yml"
-              commit: "${{ inputs.ref }}"
+              commit: "${{ inputs.run-id == '' && inputs.ref || '' }}"
+              run_id: "${{ inputs.run-id }}"
+              # The gate proves the artifacts exist. The run itself also carries Test,
+              # Preview Release and Install smoke, so it may still be going or have failed there.
+              workflow_conclusion: ""
+              search_artifacts: true
               name: "bindings-(.+)"
               name_is_regexp: true
               path: "${{ runner.temp }}/native-artifacts"
@@ -59,7 +69,12 @@ runs:
           uses: "dawidd6/action-download-artifact@a92c7ae74cf1df8810783758581e485ac3aaa309" # v28
           with:
               workflow: "build-native.yml"
-              commit: "${{ inputs.ref }}"
+              commit: "${{ inputs.run-id == '' && inputs.ref || '' }}"
+              run_id: "${{ inputs.run-id }}"
+              # The gate proves the artifacts exist. The run itself also carries Test,
+              # Preview Release and Install smoke, so it may still be going or have failed there.
+              workflow_conclusion: ""
+              search_artifacts: true
               name: "bindings-(.+)"
               name_is_regexp: true
               path: "${{ runner.temp }}/native-artifacts"

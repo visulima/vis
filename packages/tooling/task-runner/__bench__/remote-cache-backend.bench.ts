@@ -26,7 +26,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, beforeAll, bench, describe } from "vitest";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
 import { containsByTaskHash, retrieveByTaskHash, storeByTaskHash } from "../src/backends/hash-bridge";
 import { HttpRemoteCache } from "../src/backends/http";
@@ -166,16 +166,20 @@ describe("http backend - HEAD probe", () => {
         await closeMockServer(handle.server);
     });
 
-    bench("containsAction (hit)", async () => {
-        const cache = new HttpRemoteCache({ url: handle.url });
+    test("containsAction (hit)", async ({ bench }) => {
+        await bench("containsAction (hit)", async () => {
+            const cache = new HttpRemoteCache({ url: handle.url });
 
-        await containsByTaskHash(cache, "hit-hash");
+            await containsByTaskHash(cache, "hit-hash");
+        }).run();
     });
 
-    bench("containsAction (miss)", async () => {
-        const cache = new HttpRemoteCache({ url: handle.url });
+    test("containsAction (miss)", async ({ bench }) => {
+        await bench("containsAction (miss)", async () => {
+            const cache = new HttpRemoteCache({ url: handle.url });
 
-        await containsByTaskHash(cache, "miss-hash");
+            await containsByTaskHash(cache, "miss-hash");
+        }).run();
     });
 });
 
@@ -198,16 +202,20 @@ describe("http backend - storeAction", () => {
         await rm(largeCacheDir, { force: true, recursive: true });
     });
 
-    bench("storeAction (1KB payload)", async () => {
-        const cache = new HttpRemoteCache({ url: handle.url });
+    test("storeAction (1KB payload)", async ({ bench }) => {
+        await bench("storeAction (1KB payload)", async () => {
+            const cache = new HttpRemoteCache({ url: handle.url });
 
-        await storeByTaskHash(cache, "small-hash", smallCacheDir);
+            await storeByTaskHash(cache, "small-hash", smallCacheDir);
+        }).run();
     });
 
-    bench("storeAction (1MB payload)", async () => {
-        const cache = new HttpRemoteCache({ url: handle.url });
+    test("storeAction (1MB payload)", async ({ bench }) => {
+        await bench("storeAction (1MB payload)", async () => {
+            const cache = new HttpRemoteCache({ url: handle.url });
 
-        await storeByTaskHash(cache, "large-hash", largeCacheDir);
+            await storeByTaskHash(cache, "large-hash", largeCacheDir);
+        }).run();
     });
 });
 
@@ -236,22 +244,26 @@ describe("http backend - retrieveAction", () => {
         await rm(restoreDir, { force: true, recursive: true });
     });
 
-    bench("retrieveAction (16KB hit, fresh local)", async () => {
-        // Use a unique-per-iteration directory so we always exercise the
-        // full extract path (cache.get short-circuits if the entry is
-        // already on disk).
-        // eslint-disable-next-line sonarjs/pseudo-random
-        const target = join(restoreDir, `iter-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
+    test("retrieveAction (16KB hit, fresh local)", async ({ bench }) => {
+        await bench("retrieveAction (16KB hit, fresh local)", async () => {
+            // Use a unique-per-iteration directory so we always exercise the
+            // full extract path (cache.get short-circuits if the entry is
+            // already on disk).
+            // eslint-disable-next-line sonarjs/pseudo-random
+            const target = join(restoreDir, `iter-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
 
-        await mkdir(target, { recursive: true });
-        const downloader = new HttpRemoteCache({ localCasRoot: target, url: handle.url });
+            await mkdir(target, { recursive: true });
+            const downloader = new HttpRemoteCache({ localCasRoot: target, url: handle.url });
 
-        await retrieveByTaskHash(downloader, "round-trip", target);
+            await retrieveByTaskHash(downloader, "round-trip", target);
+        }).run();
     });
 
-    bench("retrieveAction (miss)", async () => {
-        const downloader = new HttpRemoteCache({ localCasRoot: restoreDir, url: handle.url });
+    test("retrieveAction (miss)", async ({ bench }) => {
+        await bench("retrieveAction (miss)", async () => {
+            const downloader = new HttpRemoteCache({ localCasRoot: restoreDir, url: handle.url });
 
-        await retrieveByTaskHash(downloader, "miss-hash", restoreDir);
+            await retrieveByTaskHash(downloader, "miss-hash", restoreDir);
+        }).run();
     });
 });

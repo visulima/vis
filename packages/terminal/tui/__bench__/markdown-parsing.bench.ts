@@ -1,6 +1,6 @@
 /* eslint-disable import/no-extraneous-dependencies */
 import { Lexer } from "marked";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 const SMALL_MD = `# Hello
 
@@ -84,28 +84,36 @@ function section${i + 1}() {
 ).join("\n");
 
 describe("Markdown Lexer.lex()", () => {
-    bench.skipIf(process.env.CODSPEED_ENV)("small (~50 chars)", () => {
-        Lexer.lex(SMALL_MD);
+    test.skipIf(process.env.CODSPEED_ENV)("small (~50 chars)", async ({ bench }) => {
+        await bench("small (~50 chars)", () => {
+            Lexer.lex(SMALL_MD);
+        }).run();
     });
 
-    bench.skipIf(process.env.CODSPEED_ENV)("medium (~700 chars)", () => {
-        Lexer.lex(MEDIUM_MD);
+    test.skipIf(process.env.CODSPEED_ENV)("medium (~700 chars)", async ({ bench }) => {
+        await bench("medium (~700 chars)", () => {
+            Lexer.lex(MEDIUM_MD);
+        }).run();
     });
 
-    bench.skipIf(process.env.CODSPEED_ENV)("large (~4000 chars, 20 sections)", () => {
-        Lexer.lex(LARGE_MD);
+    test.skipIf(process.env.CODSPEED_ENV)("large (~4000 chars, 20 sections)", async ({ bench }) => {
+        await bench("large (~4000 chars, 20 sections)", () => {
+            Lexer.lex(LARGE_MD);
+        }).run();
     });
 });
 
 describe("Markdown streaming (incremental re-lex)", () => {
     const chunks = MEDIUM_MD.split("\n");
 
-    bench.skipIf(process.env.CODSPEED_ENV)("incremental lex (line-by-line on medium doc)", () => {
-        let accumulated = "";
+    test.skipIf(process.env.CODSPEED_ENV)("incremental lex (line-by-line on medium doc)", async ({ bench }) => {
+        await bench("incremental lex (line-by-line on medium doc)", () => {
+            let accumulated = "";
 
-        for (const chunk of chunks) {
-            accumulated += `${chunk}\n`;
-            Lexer.lex(accumulated);
-        }
+            for (const chunk of chunks) {
+                accumulated += `${chunk}\n`;
+                Lexer.lex(accumulated);
+            }
+        }).run();
     });
 });

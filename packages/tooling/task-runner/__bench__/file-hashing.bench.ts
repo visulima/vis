@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { afterAll, beforeAll, bench, describe } from "vitest";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
 import { IncrementalFileHasher } from "../src/incremental-hasher";
 import { loadNativeBindings } from "../src/native-binding";
@@ -36,41 +36,49 @@ describe("file hashing - small project (50 files × 1KB)", () => {
         cleanupFixture(fixtureDir);
     });
 
-    bench("node:crypto SHA-256 (Nx-style)", async () => {
-        const { readdirSync } = await import("node:fs");
-        const files = readdirSync(srcDir);
+    test("node:crypto SHA-256 (Nx-style)", async ({ bench }) => {
+        await bench("node:crypto SHA-256 (Nx-style)", async () => {
+            const { readdirSync } = await import("node:fs");
+            const files = readdirSync(srcDir);
 
-        for (const file of files) {
-            const content = readFileSync(join(srcDir, file));
+            for (const file of files) {
+                const content = readFileSync(join(srcDir, file));
 
-            createHash("sha256").update(content).digest("hex");
-        }
+                createHash("sha256").update(content).digest("hex");
+            }
+        }).run();
     });
 
-    bench("JS hashFile (our SHA-256 fallback)", async () => {
-        const { readdirSync } = await import("node:fs");
-        const files = readdirSync(srcDir);
+    test("JS hashFile (our SHA-256 fallback)", async ({ bench }) => {
+        await bench("JS hashFile (our SHA-256 fallback)", async () => {
+            const { readdirSync } = await import("node:fs");
+            const files = readdirSync(srcDir);
 
-        await Promise.all(files.map((file) => hashFile(join(srcDir, file))));
+            await Promise.all(files.map((file) => hashFile(join(srcDir, file))));
+        }).run();
     });
 
-    bench("native Rust xxHash3 parallel (our addon)", async () => {
-        const native = loadNativeBindings();
+    test("native Rust xxHash3 parallel (our addon)", async ({ bench }) => {
+        await bench("native Rust xxHash3 parallel (our addon)", async () => {
+            const native = loadNativeBindings();
 
-        if (!native) {
-            return; // Skip if native not available
-        }
+            if (!native) {
+                return; // Skip if native not available
+            }
 
-        native.hashFilesInDirectory(srcDir, fixtureDir);
+            native.hashFilesInDirectory(srcDir, fixtureDir);
+        }).run();
     });
 
-    bench("incremental hasher (warm cache)", async () => {
-        const hasher = new IncrementalFileHasher({ workspaceRoot: fixtureDir });
+    test("incremental hasher (warm cache)", async ({ bench }) => {
+        await bench("incremental hasher (warm cache)", async () => {
+            const hasher = new IncrementalFileHasher({ workspaceRoot: fixtureDir });
 
-        // First run populates cache
-        await hasher.hashDirectory(srcDir);
-        // Second run uses mtime cache
-        await hasher.hashDirectory(srcDir);
+            // First run populates cache
+            await hasher.hashDirectory(srcDir);
+            // Second run uses mtime cache
+            await hasher.hashDirectory(srcDir);
+        }).run();
     });
 });
 
@@ -88,39 +96,47 @@ describe("file hashing - medium project (500 files × 4KB)", () => {
         cleanupFixture(fixtureDir);
     });
 
-    bench("node:crypto SHA-256 (Nx-style)", async () => {
-        const { readdirSync } = await import("node:fs");
-        const files = readdirSync(srcDir);
+    test("node:crypto SHA-256 (Nx-style)", async ({ bench }) => {
+        await bench("node:crypto SHA-256 (Nx-style)", async () => {
+            const { readdirSync } = await import("node:fs");
+            const files = readdirSync(srcDir);
 
-        for (const file of files) {
-            const content = readFileSync(join(srcDir, file));
+            for (const file of files) {
+                const content = readFileSync(join(srcDir, file));
 
-            createHash("sha256").update(content).digest("hex");
-        }
+                createHash("sha256").update(content).digest("hex");
+            }
+        }).run();
     });
 
-    bench("JS hashFile (our SHA-256 fallback)", async () => {
-        const { readdirSync } = await import("node:fs");
-        const files = readdirSync(srcDir);
+    test("JS hashFile (our SHA-256 fallback)", async ({ bench }) => {
+        await bench("JS hashFile (our SHA-256 fallback)", async () => {
+            const { readdirSync } = await import("node:fs");
+            const files = readdirSync(srcDir);
 
-        await Promise.all(files.map((file) => hashFile(join(srcDir, file))));
+            await Promise.all(files.map((file) => hashFile(join(srcDir, file))));
+        }).run();
     });
 
-    bench("native Rust xxHash3 parallel (our addon)", async () => {
-        const native = loadNativeBindings();
+    test("native Rust xxHash3 parallel (our addon)", async ({ bench }) => {
+        await bench("native Rust xxHash3 parallel (our addon)", async () => {
+            const native = loadNativeBindings();
 
-        if (!native) {
-            return;
-        }
+            if (!native) {
+                return;
+            }
 
-        native.hashFilesInDirectory(srcDir, fixtureDir);
+            native.hashFilesInDirectory(srcDir, fixtureDir);
+        }).run();
     });
 
-    bench("incremental hasher (warm cache)", async () => {
-        const hasher = new IncrementalFileHasher({ workspaceRoot: fixtureDir });
+    test("incremental hasher (warm cache)", async ({ bench }) => {
+        await bench("incremental hasher (warm cache)", async () => {
+            const hasher = new IncrementalFileHasher({ workspaceRoot: fixtureDir });
 
-        await hasher.hashDirectory(srcDir);
-        await hasher.hashDirectory(srcDir);
+            await hasher.hashDirectory(srcDir);
+            await hasher.hashDirectory(srcDir);
+        }).run();
     });
 });
 
@@ -138,38 +154,46 @@ describe("file hashing - large project (2000 files × 8KB)", () => {
         cleanupFixture(fixtureDir);
     });
 
-    bench("node:crypto SHA-256 (Nx-style)", async () => {
-        const { readdirSync } = await import("node:fs");
-        const files = readdirSync(srcDir);
+    test("node:crypto SHA-256 (Nx-style)", async ({ bench }) => {
+        await bench("node:crypto SHA-256 (Nx-style)", async () => {
+            const { readdirSync } = await import("node:fs");
+            const files = readdirSync(srcDir);
 
-        for (const file of files) {
-            const content = readFileSync(join(srcDir, file));
+            for (const file of files) {
+                const content = readFileSync(join(srcDir, file));
 
-            createHash("sha256").update(content).digest("hex");
-        }
+                createHash("sha256").update(content).digest("hex");
+            }
+        }).run();
     });
 
-    bench("JS hashFile (our SHA-256 fallback)", async () => {
-        const { readdirSync } = await import("node:fs");
-        const files = readdirSync(srcDir);
+    test("JS hashFile (our SHA-256 fallback)", async ({ bench }) => {
+        await bench("JS hashFile (our SHA-256 fallback)", async () => {
+            const { readdirSync } = await import("node:fs");
+            const files = readdirSync(srcDir);
 
-        await Promise.all(files.map((file) => hashFile(join(srcDir, file))));
+            await Promise.all(files.map((file) => hashFile(join(srcDir, file))));
+        }).run();
     });
 
-    bench("native Rust xxHash3 parallel (our addon)", async () => {
-        const native = loadNativeBindings();
+    test("native Rust xxHash3 parallel (our addon)", async ({ bench }) => {
+        await bench("native Rust xxHash3 parallel (our addon)", async () => {
+            const native = loadNativeBindings();
 
-        if (!native) {
-            return;
-        }
+            if (!native) {
+                return;
+            }
 
-        native.hashFilesInDirectory(srcDir, fixtureDir);
+            native.hashFilesInDirectory(srcDir, fixtureDir);
+        }).run();
     });
 
-    bench("incremental hasher (warm cache)", async () => {
-        const hasher = new IncrementalFileHasher({ workspaceRoot: fixtureDir });
+    test("incremental hasher (warm cache)", async ({ bench }) => {
+        await bench("incremental hasher (warm cache)", async () => {
+            const hasher = new IncrementalFileHasher({ workspaceRoot: fixtureDir });
 
-        await hasher.hashDirectory(srcDir);
-        await hasher.hashDirectory(srcDir);
+            await hasher.hashDirectory(srcDir);
+            await hasher.hashDirectory(srcDir);
+        }).run();
     });
 });

@@ -1,5 +1,5 @@
 /* eslint-disable import/no-extraneous-dependencies */
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { Renderer } from "../src/core/index";
 
@@ -25,23 +25,29 @@ for (let index = 0; index < CELLS * 0.05; index++) {
 }
 
 describe("Diff Engine", () => {
-    bench("no changes (hot path)", () => {
-        const renderer = new Renderer(COLS, ROWS);
+    test("no changes (hot path)", async ({ bench }) => {
+        await bench("no changes (hot path)", () => {
+            const renderer = new Renderer(COLS, ROWS);
 
-        renderer.renderDiff(emptyBuffer);
-        renderer.renderDiff(emptyBuffer);
+            renderer.renderDiff(emptyBuffer);
+            renderer.renderDiff(emptyBuffer);
+        }).run();
     });
 
-    bench("all cells dirty (first frame)", () => {
-        const renderer = new Renderer(COLS, ROWS);
+    test("all cells dirty (first frame)", async ({ bench }) => {
+        await bench("all cells dirty (first frame)", () => {
+            const renderer = new Renderer(COLS, ROWS);
 
-        renderer.renderDiff(fullBuffer);
+            renderer.renderDiff(fullBuffer);
+        }).run();
     });
 
-    bench("5% cells dirty (typical frame)", () => {
-        const renderer = new Renderer(COLS, ROWS);
+    test("5% cells dirty (typical frame)", async ({ bench }) => {
+        await bench("5% cells dirty (typical frame)", () => {
+            const renderer = new Renderer(COLS, ROWS);
 
-        renderer.renderDiff(fullBuffer);
-        renderer.renderDiff(partialBuffer);
+            renderer.renderDiff(fullBuffer);
+            renderer.renderDiff(partialBuffer);
+        }).run();
     });
 });

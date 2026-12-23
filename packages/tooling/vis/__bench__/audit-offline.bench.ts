@@ -7,7 +7,7 @@
  */
 import { advisoriesQuery } from "#native";
 import type { AdvisoryQuery } from "#native";
-import { afterAll, beforeAll, bench, describe } from "vitest";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
 import { createAuditOfflineFixture } from "./audit-offline-fixture";
 
@@ -34,7 +34,9 @@ afterAll(() => {
 });
 
 describe("audit-offline · advisoriesQuery", () => {
-    bench(`× ${PKG_COUNT} packages`, () => {
-        advisoriesQuery(dbPath, queries);
+    test(`× ${PKG_COUNT} packages`, async ({ bench }) => {
+        await bench(`× ${PKG_COUNT} packages`, () => {
+            advisoriesQuery(dbPath, queries);
+        }).run();
     });
 });

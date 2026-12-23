@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import url from "node:url";
 
 import { strip as stripAnsi } from "@visulima/ansi";
-import delay from "delay";
 import React, { act, startTransition, Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

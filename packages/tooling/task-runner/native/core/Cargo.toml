@@ -15,7 +15,7 @@ crate-type = [ "rlib" ]
 [dependencies]
 rustc-hash = "2"
 xxhash-rust = { version = "0.8", features = [ "xxh3" ] }
-walkdir = "2"
+walkdir = "3"
 rayon = "1"
 tokio = { version = "1", features = [
   "rt-multi-thread",
@@ -28,7 +28,7 @@ tokio = { version = "1", features = [
 ] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", features = [
+nix = { version = "0.32", features = [
   "signal",
   "process"
 ] }
@@ -36,7 +36,7 @@ nix = { version = "0.31", features = [
 # Process-tree termination on Windows (job objects, console control events). The
 # file-access tracker's injection features stay with the addon crate.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_System_Console",
   "Win32_System_JobObjects",
   "Win32_System_Threading",
@@ -49,8 +49,8 @@ windows-sys = { version = "0.61", features = [
 # `criterion` via the package rename), so the bench sources are unchanged. Plain
 # `cargo bench` falls back to vanilla criterion locally; under `cargo codspeed`
 # (the CodSpeed CI path in .github/workflows/codspeed.yml) it emits instrumented
-# measurements. Pinned to the 4.x line to match `CodSpeedHQ/action@v4`.
-criterion = { package = "codspeed-criterion-compat", version = "4", default-features = false, features = [ "cargo_bench_support" ] }
+# measurements. Pinned to the 6.x line.
+criterion = { package = "codspeed-criterion-compat", version = "6", default-features = false, features = [ "cargo_bench_support" ] }
 
 # Native micro-benchmarks (criterion), measuring our Rust hot paths directly — the
 # layer the hyperfine/vitest harness in packages/tooling/vis/__bench__ cannot isolate

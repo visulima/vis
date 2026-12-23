@@ -38,7 +38,7 @@ fspy-seccomp = { path = "./fspy_seccomp" }
 libc = "0.2.178"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security",
   # Windows file-access tracker parent (native/src/windows.rs): suspended

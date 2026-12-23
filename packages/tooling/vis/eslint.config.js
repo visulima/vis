@@ -43,6 +43,8 @@ export default createConfig(
             // spacing, layout) are the input the Rust and TypeScript resolvers read, so they stay as written.
             "native/cli/tests/fixtures/**",
         ],
+        // The preset cannot read a version from `catalog:`, and lints Tailwind syntax as plain CSS without it.
+        tailwindcss: "v4",
         typescript: {
             tsconfigPath: "./tsconfig.eslint.json",
         },

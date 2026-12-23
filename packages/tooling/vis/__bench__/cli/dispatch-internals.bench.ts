@@ -17,7 +17,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, bench, describe } from "vitest";
+import { afterAll, describe, test } from "vitest";
 
 import { detectLockfileDrift, detectPm, pmRunnerInternals, resolveInstaller } from "../../src/pm/pm-runner";
 import { satisfies } from "../../src/runtime/toolchain";
@@ -81,49 +81,67 @@ afterAll(() => {
 });
 
 describe("dispatch internals · package-manager detection", () => {
-    bench("detectPm · pnpm workspace", () => {
-        detectPm(pnpmDir);
+    test("detectPm · pnpm workspace", async ({ bench }) => {
+        await bench("detectPm · pnpm workspace", () => {
+            detectPm(pnpmDir);
+        }).run();
     });
 
-    bench("detectPm · bun workspace", () => {
-        detectPm(bunDir);
+    test("detectPm · bun workspace", async ({ bench }) => {
+        await bench("detectPm · bun workspace", () => {
+            detectPm(bunDir);
+        }).run();
     });
 
-    bench("detectPm · npm workspace", () => {
-        detectPm(npmDir);
+    test("detectPm · npm workspace", async ({ bench }) => {
+        await bench("detectPm · npm workspace", () => {
+            detectPm(npmDir);
+        }).run();
     });
 });
 
 describe("dispatch internals · installer resolution", () => {
-    bench("resolveInstaller · auto (detect → pnpm)", () => {
-        resolveInstaller(pnpmDir, {});
+    test("resolveInstaller · auto (detect → pnpm)", async ({ bench }) => {
+        await bench("resolveInstaller · auto (detect → pnpm)", () => {
+            resolveInstaller(pnpmDir, {});
+        }).run();
     });
 
-    bench("resolveInstaller · explicit backend (no fs probe)", () => {
-        resolveInstaller(pnpmDir, { backend: "pnpm" });
+    test("resolveInstaller · explicit backend (no fs probe)", async ({ bench }) => {
+        await bench("resolveInstaller · explicit backend (no fs probe)", () => {
+            resolveInstaller(pnpmDir, { backend: "pnpm" });
+        }).run();
     });
 });
 
 describe("dispatch internals · lockfile-drift detection", () => {
-    bench("detectLockfileDrift · aube over foreign lockfile", () => {
-        detectLockfileDrift(pnpmDir, aubeInstaller);
+    test("detectLockfileDrift · aube over foreign lockfile", async ({ bench }) => {
+        await bench("detectLockfileDrift · aube over foreign lockfile", () => {
+            detectLockfileDrift(pnpmDir, aubeInstaller);
+        }).run();
     });
 });
 
 describe("dispatch internals · exec fast-path bin resolution", () => {
-    bench("resolveLocalBin · local hit (nearest .bin)", () => {
-        resolveLocalBin("widget", binNestedDir);
+    test("resolveLocalBin · local hit (nearest .bin)", async ({ bench }) => {
+        await bench("resolveLocalBin · local hit (nearest .bin)", () => {
+            resolveLocalBin("widget", binNestedDir);
+        }).run();
     });
 
-    bench("resolveLocalBin · miss (full ancestor walk → PM fallback)", () => {
-        resolveLocalBin("not-installed-binary", binNestedDir);
+    test("resolveLocalBin · miss (full ancestor walk → PM fallback)", async ({ bench }) => {
+        await bench("resolveLocalBin · miss (full ancestor walk → PM fallback)", () => {
+            resolveLocalBin("not-installed-binary", binNestedDir);
+        }).run();
     });
 });
 
 describe("dispatch internals · semver gating (pure)", () => {
-    bench("satisfies · engines batch", () => {
-        for (const [actual, range] of SEMVER_CASES) {
-            satisfies(actual, range);
-        }
+    test("satisfies · engines batch", async ({ bench }) => {
+        await bench("satisfies · engines batch", () => {
+            for (const [actual, range] of SEMVER_CASES) {
+                satisfies(actual, range);
+            }
+        }).run();
     });
 });

@@ -1,6 +1,6 @@
 /* eslint-disable import/no-extraneous-dependencies */
 import { createPatch, diffChars, diffWords, parsePatch } from "diff";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 const SMALL_OLD = "hello world";
 const SMALL_NEW = "hello beautiful world";
@@ -31,58 +31,78 @@ const MEDIUM_PATCH = createPatch("file", MEDIUM_OLD, MEDIUM_NEW, "old", "new", {
 const LARGE_PATCH = createPatch("file", LARGE_OLD, LARGE_NEW, "old", "new", { context: 3 });
 
 describe("createPatch", () => {
-    bench.skipIf(process.env.CODSPEED_ENV)("small (1 line change)", () => {
-        createPatch("file", SMALL_OLD, SMALL_NEW, "old", "new", { context: 3 });
+    test.skipIf(process.env.CODSPEED_ENV)("small (1 line change)", async ({ bench }) => {
+        await bench("small (1 line change)", () => {
+            createPatch("file", SMALL_OLD, SMALL_NEW, "old", "new", { context: 3 });
+        }).run();
     });
 
-    bench.skipIf(process.env.CODSPEED_ENV)("medium (50 lines, ~5 changes)", () => {
-        createPatch("file", MEDIUM_OLD, MEDIUM_NEW, "old", "new", { context: 3 });
+    test.skipIf(process.env.CODSPEED_ENV)("medium (50 lines, ~5 changes)", async ({ bench }) => {
+        await bench("medium (50 lines, ~5 changes)", () => {
+            createPatch("file", MEDIUM_OLD, MEDIUM_NEW, "old", "new", { context: 3 });
+        }).run();
     });
 
-    bench.skipIf(process.env.CODSPEED_ENV)("large (500 lines, ~10 changes)", () => {
-        createPatch("file", LARGE_OLD, LARGE_NEW, "old", "new", { context: 3 });
+    test.skipIf(process.env.CODSPEED_ENV)("large (500 lines, ~10 changes)", async ({ bench }) => {
+        await bench("large (500 lines, ~10 changes)", () => {
+            createPatch("file", LARGE_OLD, LARGE_NEW, "old", "new", { context: 3 });
+        }).run();
     });
 });
 
 describe("parsePatch", () => {
-    bench.skipIf(process.env.CODSPEED_ENV)("medium patch", () => {
-        parsePatch(MEDIUM_PATCH);
+    test.skipIf(process.env.CODSPEED_ENV)("medium patch", async ({ bench }) => {
+        await bench("medium patch", () => {
+            parsePatch(MEDIUM_PATCH);
+        }).run();
     });
 
-    bench.skipIf(process.env.CODSPEED_ENV)("large patch", () => {
-        parsePatch(LARGE_PATCH);
+    test.skipIf(process.env.CODSPEED_ENV)("large patch", async ({ bench }) => {
+        await bench("large patch", () => {
+            parsePatch(LARGE_PATCH);
+        }).run();
     });
 });
 
 describe("diffChars (inline highlighting)", () => {
-    bench.skipIf(process.env.CODSPEED_ENV)("small line pair", () => {
-        diffChars("const x = 'old';", "const x = 'new';");
+    test.skipIf(process.env.CODSPEED_ENV)("small line pair", async ({ bench }) => {
+        await bench("small line pair", () => {
+            diffChars("const x = 'old';", "const x = 'new';");
+        }).run();
     });
 
-    bench.skipIf(process.env.CODSPEED_ENV)("medium line pair (100 chars)", () => {
-        diffChars(
-            "export function processData(input: DataInput, options: ProcessOptions): ProcessResult {",
-            "export async function processData(input: DataInput, options?: ProcessOptions): Promise<ProcessResult> {",
-        );
+    test.skipIf(process.env.CODSPEED_ENV)("medium line pair (100 chars)", async ({ bench }) => {
+        await bench("medium line pair (100 chars)", () => {
+            diffChars(
+                "export function processData(input: DataInput, options: ProcessOptions): ProcessResult {",
+                "export async function processData(input: DataInput, options?: ProcessOptions): Promise<ProcessResult> {",
+            );
+        }).run();
     });
 
-    bench.skipIf(process.env.CODSPEED_ENV)("long line pair (500 chars)", () => {
-        const longOld = `${"a".repeat(250)}OLD${"b".repeat(247)}`;
-        const longNew = `${"a".repeat(250)}NEW${"b".repeat(247)}`;
+    test.skipIf(process.env.CODSPEED_ENV)("long line pair (500 chars)", async ({ bench }) => {
+        await bench("long line pair (500 chars)", () => {
+            const longOld = `${"a".repeat(250)}OLD${"b".repeat(247)}`;
+            const longNew = `${"a".repeat(250)}NEW${"b".repeat(247)}`;
 
-        diffChars(longOld, longNew);
+            diffChars(longOld, longNew);
+        }).run();
     });
 });
 
 describe("diffWords (prose highlighting)", () => {
-    bench.skipIf(process.env.CODSPEED_ENV)("sentence pair", () => {
-        diffWords("The quick brown fox jumps over the lazy dog", "The fast brown fox leaps over the sleepy dog");
+    test.skipIf(process.env.CODSPEED_ENV)("sentence pair", async ({ bench }) => {
+        await bench("sentence pair", () => {
+            diffWords("The quick brown fox jumps over the lazy dog", "The fast brown fox leaps over the sleepy dog");
+        }).run();
     });
 
-    bench.skipIf(process.env.CODSPEED_ENV)("paragraph pair", () => {
-        diffWords(
-            "This is the first version of the paragraph. It contains several sentences. Each sentence has some important words.",
-            "This is the second version of the paragraph. It contains many sentences. Each sentence has some modified words.",
-        );
+    test.skipIf(process.env.CODSPEED_ENV)("paragraph pair", async ({ bench }) => {
+        await bench("paragraph pair", () => {
+            diffWords(
+                "This is the first version of the paragraph. It contains several sentences. Each sentence has some important words.",
+                "This is the second version of the paragraph. It contains many sentences. Each sentence has some modified words.",
+            );
+        }).run();
     });
 });

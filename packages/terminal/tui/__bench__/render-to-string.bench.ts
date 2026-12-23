@@ -1,7 +1,7 @@
 /* eslint-disable import/no-extraneous-dependencies */
 import { Box as InkBox, renderToString as inkRenderToString, Text as InkText } from "ink";
 import React from "react";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { renderToString } from "../src/react/render-to-string";
 
@@ -137,32 +137,44 @@ const InkDashboardApp = () =>
 
 describe("renderToString", () => {
     describe("Simple component", () => {
-        bench("@visulima/tui", () => {
-            renderToString(React.createElement(TuiSimpleApp));
+        test("@visulima/tui", async ({ bench }) => {
+            await bench("@visulima/tui", () => {
+                renderToString(React.createElement(TuiSimpleApp));
+            }).run();
         });
 
-        bench.skipIf(process.env.CODSPEED_ENV)("ink", () => {
-            inkRenderToString(React.createElement(InkSimpleApp));
+        test.skipIf(process.env.CODSPEED_ENV)("ink", async ({ bench }) => {
+            await bench("ink", () => {
+                inkRenderToString(React.createElement(InkSimpleApp));
+            }).run();
         });
     });
 
     describe("Styled component (text + colors)", () => {
-        bench("@visulima/tui", () => {
-            renderToString(React.createElement(TuiStyledApp));
+        test("@visulima/tui", async ({ bench }) => {
+            await bench("@visulima/tui", () => {
+                renderToString(React.createElement(TuiStyledApp));
+            }).run();
         });
 
-        bench.skipIf(process.env.CODSPEED_ENV)("ink", () => {
-            inkRenderToString(React.createElement(InkStyledApp));
+        test.skipIf(process.env.CODSPEED_ENV)("ink", async ({ bench }) => {
+            await bench("ink", () => {
+                inkRenderToString(React.createElement(InkStyledApp));
+            }).run();
         });
     });
 
     describe("Dashboard (borders + multi-panel)", () => {
-        bench("@visulima/tui", () => {
-            renderToString(React.createElement(TuiDashboardApp), { columns: 80, rows: 24 });
+        test("@visulima/tui", async ({ bench }) => {
+            await bench("@visulima/tui", () => {
+                renderToString(React.createElement(TuiDashboardApp), { columns: 80, rows: 24 });
+            }).run();
         });
 
-        bench.skipIf(process.env.CODSPEED_ENV)("ink", () => {
-            inkRenderToString(React.createElement(InkDashboardApp), { columns: 80 });
+        test.skipIf(process.env.CODSPEED_ENV)("ink", async ({ bench }) => {
+            await bench("ink", () => {
+                inkRenderToString(React.createElement(InkDashboardApp), { columns: 80 });
+            }).run();
         });
     });
 });
