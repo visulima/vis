@@ -96,6 +96,7 @@ impl Parsed {
     }
 
     /// The words given for the positional `name`, in order (none when it was not given).
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn positionals(&self, name: &str) -> Vec<&str> {
         self.0
             .get_many::<String>(&positional_id(name))
@@ -310,6 +311,7 @@ fn reject(tree: &Command, command: &manifest::Command, globals: &[OptionDef], to
 /// positional list, though the manifest declares a single positional (`create`: the template, then the project name,
 /// which cerebro both hands over as one `argument` array). The words after an unknown token are `rawUnknown`, so they
 /// stay a hand-over, as for [`parse`].
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn parse_variadic(path: &[&str], tokens: &[String]) -> Outcome {
     match Leaf::load(path) {
         Some(Leaf { mut command, globals }) => {
