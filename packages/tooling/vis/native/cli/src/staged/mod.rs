@@ -18,8 +18,9 @@
 //! - a `vis.config` that is a literal holding nothing but `staged` and keys no staged run reads, whose `staged` block
 //!   maps patterns of the subset [`glob`] matches to command strings (or lists of them), with the keys in plain order;
 //! - commands that split into words, whose program exists on the search path and runs without a shell ([`tasks`]);
-//! - one effective worker: one matching pattern, or `--concurrent false` / `1`. With several the lines of Node's output
-//!   follow the order the tasks finish in;
+//! - one effective worker: one matching pattern, or `--concurrent false` / `1`. Node prints the patterns of a run with
+//!   several workers in the order the config declares them, which is the order this path runs them in, but starting
+//!   them side by side needs a way to end the others when one fails, which this path does not have yet;
 //! - files that are valid UTF-8, none of them partially staged (Node would hide the unstaged part with a patch,
 //!   `git checkout` and `git apply`), no intent-to-add entry, no conflict, no merge in progress and a repository with
 //!   a commit.
@@ -355,7 +356,8 @@ fn prepare(args: &[String], why: &mut Handover) -> Option<Plan> {
         });
     }
 
-    // With several workers the lines come in the order the tasks finish in.
+    // Several workers print in declaration order in Node, like this path does, but they need the others to be ended
+    // when one fails (and the access ordering Node applies to patterns that share a file), which this path does not do.
     if patterns.len() > 1 && !matches!(options.concurrency, Concurrency::Serial | Concurrency::Limit(1)) {
         return None;
     }
