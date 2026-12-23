@@ -1,8 +1,8 @@
 import type { ChildProcess } from "node:child_process";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -95,7 +95,6 @@ interface Run {
     child: ChildProcess;
     directory: string;
     done: Promise<Settled>;
-    output: () => string;
 }
 
 const text = (root: string, name: string): string => readFileSync(join(root, name), "utf8");
@@ -143,7 +142,6 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             git(root, "add", "-A");
             git(root, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init");
 
-            mkdirSync(dirname(join(root, "a.txt")), { recursive: true });
             writeFileSync(join(root, "a.txt"), "a\nb\n");
             git(root, "add", "-A");
         }
@@ -180,7 +178,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             });
         });
 
-        return { child, directory, done, output: () => stderr };
+        return { child, directory, done };
     };
 
     /** The grandchild of a started run, once the task has made it. */
