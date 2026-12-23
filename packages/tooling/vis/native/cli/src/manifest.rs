@@ -208,12 +208,13 @@ pub struct Leaf {
     pub globals: Vec<OptionDef>,
 }
 
-/// The commands array ends where `globalOptions` starts.
-const COMMANDS_END: &str = "\n  ],\n  \"globalOptions\": ";
-
-/// The two-space-indented lines that open and close a command object, and the one that names it.
-const OBJECT_START: &str = "\n    {\n";
-const OBJECT_END: &str = "\n    }";
+/// The line ending of the text: a Windows checkout may hold the file with `\r\n`.
+fn line_ending(text: &str) -> &'static str {
+    match text.find('\n') {
+        Some(at) if text[..at].ends_with('\r') => "\r\n",
+        _ => "\n",
+    }
+}
 
 impl Leaf {
     /// The command whose full path is exactly `path` (`["cache", "list"]`).
@@ -224,9 +225,11 @@ impl Leaf {
     /// The object of the array `key` (a top-level key), parsed from the text between its opening and the `]` at
     /// the same indentation.
     fn globals(text: &str, key: &str) -> Option<Vec<OptionDef>> {
-        let opening = format!("\n  \"{key}\": ");
+        let eol = line_ending(text);
+        let opening = format!("{eol}  \"{key}\": ");
+        let closing = format!("{eol}  ]");
         let start = memmem::find(text.as_bytes(), opening.as_bytes())? + opening.len();
-        let end = start + memmem::find(&text.as_bytes()[start..], b"\n  ]")? + "\n  ]".len();
+        let end = start + memmem::find(&text.as_bytes()[start..], closing.as_bytes())? + closing.len();
 
         serde_json::from_str(&text[start..end]).ok()
     }
@@ -234,7 +237,12 @@ impl Leaf {
     fn scan(text: &str, path: &[&str]) -> Option<Self> {
         let bytes = text.as_bytes();
         let name = serde_json::to_string(path.last()?).ok()?;
-        let needle = format!("\n      \"name\": {name}");
+        let eol = line_ending(text);
+        // The lines that open and close a command object, and the one that ends the commands array (where the global
+        // options start).
+        let (object_start, object_end) = (format!("{eol}    {{{eol}"), format!("{eol}    }}"));
+        let commands_end = format!("{eol}  ],{eol}  \"globalOptions\": ");
+        let needle = format!("{eol}      \"name\": {name}");
         let finder = memmem::Finder::new(&needle);
         let mut from = 0;
 
@@ -245,11 +253,11 @@ impl Leaf {
 
             // A command's `name` is the only one at this indentation inside the commands array; the global options
             // below it are laid out alike, so the end of the array has to come after the line.
-            let end = at + memmem::find(&bytes[at..], OBJECT_END.as_bytes())? + OBJECT_END.len();
-            let start = memmem::rfind(&bytes[..at], OBJECT_START.as_bytes())? + 1;
+            let end = at + memmem::find(&bytes[at..], object_end.as_bytes())? + object_end.len();
+            let start = memmem::rfind(&bytes[..at], object_start.as_bytes())? + 1;
 
             if let Ok(command) = serde_json::from_str::<Command>(&text[start..end]) {
-                if command.path() == path && memmem::find(&bytes[at..], COMMANDS_END.as_bytes()).is_some() {
+                if command.path() == path && memmem::find(&bytes[at..], commands_end.as_bytes()).is_some() {
                     let key = if command.lean { "leanGlobalOptions" } else { "globalOptions" };
 
                     return Some(Self { globals: Self::globals(text, key)?, command });
@@ -336,6 +344,16 @@ mod tests {
 
         assert_eq!(Leaf::load(&["dlx"]).unwrap().globals, manifest.lean_global_options);
         assert_eq!(Leaf::load(&["list"]).unwrap().globals, manifest.global_options);
+    }
+
+    #[test]
+    fn a_checkout_with_windows_line_endings_is_scanned_too() {
+        let crlf = MANIFEST_JSON.replace('\n', "\r\n");
+
+        for path in [&["list"][..], &["cache", "list"], &["dlx"], &["version"]] {
+            assert_eq!(Leaf::scan(&crlf, path), Leaf::scan(MANIFEST_JSON, path), "{path:?}");
+            assert!(Leaf::scan(&crlf, path).is_some(), "{path:?}");
+        }
     }
 
     #[test]
