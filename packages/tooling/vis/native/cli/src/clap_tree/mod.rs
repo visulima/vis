@@ -1,0 +1,294 @@
+//! One command's argument tree, built at run time from `manifest.json` and parsed with `clap`.
+//!
+//! The manifest is generated from the Node CLI's command definitions, so the tree is the same set of options the
+//! Node parser (cerebro) knows: a leaf command with its own options, the global ones, and its one positional.
+//! Only the leaf that was asked for is built, never the whole tree. `clap` is used for parsing alone (its `help`,
+//! `usage`, `color` and `suggestions` features are off, and its help, version and help-subcommand are disabled):
+//! help is rendered from the manifest by [`crate::help`], and the errors below are the Node CLI's text.
+//!
+//! What a command does with a token it does not know follows the Node CLI, which derives it from the definition:
+//!
+//! * A command with no positional is **strict**. Node prints one line for every token from the first unknown one to
+//!   the end of the arguments and exits 1 (see [`suggest`]); [`Outcome::Rejected`] carries that text.
+//! * A command with a positional is **tolerant**. Node hands the tokens it does not know to the handler, which
+//!   decides, so the tree never judges them: any `clap` error is [`Outcome::Decline`].
+//!
+//! `clap` is stricter than Node in a few places, and Node accepts what it rejects: an option that needs a value and
+//! gets none (`--format`), a value on a flag (`--json=1`), a value that looks like an option (`--format -x`). Every
+//! `clap` error that is not an unknown argument is [`Outcome::Decline`], so those shapes still go to Node.
+//!
+//! What Node's parser does that the tree reproduces on purpose:
+//!
+//! * `-abc` is `-a -b -c` for the flags it knows (clap's short cluster), and a cluster with a flag it does not know
+//!   is reported whole, as one argument.
+//! * A one-letter alias is also a long option (`--v` is `--verbose`), which `clap` calls a long alias.
+//! * A negative number is a value (`--count -5`), any other dash-led word is an option.
+//! * A repeated option keeps its last value; `--cache` and `--no-cache` override each other.
+//! * An option declared `multiple` takes every following word up to the next option.
+//! * There is no abbreviation (`--js` is not `--json`) and no case folding (`--JSON` is unknown).
+//!
+//! Where the two parsers read a token differently the tree does not judge it either (see [`reads_differently`]).
+
+mod suggest;
+#[cfg(test)]
+mod tests;
+
+use clap::error::ErrorKind;
+use clap::parser::ValueSource;
+use clap::{Arg, ArgAction, ArgMatches, Command};
+
+use crate::manifest::{self, ArgDef, Leaf, OptionDef};
+
+/// What the tree makes of the arguments after a command's own words.
+#[derive(Debug)]
+pub(crate) enum Outcome {
+    /// Every token is one the command knows. A flag that parsed is a flag the command declares, not one the
+    /// native answer reproduces: [`Parsed::passed`] tells which were given.
+    Parsed(Parsed),
+    /// A strict command was given tokens it does not know. The run exits 1.
+    Rejected(Rejection),
+    /// Not a shape the tree decides: Node answers it.
+    Decline,
+}
+
+/// What Node prints for the tokens a strict command does not know, and what was given before the first of them.
+#[derive(Debug)]
+pub(crate) struct Rejection {
+    /// The lines Node prints on stderr (no final newline).
+    pub(crate) text: String,
+    /// The tokens before the first unknown one. A flag among them can change what Node does around the error
+    /// (`--cwd`, `--debug`), so the caller checks them as it checks a parse that succeeded.
+    pub(crate) before: Parsed,
+}
+
+/// The matches of a successful parse.
+#[derive(Debug)]
+pub(crate) struct Parsed(ArgMatches);
+
+impl Parsed {
+    /// The ids of the options and positionals given on the command line (not the ones left at a default), sorted.
+    pub(crate) fn passed(&self) -> Vec<&str> {
+        let mut ids: Vec<&str> = self
+            .0
+            .ids()
+            .map(|id| id.as_str())
+            .filter(|id| self.0.value_source(id) == Some(ValueSource::CommandLine))
+            .collect();
+
+        ids.sort_unstable();
+
+        ids
+    }
+
+    /// The value of a string option, the last one when it is repeated.
+    pub(crate) fn value(&self, name: &str) -> Option<&str> {
+        self.0.get_many::<String>(name)?.next_back().map(String::as_str)
+    }
+
+    /// Whether a flag was given.
+    pub(crate) fn flag(&self, name: &str) -> bool {
+        self.0.get_flag(name)
+    }
+}
+
+/// A command with no positional rejects what it does not know; one with a positional leaves that to its handler.
+pub(crate) fn is_strict(command: &manifest::Command) -> bool {
+    command.argument.is_none() && command.arguments.is_empty()
+}
+
+/// The id of a positional. Prefixed because an option and a positional may share a name (`dlx` has both `package`s).
+fn positional_id(name: &str) -> String {
+    format!("positional:{name}")
+}
+
+fn option(definition: &OptionDef) -> Option<Arg> {
+    let mut arg = Arg::new(definition.name.clone()).long(definition.name.clone());
+
+    // A one-letter alias is a short flag, and a long option as well (`-v`, `--v`).
+    if let Some(alias) = definition.alias.as_deref() {
+        let mut letters = alias.chars();
+
+        match (letters.next(), letters.next()) {
+            (Some(letter), None) => arg = arg.short(letter).alias(alias.to_owned()),
+            _ => return None,
+        }
+    }
+
+    Some(match definition.kind.as_str() {
+        "boolean" => arg.action(ArgAction::SetTrue),
+        "string" | "number" => {
+            // A negative number is a value for every option, whatever its type (see the module comment).
+            let arg = arg.value_name(definition.name.clone()).allow_negative_numbers(true);
+
+            if definition.multiple {
+                // Node's `multiple` takes every following word up to the next option.
+                arg.action(ArgAction::Append).num_args(1..)
+            } else {
+                arg.action(ArgAction::Set).num_args(1)
+            }
+        }
+        _ => return None,
+    })
+}
+
+fn positional(definition: &ArgDef) -> Arg {
+    let arg = Arg::new(positional_id(&definition.name)).value_name(definition.name.clone());
+
+    // Never required: a missing positional is the handler's error to report, not the parser's.
+    if definition.multiple {
+        arg.action(ArgAction::Append).num_args(0..)
+    } else {
+        arg.action(ArgAction::Set).num_args(0..=1)
+    }
+}
+
+/// The tree of one command: its own options, the `globals` it does not redeclare, and its positional.
+///
+/// `None` when the manifest holds something the tree cannot express (an option of an unknown kind, an alias of more
+/// than one letter), which the tests rule out for every command.
+pub(crate) fn build(command: &manifest::Command, globals: &[OptionDef]) -> Option<Command> {
+    let mut tree = Command::new(command.name.clone())
+        .disable_help_flag(true)
+        .disable_version_flag(true)
+        .disable_help_subcommand(true)
+        .args_override_self(true);
+
+    let own: Vec<&OptionDef> = command.options.iter().flatten().collect();
+    let declared = |name: &str, alias: Option<&str>| {
+        own.iter().any(|candidate| candidate.name == name || (alias.is_some() && candidate.alias.as_deref() == alias))
+    };
+
+    // A command may redeclare a global option (`secrets --quiet`, `staged --cwd`): its own declaration wins.
+    let inherited = globals.iter().filter(|global| !declared(&global.name, global.alias.as_deref()));
+
+    for definition in own.iter().copied().chain(inherited) {
+        tree = tree.arg(option(definition)?);
+    }
+
+    // `--no-x` is `--x` turned off, and the one given last wins. Both are plain flags in the manifest.
+    for definition in own.iter().filter(|definition| definition.kind == "boolean") {
+        if let Some(positive) = definition.name.strip_prefix("no-") {
+            if own.iter().any(|candidate| candidate.name == positive && candidate.kind == "boolean") {
+                tree = tree.mut_arg(positive, |arg| arg.overrides_with(definition.name.clone()));
+                tree = tree.mut_arg(definition.name.clone(), |arg| arg.overrides_with(positive.to_owned()));
+            }
+        }
+    }
+
+    if let Some(definition) = &command.argument {
+        tree = tree.arg(positional(definition));
+    }
+
+    Some(tree)
+}
+
+/// Parses `tokens` (the arguments after the command's own words) with `tree`.
+fn matches(tree: &Command, tokens: &[String]) -> Result<ArgMatches, clap::Error> {
+    // The first word is the program name, which clap skips.
+    tree.clone().try_get_matches_from(std::iter::once(String::new()).chain(tokens.iter().cloned()))
+}
+
+fn is_unknown(result: Result<ArgMatches, clap::Error>) -> bool {
+    result.is_err_and(|error| error.kind() == ErrorKind::UnknownArgument)
+}
+
+/// The index of the first token Node's parser does not know: the first one `clap` rejects as an unknown argument
+/// (the shortest prefix of the arguments it rejects), or a `--`, which Node reports as an unknown option when the
+/// command has no positional to take what follows.
+fn first_unknown(tree: &Command, tokens: &[String]) -> Option<usize> {
+    let terminator = tokens.iter().position(|token| token == "--");
+    let end = terminator.unwrap_or(tokens.len());
+
+    (0..end).find(|&last| is_unknown(matches(tree, &tokens[..=last]))).or(terminator)
+}
+
+/// Whether a token is one where Node's parser and `clap`'s read the same text differently, so the tree does not
+/// judge it and Node answers:
+///
+/// * a dash and a digit that is not a number (`-5abc`): Node reads any such word as a value, `clap` only a number;
+/// * a short cluster holding the short flag of an option that takes a value (`-fjson`): Node reads each letter as a
+///   flag, `clap` reads the rest as the value;
+/// * a multiple option with its value inline (`--tag=a b`): Node goes on taking the words that follow, `clap` stops.
+fn reads_differently(command: &manifest::Command, globals: &[OptionDef], tokens: &[String]) -> bool {
+    let options = || command.options.iter().flatten().chain(globals);
+    let takes_value = |letter: char| {
+        options().any(|definition| {
+            definition.kind != "boolean" && definition.alias.as_deref() == Some(letter.to_string().as_str())
+        })
+    };
+
+    tokens.iter().any(|token| {
+        let Some(rest) = token.strip_prefix('-') else { return false };
+
+        if let Some(long) = rest.strip_prefix('-') {
+            return long
+                .split_once('=')
+                .is_some_and(|(name, _)| options().any(|definition| definition.multiple && definition.name == name));
+        }
+
+        let negative = rest.starts_with(|first: char| first.is_ascii_digit());
+
+        (negative && token.parse::<f64>().is_err()) || (rest.chars().count() > 1 && rest.chars().any(takes_value))
+    })
+}
+
+/// Parses `tokens` against `command`'s tree.
+fn parse_command(command: &manifest::Command, globals: &[OptionDef], tokens: &[String]) -> Outcome {
+    if reads_differently(command, globals, tokens) {
+        return Outcome::Decline;
+    }
+
+    let Some(tree) = build(command, globals) else { return Outcome::Decline };
+    let strict = is_strict(command);
+
+    match matches(&tree, tokens) {
+        Ok(found) if !strict || !tokens.iter().any(|token| token == "--") => Outcome::Parsed(Parsed(found)),
+        Err(error) if !strict || error.kind() != ErrorKind::UnknownArgument => Outcome::Decline,
+        // A strict command given tokens it does not know (or a bare `--`).
+        _ => reject(&tree, command, globals, tokens).map_or(Outcome::Decline, Outcome::Rejected),
+    }
+}
+
+/// Whether a token names a global option (`--debug`, `--cwd=x`, `-v`, a cluster with `-q` in it). Node reads those
+/// wherever they stand, after an unknown token as well as before it: `--debug` after one turns its tracing on.
+fn names_a_global(globals: &[OptionDef], token: &str) -> bool {
+    let Some(rest) = token.strip_prefix('-') else { return false };
+    let alias =
+        |letter: char| globals.iter().any(|global| global.alias.as_deref() == Some(letter.to_string().as_str()));
+
+    match rest.strip_prefix('-') {
+        Some(long) => {
+            let name = long.split_once('=').map_or(long, |(name, _)| name);
+
+            globals.iter().any(|global| global.name == name || global.alias.as_deref() == Some(name))
+        }
+        None => rest.chars().any(alias),
+    }
+}
+
+fn reject(tree: &Command, command: &manifest::Command, globals: &[OptionDef], tokens: &[String]) -> Option<Rejection> {
+    let names: Vec<&str> = command.options.iter().flatten().map(|definition| definition.name.as_str()).collect();
+    let first = first_unknown(tree, tokens)?;
+
+    if tokens[first..].iter().any(|token| names_a_global(globals, token)) {
+        return None;
+    }
+
+    Some(Rejection {
+        text: suggest::unknown_tokens(&tokens[first..], &names)?,
+        // `None` when the tokens before it do not parse on their own (`--format -x`): Node's reading of those is not
+        // one the tree reproduces.
+        before: Parsed(matches(tree, &tokens[..first]).ok()?),
+    })
+}
+
+/// Parses the arguments after the words of the command at `path` (`["cache", "list"]`).
+///
+/// `path` must name a command exactly. A command the manifest does not know, or whose tree cannot be built, is
+/// [`Outcome::Decline`]. A lean command (`dlx`, `exec`) has the globals of the lean entry, as its help does.
+pub(crate) fn parse(path: &[&str], tokens: &[String]) -> Outcome {
+    match Leaf::load(path) {
+        Some(Leaf { command, globals }) => parse_command(&command, &globals, tokens),
+        None => Outcome::Decline,
+    }
+}

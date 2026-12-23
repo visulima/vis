@@ -68,6 +68,21 @@ impl Scratch {
         self.run_raw(directory, &args, env)
     }
 
+    /// Runs `vis <args>` with no Node CLI entry (`VIS_FALLBACK_ENTRY` unset): a run handed to Node ends with the
+    /// binary's "this run needs Node" line instead of the stub's, so a native answer cannot be told from a hand-over
+    /// by anything but its own bytes.
+    fn run_without_node(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_vis"))
+            .args(args)
+            .current_dir(&self.project)
+            .env_clear()
+            .env("PATH", self.bin())
+            .env("VIS_NODE", self.bin().join("node"))
+            .envs(env.iter().copied())
+            .output()
+            .expect("run binary")
+    }
+
     fn run_raw(&self, directory: &Path, args: &[OsString], env: &[(&str, &str)]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_vis"))
             .args(args)
@@ -115,6 +130,147 @@ fn pnpm_root(tag: &str) -> Scratch {
     scratch.stub("pnpm", "echo \"PNPM:$*\"");
 
     scratch
+}
+
+// ---- `vis list` ---------------------------------------------------------------------------
+
+const CI: [(&str, &str); 1] = [("CI", "1")];
+
+/// A pnpm workspace root with one project, off a terminal and in CI: the context the native `list` answers in.
+fn list_root(tag: &str) -> Scratch {
+    let scratch = pnpm_root(tag);
+
+    scratch.write("packages/app/package.json", "{\"name\":\"app\",\"scripts\":{\"build\":\"tsc\"}}");
+
+    scratch
+}
+
+/// What the Node CLI prints for these arguments (stderr, no stdout, exit 1), captured from `vis list <args>` with
+/// `@visulima/vis` as built from this tree. `__tests__/native/list-parity.test.ts` runs both and compares.
+fn assert_node_rejection(args: &[&str], expected: &str) {
+    // Each case has its own scratch directory: the tests of this file run side by side.
+    static CASES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    let scratch = list_root(&format!("list-reject-{}", CASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let output = scratch.run_without_node(args, &CI);
+
+    assert_eq!(stderr(&output), expected, "{args:?}");
+    assert_eq!(stdout(&output), "", "{args:?}");
+    assert_eq!(output.status.code(), Some(1), "{args:?}");
+}
+
+#[test]
+fn list_rejects_an_unknown_option_in_nodes_words() {
+    assert_node_rejection(&["list", "--jsn"], "Found unknown option \"--jsn\", did you mean --json?\n");
+    assert_node_rejection(&["list", "--frobnicate"], "Found unknown option \"--frobnicate\"\n");
+    assert_node_rejection(&["list", "--JSON"], "Found unknown option \"--JSON\", did you mean --json?\n");
+}
+
+#[test]
+fn list_rejects_an_unknown_word_or_short_flag_in_nodes_words() {
+    assert_node_rejection(&["list", "extra"], "Found unknown argument \"extra\"\n");
+    assert_node_rejection(&["list", "-x"], "Found unknown argument \"-x\"\n");
+    assert_node_rejection(&["list", "-xy"], "Found unknown argument \"-xy\"\n");
+}
+
+#[test]
+fn list_reports_every_token_from_the_first_unknown_one() {
+    assert_node_rejection(
+        &["list", "--json", "--jsn", "--json", "extra"],
+        "Found unknown option \"--jsn\", did you mean --json?\nFound unknown option \"--json\", did you mean --json?\n\
+         Found unknown argument \"extra\"\n",
+    );
+    assert_node_rejection(&["list", "--"], "Found unknown option \"--\"\n");
+}
+
+#[test]
+fn list_hands_a_declared_flag_it_does_not_reproduce_to_node() {
+    for flags in [
+        &["--deps"][..],
+        &["--targets"],
+        &["--inferred"],
+        &["--query", "tag=x"],
+        &["--tag", "x"],
+        &["--tag=x"],
+        &["--format=ndjson"],
+        &["--format", "yaml"],
+        &["--pretty"],
+        &["--cwd", "."],
+        &["--verbose"],
+    ] {
+        let scratch = list_root("list-flag");
+        let args: Vec<&str> = std::iter::once("list").chain(flags.iter().copied()).collect();
+        let output = scratch.run_with(&args, &CI);
+
+        assert_delegated(&output, &args.join(" "));
+        assert_eq!(stderr(&output), "", "{args:?}");
+    }
+}
+
+#[test]
+fn list_hands_a_value_clap_rejects_and_node_accepts_to_node() {
+    for flags in [&["--format"][..], &["--format", "--json"], &["--json=1"], &["--json=false"], &["--verbose=1"]] {
+        let scratch = list_root("list-value");
+        let args: Vec<&str> = std::iter::once("list").chain(flags.iter().copied()).collect();
+
+        assert_delegated(&scratch.run_with(&args, &CI), &args.join(" "));
+    }
+}
+
+#[test]
+fn list_leaves_the_rejection_to_node_outside_the_context_it_answers_in() {
+    let scratch = list_root("list-context");
+
+    // Not in CI: Node prints tips and notices around the command.
+    assert_delegated(&scratch.run_with(&["list", "--jsn"], &[]), "list --jsn");
+
+    for setting in [
+        ("NODE_ENV", "test"),
+        ("NODE_ENV", "debug"),
+        ("DEBUG", "1"),
+        ("PAIL_LOG_LEVEL", "error"),
+        ("CEREBRO_OUTPUT_LEVEL", "16"),
+    ] {
+        assert_delegated(&scratch.run_with(&["list", "--jsn"], &[("CI", "1"), setting]), "list --jsn");
+    }
+
+    // The runtime warns about the colour variables on stderr, with its process id.
+    assert_delegated(
+        &scratch.run_with(&["list", "--jsn"], &[("CI", "1"), ("FORCE_COLOR", "1"), ("NO_COLOR", "1")]),
+        "list --jsn",
+    );
+
+    // A global option stands anywhere in Node's reading: after the unknown token it still turns its tracing on.
+    for shape in [
+        &["list", "--jsn", "--debug"][..],
+        &["list", "extra", "--cwd", "."],
+        &["list", "--debug", "--jsn"],
+        &["list", "-vx"],
+    ] {
+        assert_delegated(&scratch.run_with(shape, &CI), &shape.join(" "));
+    }
+
+    // A config file is Node's, whatever the arguments.
+    scratch.write("vis.config.ts", "export default {};\n");
+    assert_delegated(&scratch.run_with(&["list", "--jsn"], &CI), "list --jsn");
+}
+
+#[test]
+fn list_hands_a_word_that_is_not_utf8_to_node() {
+    let scratch = list_root("list-non-utf8");
+    let output = scratch.run_raw(&scratch.project, &[OsString::from("list"), non_utf8()], &CI);
+
+    assert!(stdout(&output).contains("NODE:"), "{} {}", stdout(&output), stderr(&output));
+}
+
+#[test]
+fn list_answers_the_listing_without_node() {
+    let scratch = list_root("list-answer");
+    let output = scratch.run_without_node(&["list", "--json", "--json"], &CI);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(stdout(&output).contains("\"name\": \"app\""), "{}", stdout(&output));
+    assert_eq!(stderr(&output), "");
 }
 
 // ---- `vis pm` -----------------------------------------------------------------------------

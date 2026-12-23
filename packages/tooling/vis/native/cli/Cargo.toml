@@ -38,6 +38,13 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dependencies]
+# Parses the arguments of the commands whose parser is built from `manifest.json` (src/clap_tree/). Only the parser:
+# its help, usage, colour and suggestion renderers stay off, because help and errors are the Node CLI's text.
+clap = { version = "4.6", default-features = false, features = [
+  "std",
+  "error-context",
+  "string"
+] }
 vis-core = { path = "../core" }
 # The pure task-runner engines (no napi). `cache hash` reads the main worktree root through it, so
 # the shared cache directory resolves exactly like the Node path, which calls the same function.
@@ -80,6 +87,9 @@ oxc_allocator = "=0.154.0"
 oxc_ast = "=0.154.0"
 oxc_parser = "=0.154.0"
 oxc_span = "=0.154.0"
+# Vectorised substring search: reading one command out of the 270 KB manifest text (src/manifest.rs) costs a few
+# thousand instructions this way, where `str::find` costs millions. Already in the tree through `regex`.
+memchr = { version = "2", default-features = false, features = [ "std" ] }
 # Terminal width for help layout (the tty size, like the Node CLI's own lookup).
 terminal_size = "0.4"
 # `src/http/`: the blocking HTTPS client (rustls + ring + the bundled Mozilla roots, gzip). Default features

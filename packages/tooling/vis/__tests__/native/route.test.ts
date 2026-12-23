@@ -5,11 +5,46 @@ import { routesToNative } from "../../bin/route.mjs";
 describe("launcher routing (bin/route.mjs)", () => {
     // The cases both halves agree on live in native/cli/tests/fixtures/routing.json
     // (__tests__/native/routing-fixture.test.ts); what follows is launcher-only.
-    describe("`vis list` flag shapes the binary would hand to Node anyway", () => {
-        it.each([[["list", "--targets"]], [["list", "--format=ndjson"]], [["list", "--json", "--format=table"]]])("delegates `vis %j` in CI", (args: string[]) => {
+    // The binary parses every `list` argument list itself (native/cli/src/clap_tree): it answers the plain listing, prints
+    // Node's error for what the command does not declare, and hands the rest back to Node before it does anything.
+    describe("`vis list` takes any argument list in the context the binary decides", () => {
+        const ci = { CI: "1" };
+
+        it.each([
+            [["list", "--targets"]],
+            [["list", "--format=ndjson"]],
+            [["list", "--json", "--format=table"]],
+            [["list", "--jsn"]],
+            [["list", "--frobnicate"]],
+            [["list", "extra"]],
+            [["list", "--tag", "x"]],
+            [["list", "--cwd", "."]],
+            [["list", "--"]],
+        ])("routes `vis %j` in CI", (args: string[]) => {
             expect.assertions(1);
 
-            expect(routesToNative(args, "linux", { CI: "1" }, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(true);
+        });
+
+        it.each([
+            ["outside CI", {}, false],
+            ["on a terminal", ci, true],
+            ["with NODE_ENV=test", { ...ci, NODE_ENV: "test" }, false],
+            ["with DEBUG", { ...ci, DEBUG: "1" }, false],
+            ["with PAIL_LOG_LEVEL", { ...ci, PAIL_LOG_LEVEL: "error" }, false],
+            ["with CEREBRO_OUTPUT_LEVEL", { ...ci, CEREBRO_OUTPUT_LEVEL: "16" }, false],
+            ["with FORCE_COLOR and NO_COLOR", { ...ci, FORCE_COLOR: "1", NO_COLOR: "1" }, false],
+        ])("keeps `vis list --jsn` in Node %s", (_label: string, environment: Record<string, string>, interactive: boolean) => {
+            expect.assertions(1);
+
+            expect(routesToNative(["list", "--jsn"], "linux", environment, "/work/app", interactive)).toBe(false);
+        });
+
+        // `bin.ts` turns a colour flag into `NO_COLOR`, which only Node reads, so no argument list with one reaches the binary.
+        it.each([["--no-color"], ["--color"], ["--colors"]])("keeps `vis list --jsn %s` in Node", (flag: string) => {
+            expect.assertions(1);
+
+            expect(routesToNative(["list", "--jsn", flag], "linux", ci, "/work/app", false)).toBe(false);
         });
     });
 

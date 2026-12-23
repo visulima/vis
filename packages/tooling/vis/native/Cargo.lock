@@ -2656,7 +2656,9 @@ name = "vis-cli"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "clap",
  "libc",
+ "memchr",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",

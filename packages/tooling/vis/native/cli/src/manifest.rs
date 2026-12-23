@@ -4,6 +4,7 @@
 //! The JSON is embedded at build time and parsed on demand, so the help, unknown
 //! command and completion paths never touch Node.
 
+use memchr::memmem;
 use serde::Deserialize;
 
 const MANIFEST_JSON: &str = include_str!("manifest.json");
@@ -20,7 +21,7 @@ pub struct Manifest {
     pub lean_global_options: Vec<OptionDef>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Command {
     pub name: String,
@@ -42,7 +43,7 @@ pub struct Command {
     pub examples: Vec<Example>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct OptionDef {
     pub name: String,
@@ -56,7 +57,7 @@ pub struct OptionDef {
     pub type_label: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct ArgDef {
     pub name: String,
@@ -70,7 +71,7 @@ pub struct ArgDef {
     pub type_label: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct EnvDef {
     pub name: String,
@@ -79,7 +80,7 @@ pub struct EnvDef {
 }
 
 /// One entry of a command's `examples`: a bare line or a `[command, description]` row.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum Example {
     Line(String),
@@ -193,6 +194,90 @@ pub fn subcommands_of<'c, C: Routed>(commands: &'c [C], prefix: &[&str]) -> Vec<
         .collect()
 }
 
+/// One command with the global options it takes, read without building the other 143.
+///
+/// [`Manifest::load`] builds every command (over 7 million instructions, a sixth of what a native `list` run
+/// costs), so a command that needs only its own entry reads it from the text: the generator writes the file with two
+/// spaces of indentation, which puts each command's own `name` at six and each command object at four, and an
+/// entry is parsed and its path checked, so a text that is laid out otherwise finds nothing and the whole manifest is
+/// read instead. `every_leaf_reads_as_the_whole_manifest_does` in the tests holds both ways to the same answer.
+#[derive(Debug, PartialEq)]
+pub struct Leaf {
+    pub command: Command,
+    /// The globals of the command's entry: the lean ones for `dlx` and `exec`, the full set for the rest.
+    pub globals: Vec<OptionDef>,
+}
+
+/// The line ending of the text: a Windows checkout may hold the file with `\r\n`.
+fn line_ending(text: &str) -> &'static str {
+    match text.find('\n') {
+        Some(at) if text[..at].ends_with('\r') => "\r\n",
+        _ => "\n",
+    }
+}
+
+impl Leaf {
+    /// The command whose full path is exactly `path` (`["cache", "list"]`).
+    pub fn load(path: &[&str]) -> Option<Self> {
+        Self::scan(MANIFEST_JSON, path).or_else(|| Self::read_all(MANIFEST_JSON, path))
+    }
+
+    /// The object of the array `key` (a top-level key), parsed from the text between its opening and the `]` at
+    /// the same indentation.
+    fn globals(text: &str, key: &str) -> Option<Vec<OptionDef>> {
+        let eol = line_ending(text);
+        let opening = format!("{eol}  \"{key}\": ");
+        let closing = format!("{eol}  ]");
+        let start = memmem::find(text.as_bytes(), opening.as_bytes())? + opening.len();
+        let end = start + memmem::find(&text.as_bytes()[start..], closing.as_bytes())? + closing.len();
+
+        serde_json::from_str(&text[start..end]).ok()
+    }
+
+    fn scan(text: &str, path: &[&str]) -> Option<Self> {
+        let bytes = text.as_bytes();
+        let name = serde_json::to_string(path.last()?).ok()?;
+        let eol = line_ending(text);
+        // The lines that open and close a command object, and the one that ends the commands array (where the global
+        // options start).
+        let (object_start, object_end) = (format!("{eol}    {{{eol}"), format!("{eol}    }}"));
+        let commands_end = format!("{eol}  ],{eol}  \"globalOptions\": ");
+        let needle = format!("{eol}      \"name\": {name}");
+        let finder = memmem::Finder::new(&needle);
+        let mut from = 0;
+
+        while let Some(found) = finder.find(&bytes[from..]) {
+            let at = from + found;
+
+            from = at + needle.len();
+
+            // A command's `name` is the only one at this indentation inside the commands array; the global options
+            // below it are laid out alike, so the end of the array has to come after the line.
+            let end = at + memmem::find(&bytes[at..], object_end.as_bytes())? + object_end.len();
+            let start = memmem::rfind(&bytes[..at], object_start.as_bytes())? + 1;
+
+            if let Ok(command) = serde_json::from_str::<Command>(&text[start..end]) {
+                if command.path() == path && memmem::find(&bytes[at..], commands_end.as_bytes()).is_some() {
+                    let key = if command.lean { "leanGlobalOptions" } else { "globalOptions" };
+
+                    return Some(Self { globals: Self::globals(text, key)?, command });
+                }
+            }
+        }
+
+        None
+    }
+
+    /// The same answer from the whole manifest, for a text that [`Self::scan`] cannot read.
+    fn read_all(text: &str, path: &[&str]) -> Option<Self> {
+        let manifest: Manifest = serde_json::from_str(text).expect("embedded command manifest is valid JSON");
+        let command = manifest.commands.into_iter().find(|command| command.path() == path)?;
+        let globals = if command.lean { manifest.lean_global_options } else { manifest.global_options };
+
+        Some(Self { command, globals })
+    }
+}
+
 impl Manifest {
     pub fn load() -> Self {
         serde_json::from_str(MANIFEST_JSON).expect("embedded command manifest is valid JSON")
@@ -213,5 +298,73 @@ impl Manifest {
     /// Visible commands whose path starts with `prefix` and is longer than it.
     pub fn subcommands_of(&self, prefix: &[&str]) -> Vec<&Command> {
         subcommands_of(&self.commands, prefix)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_leaf_reads_as_the_whole_manifest_does() {
+        let manifest = Manifest::load();
+
+        assert_eq!(manifest.commands.len(), 144);
+
+        for command in &manifest.commands {
+            let path = command.path();
+            let scanned =
+                Leaf::scan(MANIFEST_JSON, &path).unwrap_or_else(|| panic!("{path:?} is not found in the text"));
+
+            assert_eq!(Some(&scanned), Leaf::read_all(MANIFEST_JSON, &path).as_ref(), "{path:?}");
+            assert_eq!(&scanned.command, command, "{path:?}");
+        }
+    }
+
+    #[test]
+    fn a_leaf_is_the_command_of_that_exact_path() {
+        let leaf = Leaf::load(&["cache", "list"]).unwrap();
+
+        assert_eq!(leaf.command.path(), ["cache", "list"]);
+        assert_eq!(Leaf::load(&["list"]).unwrap().command.path(), ["list"]);
+        // `version` is a command and a global option: the global one is no command.
+        assert_eq!(
+            Leaf::load(&["version"]).unwrap().command.description,
+            Manifest::load().by_key("version").unwrap().description
+        );
+        // A group has no entry of its own, and neither has a word that is no command.
+        assert_eq!(Leaf::load(&["cache"]), None);
+        assert_eq!(Leaf::load(&["nope"]), None);
+        assert_eq!(Leaf::load(&[]), None);
+    }
+
+    #[test]
+    fn a_lean_command_takes_the_lean_globals() {
+        let manifest = Manifest::load();
+
+        assert_eq!(Leaf::load(&["dlx"]).unwrap().globals, manifest.lean_global_options);
+        assert_eq!(Leaf::load(&["list"]).unwrap().globals, manifest.global_options);
+    }
+
+    #[test]
+    fn a_checkout_with_windows_line_endings_is_scanned_too() {
+        // The text is already CRLF where the checkout converted it, so normalise before converting.
+        let lf = MANIFEST_JSON.replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+
+        for path in [&["list"][..], &["cache", "list"], &["dlx"], &["version"]] {
+            assert_eq!(Leaf::scan(&crlf, path), Leaf::scan(&lf, path), "{path:?}");
+            assert!(Leaf::scan(&crlf, path).is_some(), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn a_manifest_laid_out_otherwise_is_read_whole() {
+        // Compact JSON has none of the lines the scan looks for.
+        let value: serde_json::Value = serde_json::from_str(MANIFEST_JSON).unwrap();
+        let compact = serde_json::to_string(&value).unwrap();
+
+        assert_eq!(Leaf::scan(&compact, &["list"]), None);
+        assert_eq!(Leaf::read_all(&compact, &["list"]), Leaf::scan(MANIFEST_JSON, &["list"]));
     }
 }
