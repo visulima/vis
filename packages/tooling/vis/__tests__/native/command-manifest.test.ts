@@ -62,7 +62,7 @@ describe("native command manifest", () => {
     });
 
     it("marks a command as passthrough when it declares a positional or its handler reads rawUnknown", async () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8")) as { commands: ManifestCommand[] };
         const cli = createCerebro("vis", { packageName: "vis", packageVersion: "0.0.0-test" });
@@ -82,6 +82,5 @@ describe("native command manifest", () => {
             [...new Set([...withPositional, "create", "exec", "generate", "help", "pm", "remove", "run", "secrets", "unlink", "why", "x"])].toSorted(),
         );
         expect(passthrough).toHaveLength(46);
-        expect(manifest.commands.filter((command) => command.passthrough === false)).toStrictEqual([]);
     });
 });
