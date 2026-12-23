@@ -348,10 +348,12 @@ mod tests {
 
     #[test]
     fn a_checkout_with_windows_line_endings_is_scanned_too() {
-        let crlf = MANIFEST_JSON.replace('\n', "\r\n");
+        // The text is already CRLF where the checkout converted it, so normalise before converting.
+        let lf = MANIFEST_JSON.replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
 
         for path in [&["list"][..], &["cache", "list"], &["dlx"], &["version"]] {
-            assert_eq!(Leaf::scan(&crlf, path), Leaf::scan(MANIFEST_JSON, path), "{path:?}");
+            assert_eq!(Leaf::scan(&crlf, path), Leaf::scan(&lf, path), "{path:?}");
             assert!(Leaf::scan(&crlf, path).is_some(), "{path:?}");
         }
     }
