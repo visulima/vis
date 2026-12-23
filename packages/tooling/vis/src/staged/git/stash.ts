@@ -72,7 +72,7 @@ const splitNul = (bytes: Buffer): Buffer[] => {
 
 const joinNul = (records: ReadonlyArray<Buffer>): Buffer => Buffer.concat(records.flatMap((record) => [record, Buffer.from([0])]));
 
-/** The path of a worktree-relative, git-written byte path. */
+/** The absolute path, as bytes, of a worktree-relative path git printed. */
 const absolutePath = (cwd: string, path: Buffer): Buffer => Buffer.concat([Buffer.from(`${cwd}/`), path]);
 
 /**

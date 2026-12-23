@@ -389,7 +389,7 @@ describe("backup of a staged run", () => {
             followHint(sha);
             sh(["update-ref", "-d", ref ?? ""]);
 
-            expect(stateOf()).toStrictEqual({ ...before, files: { ...before.files } });
+            expect(stateOf()).toStrictEqual(before);
         });
 
         it("restores the index and the working tree exactly with --revert: unstaged hunks, deletions, staged deletions, intent-to-add entries, untracked files", async () => {
