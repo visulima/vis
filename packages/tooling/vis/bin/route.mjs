@@ -2389,6 +2389,45 @@ const dockerMayRunNatively = (subcommand, platform, environment, args, interacti
     return dockerFlagsAreNative(subcommand, args.slice(2));
 };
 
+// Whether `vis create` can pass the binary's native gate (`parse` and `answer` in `create/mod.rs`): a unix CI run off a terminal at the root of a
+// pnpm workspace with a plain pail layout, and only the shapes that need no network, no prompt and no install. `--list` alone, or one of the
+// built-in templates `vis:library`, `vis:lib`, `vis:monorepo` and `vis:generator` with at most one project name (a plain lowercase word that is no
+// core-module name and no boolean word) and `--agent`, `--no-agent` or `--no-interactive`, each at most once (`--agent` and `--no-agent` not together).
+// A scaffold also needs `create.install: false` in the config, and the binary hands every other config to Node. The binary re-checks everything,
+// including the config, the target and the files it writes, and goes to Node before it prints or writes anything; this only skips the extra
+// process for a call it would delegate anyway. `vis:app`, remote templates and a bare `create` stay in Node, and so does Windows.
+const CREATE_TEMPLATES = new Set(["vis:generator", "vis:lib", "vis:library", "vis:monorepo"]);
+const CREATE_FLAGS = new Set(["--agent", "--list", "--no-agent", "--no-interactive"]);
+const CREATE_RESERVED_NAMES = new Set(["assert", "buffer", "cluster", "console", "constants", "crypto", "dgram", "dns", "domain", "events", "fs", "http", "http2", "https", "inspector", "module", "net", "os", "path", "process", "punycode", "querystring", "readline", "repl", "sea", "sqlite", "stream", "sys", "test", "timers", "tls", "tty", "url", "util", "v8", "vm", "wasi", "zlib"]);
+const CREATE_BOOLEAN_WORDS = new Set(["0", "1", "f", "false", "n", "no", "off", "on", "t", "true", "y", "yes"]);
+
+const CREATE_PLAIN_NAME = /^[a-z][\da-z]*(?:-[\da-z]+)*$/;
+
+const createNameIsPlain = (name) => name.length <= 60 && CREATE_PLAIN_NAME.test(name) && !CREATE_RESERVED_NAMES.has(name) && !CREATE_BOOLEAN_WORDS.has(name);
+
+const createShapeIsNative = (tokens) => {
+    const flags = tokens.filter((token) => token.startsWith("-"));
+    const words = tokens.filter((token) => !token.startsWith("-"));
+
+    if (flags.some((flag) => !CREATE_FLAGS.has(flag)) || new Set(flags).size !== flags.length) {
+        return false;
+    }
+
+    if (flags.includes("--list")) {
+        return flags.length === 1 && words.length === 0;
+    }
+
+    return !(flags.includes("--agent") && flags.includes("--no-agent")) && (words.length === 1 || words.length === 2) && CREATE_TEMPLATES.has(words[0]) && (words.length === 1 || createNameIsPlain(words[1]));
+};
+
+const createMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) => {
+    if (platform === "win32" || interactive || !inCi(environment) || !cwdIsRoot(environment, cwd, holdsMarker) || !pailOutputIsDecidable(environment, args)) {
+        return false;
+    }
+
+    return outputSettingsAreDefault(environment) && createShapeIsNative(args.slice(1));
+};
+
 // Whether `vis import` can pass the binary's native gate (`parse` and `plan` in `import.rs`): a unix CI run off a terminal with none of the output
 // settings, and the `--dry-run` shape only, which prints the planned `git subtree add` and changes nothing: `--dry-run`, `--squash` and `--no-register`
 // at most once each with no value, `--prefix`/`-p`, `--ref`/`-r` and `--message`/`-m` at most once each (as one flag or its alias, `--name value`
@@ -2679,6 +2718,8 @@ const NATIVE_SHAPE_GATES = new Map([
     ["clean", ({ args, environment, interactive, platform }) => helpOrNative(args, () => cleanMayRunNatively(platform, environment, args, interactive))],
     // `completion`, `completion <shell>`, `completion --shell <shell>` and `completion --shell=<shell>`: the script `@bomb.sh/tab` generates, embedded.
     ["completion", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => completionMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
+    // `create --list`, and the local built-in templates (`vis:library`, `vis:lib`, `vis:monorepo`, `vis:generator`) in a project whose config turns the install off; `vis:app`, remote templates and the prompts are Node's.
+    ["create", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => createMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     // The dependency-policy lints: the selectors, `--quiet` and `--format`.
     ["deps", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => depsMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     ["dlx", ({ args, environment, platform }) => helpOrNative(args, () => dlxMayRunNatively(platform, environment, args))],

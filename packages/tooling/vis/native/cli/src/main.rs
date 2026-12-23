@@ -50,6 +50,8 @@ mod complete;
 mod completion;
 mod config_cache;
 mod config_workspace;
+#[cfg(unix)]
+mod create;
 mod deps;
 mod dlx;
 #[cfg(unix)]

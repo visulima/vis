@@ -94,6 +94,13 @@ impl Parsed {
     pub(crate) fn flag(&self, name: &str) -> bool {
         self.0.get_flag(name)
     }
+
+    /// The words given for the positional `name`, in order (none when it was not given).
+    pub(crate) fn positionals(&self, name: &str) -> Vec<&str> {
+        self.0
+            .get_many::<String>(&positional_id(name))
+            .map_or_else(Vec::new, |words| words.map(String::as_str).collect())
+    }
 }
 
 /// A command with no positional rejects what it does not know; one with a positional, or one whose handler reads the
@@ -297,6 +304,23 @@ fn reject(tree: &Command, command: &manifest::Command, globals: &[OptionDef], to
         // one the tree reproduces.
         before: Parsed(matches(tree, &tokens[..first]).ok()?),
     })
+}
+
+/// [`parse`] for a command whose handler reads every word that comes before the first token it does not know as its
+/// positional list, though the manifest declares a single positional (`create`: the template, then the project name,
+/// which cerebro both hands over as one `argument` array). The words after an unknown token are `rawUnknown`, so they
+/// stay a hand-over, as for [`parse`].
+pub(crate) fn parse_variadic(path: &[&str], tokens: &[String]) -> Outcome {
+    match Leaf::load(path) {
+        Some(Leaf { mut command, globals }) => {
+            if let Some(argument) = command.argument.as_mut() {
+                argument.multiple = true;
+            }
+
+            parse_command(&command, &globals, tokens)
+        }
+        None => Outcome::Decline,
+    }
 }
 
 /// Parses the arguments after the words of the command at `path` (`["cache", "list"]`).
