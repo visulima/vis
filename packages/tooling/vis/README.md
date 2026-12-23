@@ -406,7 +406,7 @@ Each key is a glob (basename or path-style — path-style matches resolve relati
 ```sh
 vis staged                          # run tasks on the current staged set
 vis staged --verbose                # show stdout/stderr on success as well as failure
-vis staged --no-stash               # skip the backup stash (faster, but no recovery on failure)
+vis staged --no-stash               # skip the backup (faster, but no recovery on failure)
 vis staged --diff HEAD~1            # operate on a range instead of `--staged`
 vis staged --diff-filter=ACM        # override the default ACMR filter
 vis staged --concurrent 4           # cap parallel pattern execution
@@ -429,11 +429,11 @@ vis staged --force-kill             # kill in-flight tasks with SIGKILL on fast-
 
 #### How it behaves
 
-1. A hidden backup stash is created (via `git stash create` + `git stash store`, so the working tree is untouched).
+1. A backup is written before anything is touched: a stash-shaped commit of the index and the tracked working tree, kept alive by a private per-worktree ref (`refs/worktree/vis-staged/<id>`). It is not a stash entry, so it never shows in `git stash list` and other worktrees never see it. The working tree and the index are not touched.
 2. For partially-staged files, the unstaged delta is captured as a patch and the working tree is reset to the staged content. `--hide-all` extends this to every unstaged change _and_ untracked files via a single `git stash push --include-untracked`.
 3. Tasks run — patterns in parallel (capped at `os.availableParallelism()` by default), commands within a pattern serially.
 4. Task-driven edits are re-staged with `git update-index --again` (with a `git add -u` fallback for deletions), so commits made via pathspec (`git commit -m "…" .`) keep working.
-5. The unstaged patch — or the hide-all stash — is re-applied and the backup stash is dropped on success. On failure without `--revert`, the backup stash is preserved and the recovery sha is surfaced to the user. Ctrl+C aborts in-flight commands and still runs the restore path; a second Ctrl+C exits immediately.
+5. The unstaged patch — or the hide-all stash — is re-applied and the backup ref is deleted on success. On failure without `--revert`, the backup ref is preserved and the commands to restore it (`git reset --hard && git stash apply --index <sha>`) and to delete it (`git update-ref -d <ref>`) are printed. Ctrl+C aborts in-flight commands and still runs the restore path; a second Ctrl+C exits immediately.
 
 #### Migrating from lint-staged
 
