@@ -3193,6 +3193,22 @@
         {"args": ["implode", "--frobnicate"], "launcher": "node", "binary": "node", "env": {"CI": "1", "HOME": "/nonexistent-vis-home", "PAIL_LOG_LEVEL": "error"}},
         {"args": ["implode", "--frobnicate"], "launcher": "node", "binary": "node", "env": {"CI": "1", "HOME": "/nonexistent-vis-home", "DEBUG": "1"}},
         {"args": ["implode", "--frobnicate"], "launcher": "node", "binary": "node", "env": {"HOME": "/nonexistent-vis-home"}},
-        {"args": ["implode", "--frobnicate"], "launcher": "node", "env": {"CI": "1", "HOME": "/nonexistent-vis-home"}, "interactive": true}
+        {"args": ["implode", "--frobnicate"], "launcher": "node", "env": {"CI": "1", "HOME": "/nonexistent-vis-home"}, "interactive": true},
+        {"args": ["ignore", "--frobnicate"], "launcher": "native", "binary": "native", "env": {"CI": "1", "COLUMNS": "80"}},
+        {"args": ["ignore", "--target", "npm", "--frobnicate", "y"], "launcher": "native", "binary": "native", "env": {"CI": "1", "COLUMNS": "80"}, "note": "everything from the first unknown token on is reported"},
+        {"args": ["ignore", "extra"], "launcher": "native", "binary": "native", "env": {"CI": "1", "COLUMNS": "80"}, "note": "an unknown word is the binary's error, in Node's words"},
+        {"args": ["ignore", "--jsn"], "launcher": "native", "binary": "native", "env": {"CI": "1", "COLUMNS": "80"}, "note": "an option with a close match: Node suggests it"},
+        {"args": ["ignore", "--frobnicate", "--debug"], "launcher": "native", "binary": "node", "env": {"CI": "1", "COLUMNS": "80"}, "note": "a global option after the unknown token still turns Node's tracing on"},
+        {"args": ["ignore", "--cwd", "."], "launcher": "native", "binary": "node", "env": {"CI": "1", "COLUMNS": "80"}, "note": "a global option changes the workspace Node uses"},
+        {"args": ["ignore", "--json", "--json"], "launcher": "native", "binary": "node", "env": {"CI": "1", "COLUMNS": "80"}, "note": "a flag given twice is an array in cerebro, so the binary hands it over"},
+        {"args": ["ignore", "--target"], "launcher": "native", "binary": "node", "env": {"CI": "1", "COLUMNS": "80"}, "note": "clap rejects a missing value, Node accepts it"},
+        {"args": ["ignore", "--target", "bogus", "--frobnicate"], "launcher": "native", "binary": "node", "env": {"CI": "1", "COLUMNS": "80"}, "note": "an invalid target is Node's, with or without the unknown option"},
+        {"args": ["ignore", "--write=true"], "launcher": "native", "binary": "node", "env": {"CI": "1", "COLUMNS": "80"}, "note": "clap rejects a value on a flag, Node accepts it"},
+        {"args": ["ignore", "--frobnicate", "--no-color"], "launcher": "node", "binary": "node", "env": {"CI": "1", "COLUMNS": "80"}, "note": "a colour flag is Node's: bin.ts turns it into NO_COLOR"},
+        {"args": ["ignore", "--frobnicate"], "launcher": "node", "binary": "node", "env": {"CI": "1", "COLUMNS": "80", "NODE_ENV": "test"}, "note": "the output settings may change what Node logs around an error, so the run is Node's"},
+        {"args": ["ignore", "--frobnicate"], "launcher": "node", "binary": "node", "env": {"CI": "1", "COLUMNS": "80", "PAIL_LOG_LEVEL": "error"}},
+        {"args": ["ignore", "--frobnicate"], "launcher": "node", "binary": "node", "env": {"COLUMNS": "80"}},
+        {"args": ["ignore", "--frobnicate"], "launcher": "native", "binary": "node", "env": {"CI": "1", "COLUMNS": "80"}, "note": "a config file is Node's to read", "files": {"vis.config.ts": "export default {};\n"}},
+        {"args": ["ignore", "--frobnicate"], "launcher": "node", "env": {"CI": "1", "COLUMNS": "80"}, "interactive": true}
     ]
 }

@@ -205,6 +205,45 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         expect(native.stdout).toBe(node.stdout);
     }, 60_000);
 
+    // `ignore` takes no positional, so an option or word it does not declare is Node's error, which the binary prints in
+    // Node's words. A missing fallback entry makes a delegated run fail, so every pass here was answered natively.
+    it.each([[["--frobnicate"]], [["--jsn"]], [["--target", "npm", "--writ", "x"]], [["extra"]], [["--json", "extra", "more"]], [["--"]], [["extra", "-a-b"]], [["--frobnicate", "--json"]], [["-j="]]] as string[][][])("prints Node's error for `ignore %j` and leaves the files alone", (variant: string[]) => {
+        expect.assertions(5);
+
+        const missingEntry = join(scratch, "missing-entry.js");
+        const nativeDirectory = copyFixture("existing-dockerignore");
+        const nodeDirectory = copyFixture("existing-dockerignore");
+        const native = nativeRun(variant, nativeDirectory, { VIS_FALLBACK_ENTRY: missingEntry, VIS_FALLBACK_ENTRY_OVERRIDE: missingEntry });
+        const node = nodeRun(variant, nodeDirectory);
+
+        expect(native.status).toBe(1);
+        expect(native.stdout).toBe(node.stdout);
+        expect(native.stderr).toBe(node.stderr);
+        expect(node.status).toBe(1);
+        expect(ignoreFilesIn(nativeDirectory)).toStrictEqual(ignoreFilesIn(nodeDirectory));
+    });
+
+    // What Node reads differently from the tree is Node's: nothing is printed or written before the hand-over.
+    it.each([[["--json", "--json"]], [["--write=true"]], [["--target"]], [["--target", "--write"]], [["--target="]], [["--cwd", "."]], [["--frobnicate", "--debug"]], [["--frobnicate", "--"]], [["--frobnicate", "-dry-run"]], [["-q="]], [["--json", "false"]]] as string[][][])("hands `ignore %j` to Node", (variant: string[]) => {
+        expect.assertions(6);
+
+        const missingEntry = join(scratch, "missing-entry.js");
+        const declinedDirectory = copyFixture("existing-dockerignore");
+        const declined = nativeRun(variant, declinedDirectory, { VIS_FALLBACK_ENTRY: missingEntry, VIS_FALLBACK_ENTRY_OVERRIDE: missingEntry });
+        const delegatedDirectory = copyFixture("existing-dockerignore");
+        const nodeDirectory = copyFixture("existing-dockerignore");
+        const delegated = nativeRun(variant, delegatedDirectory);
+        const node = nodeRun(variant, nodeDirectory);
+
+        expect(declined.stdout).toBe("");
+        // The binary did not print Node's error itself.
+        expect(declined.stderr).not.toContain("Found unknown");
+        expect(ignoreFilesIn(declinedDirectory)).toStrictEqual(ignoreFilesIn(copyFixture("existing-dockerignore")));
+        expect(delegated.stdout).toBe(node.stdout);
+        expect(delegated.stderr).toBe(node.stderr);
+        expect(ignoreFilesIn(delegatedDirectory)).toStrictEqual(ignoreFilesIn(nodeDirectory));
+    }, 60_000);
+
     // The dimmed hint of the preview is the only coloured line. The native path prints it in escape codes exactly where
     // Node's colour detection (`piped_colour_level` in `term.rs`) turns colour on. A missing fallback entry makes a
     // delegated run fail, so every pass here was answered natively. The ambient environment is not passed on.

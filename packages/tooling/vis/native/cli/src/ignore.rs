@@ -3,10 +3,12 @@
 //! The pattern lists and the merge are copied from `ignore-file.ts`. The output also depends on
 //! the workspace root, which Node finds with `@visulima/package`'s search. This crate only
 //! answers when the working directory is that root by the rule in [`native_root_is_cwd`]
-//! ([`native_context`]). Only the `--target`, `--json` and `--write` shapes are native.
-//! Anything else (positionals, `--cwd`, unknown or invalid targets, non-UTF-8 files), a config or
-//! Deno file, a terminal, a colour flag, and a run outside CI all go to Node via [`crate::process::delegate`]. The
-//! dimmed hint of the preview is coloured when Node's colour detection says so ([`crate::term::piped_colour_level`]).
+//! ([`native_context`]). Only the `--target`, `--json` and `--write` shapes are native, read with the tree
+//! `manifest.json` describes (see [`crate::clap_tree`]). `ignore` takes no positional, so an option or word it does not
+//! declare is Node's error, printed here in Node's words (stderr, exit 1) in the same context as an answer.
+//! Anything else (`--cwd`, unknown or invalid targets, non-UTF-8 files), a config or Deno file, a terminal, a colour
+//! flag, and a run outside CI all go to Node via [`crate::process::delegate`]. The dimmed hint of the preview is
+//! coloured when Node's colour detection says so ([`crate::term::piped_colour_level`]).
 
 use std::collections::HashSet;
 use std::env;
@@ -16,11 +18,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::exit;
 
+use crate::cache::flags::{parse_command, Arguments};
 use crate::error::WrapperError;
 use crate::fs_write::{open_for_write, overwrite};
 use crate::js::trim;
 use crate::node_context::{any_ancestor_has, in_ci, native_root_is_cwd, output_settings_are_default, DENO_FILES};
-use crate::output::write_stdout;
+use crate::output::{write_stdout, write_streams};
 use crate::vis_config::has_vis_config;
 
 /// Shared by every target. Order matters: it is the output order.
@@ -92,55 +95,22 @@ fn target_for(name: &str) -> Option<(&'static str, &'static str, &'static [&'sta
     }
 }
 
-/// The flags this path understands, or `None` when the invocation needs Node. `args` is the full
-/// argv, so the first word is `ignore`. Both `--name value` and `--name=value` are accepted for
-/// `--target`, and each flag may appear once.
-fn parse(args: &[String]) -> Option<Options> {
-    let mut target: Option<&str> = None;
-    let mut json = false;
-    let mut write = false;
-    let mut index = 1;
-
-    while index < args.len() {
-        let token = args[index].as_str();
-        let (name, inline) = match token.split_once('=') {
-            Some((name, value)) if name.starts_with("--") => (name, Some(value)),
-            _ => (token, None),
-        };
-
-        match (name, inline) {
-            ("--json", None) if !json => json = true,
-            ("--write", None) if !write => write = true,
-            ("--target", _) if target.is_none() => {
-                let value = match inline {
-                    Some(value) => value,
-                    None => {
-                        index += 1;
-
-                        args.get(index)?.as_str()
-                    }
-                };
-
-                if value.is_empty() || value.starts_with('-') {
-                    return None;
-                }
-
-                target = Some(value);
-            }
-            _ => return None,
-        }
-
-        index += 1;
-    }
+/// The flags this path understands, or `None` when the invocation needs Node. `args` is the full argv, so the first
+/// word is `ignore`. The arguments are read with the tree `manifest.json` describes (see [`crate::clap_tree`]): both
+/// `--target value` and `--target=value` are accepted, each flag once, and the lines Node prints for an option or word
+/// `ignore` does not declare come back beside the options, which are the ones given before the first of them.
+fn parse(args: &[String]) -> Option<(Options, Option<String>)> {
+    let Arguments { parsed, rejection } =
+        parse_command(&["ignore"], args.get(1..)?, &["json", "write"], &["target"], None)?;
 
     // A lossy argv conversion turns invalid UTF-8 into U+FFFD. Node would see the raw bytes.
     if args.iter().any(|argument| argument.contains('\u{FFFD}')) {
         return None;
     }
 
-    let (target, filename, extras) = target_for(target.unwrap_or("docker"))?;
+    let (target, filename, extras) = target_for(parsed.value("target").unwrap_or("docker"))?;
 
-    Some(Options { target, filename, extras, json, write })
+    Some((Options { target, filename, extras, json: parsed.flag("json"), write: parsed.flag("write") }, rejection))
 }
 
 /// Whether Node would reach the same answer without a root search or any config or Deno file:
@@ -178,13 +148,20 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
         );
     };
 
-    let (Some(options), Some(colour)) = (parse(args), native_context(&cwd, args)) else {
+    let (Some((options, rejection)), Some(colour)) = (parse(args), native_context(&cwd, args)) else {
         crate::process::delegate_because(
             "an `ignore` shape or context the binary does not answer",
             crate::process::Kind::Parity,
             raw_args,
         );
     };
+
+    // An option or word `ignore` does not declare is Node's error, checked in the context of an answer.
+    if let Some(text) = rejection {
+        write_streams("ignore", "", &format!("{text}\n"));
+
+        exit(1);
+    }
 
     let Some(text) = execute(&options, &cwd, colour) else {
         crate::process::delegate_because(
@@ -349,20 +326,33 @@ mod tests {
         words.iter().map(|word| (*word).to_owned()).collect()
     }
 
+    /// The options of a shape the binary answers, with no rejection.
+    fn options(words: &[&str]) -> Option<Options> {
+        match parse(&argv(words)) {
+            Some((options, None)) => Some(options),
+            _ => None,
+        }
+    }
+
+    /// The lines Node prints for a shape the binary rejects.
+    fn rejection(words: &[&str]) -> Option<String> {
+        parse(&argv(words)).and_then(|(_, rejection)| rejection)
+    }
+
     #[test]
     fn parse_accepts_the_plain_shapes() {
-        let options = parse(&argv(&["ignore"])).expect("bare ignore is native");
+        let options = options(&["ignore"]).expect("bare ignore is native");
 
         assert_eq!(
             (options.target, options.filename, options.json, options.write),
             ("docker", ".dockerignore", false, false)
         );
 
-        let options = parse(&argv(&["ignore", "--target", "vercel", "--write"])).expect("space form is native");
+        let options = self::options(&["ignore", "--target", "vercel", "--write"]).expect("space form is native");
 
         assert_eq!((options.target, options.filename, options.write), ("vercel", ".vercelignore", true));
 
-        let options = parse(&argv(&["ignore", "--target=slug", "--json"])).expect("inline form is native");
+        let options = self::options(&["ignore", "--target=slug", "--json"]).expect("inline form is native");
 
         assert_eq!((options.target, options.filename, options.json), ("slug", ".slugignore", true));
     }
@@ -370,17 +360,39 @@ mod tests {
     #[test]
     fn parse_delegates_every_other_shape() {
         for words in [
-            vec!["ignore", "extra"],
             vec!["ignore", "--target=bogus"],
             vec!["ignore", "--target="],
             vec!["ignore", "--target", "--write"],
             vec!["ignore", "--target"],
+            vec!["ignore", "--target", "-x"],
             vec!["ignore", "--json", "--json"],
+            vec!["ignore", "--target=npm", "--target", "slug"],
             vec!["ignore", "--cwd", "."],
             vec!["ignore", "--write=true"],
+            vec!["ignore", "--json", "false"],
+            vec!["ignore", "--frobnicate", "--debug"],
+            vec!["ignore", "--frobnicate", "--"],
+            vec!["ignore", "--target=bogus", "--frobnicate"],
+            vec!["ignore", "--json", "--json", "--frobnicate"],
+            vec!["ignore", "--no-color"],
         ] {
             assert!(parse(&argv(&words)).is_none(), "{words:?} must delegate");
         }
+    }
+
+    #[test]
+    fn rejects_what_it_does_not_declare_in_nodes_words() {
+        assert_eq!(rejection(&["ignore", "--frobnicate"]).as_deref(), Some("Found unknown option \"--frobnicate\""));
+        assert_eq!(rejection(&["ignore", "extra"]).as_deref(), Some("Found unknown argument \"extra\""));
+        assert_eq!(
+            rejection(&["ignore", "--jsn"]).as_deref(),
+            Some("Found unknown option \"--jsn\", did you mean --json?")
+        );
+        assert_eq!(
+            rejection(&["ignore", "--target", "npm", "--writ", "x"]).as_deref(),
+            Some("Found unknown option \"--writ\", did you mean --write?\nFound unknown argument \"x\"")
+        );
+        assert_eq!(rejection(&["ignore", "--json"]), None);
     }
 
     #[test]

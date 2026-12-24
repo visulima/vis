@@ -1065,3 +1065,78 @@ fn implode_leaves_the_rejection_to_node_outside_the_context_it_answers_in() {
         assert_delegated(&scratch.run_with(&args, &[("CI", "1"), setting]), &invocation);
     }
 }
+
+// ---- `vis ignore` ---------------------------------------------------------------------------
+
+/// What the Node CLI prints for `vis ignore <shape>` when the shape holds a token `ignore` does not declare (stderr, no
+/// stdout, exit 1). `__tests__/native/ignore-parity.test.ts` runs both and compares.
+fn assert_ignore_rejection(shape: &[&str], expected: &str) {
+    static CASES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    let scratch = pnpm_root(&format!("ignore-reject-{}", CASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let args: Vec<&str> = std::iter::once("ignore").chain(shape.iter().copied()).collect();
+    let output = scratch.run_without_node(&args, &[("CI", "1"), ("COLUMNS", "80")]);
+
+    assert_eq!(stderr(&output), expected, "{args:?}");
+    assert_eq!(stdout(&output), "", "{args:?}");
+    assert_eq!(output.status.code(), Some(1), "{args:?}");
+    assert!(!scratch.project.join(".dockerignore").exists(), "{args:?} wrote a file");
+}
+
+#[test]
+fn ignore_rejects_what_it_does_not_declare_in_nodes_words() {
+    assert_ignore_rejection(&["--frobnicate"], "Found unknown option \"--frobnicate\"\n");
+    assert_ignore_rejection(&["--jsn"], "Found unknown option \"--jsn\", did you mean --json?\n");
+    assert_ignore_rejection(&["extra"], "Found unknown argument \"extra\"\n");
+    assert_ignore_rejection(
+        &["--write", "--targt", "npm"],
+        "Found unknown option \"--targt\", did you mean --target?\nFound unknown argument \"npm\"\n",
+    );
+    assert_ignore_rejection(
+        &["--target", "npm", "--frobnicate", "y"],
+        "Found unknown option \"--frobnicate\"\nFound unknown argument \"y\"\n",
+    );
+}
+
+#[test]
+fn ignore_hands_over_what_clap_rejects_and_node_accepts() {
+    let shapes: [&[&str]; 11] = [
+        &["--json", "--json"],
+        &["--target", "npm", "--target=slug"],
+        &["--write=true"],
+        &["--json", "false"],
+        &["--target"],
+        &["--target="],
+        &["--target", "--write"],
+        &["--target=bogus", "--frobnicate"],
+        &["--cwd", "."],
+        &["--frobnicate", "--debug"],
+        &["--frobnicate", "--no-color"],
+    ];
+
+    for shape in shapes {
+        let scratch = pnpm_root("ignore-value");
+        let args: Vec<&str> = std::iter::once("ignore").chain(shape.iter().copied()).collect();
+        let output = scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80")]);
+
+        assert_delegated(&output, &args.join(" "));
+        assert_eq!(stderr(&output), "", "{args:?}");
+        assert!(!scratch.project.join(".dockerignore").exists(), "{args:?} wrote a file");
+    }
+}
+
+#[test]
+fn ignore_leaves_the_rejection_to_node_outside_the_context_it_answers_in() {
+    let scratch = pnpm_root("ignore-context");
+    let args = ["ignore", "--frobnicate"];
+    let invocation = args.join(" ");
+
+    assert_delegated(&scratch.run_with(&args, &[("COLUMNS", "80")]), &invocation);
+
+    for setting in [("NODE_ENV", "test"), ("DEBUG", "1"), ("PAIL_LOG_LEVEL", "error"), ("CEREBRO_OUTPUT_LEVEL", "16")] {
+        assert_delegated(&scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80"), setting]), &invocation);
+    }
+
+    scratch.write("vis.config.ts", "export default {};\n");
+    assert_delegated(&scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80")]), &invocation);
+}
