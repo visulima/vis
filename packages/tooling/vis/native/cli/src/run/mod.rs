@@ -61,7 +61,7 @@ use crate::toolchain::{self, Versions};
 use crate::vis_config::DeclaredOutputs;
 
 #[cfg(unix)]
-mod child_env;
+pub(crate) mod child_env;
 mod duration;
 #[cfg(unix)]
 mod miss;

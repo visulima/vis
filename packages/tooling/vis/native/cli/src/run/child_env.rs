@@ -52,10 +52,10 @@ fn text_encoding_is_kept(value: Option<&str>) -> bool {
         .is_some_and(|(hex, _)| !hex.is_empty() && u32::from_str_radix(hex, 16) == Ok(uid))
 }
 
-/// The whole environment of the child of a task that runs in `directory`, for a run started in `root` that grants
-/// `slots` tasks at a time. `None` when it cannot be the one Node would hand over: a variable that is not text, no
-/// `PATH`, no `VIS_VERSION` to pass on, or (on macOS) a text encoding variable the Node runtime would rewrite.
-pub(super) fn child_environment(root: &Path, directory: &Path, slots: usize) -> Option<HashMap<String, String>> {
+/// The environment of the Node process this run stands for, as the Node CLI leaves it after its own startup, and as
+/// every child it starts inherits it. `None` when it cannot be the one Node would hand over: a variable that is not
+/// text, no `VIS_VERSION` to pass on, or (on macOS) a text encoding variable the Node runtime would rewrite.
+pub(crate) fn node_environment(root: &Path) -> Option<HashMap<String, String>> {
     let mut environment = HashMap::new();
 
     for (name, value) in env::vars_os() {
@@ -75,12 +75,21 @@ pub(super) fn child_environment(root: &Path, directory: &Path, slots: usize) -> 
         return None;
     }
 
+    environment.get("VIS_VERSION")?;
+    environment.insert("CEREBRO_OUTPUT_LEVEL".to_owned(), DEFAULT_OUTPUT_LEVEL.to_owned());
+    environment.insert("VIS_MONOREPO_ROOT".to_owned(), root.to_str()?.to_owned());
+
+    Some(environment)
+}
+
+/// The whole environment of the child of a task that runs in `directory`, for a run started in `root` that grants
+/// `slots` tasks at a time. `None` when it cannot be the one Node would hand over (see [`node_environment`]), or there
+/// is no `PATH`.
+pub(super) fn child_environment(root: &Path, directory: &Path, slots: usize) -> Option<HashMap<String, String>> {
+    let mut environment = node_environment(root)?;
     let path = enhanced_path(directory, environment.get("PATH")?);
     let root = root.to_str()?.to_owned();
 
-    environment.get("VIS_VERSION")?;
-    environment.insert("CEREBRO_OUTPUT_LEVEL".to_owned(), DEFAULT_OUTPUT_LEVEL.to_owned());
-    environment.insert("VIS_MONOREPO_ROOT".to_owned(), root.clone());
     environment.insert("INIT_CWD".to_owned(), root);
     environment.insert("VIS_TASK_SLOTS".to_owned(), slots.to_string());
     environment.insert("PATH".to_owned(), path);
