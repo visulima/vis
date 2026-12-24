@@ -294,13 +294,31 @@ const cases: Case[] = [
     // Argument shapes that are Node's.
     replay(["--format=JSON"], { delegates: true }),
     replay(["--format", "yaml"], { delegates: true }),
-    replay(["--json"], { delegates: true }),
-    replay(["app:build"], { delegates: true }),
     replay(["--failed", "--failed"], { delegates: true }),
     replay(["--task", "a", "--task", "b"], { delegates: true }),
     replay(["--task", ""], { delegates: true }),
     replay(["--run", "../x"], { delegates: true }),
-    replay(["--no-failed"], { delegates: true }),
+    replay(["--task=-x"], { delegates: true }),
+    replay(["--frobnicate", "--debug"], { delegates: true }),
+    replay(["--frobnicate", "--cwd", "."], { delegates: true }),
+    replay(["--frobnicate", "--"], { delegates: true }),
+    replay(["--frobnicate", "-dry-run"], { delegates: true }),
+    replay(["--format", "yaml", "--frobnicate"], { delegates: true }),
+    // `replay` takes no positional, so an option or word it does not declare is Node's error, printed by the binary in
+    // Node's words (`native/cli/src/clap_tree`), from the first unknown token to the end of the arguments.
+    replay(["--json"]),
+    replay(["app:build"]),
+    replay(["--frobnicate"]),
+    replay(["--lst"]),
+    replay(["--no-failed"]),
+    replay(["--formt", "json"]),
+    replay(["--failed", "extra"]),
+    replay(["--format", "json", "--frobnicate", "y"]),
+    replay(["--FORMAT", "json"]),
+    replay(["-x"]),
+    replay([""]),
+    replay(["ünï"]),
+    replay(["--frobnicate"], { workspace: "empty" }),
 
     // pail colours the header of its log lines where its colour detection says so, and the binary prints the same
     // codes (`piped_colour_level` in `term.rs`): the blocks `cache why` and `replay` print, over stdout and stderr.

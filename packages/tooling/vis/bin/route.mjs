@@ -336,16 +336,16 @@ const cacheHashMayRunNatively = (platform, environment, args, interactive) => {
     return !args.some((argument) => isColourFlag(argument)) && (cacheHashAsksForJson(args.slice(2)) || pailOutputIsDecidable(environment, args));
 };
 
-// Whether `vis replay` can pass the binary's native gate (`parse` and `native` in `replay.rs`): `--format`, `--run` and
-// `--task` with a value, `--failed` and `--list`, in a CI context off a terminal. The binary re-checks everything, so
-// this only skips the extra process for a call it would delegate anyway: another flag, or a table in a colour context
-// the binary cannot decide (the JSON is written raw, so colour does not matter there). Windows stays in Node.
-const REPLAY_FLAG = /^--(?:format|run|task)(?:=.*)?$|^--(?:failed|list)$/;
-
+// Whether `vis replay` can pass the binary's native gate (`parse` and `native` in `replay.rs`): any argument list, in a CI context
+// off a terminal. The binary parses the arguments with the tree `manifest.json` describes (`native/cli/src/clap_tree`), answers
+// `--format`, `--run` and `--task` with a value, `--failed` and `--list`, prints Node's error for an option or word the command
+// does not declare, and hands every other shape back to Node before it does anything (a global option, an odd value). It leaves
+// out what the binary cannot decide: a colour flag among the arguments (`bin.ts` turns it into `NO_COLOR`), and a table in a
+// colour context (the JSON is written raw, so colour does not matter there). Windows stays in Node.
 const replayMayRunNatively = (platform, environment, args, interactive) => {
     const flags = args.slice(1);
 
-    if (platform === "win32" || interactive || !inCi(environment) || !outputSettingsAreDefault(environment) || !flags.every((token) => !token.startsWith("-") || REPLAY_FLAG.test(token))) {
+    if (platform === "win32" || interactive || !inCi(environment) || !outputSettingsAreDefault(environment) || args.some((argument) => isColourFlag(argument))) {
         return false;
     }
 
@@ -1919,10 +1919,10 @@ const taskWhyMayRunNatively = (platform, environment, args, cwd, interactive, ho
     return outputSettingsAreDefault(environment) && args.length === 2 && taskWhyIdIsNative(args[1]);
 };
 
-// Whether `vis hook list`, `validate`, `install` and `uninstall` can pass the binary's native gate (`parse` and `answer` in `hook/{list,validate,install,uninstall}.rs`): the
-// plain command, or one `--hooks-dir` that is a relative path of plain segments the argument parser keeps as a string (`install --force` is Node's), at the root of a pnpm
-// workspace in a CI context off a terminal. The binary re-checks everything, including the files of the hooks directory and the repository, so this
-// only skips the extra process when it would delegate anyway. Only `hook list` answers on Windows.
+// Whether `vis hook list`, `validate`, `install` and `uninstall` can pass the binary's native gate (`parse` and `answer` in `hook/{list,validate,install,uninstall}.rs`), at the root
+// of a pnpm workspace in a CI context off a terminal. `validate` and `install` take the plain command or one `--hooks-dir` that is a relative path of plain segments the argument
+// parser keeps as a string (`install --force` is Node's); `list` and `uninstall` take any argument list (`hookMayRunNatively`). The binary re-checks everything, including the files of
+// the hooks directory and the repository, so this only skips the extra process when it would delegate anyway. Only `hook list` answers on Windows.
 const HOOKS_DIRECTORY_START = /^(?:[A-Z_]|\.[A-Z_])/i;
 const HOOKS_DIRECTORY_SEGMENT = /^[\w.-]+$/;
 const HOOKS_DIRECTORY_RESERVED = new Set(["false", "infinity", "nan", "null", "true", "undefined"]);
@@ -1951,6 +1951,13 @@ const hookMayRunNatively = (platform, environment, args, cwd, interactive, holds
     // `hook validate` runs `sh -n` and reads file modes, which the binary only does on unix.
     if ((platform === "win32" && args[1] !== "list") || interactive || !inCi(environment) || !cwdIsRoot(environment, cwd, holdsMarker) || nodeWarnsAboutColour(environment)) {
         return false;
+    }
+
+    // `list` and `uninstall` parse their arguments with the tree `manifest.json` describes (`native/cli/src/clap_tree`), so any argument list
+    // may pass: the binary prints Node's error for an option or word they do not declare (`hook/common.rs`) and hands every other shape back to
+    // Node before it does anything. A colour flag stays out (`bin.ts` turns it into `NO_COLOR`, which only Node reads).
+    if (args[1] === "list" || args[1] === "uninstall") {
+        return outputSettingsAreDefault(environment) && !args.some((argument) => isColourFlag(argument));
     }
 
     return outputSettingsAreDefault(environment) && hookShapeIsNative(args);

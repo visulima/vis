@@ -234,8 +234,6 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
     describe("shapes handed to Node", () => {
         it.each([
-            [["--json"]],
-            [["extra"]],
             [["--hooks-dir"]],
             [["--hooks-dir="]],
             [["--hooks-dir", "/abs"]],
@@ -247,10 +245,44 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             [["--hooks-dir", "true"]],
             [["--hooks-dir", "a b"]],
             [["--hooks-dir", ".vis/hooks", "--hooks-dir", "x"]],
+            [["--hooks-dir=-x"]],
+            [["--hooks-dir=.vis/hooks", "--frobnicate", "--debug"]],
+            [["--frobnicate", "--cwd", "."]],
+            [["--frobnicate", "--"]],
+            [["--frobnicate", "-dry-run"]],
+            [["--no-color"]],
         ])("`hook list %s` is declined", (args: string[]) => {
             expect.hasAssertions();
 
             harness.expectDelegation(hooks({ "pre-commit": "# a\necho a\n" }), args);
+        });
+
+        // The command takes no positional, so an option or word it does not declare is Node's error, printed by the binary in Node's words
+        // (`native/cli/src/clap_tree`), from the first unknown token to the end of the arguments.
+        it.each([
+            [["--json"]],
+            [["extra"]],
+            [["--frobnicate"]],
+            [["--hooks-dri", ".githooks"]],
+            [["--hooks-dir", ".vis/hooks", "extra"]],
+            [["--hooks-dir=.vis/hooks", "--frobnicate", "y"]],
+            [["-x"]],
+            [["--HOOKS-DIR", "x"]],
+            [[""]],
+            [["ünï"]],
+        ])("`hook list %j` is Node's error", (args: string[]) => {
+            expect.hasAssertions();
+
+            const result = harness.expectParity(hooks({ "pre-commit": "# a\necho a\n" }), args);
+
+            expect(result.status).toBe(1);
+            expect(result.stdout).toBe("");
+        });
+
+        it("an unknown option under an output setting is declined", () => {
+            expect.hasAssertions();
+
+            harness.expectDelegation(hooks({ "pre-commit": "# a\necho a\n" }), ["--frobnicate"], { NODE_ENV: "test" });
         });
 
         it("a run outside CI is declined", () => {

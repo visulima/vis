@@ -910,3 +910,91 @@ fn cache_verify_hands_a_token_it_does_not_declare_to_node() {
         assert_eq!(stderr(&output), "", "{args:?}");
     }
 }
+
+// ---- `vis hook list`, `vis hook uninstall` and `vis replay` ---------------------------------
+
+fn join<'a>(command: &[&'a str], extra: &[&'a str]) -> Vec<&'a str> {
+    command.iter().chain(extra).copied().collect()
+}
+
+#[test]
+fn hook_list_uninstall_and_replay_reject_what_they_do_not_declare_in_nodes_words() {
+    for command in [&["hook", "list"][..], &["hook", "uninstall"], &["replay"]] {
+        let with = |extra: &[&'static str]| join(command, extra);
+
+        assert_cache_rejection(&with(&["--frobnicate"]), "Found unknown option \"--frobnicate\"\n");
+        assert_cache_rejection(&with(&["extra"]), "Found unknown argument \"extra\"\n");
+        assert_cache_rejection(
+            &with(&["--frobnicate", "y"]),
+            "Found unknown option \"--frobnicate\"\nFound unknown argument \"y\"\n",
+        );
+    }
+
+    for command in [&["hook", "list"][..], &["hook", "uninstall"]] {
+        let with = |extra: &[&'static str]| join(command, extra);
+
+        assert_cache_rejection(
+            &with(&["--hooks-dri", ".githooks"]),
+            "Found unknown option \"--hooks-dri\", did you mean --hooks-dir?\nFound unknown argument \".githooks\"\n",
+        );
+        assert_cache_rejection(&with(&["--hooks-dir", ".githooks", "extra"]), "Found unknown argument \"extra\"\n");
+    }
+
+    assert_cache_rejection(&["replay", "--lst"], "Found unknown option \"--lst\", did you mean --list?\n");
+    assert_cache_rejection(
+        &["replay", "--format", "json", "--frobnicate", "y"],
+        "Found unknown option \"--frobnicate\"\nFound unknown argument \"y\"\n",
+    );
+}
+
+#[test]
+fn hook_list_uninstall_and_replay_hand_over_what_clap_rejects_and_node_accepts() {
+    let shapes: [&[&str]; 21] = [
+        &["hook", "list", "--hooks-dir"],
+        &["hook", "list", "--hooks-dir="],
+        &["hook", "list", "--hooks-dir=-x"],
+        &["hook", "list", "--hooks-dir", "/abs"],
+        &["hook", "list", "--hooks-dir", "123"],
+        &["hook", "list", "--hooks-dir", "a", "--hooks-dir", "b"],
+        &["hook", "list", "--cwd", "."],
+        &["hook", "list", "--frobnicate", "--debug"],
+        &["hook", "uninstall", "--hooks-dir"],
+        &["hook", "uninstall", "--hooks-dir=-x"],
+        &["hook", "uninstall", "--hooks-dir", "a", "--hooks-dir", "b"],
+        &["hook", "uninstall", "--frobnicate", "--"],
+        &["replay", "--format"],
+        &["replay", "--task=-x"],
+        &["replay", "--failed", "--failed"],
+        &["replay", "--format", "yaml", "--frobnicate"],
+        &["replay", "--cwd", "."],
+        &["replay", "--frobnicate", "--debug"],
+        &["hook", "list", "--frobnicate", "-dry-run"],
+        &["hook", "uninstall", "--frobnicate", "-dry-run"],
+        &["replay", "--frobnicate", "-dry-run"],
+    ];
+
+    for shape in shapes {
+        let scratch = pnpm_root("family-value");
+        let output = scratch.run_with(shape, &[("CI", "1"), ("COLUMNS", "80")]);
+
+        assert_delegated(&output, &shape.join(" "));
+        assert_eq!(stderr(&output), "", "{shape:?}");
+    }
+}
+
+#[test]
+fn hook_list_uninstall_and_replay_leave_the_rejection_to_node_when_the_output_settings_are_not_the_default() {
+    for command in [&["hook", "list"][..], &["hook", "uninstall"], &["replay"]] {
+        let scratch = pnpm_root("family-context");
+        let args = join(command, &["--frobnicate"]);
+        let invocation = args.join(" ");
+
+        assert_delegated(&scratch.run_with(&args, &[("COLUMNS", "80")]), &invocation);
+
+        for setting in
+            [("NODE_ENV", "test"), ("DEBUG", "1"), ("PAIL_LOG_LEVEL", "error"), ("CEREBRO_OUTPUT_LEVEL", "16")]
+        {
+            assert_delegated(&scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80"), setting]), &invocation);
+        }
+    }
+}

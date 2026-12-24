@@ -37,9 +37,18 @@ pub(crate) fn parse(
         return None;
     }
 
-    let tokens = args.get(2..)?;
+    parse_command(&["cache", subcommand], args.get(2..)?, flags, values, positional)
+}
 
-    let (parsed, rejection) = match clap_tree::parse(&["cache", subcommand], tokens) {
+/// [`parse`] for the command at `path` (`["hook", "list"]`) and the `tokens` after its own words.
+pub(crate) fn parse_command(
+    path: &[&str],
+    tokens: &[String],
+    flags: &[&str],
+    values: &[&str],
+    positional: Option<&str>,
+) -> Option<Arguments> {
+    let (parsed, rejection) = match clap_tree::parse(path, tokens) {
         Outcome::Parsed(parsed) => (parsed, None),
         Outcome::Rejected(rejection) => (rejection.before, Some(rejection.text)),
         Outcome::Passthrough | Outcome::Decline => return None,

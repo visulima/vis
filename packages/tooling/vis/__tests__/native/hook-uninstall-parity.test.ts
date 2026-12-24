@@ -263,10 +263,37 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(hooksPath(nativeRoot)).toBeUndefined();
         });
 
-        it.each([[["--json"]], [["extra"]], [["--force"]], [["--hooks-dir"]], [["--hooks-dir", "/abs"]], [["--hooks-dir", "a/../b"]], [["--hooks-dir", "123"]]])("`hook uninstall %j` is declined", (args) => {
+        it.each([[["--hooks-dir"]], [["--hooks-dir", "/abs"]], [["--hooks-dir", "a/../b"]], [["--hooks-dir", "123"]], [["--hooks-dir=-x"]], [["--hooks-dir", "a", "--hooks-dir", "b"]], [["--hooks-dir=a", "--frobnicate", "--debug"]], [["--frobnicate", "--cwd", "."]], [["--frobnicate", "--"]], [["--frobnicate", "-dry-run"]], [["--no-color"]]])(
+            "`hook uninstall %j` is declined",
+            (args) => {
+                expect.hasAssertions();
+
+                delegation(workspaceFiles(DISPATCHER), args);
+            },
+        );
+
+        // The command takes no positional, so an option or word it does not declare is Node's error, printed by the binary in Node's words
+        // (`native/cli/src/clap_tree`) before it reads the repository, and `core.hooksPath` and the dispatcher stay as they are.
+        it.each([
+            [["--json"]],
+            [["extra"]],
+            [["--force"]],
+            [["--frobnicate"]],
+            [["--hooks-dri", ".githooks"]],
+            [["--hooks-dir", ".vis/hooks", "extra"]],
+            [["--hooks-dir=.vis/hooks", "--frobnicate", "y"]],
+            [["-x"]],
+            [["--HOOKS-DIR", "x"]],
+            [[""]],
+            [["ünï"]],
+        ])("`hook uninstall %j` is Node's error", (args) => {
             expect.hasAssertions();
 
-            delegation(workspaceFiles(DISPATCHER), args);
+            const { native, nativeRoot } = parity(workspaceFiles(DISPATCHER), args);
+
+            expect(native.status).toBe(1);
+            expect(hooksPath(nativeRoot)).toBe(".vis/hooks/_");
+            expect(existsSync(join(nativeRoot, ".vis/hooks/_"))).toBe(true);
         });
 
         it("a run outside CI is declined", () => {

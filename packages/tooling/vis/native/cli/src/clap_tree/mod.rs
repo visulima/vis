@@ -332,6 +332,13 @@ fn names_a_global(globals: &[OptionDef], token: &str) -> bool {
     }
 }
 
+/// Whether a token is one dash and a name with another dash in it (`-dry-run`, not `-k=a-b` or `--dry-run`).
+fn has_dash_in_short_name(token: &str) -> bool {
+    token
+        .strip_prefix('-')
+        .is_some_and(|rest| !rest.starts_with('-') && rest.split('=').next().is_some_and(|name| name.contains('-')))
+}
+
 fn reject(tree: &Command, command: &manifest::Command, globals: &[OptionDef], tokens: &[String]) -> Option<Rejection> {
     let names: Vec<&str> = command.options.iter().flatten().map(|definition| definition.name.as_str()).collect();
     let first = first_unknown(tree, tokens)?;
@@ -341,8 +348,11 @@ fn reject(tree: &Command, command: &manifest::Command, globals: &[OptionDef], to
     }
 
     // Node skips past an unknown option, and a `--` after it replaces what it has collected, so what it reports there
-    // is not the tail of the arguments.
-    if tokens[first].starts_with('-') && tokens[first] != "--" && tokens[first + 1..].iter().any(|token| token == "--")
+    // is not the tail of the arguments. It reads a word with one dash and another dash in its name (`-dry-run`) as a
+    // value that ends the unknown option's run, so that is not the tail either.
+    if tokens[first].starts_with('-')
+        && tokens[first] != "--"
+        && tokens[first + 1..].iter().any(|token| token == "--" || has_dash_in_short_name(token))
     {
         return None;
     }

@@ -1,5 +1,8 @@
 //! `vis hook uninstall` — the native fast path for a `core.hooksPath` that names the vis dispatcher.
 //!
+//! The arguments are parsed by the tree `manifest.json` describes (see [`crate::clap_tree`]); a token the command does
+//! not declare is Node's error, printed in Node's words once the context checks pass.
+//!
 //! The Node handler (`src/commands/hook/{handler,uninstall}.ts`) reads `core.hooksPath`, unsets it, and removes the
 //! directory it named in every checkout of the repository. In a CI context it prints two plain lines. This module does
 //! the same and prints the same lines. It also answers the repository that has no `core.hooksPath` at all, which
@@ -22,28 +25,35 @@ use std::path::PathBuf;
 use std::process::{exit, Command, Stdio};
 
 use super::checkout::{checkout_roots, expected_hooks_path, git, Git};
-use super::common::parse;
+use super::common::{request, Reply};
 use crate::implode::removable_directory;
 use crate::node_context::context_is_native;
-use crate::output::write_stdout;
+use crate::output::{write_stdout, write_streams};
 
 fn say(line: &str) -> String {
     format!("Removing git hooks...\n{line}\n")
 }
 
-/// The text Node prints, after the dispatchers are removed; `None` when Node has to answer.
-fn uninstall(args: &[String]) -> Option<String> {
-    let directory = parse(args, "uninstall")?;
+/// What Node ends the run with, after the dispatchers are removed; `None` when Node has to answer.
+fn uninstall(args: &[String]) -> Option<Reply> {
+    let request = request(args, "uninstall")?;
 
     if !context_is_native() {
         return None;
     }
 
+    // Node's error for a token the command does not declare comes before anything is read or removed.
+    if let Some(text) = request.rejection {
+        return Some(Reply::Rejection(text));
+    }
+
+    let directory = request.directory;
+
     let cwd = env::current_dir().ok()?;
 
     // A failed or missing `git` both read as "no hooks path" in the handler.
     let configured = match git(&cwd, &["config", "--local", "core.hooksPath"])? {
-        Git::Failed | Git::Unavailable => return Some(say("No custom hooks path configured")),
+        Git::Failed | Git::Unavailable => return Some(Reply::Text(say("No custom hooks path configured"))),
         Git::Text(value) => value,
     };
     let target = if configured.is_empty() { format!("{directory}/_") } else { configured.clone() };
@@ -92,7 +102,7 @@ fn uninstall(args: &[String]) -> Option<String> {
     }
 
     if !removal_failed {
-        return Some(say("Git hooks removed successfully."));
+        return Some(Reply::Text(say("Git hooks removed successfully.")));
     }
 
     // Node's own warning names the error in its words: give it the repository as it was found.
@@ -108,15 +118,21 @@ fn uninstall(args: &[String]) -> Option<String> {
 
 /// Answers `vis hook uninstall` natively or hands the whole invocation to Node.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
-    let Some(text) = uninstall(args) else {
-        crate::process::delegate_because(
+    match uninstall(args) {
+        Some(Reply::Text(text)) => {
+            write_stdout("hook", "the hook removal", &text);
+
+            exit(0);
+        }
+        Some(Reply::Rejection(text)) => {
+            write_streams("hook", "", &format!("{text}\n"));
+
+            exit(1);
+        }
+        None => crate::process::delegate_because(
             "a `hook uninstall` shape the binary does not answer",
             crate::process::Kind::Parity,
             raw_args,
-        )
-    };
-
-    write_stdout("hook", "the hook removal", &text);
-
-    exit(0);
+        ),
+    }
 }

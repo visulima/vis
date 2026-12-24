@@ -280,6 +280,17 @@ fn a_bare_terminator_is_an_unknown_option_on_a_command_without_a_positional() {
     // A `--` after an unknown option replaces what Node has collected, which is not the tail of the arguments.
     assert!(declines(&list, &["--jsn", "--"]));
     assert!(declines(&list, &["--jsn", "x", "--", "y"]));
+    // A word with one dash and another dash in its name ends the unknown option's run in Node.
+    assert!(declines(&list, &["--jsn", "-dry-run"]));
+    assert!(declines(&list, &["--jsn", "x", "-a-b"]));
+    assert_eq!(
+        rejected(&list, &["--jsn", "-k=a-b"]),
+        "Found unknown option \"--jsn\", did you mean --json?\nFound unknown argument \"-k=a-b\""
+    );
+    assert_eq!(
+        rejected(&list, &["extra", "-dry-run"]),
+        "Found unknown argument \"extra\"\nFound unknown argument \"-dry-run\""
+    );
     assert_eq!(rejected(&list, &["extra", "--"]), "Found unknown argument \"extra\"\nFound unknown option \"--\"");
 }
 

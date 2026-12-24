@@ -7,7 +7,9 @@
 //! [`crate::cache_hash`]): the native path answers only what it can reproduce exactly, and hands
 //! everything else to Node:
 //!
-//! - the flags above, each at most once, and no positional argument; the quiet context of `cache hash`;
+//! - the flags above, each at most once, parsed by the tree `manifest.json` describes (see [`crate::clap_tree`]); a
+//!   token `replay` does not declare is Node's error, printed in Node's words (exit 1); the quiet context of
+//!   `cache hash`;
 //! - a summary that deserializes into the exact shape below (the fields printed are strings and
 //!   integers a JavaScript number holds exactly, `null` is never read as a missing value);
 //! - table output for printable ASCII only, because the column widths count UTF-16 units;
@@ -18,6 +20,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::cache::flags;
 use crate::cache::format::iso;
 use crate::output::Output;
 use crate::pail::{Layout, Level};
@@ -38,72 +41,37 @@ struct Request {
     task: Option<String>,
 }
 
-/// Parses the arguments of `replay` (`args[0]` is `replay`), or `None` for a shape that is Node's:
-/// at most one each of `--format <json|table>`, `--run <id>`, `--task <id>`, `--failed` and
-/// `--list`, in either spelling for the valued ones, and nothing else.
-fn parse(args: &[String]) -> Option<Request> {
-    let mut request = Request::default();
-    let mut format: Option<&str> = None;
-    let mut tokens = args.iter().skip(1).map(String::as_str);
-
-    while let Some(token) = tokens.next() {
-        if let Some(slot) = match token {
-            "--failed" => Some(&mut request.failed),
-            "--list" => Some(&mut request.list),
-            _ => None,
-        } {
-            if std::mem::replace(slot, true) {
-                return None;
-            }
-
-            continue;
-        }
-
-        let (name, value) = match token.split_once('=') {
-            Some((name, value)) if token.starts_with("--") => (name, value),
-            _ => (token, tokens.next()?),
-        };
-
-        // A value that looks like a flag, or is empty, is cerebro's to interpret.
-        if value.is_empty() || value.starts_with('-') {
-            return None;
-        }
-
-        let slot = match name {
-            "--format" => &mut format,
-            "--run" => {
-                if request.run.replace(value.to_owned()).is_some() {
-                    return None;
-                }
-
-                continue;
-            }
-            "--task" => {
-                if request.task.replace(value.to_owned()).is_some() {
-                    return None;
-                }
-
-                continue;
-            }
-            _ => return None,
-        };
-
-        if slot.replace(value).is_some() {
-            return None;
-        }
+/// Parses the arguments of `replay` (`args[0]` is `replay`) with the tree `manifest.json` describes (see
+/// [`crate::clap_tree`]), or `None` for a shape that is Node's: a flag the answer does not reproduce (a global option),
+/// a flag or option given twice (an array in Node), a value that is empty or dash-led, a `--format` other than
+/// `json` and `table`, a `--run` that is not a plain id, and every shape the tree leaves to Node. `replay` takes no
+/// positional, so a token it does not declare is Node's error: the second part is the lines Node prints for it.
+fn parse(args: &[String]) -> Option<(Request, Option<String>)> {
+    if args.first().map(String::as_str) != Some("replay") {
+        return None;
     }
 
-    request.json = match format {
-        None | Some("table") => false,
-        Some("json") => true,
-        Some(_) => return None,
+    let arguments =
+        flags::parse_command(&["replay"], args.get(1..)?, &["failed", "list"], &["format", "run", "task"], None)?;
+    let parsed = &arguments.parsed;
+
+    let request = Request {
+        failed: parsed.flag("failed"),
+        json: match parsed.value("format") {
+            None | Some("table") => false,
+            Some("json") => true,
+            Some(_) => return None,
+        },
+        list: parsed.flag("list"),
+        run: parsed.value("run").map(str::to_owned),
+        task: parsed.value("task").map(str::to_owned),
     };
 
     if request.run.as_deref().is_some_and(|id| !valid_run_id(id)) {
         return None;
     }
 
-    Some(request)
+    Some((request, arguments.rejection))
 }
 
 /// The tasks stay raw: only the ones the filters select are read strictly.
@@ -453,8 +421,12 @@ fn list(request: &Request, root: &Path, layout: Layout) -> Option<Output> {
 
 /// Runs the native path, or `None` to delegate. Reads the context first and prints nothing.
 fn native(args: &[String]) -> Option<Output> {
-    let request = parse(args)?;
+    let (request, rejection) = parse(args)?;
     let (root, layout) = context(args, request.json)?;
+
+    if let Some(text) = rejection {
+        return Some(Output { stdout: String::new(), stderr: format!("{text}\n"), exit_code: 1 });
+    }
 
     if request.list {
         return list(&request, &root, layout);
@@ -486,12 +458,25 @@ mod tests {
         list.iter().map(|item| (*item).to_owned()).collect()
     }
 
+    /// The request of a shape the binary answers, with no rejection.
+    fn request(shape: &[&str]) -> Option<Request> {
+        match parse(&argv(shape)) {
+            Some((request, None)) => Some(request),
+            _ => None,
+        }
+    }
+
+    /// The lines Node prints for a shape the binary rejects.
+    fn rejection(shape: &[&str]) -> Option<String> {
+        parse(&argv(shape)).and_then(|(_, rejection)| rejection)
+    }
+
     #[test]
     fn parses_the_shapes_it_answers() {
-        assert_eq!(parse(&argv(&["replay"])), Some(Request::default()));
-        assert_eq!(parse(&argv(&["replay", "--format", "json"])), Some(Request { json: true, ..Request::default() }));
+        assert_eq!(request(&["replay"]), Some(Request::default()));
+        assert_eq!(request(&["replay", "--format", "json"]), Some(Request { json: true, ..Request::default() }));
         assert_eq!(
-            parse(&argv(&["replay", "--task=app:build", "--failed", "--run", "r-1.2_x", "--format=table"])),
+            request(&["replay", "--task=app:build", "--failed", "--run", "r-1.2_x", "--format=table"]),
             Some(Request {
                 failed: true,
                 run: Some("r-1.2_x".to_owned()),
@@ -499,35 +484,48 @@ mod tests {
                 ..Request::default()
             })
         );
-        assert_eq!(parse(&argv(&["replay", "--list"])), Some(Request { list: true, ..Request::default() }));
+        assert_eq!(request(&["replay", "--list"]), Some(Request { list: true, ..Request::default() }));
     }
 
     #[test]
     fn delegates_every_other_shape() {
         for shape in [
-            &["replay", "app:build"][..],
-            &["replay", "--format"],
+            &["replay", "--format"][..],
             &["replay", "--format", "yaml"],
             &["replay", "--format=JSON"],
             &["replay", "--format", "json", "--format", "json"],
             &["replay", "--failed", "--failed"],
             &["replay", "--failed=true"],
-            &["replay", "--no-failed"],
             &["replay", "--list", "--list"],
             &["replay", "--task"],
             &["replay", "--task", ""],
             &["replay", "--task="],
             &["replay", "--task", "-x"],
+            &["replay", "--task=-x"],
             &["replay", "--task", "a", "--task", "b"],
             &["replay", "--run", "../x"],
             &["replay", "--run", "a/b"],
             &["replay", "--run="],
-            &["replay", "--json"],
             &["replay", "--verbose"],
-            &["replay", "-x"],
+            &["replay", "--debug", "--bogus"],
+            &["replay", "--bogus", "--cwd", "."],
+            &["replay", "--format", "yaml", "--bogus"],
+            &["replay", "--bogus", "--"],
+            &["replay", "-x", "-5abc"],
         ] {
-            assert_eq!(parse(&argv(shape)), None, "{shape:?}");
+            assert!(parse(&argv(shape)).is_none(), "{shape:?}");
         }
+    }
+
+    #[test]
+    fn what_it_does_not_declare_is_nodes_error() {
+        assert_eq!(rejection(&["replay", "--json"]).as_deref(), Some("Found unknown option \"--json\""));
+        assert_eq!(
+            rejection(&["replay", "--lst"]).as_deref(),
+            Some("Found unknown option \"--lst\", did you mean --list?")
+        );
+        assert_eq!(rejection(&["replay", "app:build"]).as_deref(), Some("Found unknown argument \"app:build\""));
+        assert_eq!(rejection(&["replay", "--failed", "extra"]).as_deref(), Some("Found unknown argument \"extra\""));
     }
 
     fn task(text: &str) -> Task {

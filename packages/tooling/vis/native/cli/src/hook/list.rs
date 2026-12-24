@@ -5,8 +5,10 @@
 //! prints text, so the whole answer comes from the directory. This module prints the same text, and hands to
 //! Node, before anything is printed, whatever it cannot reproduce byte for byte:
 //!
-//! - an argument other than `--hooks-dir <dir>` / `--hooks-dir=<dir>` (at most once), or a directory the argument
-//!   parser could read as something other than a string, or that is not a plain relative path;
+//! - an argument the tree `manifest.json` describes does not decide (see [`crate::clap_tree`]): a global option, a
+//!   `--hooks-dir` given twice, a directory the argument parser could read as something other than a string or that
+//!   is not a plain relative path. An option or word the command does not declare is Node's error, which this module
+//!   prints in Node's words (exit 1), once the context checks below have passed;
 //! - a context other than the one the other read-only commands answer (`native_context`: a CI context off a
 //!   terminal at the root of a pnpm workspace, no `vis.config`, no Deno file) or any output setting that changes
 //!   what Node prints;
@@ -23,10 +25,10 @@ use std::io;
 use std::path::Path;
 use std::process::exit;
 
-use super::common::{parse, STAGES};
+use super::common::{request, Reply, STAGES};
 use crate::collation::root_collation;
 use crate::node_context::portable_context_is_native;
-use crate::output::write_stdout;
+use crate::output::{write_stdout, write_streams};
 
 /// The handler cuts a first command line of more than this many characters to `DISPLAY_KEPT` of them and `...`.
 const DISPLAY_LIMIT: usize = 120;
@@ -215,33 +217,43 @@ fn lines(hooks_directory: &str, stages: &[Stage]) -> Vec<String> {
     lines
 }
 
-/// The text Node prints, or `None` when Node has to answer.
-fn answer(args: &[String]) -> Option<String> {
-    let hooks_directory = parse(args, "list")?;
+/// What Node ends the run with, or `None` when Node has to answer.
+fn answer(args: &[String]) -> Option<Reply> {
+    let request = request(args, "list")?;
 
     if !portable_context_is_native() {
         return None;
     }
 
-    let root = std::env::current_dir().ok()?;
-    let stages = read_stages(&root.join(&hooks_directory))?;
+    if let Some(text) = request.rejection {
+        return Some(Reply::Rejection(text));
+    }
 
-    Some(lines(&hooks_directory, &stages).iter().map(|line| format!("{line}\n")).collect())
+    let root = std::env::current_dir().ok()?;
+    let stages = read_stages(&root.join(&request.directory))?;
+
+    Some(Reply::Text(lines(&request.directory, &stages).iter().map(|line| format!("{line}\n")).collect()))
 }
 
 /// Answers `vis hook list` natively or hands the whole invocation to Node.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
-    let Some(text) = answer(args) else {
-        crate::process::delegate_because(
+    match answer(args) {
+        Some(Reply::Text(text)) => {
+            write_stdout("hook", "the hook list", &text);
+
+            exit(0);
+        }
+        Some(Reply::Rejection(text)) => {
+            write_streams("hook", "", &format!("{text}\n"));
+
+            exit(1);
+        }
+        None => crate::process::delegate_because(
             "a `hook list` shape the binary does not answer",
             crate::process::Kind::Parity,
             raw_args,
-        )
-    };
-
-    write_stdout("hook", "the hook list", &text);
-
-    exit(0);
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -252,19 +264,24 @@ mod tests {
         list.iter().map(|item| (*item).to_owned()).collect()
     }
 
+    /// The directory a shape asks for, `Err` for the lines Node prints instead, `None` for a hand-over.
+    fn shape(list: &[&str]) -> Option<Result<String, String>> {
+        let request = request(&argv(list), "list")?;
+
+        Some(request.rejection.map_or(Ok(request.directory), Err))
+    }
+
     #[test]
     fn the_hooks_directory_is_the_only_option() {
-        assert_eq!(parse(&argv(&["hook", "list"]), "list").as_deref(), Some(".vis/hooks"));
-        assert_eq!(parse(&argv(&["hook", "list", "--hooks-dir", ".githooks"]), "list").as_deref(), Some(".githooks"));
-        assert_eq!(parse(&argv(&["hook", "list", "--hooks-dir=ci/hooks"]), "list").as_deref(), Some("ci/hooks"));
+        assert_eq!(shape(&["hook", "list"]), Some(Ok(".vis/hooks".to_owned())));
+        assert_eq!(shape(&["hook", "list", "--hooks-dir", ".githooks"]), Some(Ok(".githooks".to_owned())));
+        assert_eq!(shape(&["hook", "list", "--hooks-dir=ci/hooks"]), Some(Ok("ci/hooks".to_owned())));
     }
 
     #[test]
     fn every_other_shape_is_left_to_node() {
-        for shape in [
-            &["hook", "list", "--json"][..],
-            &["hook", "list", "extra"],
-            &["hook", "list", "--hooks-dir"],
+        for shape_ in [
+            &["hook", "list", "--hooks-dir"][..],
             &["hook", "list", "--hooks-dir="],
             &["hook", "list", "--hooks-dir", "/abs"],
             &["hook", "list", "--hooks-dir", "a/../b"],
@@ -274,14 +291,34 @@ mod tests {
             &["hook", "list", "--hooks-dir", "123"],
             &["hook", "list", "--hooks-dir", "true"],
             &["hook", "list", "--hooks-dir", "-x"],
+            &["hook", "list", "--hooks-dir=-x"],
             &["hook", "list", "--hooks-dir", "a b"],
             &["hook", "list", "--hooks-dir", "\u{e4}"],
             &["hook", "list", "--hooks-dir", "a", "--hooks-dir", "b"],
+            &["hook", "list", "--hooks-dir", "a", "--hooks-dir=a"],
+            &["hook", "list", "--cwd", "."],
+            &["hook", "list", "--debug", "--bogus"],
+            &["hook", "list", "--hooks-dir", "a", "--bogus", "--debug"],
+            &["hook", "list", "--hooks-dir", "-x", "--bogus"],
+            &["hook", "list", "--bogus", "--"],
             &["hook", "validate"],
             &["hook"],
         ] {
-            assert_eq!(parse(&argv(shape), "list"), None, "{shape:?}");
+            assert_eq!(shape(shape_), None, "{shape_:?}");
         }
+    }
+
+    #[test]
+    fn what_it_does_not_declare_is_nodes_error() {
+        let rejected = |list: &[&str]| shape(list).unwrap().unwrap_err();
+
+        assert_eq!(rejected(&["hook", "list", "--json"]), "Found unknown option \"--json\"");
+        assert_eq!(
+            rejected(&["hook", "list", "--hooks-dri", "x"]),
+            "Found unknown option \"--hooks-dri\", did you mean --hooks-dir?\nFound unknown argument \"x\""
+        );
+        assert_eq!(rejected(&["hook", "list", "extra"]), "Found unknown argument \"extra\"");
+        assert_eq!(rejected(&["hook", "list", "--hooks-dir", "a", "extra"]), "Found unknown argument \"extra\"");
     }
 
     #[test]

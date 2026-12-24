@@ -2151,16 +2151,26 @@
 ["hook","list"] => hook list
 ["hook","list","--"] => hook list
 ["hook","list","--","--help"] => hook list
+["hook","list","--cwd","."] => hook list
 ["hook","list","--format","json"] => hook list
+["hook","list","--frobnicate"] => hook list
+["hook","list","--frobnicate","--"] => hook list
+["hook","list","--frobnicate","--debug"] => hook list
+["hook","list","--frobnicate","--no-color"] => hook list
 ["hook","list","--help"] => surface
 ["hook","list","--hooks-dir"] => hook list
 ["hook","list","--hooks-dir",".githooks"] => hook list
+["hook","list","--hooks-dir",".githooks","extra"] => hook list
 ["hook","list","--hooks-dir","/abs"] => hook list
 ["hook","list","--hooks-dir","123"] => hook list
+["hook","list","--hooks-dir","a","--hooks-dir","b"] => hook list
 ["hook","list","--hooks-dir","a/../b"] => hook list
 ["hook","list","--hooks-dir","dir/"] => hook list
 ["hook","list","--hooks-dir","true"] => hook list
+["hook","list","--hooks-dir=-x"] => hook list
+["hook","list","--hooks-dir=.githooks","--frobnicate","y"] => hook list
 ["hook","list","--hooks-dir=ci/hooks"] => hook list
+["hook","list","--hooks-dri",".githooks"] => hook list
 ["hook","list","--json"] => hook list
 ["hook","list","--no-color","-h"] => surface
 ["hook","list","--version"] => hook list
@@ -2228,14 +2238,24 @@
 ["hook","uninstall"] => hook uninstall
 ["hook","uninstall","--"] => hook uninstall
 ["hook","uninstall","--","--help"] => hook uninstall
+["hook","uninstall","--cwd","."] => hook uninstall
 ["hook","uninstall","--format","json"] => hook uninstall
+["hook","uninstall","--frobnicate"] => hook uninstall
+["hook","uninstall","--frobnicate","--"] => hook uninstall
+["hook","uninstall","--frobnicate","--debug"] => hook uninstall
+["hook","uninstall","--frobnicate","--no-color"] => hook uninstall
 ["hook","uninstall","--help"] => surface
 ["hook","uninstall","--hooks-dir"] => hook uninstall
 ["hook","uninstall","--hooks-dir",".githooks"] => hook uninstall
+["hook","uninstall","--hooks-dir",".githooks","extra"] => hook uninstall
 ["hook","uninstall","--hooks-dir","/abs"] => hook uninstall
 ["hook","uninstall","--hooks-dir","123"] => hook uninstall
+["hook","uninstall","--hooks-dir","a","--hooks-dir","b"] => hook uninstall
 ["hook","uninstall","--hooks-dir","a/../b"] => hook uninstall
+["hook","uninstall","--hooks-dir=-x"] => hook uninstall
+["hook","uninstall","--hooks-dir=.githooks","--frobnicate","y"] => hook uninstall
 ["hook","uninstall","--hooks-dir=ci/hooks"] => hook uninstall
+["hook","uninstall","--hooks-dri",".githooks"] => hook uninstall
 ["hook","uninstall","--json"] => hook uninstall
 ["hook","uninstall","--no-color","-h"] => surface
 ["hook","uninstall","--version"] => hook uninstall
@@ -3372,18 +3392,28 @@
 ["replay"] => replay
 ["replay","--"] => replay
 ["replay","--","--help"] => replay
+["replay","--cwd","."] => replay
 ["replay","--failed","--failed"] => replay
+["replay","--failed","extra"] => replay
+["replay","--format"] => replay
 ["replay","--format","json"] => replay
+["replay","--format","json","--frobnicate","y"] => replay
 ["replay","--format=JSON"] => replay
 ["replay","--format=table","--run","r-1"] => replay
+["replay","--frobnicate"] => replay
+["replay","--frobnicate","--"] => replay
+["replay","--frobnicate","--debug"] => replay
+["replay","--frobnicate","--no-color"] => replay
 ["replay","--help"] => surface
 ["replay","--json"] => replay
 ["replay","--list"] => replay
 ["replay","--list","--format","json"] => replay
+["replay","--lst"] => replay
 ["replay","--no-color"] => replay
 ["replay","--no-color","-h"] => surface
 ["replay","--run","../x"] => replay
 ["replay","--task","app:build"] => replay
+["replay","--task=-x"] => replay
 ["replay","--task=app:build","--failed","--format","json"] => replay
 ["replay","--version"] => replay
 ["replay","--version","--help"] => surface
