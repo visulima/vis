@@ -110,19 +110,56 @@ impl Layout {
         self.fitting(level, message, true)
     }
 
+    /// [`Self::block_fitting`] for a message of the toolchain report: it may also hold the em dash (`\u{2014}`), the box drawing line
+    /// (`\u{2500}`), the check mark (`\u{2713}`), the ballot X (`\u{2717}`) and the warning sign (`\u{26a0}`). pail measures the dash, the
+    /// arrow and the warning sign (a text symbol that is an emoji, like the gear) as two columns and the other three as one.
+    pub(crate) fn block_report(self, level: Level, message: &str) -> Option<String> {
+        self.fitting_with(
+            level,
+            message,
+            |character| {
+                matches!(
+                    character,
+                    ' '..='~'
+                        | '\u{2192}'
+                        | '\u{2699}'
+                        | '\u{2014}'
+                        | '\u{2500}'
+                        | '\u{2713}'
+                        | '\u{2717}'
+                        | '\u{26a0}'
+                )
+            },
+            display_width_report,
+        )
+    }
+
     fn fitting(self, level: Level, message: &str, dash: bool) -> Option<String> {
+        let allowed = if dash {
+            |character: char| matches!(character, ' '..='~' | '\u{2192}' | '\u{2699}' | '\u{2014}' | '\u{2717}')
+        } else {
+            |character: char| matches!(character, ' '..='~' | '\u{2192}' | '\u{2699}')
+        };
+
+        self.fitting_with(level, message, allowed, if dash { display_width_with_dash } else { display_width })
+    }
+
+    fn fitting_with(
+        self,
+        level: Level,
+        message: &str,
+        allowed: fn(char) -> bool,
+        width: fn(&str) -> usize,
+    ) -> Option<String> {
         let limit = self.width - 3;
         let mut lines = Vec::new();
 
         for line in message.split('\n') {
-            if !line.chars().all(|character| {
-                matches!(character, ' '..='~' | '\u{2192}' | '\u{2699}')
-                    || (dash && matches!(character, '\u{2014}' | '\u{2717}'))
-            }) {
+            if !line.chars().all(allowed) {
                 return None;
             }
 
-            lines.extend(wrap_with(line, limit, if dash { display_width_with_dash } else { display_width }));
+            lines.extend(wrap_with(line, limit, width));
 
             // `Vr` returns no line for an empty one, and the join of the lines puts the line break back.
             if line.is_empty() {
@@ -263,6 +300,15 @@ pub(crate) fn wrap(message: &str, limit: usize) -> Vec<String> {
 /// columns wide in pail's measure (`→` is East Asian ambiguous, `⚙` an emoji).
 fn display_width(token: &str) -> usize {
     token.chars().map(|character| if matches!(character, '\u{2192}' | '\u{2699}') { 2 } else { 1 }).sum()
+}
+
+/// The display width of a token of the toolchain report: the symbols [`display_width`] knows, the em dash and the warning sign are
+/// two columns wide, the box line, the check mark and the ballot X one.
+fn display_width_report(token: &str) -> usize {
+    token
+        .chars()
+        .map(|character| if matches!(character, '\u{2192}' | '\u{2699}' | '\u{2014}' | '\u{26a0}') { 2 } else { 1 })
+        .sum()
 }
 
 /// [`display_width`] where the em dash is two columns wide as well.

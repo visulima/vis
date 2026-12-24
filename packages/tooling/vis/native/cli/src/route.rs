@@ -171,6 +171,8 @@ static ROUTES: &[Route] = &[
     #[cfg(unix)]
     answers(&["toolchain", "which"], crate::toolchain_cmd::which),
     #[cfg(unix)]
+    answers(&["toolchain", "status"], crate::toolchain_status::run),
+    #[cfg(unix)]
     answers(&["split"], crate::split::run),
     #[cfg(unix)]
     answers(&["create"], crate::create::run),
@@ -343,6 +345,7 @@ mod tests {
         &["completion"],
         &["toolchain", "detect"],
         &["toolchain", "which"],
+        &["toolchain", "status"],
         &["split"],
         &["create"],
     ];

@@ -4,8 +4,9 @@
 //! version managers (`src/commands/toolchain/handler.ts`, `findInstalledManagers` and `pickPrimaryManager` in
 //! `src/runtime/toolchain.ts`). `detect` prints the name of the primary manager. `which` resolves a tool with the manager
 //! that would install it: for proto, mise, asdf, volta and fnm it asks the manager (`<manager> which <alias>`), for any
-//! other answer it scans `PATH`, and a tool that is nowhere is a pail error with exit status 1. `status`, `install` and
-//! `use` (which run managers, install and write files) stay in Node.
+//! other answer it scans `PATH`, and a tool that is nowhere is a pail error with exit status 1. `status` is answered by
+//! [`crate::toolchain_status`], which shares the managers, the context and the layout of this module; `install` and `use` (which
+//! run managers, install and write files) stay in Node.
 //!
 //! `isOnPath` of Node and [`crate::toolchain::on_path`] agree: a `PATH` entry holds a binary when a file of that name
 //! exists, executable or not (`isAccessibleSync` is `accessSync(path, F_OK)`).
@@ -47,7 +48,7 @@ use crate::vis_config::has_vis_config;
 
 /// The managers `findInstalledManagers` looks for, in its order (`MANAGER_ORDER`), which is also the preference order of
 /// a catch-all pin such as the one `which` asks for.
-const MANAGERS: [&str; 7] = ["proto", "mise", "fnm", "volta", "asdf", "nvm", "corepack"];
+pub(crate) const MANAGERS: [&str; 7] = ["proto", "mise", "fnm", "volta", "asdf", "nvm", "corepack"];
 
 /// The tools `which` knows (`KNOWN_TOOLS`).
 const TOOLS: [&str; 10] = ["aube", "bun", "go", "node", "npm", "pnpm", "python", "ruby", "rust", "yarn"];
@@ -56,7 +57,7 @@ const TOOLS: [&str; 10] = ["aube", "bun", "go", "node", "npm", "pnpm", "python",
 const ASKED: [&str; 5] = ["proto", "mise", "asdf", "volta", "fnm"];
 
 /// The binaries a tool is found by, in the order `TOOL_VERSION_QUERY` tries them.
-fn aliases(tool: &str) -> &'static [&'static str] {
+pub(crate) fn aliases(tool: &str) -> &'static [&'static str] {
     match tool {
         "aube" => &["aube"],
         "bun" => &["bun"],
@@ -72,7 +73,7 @@ fn aliases(tool: &str) -> &'static [&'static str] {
 }
 
 /// `MANAGER_CAPABILITIES`: whether a manager installs a tool.
-fn can_handle(manager: &str, tool: &str) -> bool {
+pub(crate) fn can_handle(manager: &str, tool: &str) -> bool {
     match manager {
         // proto and asdf have no plugin for aube; mise installs it.
         "asdf" | "proto" => tool != "aube",
@@ -97,12 +98,19 @@ fn config_files(manager: &str) -> &'static [&'static str] {
     }
 }
 
-/// One entry of `findInstalledManagers`; the version it also holds in Node is not printed by these commands.
-struct Detected {
-    name: &'static str,
-    bin_path: Option<PathBuf>,
-    has_config: bool,
-    installed: bool,
+/// One entry of `findInstalledManagers`; the version it also holds in Node is asked for by `status` only.
+pub(crate) struct Detected {
+    pub(crate) name: &'static str,
+    pub(crate) bin_path: Option<PathBuf>,
+    /// The config files that name the manager, as `status` lists them.
+    pub(crate) config_files: Vec<&'static str>,
+    pub(crate) installed: bool,
+}
+
+impl Detected {
+    fn has_config(&self) -> bool {
+        !self.config_files.is_empty()
+    }
 }
 
 /// `pkgFieldConfigFiles` for one field: whether `package.json` names it (a non-empty `volta` object, a non-empty
@@ -136,7 +144,7 @@ fn package_field(root: &Path, field: &str) -> Option<bool> {
 }
 
 /// `findInstalledManagers`, without the `--version` probes. `None` for a `package.json` that is not read exactly.
-fn find_installed_managers(root: &Path) -> Option<Vec<Detected>> {
+pub(crate) fn find_installed_managers(root: &Path) -> Option<Vec<Detected>> {
     let mut found = Vec::new();
     // pnpm and yarn self-activate from the `packageManager` field, so corepack is not worth naming for a pin they serve.
     let pnpm_or_yarn = on_path("pnpm").is_some() || on_path("yarn").is_some();
@@ -146,22 +154,23 @@ fn find_installed_managers(root: &Path) -> Option<Vec<Detected>> {
         let bin_path = if name == "nvm" { None } else { on_path(name) };
         // nvm is a shell function: it counts as installed when `$NVM_DIR` is set.
         let installed = bin_path.is_some() || (name == "nvm" && nvm_dir);
-        let has_config = match name {
-            "volta" => package_field(root, "volta")?,
-            "corepack" => package_field(root, "packageManager")?,
-            _ => config_files(name).iter().any(|file| root.join(file).exists()),
+        let config_files: Vec<&'static str> = match name {
+            "volta" if package_field(root, "volta")? => vec!["package.json"],
+            "corepack" if package_field(root, "packageManager")? => vec!["package.json"],
+            "volta" | "corepack" => Vec::new(),
+            _ => config_files(name).iter().copied().filter(|file| root.join(file).exists()).collect(),
         };
 
         // Corepack is named when its binary is there, or when a pin needs it and neither pnpm nor yarn can serve it.
-        if name == "corepack" && !installed && (!has_config || pnpm_or_yarn) {
+        if name == "corepack" && !installed && (config_files.is_empty() || pnpm_or_yarn) {
             continue;
         }
 
-        if !installed && !has_config {
+        if !installed && config_files.is_empty() {
             continue;
         }
 
-        found.push(Detected { name, bin_path, has_config, installed });
+        found.push(Detected { name, bin_path, config_files, installed });
     }
 
     Some(found)
@@ -176,9 +185,9 @@ fn primary_manager(detected: &[Detected], preferred: Option<&str>) -> String {
 
     detected
         .iter()
-        .find(|manager| manager.installed && manager.has_config)
+        .find(|manager| manager.installed && manager.has_config())
         .or_else(|| detected.iter().find(|manager| manager.installed))
-        .or_else(|| detected.iter().find(|manager| manager.has_config))
+        .or_else(|| detected.iter().find(|manager| manager.has_config()))
         .map_or("none", |manager| manager.name)
         .to_owned()
 }
@@ -205,7 +214,7 @@ enum Found {
 
 /// Whether the manager is a program both sides start the same way: not an executable file that has neither a `#!` line nor
 /// the header of a binary, which libuv's `execvp` and Rust's spawn may hand to `/bin/sh` or refuse, depending on the platform.
-fn starts_alike(path: &Path) -> bool {
+pub(crate) fn starts_alike(path: &Path) -> bool {
     use std::io::Read;
     use std::os::unix::fs::PermissionsExt;
 
@@ -297,10 +306,19 @@ fn preferred_manager(config: &Value) -> Option<Option<String>> {
     Some(preferred)
 }
 
+/// Whether the `toolchain` block of a config holds a `tools` entry, which is a pin of the config.
+fn config_has_tools(config: &Value) -> bool {
+    config
+        .get("toolchain")
+        .and_then(|toolchain| toolchain.get("tools"))
+        .and_then(Value::as_object)
+        .is_some_and(|tools| !tools.is_empty())
+}
+
 /// The layout pail prints the error in, or `None` when Node's width may differ from what [`Layout::detect`] reads. pail
 /// takes `COLUMNS` as the width only when `LINES` is set (and not empty) too; otherwise it asks `tput cols`, which may
 /// be missing from `PATH` or fail for the `TERM`, and then Node uses its default width.
-fn layout(args: &[String]) -> Option<Layout> {
+pub(crate) fn layout(args: &[String]) -> Option<Layout> {
     let lines_set = env::var_os("LINES").is_some_and(|value| !value.is_empty());
 
     if env::var_os("COLUMNS").is_some() && !lines_set {
@@ -310,16 +328,18 @@ fn layout(args: &[String]) -> Option<Layout> {
     Layout::detect(args)
 }
 
-/// What the commands share: the workspace root, and the manager the config prefers.
-struct Context {
-    root: PathBuf,
-    preferred: Option<String>,
+/// What the commands share: the workspace root, the manager the config prefers, and whether the config pins tools of its own
+/// (`toolchain.tools`, which `status` and `install` read as pins and the other commands never look at).
+pub(crate) struct Context {
+    pub(crate) root: PathBuf,
+    pub(crate) preferred: Option<String>,
+    pub(crate) has_tools: bool,
 }
 
 /// The context of a run from `cwd`, or `None` when Node must answer: a unix CI run off a terminal with none of the
 /// output settings, under a pnpm workspace root Node's search finds, and a `vis.config` that is absent or a literal that
 /// only [`preferred_manager`] can read.
-fn context(cwd: &Path) -> Option<Context> {
+pub(crate) fn context(cwd: &Path) -> Option<Context> {
     let root = monorepo_root(cwd)?;
 
     if !output_settings_are_default()
@@ -338,10 +358,10 @@ fn context(cwd: &Path) -> Option<Context> {
 
         let (_, value) = module_config(&root)?;
 
-        return Some(Context { preferred: preferred_manager(&value)?, root });
+        return Some(Context { preferred: preferred_manager(&value)?, has_tools: config_has_tools(&value), root });
     }
 
-    quiet_context(cwd, &root).then_some(Context { root, preferred: None })
+    quiet_context(cwd, &root).then_some(Context { root, preferred: None, has_tools: false })
 }
 
 /// `vis toolchain detect`, which takes no argument.
@@ -350,7 +370,7 @@ fn detect_plan(args: &[String]) -> Option<String> {
         return None;
     }
 
-    let Context { root, preferred } = context(&env::current_dir().ok()?)?;
+    let Context { root, preferred, .. } = context(&env::current_dir().ok()?)?;
 
     Some(primary_manager(&find_installed_managers(&root)?, preferred.as_deref()))
 }
@@ -365,7 +385,7 @@ fn which_plan(args: &[String]) -> Option<Output> {
         return None;
     }
 
-    let Context { root, preferred } = context(&env::current_dir().ok()?)?;
+    let Context { root, preferred, .. } = context(&env::current_dir().ok()?)?;
     let detected = find_installed_managers(&root)?;
     let manager = manager_for(&tool, &detected, preferred.as_deref());
     let mut output = Output::default();
@@ -420,7 +440,12 @@ mod tests {
     }
 
     fn manager(name: &'static str, installed: bool, has_config: bool) -> Detected {
-        Detected { name, bin_path: installed.then(|| PathBuf::from(format!("/bin/{name}"))), has_config, installed }
+        Detected {
+            name,
+            bin_path: installed.then(|| PathBuf::from(format!("/bin/{name}"))),
+            config_files: if has_config { vec!["package.json"] } else { Vec::new() },
+            installed,
+        }
     }
 
     #[test]

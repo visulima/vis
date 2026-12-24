@@ -2614,7 +2614,7 @@
         { "args": ["toolchain", "which", "no-de"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
         { "args": ["toolchain", "detect", "extra"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
         { "args": ["toolchain", "detect", "--json"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
-        { "args": ["toolchain", "status"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "note": "status asks the managers for their versions and the tools for theirs" },
+        { "args": ["toolchain", "status"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "note": "no manager and no pin: the report says so" },
         { "args": ["toolchain", "install"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "note": "install runs the managers" },
         { "args": ["toolchain", "use", "node@22.13.0"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "note": "use writes files and runs the managers" },
         { "args": ["toolchain", "detect", "--help"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
@@ -2853,6 +2853,22 @@
         { "args": ["cache", "clean", "extra", "--force", "1"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
         { "args": ["cache", "clean", "--frobnicate", "--"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "note": "a `--` after an unknown option replaces what Node has collected" },
         { "args": ["cache", "prune", "--5"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "note": "Node hands a number option to the first number option" },
-        { "args": ["cache", "prune", "--frobnicate", "--"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } }
+        { "args": ["cache", "prune", "--frobnicate", "--"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "status", "--json"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "status", "--exit-code", "--json"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "status"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "directory": "packages/a", "note": "below the root: the report is the root's" },
+        { "args": ["toolchain", "status"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "files": {".nvmrc": "22\n"}, "note": "a node pin and no node on PATH: Node reports the version of its own process" },
+        { "args": ["toolchain", "status"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "files": {"package.json": "{\"name\":\"t\",\"volta\":{\"node\":\"22.0.0\"}}"}, "note": "a pin of the volta field, which the binary does not read" },
+        { "args": ["toolchain", "status"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "files": {".tool-versions": "nodejs 22.0.0\n"}, "note": "a pin file the binary does not read" },
+        { "args": ["toolchain", "status"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "files": {"vis.config.ts": "export default { toolchain: { tools: { node: \"22\" } } };\n"}, "note": "the config pins a tool" },
+        { "args": ["toolchain", "status"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "files": {"package.json": "{\"name\":\"t\",\"devEngines\":{\"packageManager\":{\"name\":\"pnpm\",\"version\":\"10\"}}}"}, "note": "a declaration that may warn" },
+        { "args": ["toolchain", "status", "--json", "--json"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "status", "--bogus"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "status", "extra"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "status"], "launcher": "node", "binary": "node" },
+        { "args": ["toolchain", "status"], "launcher": "node", "env": { "CI": "1" }, "interactive": true },
+        { "args": ["toolchain", "status"], "launcher": "node", "env": { "CI": "1" }, "platform": "win32" },
+        { "args": ["toolchain", "status"], "launcher": "node", "binary": "node", "env": { "CI": "1", "CEREBRO_OUTPUT_LEVEL": "16" } },
+        { "args": ["toolchain", "status", "--help"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } }
     ]
 }

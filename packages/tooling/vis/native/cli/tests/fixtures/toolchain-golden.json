@@ -1,0 +1,195 @@
+{
+    "$comment": "What the Node CLI does for `vis toolchain status` in a workspace of stubs; captured by scripts/capture-toolchain-golden.mjs, checked against the native binary by native/cli/tests/toolchain_golden.rs. `tools` maps a stub tool to what `--version` prints, `managers` a stub manager to its exit status for any call but `--version`, `files_after` names the files whose content is compared, and `expected` is the capture (status, masked stdout and stderr, files).",
+    "cases": [
+        {
+            "name": "status: nothing found",
+            "args": [
+                "status"
+            ],
+            "expected": {
+                "files": {},
+                "status": 0,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\n── Toolchain ───────────────────────\nHH:MM:SS INFO ...............................................................\n\n  ✗ No version manager detected\nHH:MM:SS NOTICE .............................................................\n\n  Install one of: proto, mise, fnm, volta, asdf, nvm, corepack\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\n  No tool pins found — add engines.node, .nvmrc, or a manager config file.\n"
+            }
+        },
+        {
+            "name": "status: pins that are met, drifted and missing",
+            "args": [
+                "status"
+            ],
+            "files": {
+                ".nvmrc": "22\n",
+                "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"npm\": \"^10\",\n    \"yarn\": \"4\"\n  },\n  \"packageManager\": \"pnpm@10.0.0\"\n}\n"
+            },
+            "tools": {
+                "node": "v22.1.0",
+                "npm": "10.5.0",
+                "pnpm": "9.9.9"
+            },
+            "managers": {
+                "mise": 0
+            },
+            "expected": {
+                "files": {},
+                "status": 0,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\n── Toolchain ───────────────────────\nHH:MM:SS INFO ...............................................................\n\n  ✓ mise v1.2.3\nHH:MM:SS INFO ...............................................................\n\n  ⚠ fnm — referenced by .nvmrc but not installed\nHH:MM:SS INFO ...............................................................\n\n  ⚠ nvm — referenced by .nvmrc but not installed\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\n── Tools ───────────────────────────\nHH:MM:SS INFO ...............................................................\n\n  ✓ npm ^10 — actual 10.5.0\nHH:MM:SS INFO ...............................................................\n\n  ✗ yarn 4 — not installed [engines] → mise\nHH:MM:SS INFO ...............................................................\n\n  ⚠ pnpm 10.0.0 — actual 9.9.9 [packageManager]\nHH:MM:SS NOTICE .............................................................\n\n     pnpm will activate 10.0.0 from the package.json pin on next invocation\nHH:MM:SS INFO ...............................................................\n\n  ✓ node 22 — actual 22.1.0\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS NOTICE .............................................................\n\n  Run `vis toolchain install` to install pinned versions.\n"
+            }
+        },
+        {
+            "name": "status --json",
+            "args": [
+                "status",
+                "--json"
+            ],
+            "files": {
+                ".nvmrc": "22\n",
+                "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"packageManager\": \"pnpm@10.0.0\"\n}\n"
+            },
+            "tools": {
+                "node": "v18.0.0",
+                "pnpm": "9.9.9"
+            },
+            "managers": {
+                "volta": 0
+            },
+            "expected": {
+                "files": {},
+                "status": 0,
+                "stderr": "",
+                "stdout": "{\n  \"declarationWarnings\": [],\n  \"detected\": [\n    {\n      \"binPath\": null,\n      \"configFiles\": [\n        \".nvmrc\"\n      ],\n      \"installed\": false,\n      \"name\": \"fnm\",\n      \"version\": null\n    },\n    {\n      \"binPath\": \"<ROOT>/s/volta\",\n      \"configFiles\": [],\n      \"installed\": true,\n      \"name\": \"volta\",\n      \"version\": \"1.2.3\"\n    },\n    {\n      \"binPath\": null,\n      \"configFiles\": [\n        \".nvmrc\"\n      ],\n      \"installed\": false,\n      \"name\": \"nvm\",\n      \"version\": null\n    }\n  ],\n  \"tools\": [\n    {\n      \"actual\": \"9.9.9\",\n      \"expected\": \"10.0.0\",\n      \"manager\": \"self-activate\",\n      \"managerInstalled\": true,\n      \"matches\": false,\n      \"note\": \"pnpm will activate 10.0.0 from the package.json pin on next invocation\",\n      \"source\": \"packageManager\",\n      \"tool\": \"pnpm\"\n    },\n    {\n      \"actual\": \"18.0.0\",\n      \"expected\": \"22\",\n      \"manager\": \"volta\",\n      \"managerInstalled\": true,\n      \"matches\": false,\n      \"note\": null,\n      \"source\": \".nvmrc\",\n      \"tool\": \"node\"\n    }\n  ]\n}\n"
+            }
+        },
+        {
+            "name": "status --exit-code",
+            "args": [
+                "status",
+                "--exit-code"
+            ],
+            "files": {
+                ".nvmrc": "22\n"
+            },
+            "tools": {
+                "node": "v18.0.0"
+            },
+            "managers": {
+                "fnm": 0
+            },
+            "expected": {
+                "files": {},
+                "status": 1,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\n── Toolchain ───────────────────────\nHH:MM:SS INFO ...............................................................\n\n  ✓ fnm v1.2.3 (.nvmrc)\nHH:MM:SS INFO ...............................................................\n\n  ⚠ nvm — referenced by .nvmrc but not installed\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\n── Tools ───────────────────────────\nHH:MM:SS INFO ...............................................................\n\n  ⚠ node 22 — actual 18.0.0 [.nvmrc] → fnm\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS NOTICE .............................................................\n\n  Run `vis toolchain install` to install pinned versions.\n"
+            }
+        },
+        {
+            "name": "status: a manager note that wraps",
+            "args": [
+                "status"
+            ],
+            "files": {
+                "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"go\": \"1.22\"\n  }\n}\n"
+            },
+            "tools": {
+                "node": "v22.1.0"
+            },
+            "expected": {
+                "files": {},
+                "status": 0,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\n── Toolchain ───────────────────────\nHH:MM:SS INFO ...............................................................\n\n  ✗ No version manager detected\nHH:MM:SS NOTICE .............................................................\n\n  Install one of: proto, mise, fnm, volta, asdf, nvm, corepack\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\n── Tools ───────────────────────────\nHH:MM:SS INFO ...............................................................\n\n  ✗ go 1.22 — not installed [engines] → proto (missing)\nHH:MM:SS NOTICE .............................................................\n\n     proto can install go — run `vis toolchain install` after adding it to \nPATH\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS NOTICE .............................................................\n\n  Run `vis toolchain install` to install pinned versions.\n"
+            }
+        },
+        {
+            "name": "status: a range that wraps",
+            "args": [
+                "status"
+            ],
+            "files": {
+                "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"node\": \">=99 x x x x x x x x x x x x x x x x x x x x\"\n  }\n}\n"
+            },
+            "tools": {
+                "node": "v22.1.0"
+            },
+            "expected": {
+                "files": {},
+                "status": 0,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\n── Toolchain ───────────────────────\nHH:MM:SS INFO ...............................................................\n\n  ✗ No version manager detected\nHH:MM:SS NOTICE .............................................................\n\n  Install one of: proto, mise, fnm, volta, asdf, nvm, corepack\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\n── Tools ───────────────────────────\nHH:MM:SS INFO ...............................................................\n\n  ⚠ node >=99 x x x x x x x x x x x x x x x x x x x x — actual 22.1.0 \n[engines] → proto (missing)\nHH:MM:SS NOTICE .............................................................\n\n     proto can install node — run `vis toolchain install` after adding it to\n PATH\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS NOTICE .............................................................\n\n  Run `vis toolchain install` to install pinned versions.\n"
+            }
+        },
+        {
+            "name": "status: 40 columns",
+            "args": [
+                "status"
+            ],
+            "files": {
+                ".nvmrc": "22\n",
+                "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"go\": \"1.22\"\n  },\n  \"packageManager\": \"pnpm@10.0.0\"\n}\n"
+            },
+            "tools": {
+                "node": "v22.1.0",
+                "pnpm": "9.9.9"
+            },
+            "env": {
+                "COLUMNS": "40",
+                "LINES": "24"
+            },
+            "expected": {
+                "files": {},
+                "status": 0,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO .......................\n\n\nHH:MM:SS INFO .......................\n\n── Toolchain ───────────────────────\nHH:MM:SS INFO .......................\n\n  ⚠ fnm — referenced by .nvmrc but \nnot installed\nHH:MM:SS INFO .......................\n\n  ⚠ nvm — referenced by .nvmrc but \nnot installed\nHH:MM:SS INFO .......................\n\n\nHH:MM:SS INFO .......................\n\n── Tools ───────────────────────────\nHH:MM:SS INFO .......................\n\n  ✗ go 1.22 — not installed \n[engines] → proto (missing)\nHH:MM:SS NOTICE .....................\n\n     proto can install go — run `vis\n toolchain install` after adding it \nto PATH\nHH:MM:SS INFO .......................\n\n  ⚠ pnpm 10.0.0 — actual 9.9.9 \n[packageManager]\nHH:MM:SS NOTICE .....................\n\n     pnpm will activate 10.0.0 from \nthe package.json pin on next \ninvocation\nHH:MM:SS INFO .......................\n\n  ✓ node 22 — actual 22.1.0\nHH:MM:SS NOTICE .....................\n\n     fnm can install node — run `vis\n toolchain install` after adding it \nto PATH\nHH:MM:SS INFO .......................\n\n\nHH:MM:SS NOTICE .....................\n\n  Run `vis toolchain install` to \ninstall pinned versions.\n"
+            }
+        },
+        {
+            "name": "status: 60 columns",
+            "args": [
+                "status"
+            ],
+            "files": {
+                ".nvmrc": "22\n",
+                "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"go\": \"1.22\"\n  },\n  \"packageManager\": \"pnpm@10.0.0\"\n}\n"
+            },
+            "tools": {
+                "node": "v22.1.0",
+                "pnpm": "9.9.9"
+            },
+            "env": {
+                "COLUMNS": "60",
+                "LINES": "24"
+            },
+            "expected": {
+                "files": {},
+                "status": 0,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ...........................................\n\n\nHH:MM:SS INFO ...........................................\n\n── Toolchain ───────────────────────\nHH:MM:SS INFO ...........................................\n\n  ⚠ fnm — referenced by .nvmrc but not installed\nHH:MM:SS INFO ...........................................\n\n  ⚠ nvm — referenced by .nvmrc but not installed\nHH:MM:SS INFO ...........................................\n\n\nHH:MM:SS INFO ...........................................\n\n── Tools ───────────────────────────\nHH:MM:SS INFO ...........................................\n\n  ✗ go 1.22 — not installed [engines] → proto (missing)\nHH:MM:SS NOTICE .........................................\n\n     proto can install go — run `vis toolchain install` \nafter adding it to PATH\nHH:MM:SS INFO ...........................................\n\n  ⚠ pnpm 10.0.0 — actual 9.9.9 [packageManager]\nHH:MM:SS NOTICE .........................................\n\n     pnpm will activate 10.0.0 from the package.json pin \non next invocation\nHH:MM:SS INFO ...........................................\n\n  ✓ node 22 — actual 22.1.0\nHH:MM:SS NOTICE .........................................\n\n     fnm can install node — run `vis toolchain install` \nafter adding it to PATH\nHH:MM:SS INFO ...........................................\n\n\nHH:MM:SS NOTICE .........................................\n\n  Run `vis toolchain install` to install pinned versions.\n"
+            }
+        },
+        {
+            "name": "status: 67 columns",
+            "args": [
+                "status"
+            ],
+            "files": {
+                ".nvmrc": "22\n",
+                "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"go\": \"1.22\"\n  },\n  \"packageManager\": \"pnpm@10.0.0\"\n}\n"
+            },
+            "tools": {
+                "node": "v22.1.0",
+                "pnpm": "9.9.9"
+            },
+            "env": {
+                "COLUMNS": "67",
+                "LINES": "24"
+            },
+            "expected": {
+                "files": {},
+                "status": 0,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ..................................................\n\n\nHH:MM:SS INFO ..................................................\n\n── Toolchain ───────────────────────\nHH:MM:SS INFO ..................................................\n\n  ⚠ fnm — referenced by .nvmrc but not installed\nHH:MM:SS INFO ..................................................\n\n  ⚠ nvm — referenced by .nvmrc but not installed\nHH:MM:SS INFO ..................................................\n\n\nHH:MM:SS INFO ..................................................\n\n── Tools ───────────────────────────\nHH:MM:SS INFO ..................................................\n\n  ✗ go 1.22 — not installed [engines] → proto (missing)\nHH:MM:SS NOTICE ................................................\n\n     proto can install go — run `vis toolchain install` after \nadding it to PATH\nHH:MM:SS INFO ..................................................\n\n  ⚠ pnpm 10.0.0 — actual 9.9.9 [packageManager]\nHH:MM:SS NOTICE ................................................\n\n     pnpm will activate 10.0.0 from the package.json pin on next\n invocation\nHH:MM:SS INFO ..................................................\n\n  ✓ node 22 — actual 22.1.0\nHH:MM:SS NOTICE ................................................\n\n     fnm can install node — run `vis toolchain install` after \nadding it to PATH\nHH:MM:SS INFO ..................................................\n\n\nHH:MM:SS NOTICE ................................................\n\n  Run `vis toolchain install` to install pinned versions.\n"
+            }
+        }
+    ]
+}

@@ -200,7 +200,7 @@ pub(crate) fn on_path(binary: &str) -> Option<PathBuf> {
 }
 
 /// The first `\d+\.\d+(?:\.\d+)?` of a text.
-fn first_version(text: &str) -> Option<&str> {
+pub(crate) fn first_version(text: &str) -> Option<&str> {
     let bytes = text.as_bytes();
 
     for start in 0..bytes.len() {
@@ -515,7 +515,7 @@ fn matches_all(actual: &[i64], clauses: &[&str]) -> Option<bool> {
 
 /// `satisfies(actual, range)` of the toolchain module: a deliberately small range matcher whose quirks (a clause
 /// it does not know passes, `||` alternatives, `^`/`~` by major and minor only) are part of the answer.
-fn satisfies(actual: &str, range: &str) -> Option<bool> {
+pub(crate) fn satisfies(actual: &str, range: &str) -> Option<bool> {
     let normalized = range.trim_matches(is_js_whitespace);
 
     if matches!(normalized, "" | "*" | "latest") {
