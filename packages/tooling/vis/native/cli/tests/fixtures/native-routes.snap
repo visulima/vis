@@ -51,6 +51,7 @@
 ["--color","docker"] => surface
 ["--color","docker","init"] => surface
 ["--color","docker","prune"] => surface
+["--color","docker","scaffold"] => surface
 ["--color","doctor"] => surface
 ["--color","exec"] => surface
 ["--color","explain"] => surface
@@ -237,6 +238,7 @@
 ["--no-color","docker"] => surface
 ["--no-color","docker","init"] => surface
 ["--no-color","docker","prune"] => surface
+["--no-color","docker","scaffold"] => surface
 ["--no-color","doctor"] => surface
 ["--no-color","exec"] => surface
 ["--no-color","explain"] => surface
@@ -415,6 +417,7 @@
 ["--quiet","docker"] => surface
 ["--quiet","docker","init"] => surface
 ["--quiet","docker","prune"] => surface
+["--quiet","docker","scaffold"] => surface
 ["--quiet","doctor"] => surface
 ["--quiet","exec"] => surface
 ["--quiet","explain"] => surface
@@ -1592,7 +1595,37 @@
 ["docker","prune","target"] => docker prune
 ["docker","prune","target","--help"] => surface
 ["docker","prune","target","other"] => docker prune
-["docker","scaffold","--focus=a"] => surface
+["docker","scaffold"] => docker scaffold
+["docker","scaffold","--"] => docker scaffold
+["docker","scaffold","--","--help"] => docker scaffold
+["docker","scaffold","--focus","a","--no-prune-lockfile","--include-sources","--out=ctx"] => docker scaffold
+["docker","scaffold","--focus=a"] => docker scaffold
+["docker","scaffold","--focus=a","--bogus"] => docker scaffold
+["docker","scaffold","--focus=a","--bogus","--debug"] => docker scaffold
+["docker","scaffold","--focus=a","--focus=b","--no-prune-lockfile"] => docker scaffold
+["docker","scaffold","--focus=a","--no-prune-lockfile"] => docker scaffold
+["docker","scaffold","--focus=a","--no-prune-lockfile","--cwd","."] => docker scaffold
+["docker","scaffold","--focus=a","--no-prune-lockfile","--no-color"] => docker scaffold
+["docker","scaffold","--focus=a","--no-prune-lockfile","--out=/abs"] => docker scaffold
+["docker","scaffold","--focus=a","--no-prune-lockfile","--out=packages"] => docker scaffold
+["docker","scaffold","--focus=a","--prune-lockfile"] => docker scaffold
+["docker","scaffold","--focus=a","extra"] => docker scaffold
+["docker","scaffold","--focus=nope","--no-prune-lockfile"] => docker scaffold
+["docker","scaffold","--format","json"] => docker scaffold
+["docker","scaffold","--help"] => surface
+["docker","scaffold","--no-color","-h"] => surface
+["docker","scaffold","--no-prune-lockfile"] => docker scaffold
+["docker","scaffold","--no-prune-lockfile","--out","ctx/a","--focus=a"] => docker scaffold
+["docker","scaffold","--version"] => docker scaffold
+["docker","scaffold","--version","--help"] => surface
+["docker","scaffold","-h"] => surface
+["docker","scaffold","bloom","status"] => docker scaffold
+["docker","scaffold","bloom","status","--help"] => surface
+["docker","scaffold","list"] => docker scaffold
+["docker","scaffold","status","--help"] => surface
+["docker","scaffold","target"] => docker scaffold
+["docker","scaffold","target","--help"] => surface
+["docker","scaffold","target","other"] => docker scaffold
 ["docker","status","--help"] => surface
 ["docker","target"] => surface
 ["docker","target","--help"] => surface

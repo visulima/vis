@@ -2315,7 +2315,7 @@ const advisoriesPruneMayRunNatively = (platform, environment, args, cwd, interac
 // `init`: `--dry-run` and `--force` once each, `--focus` and `--node` once each with a value (`--name value` or `--name=value`),
 // and one positional path. `prune`: `--context` once, with a value. A value is non-empty and does not start with a dash.
 // The binary re-checks everything, including the workspace root, the config, the values and the files, so this only skips the
-// extra process for a call it would delegate anyway. `scaffold` and `lint` stay in Node, and so does Windows.
+// extra process for a call it would delegate anyway. `lint` stays in Node, and so does Windows (`scaffold` has its own gate below).
 const DOCKER_VALUE_FLAGS = { init: ["--focus", "--node"], prune: ["--context"] };
 const DOCKER_BOOLEAN_FLAGS = { init: ["--dry-run", "--force"], prune: [] };
 
@@ -2427,6 +2427,15 @@ const createMayRunNatively = (platform, environment, args, cwd, interactive, hol
 
     return outputSettingsAreDefault(environment) && createShapeIsNative(args.slice(1));
 };
+
+// Whether `vis docker scaffold` can pass the binary's native gate (`plan` in `docker_scaffold.rs`). Any argument list may: the binary parses
+// them with the tree `manifest.json` describes, answers `--focus` (and `--out`, `--include-sources`, `--no-prune-lockfile`) once each, prints
+// Node's error for an option or word the command does not declare, and hands every other shape back to Node before it prints or writes
+// anything (a lockfile to prune, a focus that is no project, a source tree it does not copy as Node does, a global option). It leaves out what
+// the binary cannot decide: a terminal, a run outside CI, the output settings, and a colour flag among the arguments (`bin.ts` turns it into
+// `NO_COLOR`), which only Node reads. Windows stays in Node.
+const dockerScaffoldMayRunNatively = (platform, environment, args, interactive) =>
+    platform !== "win32" && !interactive && inCi(environment) && !nodeWarnsAboutColour(environment) && outputSettingsAreDefault(environment) && colourIsDecidable(environment, args);
 
 // Whether `vis import` can pass the binary's native gate (`parse` and `plan` in `import.rs`): a unix CI run off a terminal with none of the output
 // settings, and the `--dry-run` shape only, which prints the planned `git subtree add` and changes nothing: `--dry-run`, `--squash` and `--no-register`
@@ -2723,10 +2732,14 @@ const NATIVE_SHAPE_GATES = new Map([
     // The dependency-policy lints: the selectors, `--quiet` and `--format`.
     ["deps", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => depsMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     ["dlx", ({ args, environment, platform }) => helpOrNative(args, () => dlxMayRunNatively(platform, environment, args))],
-    // `docker init` (the Dockerfile template) and `docker prune`; `scaffold` and `lint` are Node's.
+    // `docker init` (the Dockerfile template), `docker prune` and `docker scaffold` (`--no-prune-lockfile`; pruning a lockfile is Node's); `lint` is Node's.
     [
         "docker",
         ({ args, environment, interactive, platform, subcommand }) => {
+            if (subcommand === "scaffold") {
+                return helpOrNative(args, () => dockerScaffoldMayRunNatively(platform, environment, args, interactive));
+            }
+
             if (subcommand !== "init" && subcommand !== "prune") {
                 return undefined;
             }
