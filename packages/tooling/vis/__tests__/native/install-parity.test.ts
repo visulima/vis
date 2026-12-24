@@ -404,6 +404,16 @@ const DELEGATED_CASES: DelegatedCase[] = [
         ["install", "-Df"],
         ["install", "--force=true"],
         ["install", "--", "x"],
+        // A token the command does not declare is its handler's (it takes a positional), whatever it looks like.
+        ["install", "--frobnicate"],
+        ["install", "--forse"],
+        ["install", "-x"],
+        ["install", "-5"],
+        ["install", "--exact"],
+        ["install", "--optional"],
+        ["install", "--silent", "extra"],
+        ["install", "--filter", "app", "extra"],
+        ["install", "--filter", "app", "--frobnicate"],
         // A colour flag is read from the arguments by Node's detection.
         ["install", "--no-color"],
         ["install", "--color"],

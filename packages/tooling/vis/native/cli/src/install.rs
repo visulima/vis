@@ -42,7 +42,7 @@ use vis_core::resolve::{resolve_install, InstallOptions};
 
 use crate::install_check::{self, Check};
 use crate::pail::{Layout, Level};
-use crate::pm_run::{filter_value, on_path, security_notices, setup_through_corepack, ManagerRun, Root};
+use crate::pm_run::{on_path, read_command, security_notices, setup_through_corepack, ManagerRun, NativeFlag, Root};
 use crate::process::{delegate_because, Kind};
 use crate::typosquat::{self, Scan};
 
@@ -390,100 +390,56 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
     })
 }
 
-/// The flags after `install` or `i`: exact tokens, each at most once, no packages. Anything else is `None`.
+/// The flags the native install reproduces.
+const FLAGS: [NativeFlag; 13] = [
+    ("ci", None),
+    ("dev", Some("D")),
+    ("force", Some("f")),
+    ("frozen-lockfile", None),
+    ("lockfile-only", None),
+    ("no-frozen-lockfile", None),
+    ("no-optional", None),
+    ("offline", None),
+    ("prod", Some("P")),
+    ("recursive", Some("r")),
+    ("run-scripts", None),
+    ("silent", Some("s")),
+    ("workspace-root", Some("w")),
+];
+
+/// The flags after `install` or `i`, read with the manifest's tree (see [`read_command`] for what is handed over). Node's
+/// handler also hands a run with package names to the `add` pipeline, and rejects `--dev` with `--prod`, and
+/// `--frozen-lockfile` with `--no-frozen-lockfile`; those are Node's too.
 fn parse(args: &[String]) -> Option<Flags> {
     if !matches!(args.first().map(String::as_str), Some("install" | "i")) {
         return None;
     }
 
-    let mut flags = Flags { alias: args[0] == "i", ..Flags::default() };
-    let mut seen: Vec<&'static str> = Vec::new();
-    let mut index = 1;
+    let read = read_command(&["install"], &args[1..], &FLAGS)?;
 
-    while index < args.len() {
-        let token = args[index].as_str();
-        let key = match token {
-            "-D" | "--dev" => {
-                flags.dev = true;
-                "dev"
-            }
-            "-P" | "--prod" => {
-                flags.prod = true;
-                "prod"
-            }
-            "-f" | "--force" => {
-                flags.force = true;
-                "force"
-            }
-            "--ci" => {
-                flags.ci = true;
-                "ci"
-            }
-            "--frozen-lockfile" => "frozen-lockfile",
-            "--no-frozen-lockfile" => {
-                flags.no_frozen_lockfile = true;
-                "no-frozen-lockfile"
-            }
-            "--lockfile-only" => {
-                flags.lockfile_only = true;
-                "lockfile-only"
-            }
-            "--no-optional" => {
-                flags.no_optional = true;
-                "no-optional"
-            }
-            "--offline" => {
-                flags.offline = true;
-                "offline"
-            }
-            "-r" | "--recursive" => {
-                flags.recursive = true;
-                "recursive"
-            }
-            "--run-scripts" => {
-                flags.run_scripts = true;
-                "run-scripts"
-            }
-            "-s" | "--silent" => {
-                flags.silent = true;
-                "silent"
-            }
-            "-w" | "--workspace-root" => {
-                flags.workspace_root = true;
-                "workspace-root"
-            }
-            "-F" | "--filter" => {
-                index += 1;
-                flags.filter.push(filter_value(args.get(index)?)?);
-                index += 1;
-
-                continue;
-            }
-            _ => {
-                let value = token.strip_prefix("--filter=")?;
-
-                flags.filter.push(filter_value(value)?);
-                index += 1;
-
-                continue;
-            }
-        };
-
-        // A repeated boolean reaches Node's handler as a list and fails there.
-        if seen.contains(&key) {
-            return None;
-        }
-
-        seen.push(key);
-        index += 1;
-    }
-
-    // Node rejects these pairs with a usage error.
-    if (flags.dev && flags.prod) || (seen.contains(&"frozen-lockfile") && flags.no_frozen_lockfile) {
+    if !read.parsed.positionals("packages").is_empty()
+        || (read.has("dev") && read.has("prod"))
+        || (read.has("frozen-lockfile") && read.has("no-frozen-lockfile"))
+    {
         return None;
     }
 
-    Some(flags)
+    Some(Flags {
+        alias: args[0] == "i",
+        ci: read.has("ci"),
+        dev: read.has("dev"),
+        force: read.has("force"),
+        lockfile_only: read.has("lockfile-only"),
+        no_frozen_lockfile: read.has("no-frozen-lockfile"),
+        no_optional: read.has("no-optional"),
+        offline: read.has("offline"),
+        prod: read.has("prod"),
+        recursive: read.has("recursive"),
+        run_scripts: read.has("run-scripts"),
+        silent: read.has("silent"),
+        workspace_root: read.has("workspace-root"),
+        filter: read.filter,
+    })
 }
 
 /// The typosquat scan of `package.json` in `cwd`. A file Node cannot parse stops the command in Node
@@ -536,6 +492,36 @@ mod tests {
         assert!(parse(&tokens(&["install", "--ci"])).is_some_and(|flags| flags.ci));
         assert!(parse(&tokens(&["install", "--ci", "--ci"])).is_none());
         assert!(parse(&tokens(&["install", "--"])).is_none());
+    }
+
+    #[test]
+    fn what_the_command_declares_but_does_not_reproduce_and_what_it_does_not_declare_are_nodes() {
+        // Declared in the manifest, not reproduced: handed over before anything runs.
+        for shape in [
+            &["install", "--exact"][..],
+            &["install", "--optional"],
+            &["install", "--installer", "npm"],
+            &["install", "--prefer-offline"],
+            &["install", "--no-marshall-check"],
+            &["install", "--cwd", "."],
+        ] {
+            assert!(parse(&tokens(shape)).is_none(), "{shape:?}");
+        }
+
+        // Not declared: the handler's (the command takes a positional), a close match included.
+        for shape in [&["install", "--frobnicate"][..], &["install", "--forse"], &["install", "-x"], &["install", "-5"]]
+        {
+            assert!(parse(&tokens(shape)).is_none(), "{shape:?}");
+        }
+
+        // Spelled other than the flag itself (a long form of the short alias, a value on a flag).
+        for shape in [&["install", "--D"][..], &["install", "--force=true"], &["install", "--silent", "true"]] {
+            assert!(parse(&tokens(shape)).is_none(), "{shape:?}");
+        }
+
+        assert_eq!(parse(&tokens(&["install", "--filter=a", "-F", "b"])).unwrap().filter, ["a", "b"]);
+        assert!(parse(&tokens(&["install", "--filter", "a", "b"])).is_none());
+        assert!(parse(&tokens(&["install", "--filter=a", "b"])).is_none());
     }
 
     #[test]

@@ -1311,3 +1311,106 @@ fn secrets_root(tag: &str) -> Scratch {
 
     scratch
 }
+
+// ---- `vis install` and `vis add` -------------------------------------------------------------
+
+/// What the stub package manager prints when the binary runs it (an install with `--offline` and an add with
+/// `--no-marshall-check` ask no registry, so no `HOME` or network is needed).
+fn manager_ran(output: &Output, invocation: &str) {
+    let text = stdout(output);
+
+    assert!(text.contains("PNPM:"), "{invocation}: the manager did not run: {text} {}", stderr(output));
+    assert!(!text.contains("NODE:"), "{invocation}: handed to Node: {text}");
+}
+
+#[test]
+fn install_and_add_answer_what_they_declare_and_hand_the_rest_to_node() {
+    let answered: [&[&str]; 6] = [
+        &["install", "--offline"],
+        &["install", "--offline", "-D", "--filter=a", "--filter=b"],
+        &["install", "--offline", "-F", "app", "-r"],
+        &["add", "react", "--no-marshall-check", "-D", "lodash@4"],
+        &["add", "react", "--no-marshall-check", "-F", "app", "--filter=lib"],
+        &["add", "react", "--no-marshall-check", "--no-socket-check", "--run-scripts"],
+    ];
+
+    for shape in answered {
+        let scratch = pnpm_root("install-add-answered");
+        let output = scratch.run_with(shape, &[("CI", "1"), ("COLUMNS", "80")]);
+
+        manager_ran(&output, &shape.join(" "));
+    }
+}
+
+#[test]
+fn install_and_add_hand_a_token_they_do_not_declare_to_node() {
+    // Both take a positional, so what they do not declare is their handler's: Node answers, whatever the token looks like,
+    // and the binary prints nothing and starts no manager first.
+    let shapes: [&[&str]; 26] = [
+        &["install", "--offline", "--frobnicate"],
+        &["install", "--frobnicate", "--offline"],
+        &["install", "--offline", "--forse"],
+        &["install", "--offline", "-x"],
+        &["install", "--offline", "-5"],
+        &["install", "--offline", "--"],
+        &["install", "--offline", "extra"],
+        &["install", "--offline", "-F", "app", "extra"],
+        &["install", "--offline", "--filter=a", "extra"],
+        &["install", "--offline", "--exact"],
+        &["install", "--offline", "--optional"],
+        &["install", "--offline", "--installer", "npm"],
+        &["install", "--offline", "--cwd", "."],
+        &["install", "--offline", "-Df"],
+        &["install", "--offline", "--force", "-f"],
+        &["install", "--offline", "-D", "-P"],
+        &["add", "react", "--no-marshall-check", "--frobnicate"],
+        &["add", "--frobnicate", "react", "--no-marshall-check"],
+        &["add", "react", "--no-marshall-check", "--exat"],
+        &["add", "react", "--no-marshall-check", "-x"],
+        &["add", "react", "--no-marshall-check", "-5"],
+        &["add", "-react", "--no-marshall-check"],
+        &["add", "react", "--no-marshall-check", "--to", "web"],
+        &["add", "react", "--no-marshall-check", "--marshall-check"],
+        &["add", "react", "--no-marshall-check", "-F", "app", "lodash"],
+        &["add", "react", "--no-marshall-check", "--filter="],
+    ];
+
+    for shape in shapes {
+        let scratch = pnpm_root("install-add-handed");
+        let output = scratch.run_with(shape, &[("CI", "1"), ("COLUMNS", "80")]);
+
+        assert_delegated(&output, &shape.join(" "));
+        assert!(!stdout(&output).contains("PNPM:"), "{shape:?}");
+        assert_eq!(stderr(&output), "", "{shape:?}");
+    }
+}
+
+#[test]
+fn install_and_add_leave_even_a_plain_run_to_node_outside_the_context_they_answer_in() {
+    for shape in [&["install", "--offline"][..], &["add", "react", "--no-marshall-check"]] {
+        let scratch = pnpm_root("install-add-context");
+        let invocation = shape.join(" ");
+
+        manager_ran(&scratch.run_with(shape, &[("CI", "1"), ("COLUMNS", "80")]), &invocation);
+
+        assert_delegated(&scratch.run_with(shape, &[("COLUMNS", "80")]), &invocation);
+
+        for setting in
+            [("NODE_ENV", "test"), ("DEBUG", "1"), ("PAIL_LOG_LEVEL", "error"), ("CEREBRO_OUTPUT_LEVEL", "16")]
+        {
+            assert_delegated(&scratch.run_with(shape, &[("CI", "1"), ("COLUMNS", "80"), setting]), &invocation);
+        }
+    }
+}
+
+#[test]
+fn list_rejects_an_unknown_token_next_to_an_inline_value_of_a_multiple_option_in_nodes_words() {
+    assert_cache_rejection(
+        &["list", "--bogus", "--tag=a"],
+        "Found unknown option \"--bogus\"\nFound unknown option \"--tag=a\", did you mean --tag?\n",
+    );
+    assert_cache_rejection(
+        &["list", "word", "--tag=a"],
+        "Found unknown argument \"word\"\nFound unknown option \"--tag=a\", did you mean --tag?\n",
+    );
+}

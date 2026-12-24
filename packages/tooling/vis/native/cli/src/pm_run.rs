@@ -13,6 +13,7 @@ use vis_core::detect::{detect_package_manager, DetectPackageManagerOptions};
 
 use vis_core::resolve::ResolvedCommand;
 
+use crate::clap_tree::{self, Outcome, Parsed};
 use crate::error::WrapperError;
 use crate::pail::Layout;
 use crate::root_search::{self, read_json};
@@ -146,6 +147,80 @@ pub(crate) fn term_is_plain() -> bool {
 /// A `--filter` value: a non-empty word that is no flag.
 pub(crate) fn filter_value(value: &str) -> Option<String> {
     (!value.is_empty() && !value.starts_with('-')).then(|| value.to_owned())
+}
+
+/// A flag of `install` or `add` the native answer reproduces: its name, and the letter of its short form.
+pub(crate) type NativeFlag = (&'static str, Option<&'static str>);
+
+/// A command line of `install` or `add` that the manifest's tree read and the native answer reproduces.
+pub(crate) struct Read {
+    /// What the tree read: the words of the positional (see [`crate::clap_tree::Parsed::positionals`]).
+    pub(crate) parsed: Parsed,
+    /// The `--filter` values, in order.
+    pub(crate) filter: Vec<String>,
+    given: Vec<&'static str>,
+    /// Where the first `--filter` stands among the tokens.
+    first_filter: Option<usize>,
+}
+
+impl Read {
+    /// Whether the flag `name` was given.
+    pub(crate) fn has(&self, name: &str) -> bool {
+        self.given.contains(&name)
+    }
+
+    /// Whether every word the tree took for the positional stands before the first `--filter`. Node reads the words after
+    /// one as filters too (`add react --filter app lodash`) until an option ends the list, which is a shape the native
+    /// answer leaves to Node.
+    pub(crate) fn words_come_before_the_filter(&self, tokens: &[String]) -> bool {
+        let before = self.first_filter.map_or(tokens, |at| &tokens[..at]);
+
+        self.parsed.positionals("packages").len() == before.iter().filter(|token| !token.starts_with('-')).count()
+    }
+}
+
+/// Reads `tokens`, the arguments after the command at `path`, with the manifest's tree, for a command whose native answer
+/// reproduces `flags` and `--filter` and nothing else. `None` is a hand-over to Node, before anything has happened:
+///
+/// - a token the tree does not take (an unknown option or word, a value that is missing, an option with a value that
+///   Node reads differently; `install` and `add` take a positional, so Node's handler decides what the tree does not);
+/// - a dash-led token that is not exactly one of the native flags (`--force=1`, `-Df`, `--exact`'s long alias `--E`, a
+///   declared flag the native answer does not reproduce, a global option, `--`, a dash-led value or word);
+/// - a flag given twice (Node's handler reads it as a list), and a `--filter` with no plain value of its own.
+pub(crate) fn read_command(path: &[&str], tokens: &[String], flags: &[NativeFlag]) -> Option<Read> {
+    // The manifest declares one positional, which Node's handler reads as the whole list of words (`packages` is an array).
+    let Outcome::Parsed(parsed) = clap_tree::parse_variadic(path, tokens) else { return None };
+    let mut given: Vec<&'static str> = Vec::new();
+    let mut filters = 0;
+    let mut first_filter = None;
+
+    for (index, token) in tokens.iter().enumerate().filter(|(_, token)| token.starts_with('-')) {
+        if matches!(token.as_str(), "-F" | "--filter") || token.starts_with("--filter=") {
+            filters += 1;
+            first_filter.get_or_insert(index);
+
+            continue;
+        }
+
+        let (name, _) = *flags.iter().find(|(name, alias)| {
+            token.strip_prefix("--") == Some(name)
+                || alias.is_some_and(|letter| token.strip_prefix('-') == Some(letter))
+        })?;
+
+        if given.contains(&name) {
+            return None;
+        }
+
+        given.push(name);
+    }
+
+    let values = parsed.values("filter");
+
+    if values.len() != filters || !values.iter().all(|value| filter_value(value).is_some()) {
+        return None;
+    }
+
+    Some(Read { filter: values.into_iter().map(str::to_owned).collect(), given, first_filter, parsed })
 }
 
 /// Whether the environment leaves Node's output and installer choice to what the native path knows.

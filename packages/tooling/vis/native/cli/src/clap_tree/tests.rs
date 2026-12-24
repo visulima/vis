@@ -198,7 +198,19 @@ fn a_multiple_option_with_an_inline_value_goes_to_node() {
     // Node takes `b` as a second tag, which `clap` does not, so the word would look unknown.
     assert!(declines(&list, &["--tag=a", "b"]));
     assert!(declines(&list, &["--tag=a", "b", "--jsn"]));
-    assert!(matches!(outcome(&list, &["--tag=a", "--json"]), Outcome::Decline));
+    assert!(declines(&list, &["--tag=a", "5"]));
+    assert!(declines(&list, &["--tag=a", "-5"]));
+}
+
+#[test]
+fn a_multiple_option_with_an_inline_value_and_no_word_after_it_parses() {
+    let list = list();
+
+    // Nothing follows for Node to add to the list, so both parsers read the same.
+    assert_eq!(parsed(&list, &["--tag=a"]).values("tag"), ["a"]);
+    assert_eq!(parsed(&list, &["--tag=a", "--json"]).values("tag"), ["a"]);
+    assert_eq!(parsed(&list, &["--tag=a", "--tag=b"]).values("tag"), ["a", "b"]);
+    assert_eq!(parsed(&list, &["--tag", "a", "--tag=b"]).values("tag"), ["a", "b"]);
 }
 
 #[test]

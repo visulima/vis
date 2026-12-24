@@ -6,8 +6,9 @@
 //! with the terminal's own stdio. This module answers the run in which the checks find nothing, in the contexts it can
 //! prove, and hands everything else to Node before the manager starts:
 //!
-//! - flags: the exact tokens below, each at most once; `--filter` only after the packages (Node reads every word after
-//!   it as another filter);
+//! - flags: the ones in [`FLAGS`], each at most once, read with the tree `manifest.json` describes (see
+//!   [`crate::pm_run::read_command`]); `--filter` only after the packages (Node reads every word after it as another
+//!   filter);
 //! - packages: plain `name[@spec]` or `@scope/name[@spec]`, none of them a typosquat of the blocklist;
 //! - context, workspace root and config: the gates of `vis install` (`install::setup`), plus a config without a
 //!   `security` or `install` key, which `requires_node` already covers (the marshalls, the Socket.dev check and every
@@ -28,7 +29,9 @@ use std::ffi::OsString;
 use vis_core::resolve::{resolve_add, AddOptions};
 
 use crate::inspect::commit;
-use crate::pm_run::{filter_value, on_path, security_notices, setup_through_corepack, term_is_plain, ManagerRun, Root};
+use crate::pm_run::{
+    on_path, read_command, security_notices, setup_through_corepack, term_is_plain, ManagerRun, NativeFlag, Root,
+};
 use crate::typosquat;
 
 /// What the flags asked for.
@@ -172,103 +175,54 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
     })
 }
 
-/// The flags and packages after `add`: exact tokens, each flag at most once. Anything else is `None`.
+/// The flags the native add reproduces.
+const FLAGS: [NativeFlag; 11] = [
+    ("exact", Some("E")),
+    ("global", Some("g")),
+    ("no-marshall-check", None),
+    ("no-socket-check", None),
+    ("no-typosquat-check", None),
+    ("run-scripts", None),
+    ("save-dev", Some("D")),
+    ("save-optional", Some("O")),
+    ("save-peer", Some("P")),
+    ("workspace", None),
+    ("workspace-root", Some("w")),
+];
+
+/// The flags and packages after `add`, read with the manifest's tree (see [`read_command`] for what is handed over). No
+/// package, a word that is no plain package, and a package that stands after a `--filter` (Node reads the words after
+/// one as filters too) are Node's as well.
 fn parse(args: &[String]) -> Option<Flags> {
     if args.first().map(String::as_str) != Some("add") {
         return None;
     }
 
-    let mut flags = Flags::default();
-    let mut seen: Vec<&'static str> = Vec::new();
-    let mut index = 1;
+    let tokens = &args[1..];
+    let read = read_command(&["add"], tokens, &FLAGS)?;
+    let packages = read.parsed.positionals("packages");
 
-    while index < args.len() {
-        let token = args[index].as_str();
-        let key = match token {
-            "-D" | "--save-dev" => {
-                flags.save_dev = true;
-                "save-dev"
-            }
-            "-E" | "--exact" => {
-                flags.exact = true;
-                "exact"
-            }
-            "-O" | "--save-optional" => {
-                flags.optional = true;
-                "save-optional"
-            }
-            "-P" | "--save-peer" => {
-                flags.peer = true;
-                "save-peer"
-            }
-            "-g" | "--global" => {
-                flags.global = true;
-                "global"
-            }
-            "-w" | "--workspace-root" => {
-                flags.workspace_root = true;
-                "workspace-root"
-            }
-            "--workspace" => {
-                flags.workspace = true;
-                "workspace"
-            }
-            "--run-scripts" => {
-                flags.run_scripts = true;
-                "run-scripts"
-            }
-            "--no-marshall-check" => {
-                flags.no_marshall_check = true;
-                "no-marshall-check"
-            }
-            // No Socket.dev provider is configured where the native path runs, so there is nothing to skip.
-            "--no-socket-check" => "no-socket-check",
-            "--no-typosquat-check" => {
-                flags.no_typosquat_check = true;
-                "no-typosquat-check"
-            }
-            "-F" | "--filter" => {
-                index += 1;
-                flags.filter.push(filter_value(args.get(index)?)?);
-                index += 1;
-
-                continue;
-            }
-            _ if token.starts_with("--filter=") => {
-                flags.filter.push(filter_value(&token["--filter=".len()..])?);
-                index += 1;
-
-                continue;
-            }
-            // Any other flag, a bundle like `-Dg`, a value like `--exact=true`, and `--`.
-            _ if token.starts_with('-') => return None,
-            _ => {
-                // Node reads every word after `--filter` as another filter, so a package after one is no package.
-                if !flags.filter.is_empty() || parse_package_argument(token).is_none() {
-                    return None;
-                }
-
-                flags.packages.push(token.to_owned());
-                index += 1;
-
-                continue;
-            }
-        };
-
-        // A repeated boolean reaches Node's handler as a list.
-        if seen.contains(&key) {
-            return None;
-        }
-
-        seen.push(key);
-        index += 1;
-    }
-
-    if flags.packages.is_empty() {
+    if packages.is_empty()
+        || !read.words_come_before_the_filter(tokens)
+        || packages.iter().any(|package| parse_package_argument(package).is_none())
+    {
         return None;
     }
 
-    Some(flags)
+    Some(Flags {
+        exact: read.has("exact"),
+        global: read.has("global"),
+        no_marshall_check: read.has("no-marshall-check"),
+        no_typosquat_check: read.has("no-typosquat-check"),
+        optional: read.has("save-optional"),
+        packages: packages.iter().map(|package| (*package).to_owned()).collect(),
+        peer: read.has("save-peer"),
+        run_scripts: read.has("run-scripts"),
+        save_dev: read.has("save-dev"),
+        workspace: read.has("workspace"),
+        workspace_root: read.has("workspace-root"),
+        filter: read.filter,
+    })
 }
 
 /// `parsePackageArgument`: the name of `name[@spec]` or `@scope/name[@spec]`, and its spec. `None` for
@@ -374,6 +328,30 @@ mod tests {
         assert!(parse(&tokens(&["add", "react", "--exact=true"])).is_none());
         assert!(parse(&tokens(&["add", "react", "--"])).is_none());
         assert!(parse(&tokens(&["install", "react"])).is_none());
+    }
+
+    #[test]
+    fn what_the_command_declares_but_does_not_reproduce_and_what_it_does_not_declare_are_nodes() {
+        for shape in [
+            &["add", "react", "--to", "web"][..],
+            &["add", "react", "--marshall-check"],
+            &["add", "react", "--cwd", "."],
+            &["add", "react", "--frobnicate"],
+            &["add", "--frobnicate", "react"],
+            &["add", "react", "--exat"],
+            &["add", "react", "-x"],
+            &["add", "react", "-5"],
+            &["add", "-react"],
+            &["add", "react", "--E"],
+            &["add", "react", "--exact", "-E"],
+            &["add", "react", "--silent", "true"],
+        ] {
+            assert!(parse(&tokens(shape)).is_none(), "{shape:?}");
+        }
+
+        // A word after `--filter` is another filter for Node, even with an option between (`--run-scripts` ends its list).
+        assert!(parse(&tokens(&["add", "react", "-F", "app", "--run-scripts", "lodash"])).is_none());
+        assert_eq!(parse(&tokens(&["add", "react", "--filter=a", "-F", "b"])).unwrap().filter, ["a", "b"]);
     }
 
     #[test]

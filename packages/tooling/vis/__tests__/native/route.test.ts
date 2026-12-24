@@ -348,20 +348,34 @@ describe("launcher routing (bin/route.mjs)", () => {
             },
         );
 
+        // The binary reads every argument list itself (native/cli/src/clap_tree) and hands what it does not answer back to Node
+        // before it does anything: an unknown option or word, a package name, a repeated or paired flag, a flag it does not
+        // reproduce, a global option. (`install` is still Node's where the manager would write the lockfile: see below.)
         it.each([
             [["install", "react"]],
             [["install", "--ci", "--ci"]],
             [["install", "--force", "--force"]],
             [["install", "-D", "--prod"]],
-            [["install", "--frozen-lockfile", "--no-frozen-lockfile"]],
-            [["install", "--no-frozen-lockfile"]],
-            [["install", "--lockfile-only"]],
-            [["install", "--no-frozen-lockfile", "--lockfile-only"]],
             [["install", "-F"]],
             [["install", "--filter", "-D"]],
             [["install", "--filter="]],
             [["install", "--cwd", "x"]],
-        ])("keeps `vis %j` in Node", (args: string[]) => {
+            [["install", "--frobnicate"]],
+            [["install", "--forse"]],
+            [["install", "--offline", "extra", "--frobnicate"]],
+            [["install", "--exact"]],
+        ])("routes `vis %j` in CI: the binary decides", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(true);
+        });
+
+        it.each([
+            [["install", "--no-frozen-lockfile"]],
+            [["install", "--lockfile-only"]],
+            [["install", "--no-frozen-lockfile", "--lockfile-only"]],
+            [["install", "--frozen-lockfile", "--no-frozen-lockfile"]],
+        ])("keeps `vis %j` in Node: it lets the manager write the lockfile", (args: string[]) => {
             expect.assertions(1);
 
             expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(false);
@@ -498,6 +512,9 @@ describe("launcher routing (bin/route.mjs)", () => {
             expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(true);
         });
 
+        // The binary reads every argument list itself (native/cli/src/clap_tree) and hands what it does not answer back to Node
+        // before it starts the manager: no package, an unknown option or word, a package after a filter, a repeated flag, a flag
+        // it does not reproduce, a package that is no plain `name[@spec]`.
         it.each([
             [["add"]],
             [["add", flag]],
@@ -517,10 +534,13 @@ describe("launcher routing (bin/route.mjs)", () => {
             [["add", "./local", flag]],
             [["add", "react@", flag]],
             [["add", "git+https://example.test/a.git", flag]],
-        ])("keeps `vis %j` in Node", (args: string[]) => {
+            [["add", "react", flag, "--frobnicate"]],
+            [["add", "react", flag, "--exat"]],
+            [["add", "--frobnicate", "react", flag]],
+        ])("routes `vis %j` in CI: the binary decides", (args: string[]) => {
             expect.assertions(1);
 
-            expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(false);
+            expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(true);
         });
 
         it("reads the MARSHALL_DISABLE_* variables of the marshalls the check runs, and keeps every other MARSHALL_* variable in Node", () => {

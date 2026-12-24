@@ -254,7 +254,8 @@ fn first_unknown(tree: &Command, tokens: &[String]) -> Option<usize> {
 ///   flag, `clap` reads the rest as the value;
 /// * a short cluster with an `=` in it and a flag the command knows before it (`-y=`, `-yx=y`): Node reads each letter
 ///   as a flag and drops the rest, `clap` reads it as an unknown word (one with no known flag is reported whole);
-/// * a multiple option with its value inline (`--tag=a b`): Node goes on taking the words that follow, `clap` stops;
+/// * a multiple option with its value inline and a word after it (`--tag=a b`): Node goes on taking the words that
+///   follow, `clap` stops;
 /// * a flag the command declares that has a value inline (`--force=x`) or is followed by `true`, `false`, `0` or `1`
 ///   (`--force true`): before it looks for unknown tokens Node drops the value from the arguments, so it is neither
 ///   an error nor a word, wherever in the arguments the flag stands, `clap` reads it as an unknown word or value;
@@ -281,9 +282,10 @@ fn reads_differently(command: &manifest::Command, globals: &[OptionDef], tokens:
 
         if let Some(long) = rest.strip_prefix('-') {
             return (has_number_option && !long.is_empty() && long.bytes().all(|byte| byte.is_ascii_digit()))
-                || long.split_once('=').is_some_and(|(name, _)| {
-                    options().any(|definition| definition.multiple && definition.name == name)
-                });
+                || (tokens.get(index + 1).is_some_and(|next| continues_a_list(next))
+                    && long.split_once('=').is_some_and(|(name, _)| {
+                        options().any(|definition| definition.multiple && definition.name == name)
+                    }));
         }
 
         let negative = rest.starts_with(|first: char| first.is_ascii_digit());
@@ -292,6 +294,12 @@ fn reads_differently(command: &manifest::Command, globals: &[OptionDef], tokens:
             || rest.split_once('=').is_some_and(|(letters, _)| letters.chars().any(is_alias))
             || (rest.chars().count() > 1 && rest.chars().any(takes_value))
     })
+}
+
+/// Whether a word that follows an inline value (`--tag=a <word>`) is one Node adds to the option's list: a word that is
+/// no option, and a negative number, which is a value.
+fn continues_a_list(word: &str) -> bool {
+    word.strip_prefix('-').is_none_or(|rest| rest.starts_with(|first: char| first.is_ascii_digit()))
 }
 
 /// Whether `token` is what Node's argument pre-parse (`/^-{1,2}(\w+)(=(.+))?$/` in cerebro) takes for a flag the command

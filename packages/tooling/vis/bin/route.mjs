@@ -483,81 +483,8 @@ const secretsMayRunNatively = (platform, environment, args, cwd, interactive, ho
     return !["debug", "test"].includes(environment.NODE_ENV) && environment.DEBUG === undefined && environment.PAIL_LOG_LEVEL === undefined && !Object.keys(environment).some((key) => key.startsWith("CEREBRO_"));
 };
 
-// The flags `vis install` takes natively (`parse` in `install.rs`): each at most once, none of them with a value
-// except `--filter`, and no package names (those run the `add` pipeline).
-const INSTALL_FLAGS = [
-    ["--ci"],
-    ["-D", "--dev"],
-    ["-P", "--prod"],
-    ["-f", "--force"],
-    ["--frozen-lockfile"],
-    ["--no-frozen-lockfile"],
-    ["--lockfile-only"],
-    ["--no-optional"],
-    ["--offline"],
-    ["-r", "--recursive"],
-    ["--run-scripts"],
-    ["-s", "--silent"],
-    ["-w", "--workspace-root"],
-];
-
 // Kept in `seen` when `--target latest` was read, which is `--latest`.
 const TARGET_LATEST = "--target latest";
-
-// Where the arguments continue after the `--filter` option at `flags[index]`: `undefined` when it is another
-// argument, `-1` when its value is missing or looks like a flag.
-const afterFilter = (flags, index) => {
-    const flag = flags[index];
-
-    if (flag.startsWith("--filter=")) {
-        const inline = flag.slice("--filter=".length);
-
-        return inline === "" || inline.startsWith("-") ? -1 : index + 1;
-    }
-
-    if (flag !== "-F" && flag !== "--filter") {
-        return undefined;
-    }
-
-    const value = flags[index + 1];
-
-    return value === undefined || value === "" || value.startsWith("-") ? -1 : index + 2;
-};
-
-// Whether the arguments after `install` / `i` are a shape the binary answers: the flags above, `--filter` with a value.
-const installShapeIsNative = (flags) => {
-    const seen = new Set();
-    let index = 0;
-
-    while (index < flags.length) {
-        const next = afterFilter(flags, index);
-
-        if (next === -1) {
-            return false;
-        }
-
-        if (next !== undefined) {
-            index = next;
-
-            continue;
-        }
-
-        const flag = flags[index];
-        const group = INSTALL_FLAGS.find((names) => names.includes(flag));
-
-        if (group === undefined || seen.has(group)) {
-            return false;
-        }
-
-        seen.add(group);
-        index += 1;
-    }
-
-    // Node rejects these pairs with a usage error.
-    const named = (...names) => names.some((name) => flags.includes(name));
-
-    return !(named("-D", "--dev") && named("-P", "--prod")) && !(named("--frozen-lockfile") && named("--no-frozen-lockfile"));
-};
 
 // Whether the context lets `vis install` and `vis add` pass the binary's native gate (`install::setup` in
 // `install.rs`): a CI context with no terminal, no colour the binary cannot decide and none of the variables that change which installer Node
@@ -586,7 +513,7 @@ const INSTALL_CHECK_VARIABLES = ["MARSHALL_DISABLE_MIN_RELEASE_AGE", "MARSHALL_D
 // everything, including the workspace root, the config, `package.json`, the lockfile and the `.npmrc`; this only skips
 // the extra process when it would delegate anyway.
 const installMayRunNatively = (platform, environment, args, interactive) => {
-    if (!installContextIsNative(platform, environment, args, interactive, INSTALL_CHECK_VARIABLES) || !installShapeIsNative(args.slice(1))) {
+    if (!installContextIsNative(platform, environment, args, interactive, INSTALL_CHECK_VARIABLES)) {
         return false;
     }
 
@@ -598,22 +525,6 @@ const installMayRunNatively = (platform, environment, args, interactive) => {
 
     return networkEnvironmentIsPlain(environment) && !writesLockfile;
 };
-
-// The flags `vis add` takes natively (`parse` in `add.rs`): each at most once, none of them with a value except
-// `--filter`.
-const ADD_FLAGS = [
-    ["-D", "--save-dev"],
-    ["-E", "--exact"],
-    ["-O", "--save-optional"],
-    ["-P", "--save-peer"],
-    ["-g", "--global"],
-    ["-w", "--workspace-root"],
-    ["--workspace"],
-    ["--run-scripts"],
-    ["--no-marshall-check"],
-    ["--no-socket-check"],
-    ["--no-typosquat-check"],
-];
 
 // A package argument of the plain `name[@spec]` or `@scope/name[@spec]` shape (`parse_package_argument` in `add.rs`).
 const ADD_PACKAGE = /^(?:@[a-z0-9][\w.~-]*\/)?[a-z0-9][\w.~-]*(?:@[\w.^~<>=*|+:/#,@-]+)?$/i;
@@ -632,54 +543,6 @@ const ADD_MARSHALL_VARIABLES = [
     "PROVENANCE",
     "S1NGULARITY",
 ].map((name) => `MARSHALL_DISABLE_${name}`);
-
-// Whether the arguments after `add` are a shape the binary answers: plain packages first, then the flags above and
-// `--filter` with a value.
-const addShapeIsNative = (rest) => {
-    const seen = new Set();
-    let packages = 0;
-    let filtered = false;
-    let index = 0;
-
-    while (index < rest.length) {
-        const next = afterFilter(rest, index);
-
-        if (next === -1) {
-            return false;
-        }
-
-        if (next !== undefined) {
-            filtered = true;
-            index = next;
-
-            continue;
-        }
-
-        const flag = rest[index];
-        const group = ADD_FLAGS.find((names) => names.includes(flag));
-
-        if (group === undefined) {
-            // Node reads every word after `--filter` as another filter, so a package after one is no package.
-            if (filtered || flag.startsWith("-") || !ADD_PACKAGE.test(flag)) {
-                return false;
-            }
-
-            packages += 1;
-            index += 1;
-
-            continue;
-        }
-
-        if (seen.has(group)) {
-            return false;
-        }
-
-        seen.add(group);
-        index += 1;
-    }
-
-    return packages > 0;
-};
 
 // Whether `vis add` can pass the binary's native gate (`plan` in `add.rs`). The binary re-checks everything,
 // including the packages against the typosquat blocklist; this only skips the extra process when it would delegate anyway.
@@ -802,7 +665,6 @@ const checkMayRunNatively = (platform, environment, args, cwd, interactive, hold
 const addMayRunNatively = (platform, environment, args, interactive) =>
     installContextIsNative(platform, environment, args, interactive, ADD_MARSHALL_VARIABLES)
     && addColourIsPlain(environment)
-    && addShapeIsNative(args.slice(1))
     && (args.includes("--no-marshall-check") || networkEnvironmentIsPlain(environment));
 
 // The flags `vis update` takes natively (`parse` in `update.rs`): each at most once, none of them with a value except
