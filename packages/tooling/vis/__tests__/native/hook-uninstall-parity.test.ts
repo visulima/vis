@@ -8,8 +8,9 @@ import { DELEGATED_COLOUR_ENVIRONMENTS, SHORT_COLOUR_ENVIRONMENTS } from "./colo
 import { tree } from "./destructive-parity-harness";
 import type { Setup } from "./hook-git-harness";
 import { commitAll, git, hookOutcome, hooksPath, ISOLATED_GIT, NODE_FALLBACK, prepare, state } from "./hook-git-harness";
+import { hasPython, runWithTerminalStdin } from "./stdin-terminal";
 import type { Files } from "./workspace-parity-harness";
-import { binary, Harness, nodeEntry, workspaceFiles } from "./workspace-parity-harness";
+import { binary, Harness, nodeEntry, withoutFirstRunWarning, workspaceFiles } from "./workspace-parity-harness";
 
 /**
  * `vis hook uninstall` exists twice: the Node handler (`src/commands/hook/{handler,uninstall}.ts`) and the native fast
@@ -25,14 +26,14 @@ const DISPATCHER: Files = { ".vis/hooks/_/.gitignore": "*", ".vis/hooks/_/h": "#
 
 const installed: Setup = { config: { "core.hooksPath": ".vis/hooks/_" } };
 
-const run = (files: Files, args: string[], setup: Setup, environment: Record<string, string>, delegated: boolean) => {
+const run = (files: Files, args: string[], setup: Setup, environment: Record<string, string>, delegated: boolean, ci = true) => {
     const [nodeRoot, nativeRoot] = harness.pair(files);
     const env = { ...ISOLATED_GIT, ...environment };
 
     prepare(nodeRoot, setup);
     prepare(nativeRoot, setup);
 
-    const node = harness.runNode(args, nodeRoot, env);
+    const node = harness.runNode(args, nodeRoot, env, ci);
 
     if (delegated) {
         const probe = harness.materialize("native", files);
@@ -40,20 +41,23 @@ const run = (files: Files, args: string[], setup: Setup, environment: Record<str
         prepare(probe, setup);
 
         const before = state(probe);
-        const declined = harness.runNative(args, probe, env);
+        const declined = harness.runNative(args, probe, env, ci);
 
         expect(declined.status, `stdout: ${declined.stdout}`).toBe(70);
         expect(declined.stdout, "a declined run prints nothing").toBe("");
         expect(state(probe), "a declined run must not change core.hooksPath or a file").toStrictEqual(before);
     }
 
-    const native = harness.runNative(args, nativeRoot, delegated ? { ...env, ...NODE_FALLBACK } : env);
+    const native = harness.runNative(args, nativeRoot, delegated ? { ...env, ...NODE_FALLBACK } : env, ci);
 
     if (!delegated) {
         expect(native.status, `native stderr: ${native.stderr}`).not.toBe(70);
     }
 
-    expect(hookOutcome(native, nativeRoot)).toStrictEqual(hookOutcome(node, nodeRoot));
+    // Outside CI Node also prints the first-run warning of a root with no config, which the binary leaves out (a hand-over is Node's own output).
+    const expected = hookOutcome(node, nodeRoot);
+
+    expect(hookOutcome(native, nativeRoot)).toStrictEqual(ci || delegated ? expected : withoutFirstRunWarning(expected));
 
     return { native, nativeRoot };
 };
@@ -296,15 +300,43 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(existsSync(join(nativeRoot, ".vis/hooks/_"))).toBe(true);
         });
 
-        it("a run outside CI is declined", () => {
+        // Outside CI, off a terminal, Node prints what it prints in CI plus the first-run warning of a root with no config, which the binary
+        // leaves out (plan 025, decision 1b); with a terminal on stdin Node asks to create the config, which only Node can do.
+        it.each([[[]], [["--hooks-dir", ".vis/hooks"]], [["--frobnicate"]]] as string[][][])("a run outside CI answers `hook uninstall %j` as Node does", (args: string[]) => {
+            expect.hasAssertions();
+
+            run(workspaceFiles(DISPATCHER), args, installed, {}, false, false);
+        });
+
+        it("a run outside CI where the root has a config is declined, as it is in CI", () => {
+            expect.hasAssertions();
+
+            const [, nativeRoot] = harness.pair(workspaceFiles({ ...DISPATCHER, "vis.config.json": "{}\n" }));
+
+            prepare(nativeRoot, installed);
+
+            expect(harness.runNative([], nativeRoot, { ...ISOLATED_GIT }, false).status).toBe(70);
+            expect(hooksPath(nativeRoot)).toBe(".vis/hooks/_");
+        });
+
+        it.each(SHORT_COLOUR_ENVIRONMENTS)("a run outside CI prints the same in %j", (environment) => {
+            expect.hasAssertions();
+
+            run(workspaceFiles(DISPATCHER), [], installed, environment, false, false);
+        });
+
+        it.skipIf(!hasPython)("a run outside CI hands the run to Node when stdin is a terminal, and answers in CI", () => {
             expect.hasAssertions();
 
             const [, nativeRoot] = harness.pair(workspaceFiles(DISPATCHER));
 
             prepare(nativeRoot, installed);
 
-            expect(harness.runNative([], nativeRoot, { ...ISOLATED_GIT, VIS_CLI_TEST: "1" }, false).status).toBe(70);
+            const environment = { ...ISOLATED_GIT, HOME: process.env["HOME"] ?? "", PATH: process.env["PATH"] ?? "", VIS_NO_UPDATE_CHECK: "1", VIS_PARITY_DECLINE: "1" };
+
+            expect(runWithTerminalStdin([binary as string, "hook", "uninstall"], nativeRoot, environment).status).toBe(70);
             expect(hooksPath(nativeRoot)).toBe(".vis/hooks/_");
+            expect(runWithTerminalStdin([binary as string, "hook", "uninstall"], nativeRoot, { ...environment, CI: "1" }).status).toBe(0);
         });
 
         it.each(DELEGATED_COLOUR_ENVIRONMENTS)("%j is declined", (environment) => {

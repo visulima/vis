@@ -1435,10 +1435,11 @@ describe("launcher routing (bin/route.mjs)", () => {
                 }
             });
 
-            it.each(commands)("keeps `vis %s` in Node outside CI, on a terminal and where the colour or output settings are unusual", (...args: string[]) => {
+            it.each(commands)("keeps `vis %s` in Node outside CI (but `hook list`), on a terminal and where the colour or output settings are unusual", (...args: string[]) => {
                 expect.assertions(5);
 
-                expect(routesToNative(args, "win32", {}, root, false, holdsMarker)).toBe(false);
+                // `hook list` is also answered outside CI, where Node would not stop at its first-run prompt (stdin is no terminal here).
+                expect(routesToNative(args, "win32", {}, root, false, holdsMarker, undefined, false)).toBe(args[0] === "hook");
                 expect(routesToNative(args, "win32", ci, root, true, holdsMarker)).toBe(false);
                 expect(routesToNative(args, "win32", { ...ci, FORCE_COLOR: "1", NO_COLOR: "1" }, root, false, holdsMarker)).toBe(false);
                 expect(routesToNative(args, "win32", { ...ci, DEBUG: "vis" }, root, false, holdsMarker)).toBe(false);

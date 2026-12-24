@@ -3,7 +3,8 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { COLOUR_ENVIRONMENTS, DELEGATED_COLOUR_ENVIRONMENTS } from "./colour-environments";
+import { COLOUR_ENVIRONMENTS, DELEGATED_COLOUR_ENVIRONMENTS, DEVELOPER_ENVIRONMENTS } from "./colour-environments";
+import { hasPython, runWithTerminalStdin } from "./stdin-terminal";
 import type { Files } from "./workspace-parity-harness";
 import { binary, Harness, nodeEntry, workspaceFiles } from "./workspace-parity-harness";
 
@@ -285,11 +286,33 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             harness.expectDelegation(hooks({ "pre-commit": "# a\necho a\n" }), ["--frobnicate"], { NODE_ENV: "test" });
         });
 
-        it("a run outside CI is declined", () => {
+        // Outside CI, off a terminal, Node prints what it prints in CI plus the first-run warning of a root with no config, which the binary
+        // leaves out (plan 025, decision 1b); with a terminal on stdin Node asks to create the config, which only Node can do.
+        it.each([
+            [[], ".vis/hooks"],
+            [["--hooks-dir", ".githooks"], ".githooks"],
+            [["--hooks-dir=ci/hooks"], "ci/hooks"],
+            [["--frobnicate"], ".vis/hooks"],
+        ] as [string[], string][])("a run outside CI answers `hook list %j` as Node does", (args: string[], directory: string) => {
             expect.hasAssertions();
 
-            // Node prints a random, rate-limited tip outside CI; VIS_CLI_TEST keeps it out of the comparison.
-            harness.expectDelegation(hooks({ "pre-commit": "# a\necho a\n" }), [], { VIS_CLI_TEST: "1" }, false);
+            harness.expectParity(hooks({ "pre-commit": "# a\necho a\n" }, directory), args, {}, "", false);
+        });
+
+        it.each([...COLOUR_ENVIRONMENTS, ...DEVELOPER_ENVIRONMENTS])("a run outside CI prints the same in %j", (environment) => {
+            expect.hasAssertions();
+
+            harness.expectParity(hooks({ "pre-commit": "# a\necho a\n" }), [], environment, "", false);
+        });
+
+        it.skipIf(!hasPython)("a run outside CI hands the run to Node when stdin is a terminal, and answers in CI", () => {
+            expect.hasAssertions();
+
+            const [, root] = harness.pair(hooks({ "pre-commit": "# a\necho a\n" }));
+            const environment = { HOME: process.env["HOME"] ?? "", PATH: process.env["PATH"] ?? "", VIS_NO_UPDATE_CHECK: "1", VIS_PARITY_DECLINE: "1" };
+
+            expect(runWithTerminalStdin([binary as string, "hook", "list"], root, environment).status).toBe(70);
+            expect(runWithTerminalStdin([binary as string, "hook", "list"], root, { ...environment, CI: "1" }).status).toBe(0);
         });
 
         it.each(DELEGATED_COLOUR_ENVIRONMENTS)("%j is declined", (environment) => {

@@ -52,6 +52,17 @@ export const workspaceFiles = (files: Files, manifest: Record<string, unknown> =
     };
 };
 
+/**
+ * What Node prints on stderr, outside CI, for a workspace root that has no `vis.config` (`config-loader.ts`). The binary leaves it out
+ * (plan 025, decision 1b: native output without Node's notices), so a comparison outside CI drops it from Node's side only.
+ */
+export const FIRST_RUN_WARNING = "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n";
+
+/** `outcome` of a Node run outside CI, without the first-run warning the binary leaves out. */
+export const withoutFirstRunWarning = <T extends { stderr: string }>(outcome: T): T => {
+    return { ...outcome, stderr: outcome.stderr.replace(FIRST_RUN_WARNING, "") };
+};
+
 export const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 
 export class Harness {
@@ -198,13 +209,14 @@ export class Harness {
      * Runs both sides on identical workspaces and expects identical outcomes; the native side must have answered.
      * `directory` is where each side runs, below the workspace root (the root itself by default).
      */
-    public expectParity(files: Files, args: string[], extra: Record<string, string> = {}, directory = ""): Result {
+    public expectParity(files: Files, args: string[], extra: Record<string, string> = {}, directory = "", ci = true): Result {
         const [nodeRoot, nativeRoot] = this.pair(files);
-        const node = this.runNode(args, join(nodeRoot, directory), extra);
-        const native = this.runNative(args, join(nativeRoot, directory), extra);
+        const node = this.runNode(args, join(nodeRoot, directory), extra, ci);
+        const native = this.runNative(args, join(nativeRoot, directory), extra, ci);
+        const expected = Harness.outcome(node, nodeRoot, this.branch !== undefined);
 
         expect(native.status, `native stderr: ${native.stderr}`).not.toBe(70);
-        expect(Harness.outcome(native, nativeRoot, this.branch !== undefined)).toStrictEqual(Harness.outcome(node, nodeRoot, this.branch !== undefined));
+        expect(Harness.outcome(native, nativeRoot, this.branch !== undefined)).toStrictEqual(ci ? expected : withoutFirstRunWarning(expected));
 
         return native;
     }

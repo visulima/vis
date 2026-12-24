@@ -9,8 +9,9 @@
 //!   `--hooks-dir` given twice, a directory the argument parser could read as something other than a string or that
 //!   is not a plain relative path. An option or word the command does not declare is Node's error, which this module
 //!   prints in Node's words (exit 1), once the context checks below have passed;
-//! - a context other than the one the other read-only commands answer (`native_context`: a CI context off a
-//!   terminal at the root of a pnpm workspace, no `vis.config`, no Deno file) or any output setting that changes
+//! - a context other than the one the other read-only commands answer (`native_context_with`: a context off a
+//!   terminal at the root of a pnpm workspace, in CI or not unless Node would stop at its first-run prompt, no
+//!   `vis.config`, no Deno file) or any output setting that changes
 //!   what Node prints;
 //! - two or more stage scripts under a locale whose `localeCompare` tailors some letter pairs (`ch` sorts after `h`
 //!   in Czech, so `post-commit` comes before `post-checkout`), which orders the stages differently from the byte
@@ -27,7 +28,7 @@ use std::process::exit;
 
 use super::common::{request, Reply, STAGES};
 use crate::collation::root_collation;
-use crate::node_context::portable_context_is_native;
+use crate::node_context::{portable_context_is_native_with, FirstRun};
 use crate::output::{write_stdout, write_streams};
 
 /// The handler cuts a first command line of more than this many characters to `DISPLAY_KEPT` of them and `...`.
@@ -221,7 +222,7 @@ fn lines(hooks_directory: &str, stages: &[Stage]) -> Vec<String> {
 fn answer(args: &[String]) -> Option<Reply> {
     let request = request(args, "list")?;
 
-    if !portable_context_is_native() {
+    if !portable_context_is_native_with(FirstRun::Checked) {
         return None;
     }
 

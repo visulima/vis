@@ -78,15 +78,15 @@ fn the_binary_answers_outside_ci_as_node_did() {
             write(&base.join("h").join(name), content);
         }
 
-        // What an earlier run left, to see that a hand-over leaves it alone.
+        for (name, content) in fixture.workspace.iter().chain(&case.files) {
+            write(&root.join(name), content);
+        }
+
+        // What the paths hold before the run, to see that a hand-over leaves them alone.
         let location =
             |name: &str| name.strip_prefix("~/").map_or_else(|| root.join(name), |rest| base.join("h").join(rest));
         let before: Vec<Option<String>> =
             case.written.iter().map(|name| fs::read_to_string(location(name)).ok()).collect();
-
-        for (name, content) in fixture.workspace.iter().chain(&case.files) {
-            write(&root.join(name), content);
-        }
 
         let output = Command::new(env!("CARGO_BIN_EXE_vis"))
             .args(&case.args)

@@ -4,7 +4,7 @@
 //! not declare is Node's error, printed in Node's words once the context checks pass.
 //!
 //! The Node handler (`src/commands/hook/{handler,uninstall}.ts`) reads `core.hooksPath`, unsets it, and removes the
-//! directory it named in every checkout of the repository. In a CI context it prints two plain lines. This module does
+//! directory it named in every checkout of the repository. Off a terminal it prints two plain lines, in CI or not (outside CI Node adds only the first-run warning of a root with no `vis.config`, which this module leaves out). This module does
 //! the same and prints the same lines. It also answers the repository that has no `core.hooksPath` at all, which
 //! prints "No custom hooks path configured" and changes nothing.
 //!
@@ -27,7 +27,7 @@ use std::process::{exit, Command, Stdio};
 use super::checkout::{checkout_roots, expected_hooks_path, git, Git};
 use super::common::{request, Reply};
 use crate::implode::removable_directory;
-use crate::node_context::context_is_native;
+use crate::node_context::{context_is_native_with, FirstRun};
 use crate::output::{write_stdout, write_streams};
 
 fn say(line: &str) -> String {
@@ -38,7 +38,7 @@ fn say(line: &str) -> String {
 fn uninstall(args: &[String]) -> Option<Reply> {
     let request = request(args, "uninstall")?;
 
-    if !context_is_native() {
+    if !context_is_native_with(FirstRun::Checked) {
         return None;
     }
 

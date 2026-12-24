@@ -1665,9 +1665,13 @@ const hookShapeIsNative = (args) => {
     return args.length === 3 && args[2].startsWith("--hooks-dir=") && hooksDirectoryIsNative(args[2].slice("--hooks-dir=".length));
 };
 
-const hookMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) => {
+const hookMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker, stdinIsTerminal) => {
+    // `list` and `uninstall` are also answered outside CI where Node would not stop at its first-run prompt (`firstRunIsQuiet`); the other
+    // subcommands are answered in CI only.
+    const unattended = args[1] === "list" || args[1] === "uninstall" ? firstRunIsQuiet(environment, cwd, stdinIsTerminal) : inCi(environment);
+
     // `hook validate` runs `sh -n` and reads file modes, which the binary only does on unix.
-    if ((platform === "win32" && args[1] !== "list") || interactive || !inCi(environment) || !cwdIsRoot(environment, cwd, holdsMarker) || nodeWarnsAboutColour(environment)) {
+    if ((platform === "win32" && args[1] !== "list") || interactive || !unattended || !cwdIsRoot(environment, cwd, holdsMarker) || nodeWarnsAboutColour(environment)) {
         return false;
     }
 
@@ -2716,7 +2720,7 @@ const NATIVE_SHAPE_GATES = new Map([
     // subcommands are Node's. `hook add` (`hook/add.rs`) answers its two user mistakes, the notices and the one write of the hook file, and `hook migrate` (`hook/migrate.rs`, `hook/prek/`) the husky and the prek branch.
     [
         "hook",
-        ({ args, cwd, environment, holdsMarker, interactive, platform, subcommand }) => {
+        ({ args, cwd, environment, holdsMarker, interactive, platform, stdinIsTerminal, subcommand }) => {
             if (subcommand === "add") {
                 return helpOrNative(args, () => hookAddMayRunNatively(platform, environment, args, interactive));
             }
@@ -2729,7 +2733,7 @@ const NATIVE_SHAPE_GATES = new Map([
                 return undefined;
             }
 
-            return helpOrNative(args, () => hookMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker));
+            return helpOrNative(args, () => hookMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker, stdinIsTerminal));
         },
     ],
     ["i", ({ args, environment, interactive, platform }) => helpOrNative(args, () => installMayRunNatively(platform, environment, args, interactive))],

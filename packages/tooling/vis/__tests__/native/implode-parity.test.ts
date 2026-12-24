@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { SHORT_COLOUR_ENVIRONMENTS } from "./colour-environments";
+import { hasPython, runWithTerminalStdin } from "./stdin-terminal";
 import type { Files, Result } from "./workspace-parity-harness";
 import { binary, Harness, nodeEntry, workspaceFiles } from "./workspace-parity-harness";
 
@@ -293,12 +294,26 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expectParity(installed(), ["--yes"], environment, "", false);
         });
 
-        it("hands the run to Node when the workspace has a vis.config, as it does in CI", () => {
+        it.each(["vis.config.json", "vis.config.ts"])("hands the run to Node when the workspace has a %s, as it does in CI", (config) => {
             expect.hasAssertions();
 
             expectDelegation(installed(), ["--yes"], {}, false, (side) => {
-                writeFileSync(join(side.workspace, "vis.config.json"), "{}\n");
+                writeFileSync(join(side.workspace, config), "export default {  };\n");
             });
+        });
+
+        // `implode` is on the skip list of Node's first-run check, so a terminal on stdin changes nothing for it outside CI: Node asks no
+        // question about a config, and `--yes` skips the one about the removal. Only the first-run check would hand this run over.
+        it.skipIf(!hasPython)("answers when stdin is a terminal, because Node's first-run prompt does not apply to it", () => {
+            expect.hasAssertions();
+
+            const { native, node } = sides({ ".zshrc": ZSHRC });
+            const environment = { HOME: native.home, PATH: process.env["PATH"] ?? "", VIS_NO_UPDATE_CHECK: "1", VIS_PARITY_DECLINE: "1" };
+            const nodeResult = harness.runNode(["--yes"], node.workspace, environmentOf(node), false);
+            const result = runWithTerminalStdin([binary as string, "implode", "--yes"], native.workspace, environment);
+
+            expect(result.status).toBe(0);
+            expect(result.stdout).toBe(nodeResult.stdout);
         });
     });
 

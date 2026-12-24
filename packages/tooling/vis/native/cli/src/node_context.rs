@@ -37,11 +37,16 @@ pub(crate) fn inherited_root_allows(cwd: &Path, env_root: Option<&OsStr>) -> boo
 /// Node prints. Windows is Node's here; the commands whose output was compared with Node's on Windows ask
 /// [`portable_context_decline`] instead.
 pub(crate) fn context_decline() -> Option<&'static str> {
+    context_decline_with(FirstRun::CiOnly)
+}
+
+/// [`context_decline`] for a command that is also answered outside CI (see [`FirstRun`]).
+pub(crate) fn context_decline_with(first_run: FirstRun) -> Option<&'static str> {
     if !cfg!(unix) {
         return Some("not a unix platform");
     }
 
-    portable_context_decline()
+    portable_context_decline_with(first_run)
 }
 
 /// [`context_decline`] without the platform: the CI context a command needs on every platform. A command asks this
@@ -49,10 +54,15 @@ pub(crate) fn context_decline() -> Option<&'static str> {
 /// where Node paints colour, prints paths with `/` and a capital drive letter ([`printed_path`]) and has no pail clock
 /// this crate reads.
 pub(crate) fn portable_context_decline() -> Option<&'static str> {
+    portable_context_decline_with(FirstRun::CiOnly)
+}
+
+/// [`portable_context_decline`] for a command that is also answered outside CI (see [`FirstRun`]).
+pub(crate) fn portable_context_decline_with(first_run: FirstRun) -> Option<&'static str> {
     [
         (!output_settings_are_default(), "an output setting (NODE_ENV, DEBUG, PAIL_LOG_LEVEL, CEREBRO_*) is set"),
         (io::stdout().is_terminal(), "stdout is a terminal"),
-        (!native_context(), "not a CI run at the root of a pnpm workspace with a quiet stderr"),
+        (!native_context_with(first_run), "not a CI run at the root of a pnpm workspace with a quiet stderr"),
     ]
     .into_iter()
     .find_map(|(declined, reason)| declined.then_some(reason))
@@ -63,9 +73,19 @@ pub(crate) fn context_is_native() -> bool {
     context_decline().is_none()
 }
 
+/// [`context_is_native`] for a command that is also answered outside CI (see [`FirstRun`]).
+pub(crate) fn context_is_native_with(first_run: FirstRun) -> bool {
+    context_decline_with(first_run).is_none()
+}
+
 /// Whether [`portable_context_decline`] has nothing to say.
 pub(crate) fn portable_context_is_native() -> bool {
     portable_context_decline().is_none()
+}
+
+/// [`portable_context_is_native`] for a command that is also answered outside CI (see [`FirstRun`]).
+pub(crate) fn portable_context_is_native_with(first_run: FirstRun) -> bool {
+    portable_context_decline_with(first_run).is_none()
 }
 
 /// `path` as Node prints it. On unix the path itself. On Windows `@visulima/path` has made it `/`-separated with a
@@ -208,13 +228,18 @@ pub(crate) fn workspace_root(cwd: &Path) -> Option<(PathBuf, Manager)> {
 /// prints tips and notices on a terminal. So the native path needs CI, a non-terminal stderr, and no
 /// config or Deno file at or above the working directory.
 pub(crate) fn native_context() -> bool {
+    native_context_with(FirstRun::CiOnly)
+}
+
+/// [`native_context`] for a command that is also answered outside CI (see [`FirstRun`]).
+pub(crate) fn native_context_with(first_run: FirstRun) -> bool {
     let Some(cwd) = env::current_dir().ok() else {
         return false;
     };
 
     // Node fails here when its search finds no root ("Could not determine workspace root"), so the
     // root must resolve to the working directory, not merely hold a marker.
-    cwd_is_pnpm_root(&cwd) && quiet_context(&cwd, &cwd)
+    cwd_is_pnpm_root(&cwd) && quiet_context_with(&cwd, &cwd, first_run)
 }
 
 /// Whether Node would print nothing to stderr for a command run from `cwd` under the workspace
@@ -236,7 +261,7 @@ pub(crate) fn quiet_environment(cwd: &Path, root: &Path) -> bool {
 }
 
 /// [`quiet_environment`] for a command that is also answered outside CI (see [`FirstRun`]).
-pub(crate) fn quiet_environment_with(cwd: &Path, root: &Path, first_run: FirstRun) -> bool {
+fn quiet_environment_with(cwd: &Path, root: &Path, first_run: FirstRun) -> bool {
     first_run.allows(root) && quiet_streams_and_files(cwd, root)
 }
 

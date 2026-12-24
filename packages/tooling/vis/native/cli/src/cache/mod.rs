@@ -10,7 +10,7 @@
 //!   describes (see [`flags::parse`]): neither command takes a positional, so an option or word it does not
 //!   declare is Node's error, printed here in Node's words (stderr, exit 1) once the checks below have passed
 //!   and the output settings are the default (`output_settings_are_default`);
-//! - the workspace root is the pnpm root [`monorepo_root`] finds, with CI set and a quiet stderr. A
+//! - the workspace root is the pnpm root [`monorepo_root`] finds, with CI set (or, for a command that is also answered outside CI, `FirstRun`) and a quiet stderr. A
 //!   `vis.config.*` is read only at that root, and only as a literal (see [`settings::read_settings`]);
 //! - output that Node frames with pail (a missing or empty cache directory in table form, the `# <dir>`
 //!   header of a multi-directory listing) is Node's, because pail prints a clock. The JSON forms have no
@@ -272,7 +272,7 @@ fn size_output(options: &Options, directories: &[String]) -> Option<String> {
 }
 
 /// The workspace root of a run the cache commands can answer, or `None` when Node must: the pnpm root
-/// [`monorepo_root`] finds, with CI set, a quiet stderr, no Deno file and no inherited root for another
+/// [`monorepo_root`] finds, with CI set (or as `first_run` allows outside it), a quiet stderr, no Deno file and no inherited root for another
 /// directory. The commands that print pail blocks add their own layout checks on top.
 pub(crate) fn quiet_workspace_root(cwd: &Path, first_run: FirstRun) -> Option<PathBuf> {
     let root = monorepo_root(cwd)?;

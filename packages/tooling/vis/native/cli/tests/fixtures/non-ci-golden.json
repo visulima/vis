@@ -92,6 +92,89 @@
     },
     {
       "args": [
+        "hook",
+        "list"
+      ],
+      "files": {},
+      "name": "hook list: no hooks directory",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "No hooks installed in .vis/hooks/.\n"
+      }
+    },
+    {
+      "args": [
+        "hook",
+        "list"
+      ],
+      "files": {
+        ".vis/hooks/pre-commit": "#!/bin/sh\n# lint: Lint files\nnpx eslint .\n",
+        ".vis/hooks/pre-push": "#!/bin/sh\nnpm test\n"
+      },
+      "name": "hook list: two stages",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "Hooks in .vis/hooks/:\n\npre-commit (4 lines)\n  - lint — Lint files\n      npx eslint .\n\npre-push (3 lines)\n  - (custom)\n      npm test\n"
+      }
+    },
+    {
+      "args": [
+        "hook",
+        "list",
+        "--hooks-dir",
+        "hooks"
+      ],
+      "files": {
+        "hooks/commit-msg": "#!/bin/sh\necho check\n"
+      },
+      "name": "hook list: another hooks directory",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "Hooks in hooks/:\n\ncommit-msg (3 lines)\n  - (custom)\n      echo check\n"
+      }
+    },
+    {
+      "args": [
+        "hook",
+        "list",
+        "--frobnicate"
+      ],
+      "files": {},
+      "name": "hook list: an option it does not declare",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 1,
+        "stderr": "Found unknown option \"--frobnicate\"\n",
+        "stdout": ""
+      }
+    },
+    {
+      "args": [
+        "hook",
+        "uninstall"
+      ],
+      "files": {},
+      "name": "hook uninstall: no custom hooks path",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "Removing git hooks...\nNo custom hooks path configured\n"
+      }
+    },
+    {
+      "args": [
         "implode"
       ],
       "files": {},
