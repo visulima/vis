@@ -1,15 +1,18 @@
-//! The arguments of `vis check` this port answers. Everything else (`--ai`, `--ai-type`, `--security-config`,
-//! `--sync`, `--include-internal`, a flag written with `=`, a repeated flag, an option the command does not have) is
-//! Node's. `--include-internal` is declared, but the output of Node is the same with and without it (the handler reads
-//! it under the key `include-internal`), so whatever Node does with it, now or once that changes, stays Node's.
+//! The arguments of `vis check` this port answers, read with the tree `manifest.json` describes (see
+//! [`crate::clap_tree`]). Everything else (`--ai`, `--ai-type`, `--security-config`, `--sync`, `--include-internal`, a
+//! flag with a value Node drops, a repeated flag, a token the command does not declare) is Node's: `check` takes packages
+//! as its positional, so the binary never prints an error of its own. `--include-internal` is declared, but the output of
+//! Node is the same with and without it (the handler reads it under the key `include-internal`), so whatever Node does
+//! with it, now or once that changes, stays Node's.
 //!
-//! Each flag is read from its exact tokens and is accepted at most once: cerebro turns a repeated boolean into a
+//! Each flag is accepted at most once, in either spelling (`-D --dev` is twice): cerebro turns a repeated boolean into a
 //! list and a repeated string into its last value, neither of which this port reproduces. `--include` and `--exclude`
-//! are the two options that may repeat. A word right after the value of one of them is left to Node, because
-//! cerebro reads it as another value of that option (`--exclude a b` excludes both) where it reads it as a package
-//! pattern after any other flag.
+//! are the two options that may repeat, with one word for each. A word right after the value of one of them is left to
+//! Node, because cerebro reads it as another value of that option (`--exclude a b` excludes both) where it reads it as a
+//! package pattern after any other flag.
 
 use super::version::Target;
+use crate::cache::flags::{parse_shape, Arguments, Shape};
 
 /// `--format`. A value outside these is Node's: it prints the table for any it does not know.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,113 +44,66 @@ fn plain(value: &str) -> bool {
     !value.is_empty() && !value.starts_with('-') && value.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
+/// What `check` declares and the native answer reproduces: the flags and options, the one-letter aliases of `--dev`,
+/// `--prod` and `--target`, and the packages, which are every word before the first token the command does not know.
+const SHAPE: Shape = Shape {
+    flags: &["dev", "exit-code", "no-security", "peer", "prerelease", "prod"],
+    values: &["format", "target"],
+    multiple: &["include", "exclude"],
+    shorts: &[("dev", 'D'), ("prod", 'P'), ("target", 't')],
+    positional: Some("packages"),
+    variadic: true,
+};
+
 /// The flags of `args` (`check`, `c` or `outdated`, then the rest), or `None` for a shape Node answers.
+///
+/// The arguments are read with the tree `manifest.json` describes (see [`crate::clap_tree`]). `check` takes packages as
+/// its positional, so a token it does not declare is its handler's, and Node answers the run.
 pub(super) fn parse(args: &[String]) -> Option<Flags> {
     if !matches!(args.first().map(String::as_str), Some("check" | "c" | "outdated")) {
         return None;
     }
 
-    let mut flags = Flags::default();
-    let mut seen: Vec<&'static str> = Vec::new();
-    let mut after_multi_value = false;
-    let mut index = 1;
+    let Arguments { parsed, rejection: None } = parse_shape(&["check"], &args[1..], &SHAPE)? else {
+        return None;
+    };
 
-    while index < args.len() {
-        let token = args[index].as_str();
-        let was_after_multi_value = std::mem::take(&mut after_multi_value);
+    let packages: Vec<String> = parsed.positionals("packages").into_iter().map(str::to_owned).collect();
+    let include: Vec<String> = parsed.values("include").into_iter().map(str::to_owned).collect();
+    let exclude: Vec<String> = parsed.values("exclude").into_iter().map(str::to_owned).collect();
 
-        let key = match token {
-            "-D" | "--dev" => {
-                flags.dev = true;
-                "dev"
-            }
-            "-P" | "--prod" => {
-                flags.prod = true;
-                "prod"
-            }
-            "--peer" => {
-                flags.peer = true;
-                "peer"
-            }
-            "--prerelease" => {
-                flags.prerelease = true;
-                "prerelease"
-            }
-            "--exit-code" => {
-                flags.exit_code = true;
-                "exit-code"
-            }
-            "--no-security" => {
-                flags.no_security = true;
-                "no-security"
-            }
-            "--format" => {
-                index += 1;
-                flags.format = Some(match args.get(index)?.as_str() {
-                    "table" => Format::Table,
-                    "json" => Format::Json,
-                    "minimal" => Format::Minimal,
-                    _ => return None,
-                });
-                "format"
-            }
-            "-t" | "--target" => {
-                index += 1;
-                flags.target = Some(match args.get(index)?.as_str() {
-                    "latest" => Target::Latest,
-                    "minor" => Target::Minor,
-                    "patch" => Target::Patch,
-                    _ => return None,
-                });
-                "target"
-            }
-            "--include" | "--exclude" => {
-                index += 1;
-
-                let value = args.get(index)?;
-
-                if !plain(value) {
-                    return None;
-                }
-
-                if token == "--include" {
-                    flags.include.push(value.clone());
-                } else {
-                    flags.exclude.push(value.clone());
-                }
-
-                after_multi_value = true;
-                index += 1;
-
-                continue;
-            }
-            _ if token.starts_with('-') => return None,
-            _ => {
-                if was_after_multi_value || !plain(token) {
-                    return None;
-                }
-
-                flags.packages.push(token.to_owned());
-                index += 1;
-
-                continue;
-            }
-        };
-
-        if seen.contains(&key) {
-            return None;
-        }
-
-        seen.push(key);
-        index += 1;
-    }
-
-    // cerebro rejects the pair with an error of its own.
-    if flags.dev && flags.prod {
+    if !packages.iter().chain(&include).chain(&exclude).all(|value| plain(value)) {
         return None;
     }
 
-    Some(flags)
+    let flags = Flags {
+        dev: parsed.flag("dev"),
+        exit_code: parsed.flag("exit-code"),
+        no_security: parsed.flag("no-security"),
+        peer: parsed.flag("peer"),
+        prerelease: parsed.flag("prerelease"),
+        prod: parsed.flag("prod"),
+        exclude,
+        include,
+        format: match parsed.value("format") {
+            None => None,
+            Some("table") => Some(Format::Table),
+            Some("json") => Some(Format::Json),
+            Some("minimal") => Some(Format::Minimal),
+            Some(_) => return None,
+        },
+        target: match parsed.value("target") {
+            None => None,
+            Some("latest") => Some(Target::Latest),
+            Some("minor") => Some(Target::Minor),
+            Some("patch") => Some(Target::Patch),
+            Some(_) => return None,
+        },
+        packages,
+    };
+
+    // cerebro rejects the pair with an error of its own.
+    (!(flags.dev && flags.prod)).then_some(flags)
 }
 
 #[cfg(test)]
@@ -201,6 +157,20 @@ mod tests {
         assert!(parse(&tokens(&["outdated", "--format", "json", "calm"])).is_some());
         assert!(parse(&tokens(&["check", "--prod", "calm"])).is_some());
         assert!(parse(&tokens(&["check", "--format", "table", "calm"])).is_some());
+        // The tree reads both spellings of a value the same way Node does.
+        assert_eq!(parse(&tokens(&["check", "--format=json"])).and_then(|flags| flags.format), Some(Format::Json));
+        assert_eq!(parse(&tokens(&["check", "--target=patch"])).and_then(|flags| flags.target), Some(Target::Patch));
+        assert_eq!(
+            parse(&tokens(&["check", "react", "lodash", "--prod"])).map(|flags| flags.packages),
+            Some(vec!["react".to_owned(), "lodash".to_owned()])
+        );
+        assert!(parse(&tokens(&["check", "-DP"])).is_none());
+        // A value written with `=` for a repeated option is one word, and the next option ends the list.
+        assert_eq!(
+            parse(&tokens(&["check", "--include=a", "--exclude=b", "--include=c"]))
+                .map(|flags| (flags.include, flags.exclude)),
+            Some((vec!["a".to_owned(), "c".to_owned()], vec!["b".to_owned()]))
+        );
     }
 
     #[test]
@@ -212,9 +182,25 @@ mod tests {
             &["--sync"],
             // The flag changes nothing in Node today; whatever Node does with it later stays Node's.
             &["--include-internal"],
-            &["--format=json"],
-            &["--target=patch"],
-            &["--include=a"],
+            &["--exclude=a", "b"],
+            &["--format", "json", "--frobnicate"],
+            &["--frobnicate", "react"],
+            &["-Dt=patch"],
+            &["-y="],
+            &["--cwd", "."],
+            &["--format", "json", "--formt", "table"],
+            &["react", "--", "lodash"],
+            &["--exclude", "a", "react"],
+            &["-D", "--dev"],
+            &["-t", "minor", "--target=patch"],
+            &["-tt", "minor"],
+            &["--security"],
+            &["--no-security", "--security"],
+            &["--security", "--no-security"],
+            &["--no-security", "--format", "json", "--security"],
+            &["-D", "--D"],
+            &["--dev", "--D"],
+            &["--t", "patch", "--target=latest"],
             &["--exit-code=false"],
             &["--format", "xml"],
             &["--format"],

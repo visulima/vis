@@ -1414,3 +1414,61 @@ fn list_rejects_an_unknown_token_next_to_an_inline_value_of_a_multiple_option_in
         "Found unknown argument \"word\"\nFound unknown option \"--tag=a\", did you mean --tag?\n",
     );
 }
+
+// ---- `vis check` ----------------------------------------------------------------------------
+
+/// `check` takes packages as its positional, so a token it does not declare is its handler's: the run is Node's, whole,
+/// before any request, and the binary prints no error of its own. `__tests__/native/check-parity.test.ts` runs both and
+/// compares.
+#[test]
+fn check_hands_a_token_it_does_not_declare_to_node() {
+    let shapes: [&[&str]; 14] = [
+        &["--frobnicate"],
+        &["--formt", "json"],
+        &["react", "--frobnicate"],
+        &["--frobnicate", "react"],
+        &["--format", "json", "--cwd", "."],
+        &["-D", "--dev"],
+        &["--format", "json", "--format", "table"],
+        &["--exclude", "a", "react"],
+        &["--exit-code=false"],
+        &["--include=a", "b"],
+        &["--format", "minimal", "-y="],
+        &["--format", "minimal", "--", "react"],
+        &["--ai"],
+        &["--dev", "--prod"],
+    ];
+
+    for shape in shapes {
+        for command in ["check", "c", "outdated"] {
+            let scratch = pnpm_root("check-tolerant");
+            let args: Vec<&str> = std::iter::once(command).chain(shape.iter().copied()).collect();
+            let output = scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80")]);
+
+            assert_delegated(&output, &args.join(" "));
+            assert_eq!(stderr(&output), "", "{args:?}");
+        }
+    }
+}
+
+/// What the tree reads the way Node does is answered: no catalog in the root, so no request.
+#[test]
+fn check_answers_the_shapes_the_tree_reads_as_node_does() {
+    let shapes: [&[&str]; 6] = [
+        &["--format=json"],
+        &["--target=patch", "--no-security"],
+        &["-t", "minor", "react", "lodash"],
+        &["--exclude", "a", "--exclude", "b", "--include", "c"],
+        &["-D", "--exit-code"],
+        &["react", "lodash", "--prerelease"],
+    ];
+
+    for shape in shapes {
+        let scratch = pnpm_root("check-answered");
+        let args: Vec<&str> = std::iter::once("check").chain(shape.iter().copied()).collect();
+        let output = scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80")]);
+
+        assert_eq!(stdout(&output), "No catalogs found.\n", "{args:?}");
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+    }
+}

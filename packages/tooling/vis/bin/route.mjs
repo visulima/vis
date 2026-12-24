@@ -575,90 +575,17 @@ const addColourIsPlain = (environment) => {
     return !ADD_COLOUR_ENVIRONMENT.some((key) => environment[key] !== undefined) && (term === undefined || term.includes("dumb") || term.includes("mono"));
 };
 
-// The flags of `vis check` the binary answers (`parse` in `native/cli/src/check/args.rs`): each flag at most once, `--include` and
-// `--exclude` repeated, a package pattern, and nothing else. A word right after the value of `--include` or `--exclude` is left to
-// Node, which reads it as another value of that option. `--ai`, `--ai-type`, `--security-config`, `--sync`, `--include-internal` and
-// every flag written with `=` are Node's.
-const CHECK_BOOLEANS = [["-D", "--dev"], ["-P", "--prod"], ["--peer"], ["--prerelease"], ["--exit-code"], ["--no-security"]];
-const CHECK_VALUES = new Map([
-    ["--format", ["table", "json", "minimal"]],
-    ["--target", ["latest", "minor", "patch"]],
-    ["-t", ["latest", "minor", "patch"]],
-]);
-const CHECK_PATTERN = /^[\u0021-\u007E]+$/;
-
-// One token of `check`'s arguments: where to go on from and whether it was a value of `--include` or `--exclude`, or `undefined` when the
-// token is not one the binary answers. `seen` holds the flags read so far.
-const checkTokenStep = (rest, index, seen) => {
-    const token = rest[index];
-
-    if (token === "--include" || token === "--exclude") {
-        const value = rest[index + 1];
-
-        return value !== undefined && CHECK_PATTERN.test(value) && !value.startsWith("-") ? { multiValue: true, next: index + 2 } : undefined;
-    }
-
-    if (CHECK_VALUES.has(token)) {
-        const group = token === "-t" ? "--target" : token;
-
-        if (seen.has(group) || !CHECK_VALUES.get(token).includes(rest[index + 1])) {
-            return undefined;
-        }
-
-        seen.add(group);
-
-        return { multiValue: false, next: index + 2 };
-    }
-
-    if (token.startsWith("-")) {
-        const names = CHECK_BOOLEANS.find((flag) => flag.includes(token));
-
-        if (names === undefined || seen.has(names[0])) {
-            return undefined;
-        }
-
-        seen.add(names[0]);
-
-        return { multiValue: false, next: index + 1 };
-    }
-
-    return CHECK_PATTERN.test(token) ? { multiValue: false, next: index + 1 } : undefined;
-};
-
-const checkShapeIsNative = (rest) => {
-    const seen = new Set();
-    let afterMultiValue = false;
-    let index = 0;
-
-    while (index < rest.length) {
-        // A word right after the value of `--include` or `--exclude` is another value of that option in Node.
-        if (afterMultiValue && !rest[index].startsWith("-")) {
-            return false;
-        }
-
-        const step = checkTokenStep(rest, index, seen);
-
-        if (step === undefined) {
-            return false;
-        }
-
-        ({ multiValue: afterMultiValue, next: index } = step);
-    }
-
-    // cerebro rejects the pair with an error of its own.
-    return !(seen.has("-D") && seen.has("-P"));
-};
-
-// Whether `vis check` (and its aliases `c` and `outdated`) can pass the binary's native gate (`answer` in `native/cli/src/check/mod.rs`): the install
-// context (a CI run off a terminal with no setting that changes Node's output), at the workspace root, with no colour the
-// binary cannot decide and no proxy, CA file or Node option, since the run asks the registry. The binary re-checks everything,
-// including the workspace, the config and the `.npmrc`; this only skips the extra process when it would delegate anyway.
+// Whether `vis check` (and its aliases `c` and `outdated`) can pass the binary's native gate (`answer` in `native/cli/src/check/mod.rs`): any
+// argument list, in the install context (a CI run off a terminal with no setting that changes Node's output), at the workspace root, with
+// no colour the binary cannot decide and no proxy, CA file or Node option, since the run asks the registry. The binary parses the
+// arguments with the tree `manifest.json` describes (`native/cli/src/clap_tree`) and re-checks everything, including the workspace, the
+// config and the `.npmrc`. `check` takes packages as its positional, so a token it does not declare is its handler's: the binary
+// hands every shape it does not answer (`--ai`, `--security-config`, a repeated flag, ...) back to Node before it asks the registry.
 const checkMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) =>
     installContextIsNative(platform, environment, args, interactive)
     && cwdIsRoot(environment, cwd, holdsMarker)
     && addColourIsPlain(environment)
-    && networkEnvironmentIsPlain(environment)
-    && checkShapeIsNative(args.slice(1));
+    && networkEnvironmentIsPlain(environment);
 
 // The marshall check asks the registry and other services, which needs the environment to lead `fetch` and the binary's
 // client to the same servers the same way; `--no-marshall-check` makes no request.

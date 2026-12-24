@@ -271,6 +271,12 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             { args: [...NO_SECURITY, "--format", "table"], label: "table" },
             { args: NO_SECURITY, label: "the default format, a table" },
             { args: [...NO_SECURITY, "--format", "json", "--target", "latest"], label: "json with the latest versions" },
+            { args: [...NO_SECURITY, "--format=json"], label: "json written with =" },
+            { args: [...NO_SECURITY, "--target=patch", "--format", "minimal"], label: "a target written with =" },
+            { args: [...NO_SECURITY, "--include=calm", "--exclude=devtool", "--format", "minimal"], label: "a pattern of each filter written with =" },
+            { args: [...NO_SECURITY, "--include=calm", "--format", "minimal", "devtool"], label: "a pattern written with = and a package after another option" },
+            { args: [...NO_SECURITY, "--include", "calm", "--include=devtool", "--format", "minimal"], label: "both spellings of the same filter" },
+            { args: [...NO_SECURITY, "-t", "patch", "--format", "minimal", "calm", "devtool"], label: "the short target and two packages" },
         ])("answers $label", async ({ args }) => {
             expect.hasAssertions();
 
@@ -292,6 +298,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             { args: [...NO_SECURITY, "--format", "json"] },
             { args: NO_SECURITY },
             { args: [...NO_SECURITY, "--format", "json", "--target", "patch", "calm"] },
+            { args: [...NO_SECURITY, "--format=json"] },
         ])("answers through the alias `outdated` as it does `check` ($args)", async ({ args }) => {
             expect.hasAssertions();
 
@@ -651,8 +658,14 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             { args: ["--security-config"], label: "--security-config" },
             { args: ["--sync"], label: "--sync without --security-config" },
             { args: [...NO_SECURITY, "--include-internal", "--format", "minimal"], label: "--include-internal, which Node ignores" },
-            { args: [...NO_SECURITY, "--format=json"], label: "a flag written with =" },
-            { args: [...NO_SECURITY, "--target=patch", "--format", "minimal"], label: "--target=patch" },
+            { args: [...NO_SECURITY, "--include=calm", "devtool", "--format", "minimal"], label: "--include written with = and a word right after it" },
+            { args: [...NO_SECURITY, "--format", "minimal", "-D", "--dev"], label: "a flag and its alias" },
+            { args: [...NO_SECURITY, "--format", "minimal", "-D", "--D"], label: "a flag and its alias as a long option" },
+            { args: ["--security", ...NO_SECURITY, "--format", "minimal"], label: "--security with --no-security" },
+            { args: [...NO_SECURITY, "--format", "minimal", "-y="], label: "a short cluster with an =" },
+            { args: [...NO_SECURITY, "--format", "minimal", "--frobnicate", "calm"], label: "an unknown option before a package" },
+            { args: [...NO_SECURITY, "--format", "minimal", "--formt", "json"], label: "an unknown option with a close match" },
+            { args: [...NO_SECURITY, "--format", "minimal", "--", "calm"], label: "a --" },
             { args: [...NO_SECURITY, "--exit-code=false", "--format", "minimal"], label: "--exit-code=false" },
             { args: [...NO_SECURITY, "--format", "xml"], label: "a format Node draws as a table" },
             { args: [...NO_SECURITY, "--target", "bad"], label: "an unknown target" },
@@ -678,7 +691,6 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
     describe("a shape of the alias `outdated` that is Node's", () => {
         it.each([
             { args: [...NO_SECURITY, "--ai-type", "security"], label: "--ai-type" },
-            { args: [...NO_SECURITY, "--format=json"], label: "a flag written with =" },
             { args: [...NO_SECURITY, "--long", "--format", "minimal"], label: "a flag the package manager's own outdated takes" },
             { args: [...NO_SECURITY, "-r", "--format", "minimal"], label: "-r" },
             { args: [...NO_SECURITY, "--dev", "--prod"], label: "--dev with --prod" },

@@ -61,15 +61,44 @@ pub(crate) fn parse_aliased(
     positional: Option<&str>,
     shorts: &[(&str, char)],
 ) -> Option<Arguments> {
-    let (parsed, rejection) = match clap_tree::parse(path, tokens) {
+    parse_shape(path, tokens, &Shape { flags, values, multiple: &[], shorts, positional, variadic: false })
+}
+
+/// What a command declares that the native answer reproduces: the options and the positional it reads.
+pub(crate) struct Shape<'a> {
+    /// Flags, each given at most once.
+    pub(crate) flags: &'a [&'a str],
+    /// Options with a value, each given at most once.
+    pub(crate) values: &'a [&'a str],
+    /// Options with a value that may be given again (`multiple` in the manifest), with one word each time.
+    pub(crate) multiple: &'a [&'a str],
+    /// The one-letter alias of an option above, as `(name, letter)`.
+    pub(crate) shorts: &'a [(&'a str, char)],
+    /// The positional.
+    pub(crate) positional: Option<&'a str>,
+    /// Whether the positional takes every word before the first token the command does not know (see
+    /// [`clap_tree::parse_variadic`]).
+    pub(crate) variadic: bool,
+}
+
+/// [`parse_aliased`] for a command with options that repeat, and a positional that takes several words. A word that
+/// follows the value of such an option is one more value of it in Node (`--exclude a b`), which is Node's to read.
+pub(crate) fn parse_shape(path: &[&str], tokens: &[String], shape: &Shape) -> Option<Arguments> {
+    let outcome = if shape.variadic { clap_tree::parse_variadic(path, tokens) } else { clap_tree::parse(path, tokens) };
+
+    let (parsed, rejection) = match outcome {
         Outcome::Parsed(parsed) => (parsed, None),
         Outcome::Rejected(rejection) => (rejection.before, Some(rejection.text)),
         Outcome::Passthrough | Outcome::Decline => return None,
     };
 
+    let Shape { flags, values, multiple, shorts, positional, .. } = *shape;
     let words = positional.map_or_else(Vec::new, |name| parsed.positionals(name));
     let declared = |id: &&str| {
-        flags.contains(id) || values.contains(id) || positional.is_some_and(|name| *id == format!("positional:{name}"))
+        flags.contains(id)
+            || values.contains(id)
+            || multiple.contains(id)
+            || positional.is_some_and(|name| *id == format!("positional:{name}"))
     };
     let plain = |value: &str| !value.is_empty() && !value.starts_with('-');
     let occurrences = |name: &str| {
@@ -82,7 +111,15 @@ pub(crate) fn parse_aliased(
         || (positional.is_some() && tokens.iter().any(|token| token == "--"))
         || !words.iter().all(|word| plain(word))
         || values.iter().any(|name| parsed.value(name).is_some_and(|value| !plain(value)))
+        || multiple.iter().any(|name| {
+            let given = parsed.values(name);
+
+            !given.iter().all(|value| plain(value)) || given.len() != occurrences(name)
+        })
         || flags.iter().chain(values).any(|name| occurrences(name) > 1)
+        // `--x` after `--no-x` (or before it) is an error of Node's, and the tree lets the later one take the earlier
+        // away, so `passed` never shows the flag the command does not declare.
+        || flags.iter().filter_map(|name| name.strip_prefix("no-")).any(|positive| tokens.iter().any(|token| names(token, positive)))
     {
         return None;
     }
@@ -93,7 +130,8 @@ pub(crate) fn parse_aliased(
 /// How many times `token` names the option `name`: `--name` or `--name=value`, and the one-letter alias in a short
 /// cluster (`-D`, `-DP`).
 fn occurrences(token: &str, name: &str, letter: Option<char>) -> usize {
-    if names(token, name) {
+    // The one-letter alias is a long option as well (`--D` is `--dev`).
+    if names(token, name) || letter.is_some_and(|letter| names(token, &letter.to_string())) {
         return 1;
     }
 

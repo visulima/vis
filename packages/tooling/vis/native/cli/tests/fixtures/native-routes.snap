@@ -1410,14 +1410,22 @@
 ["check","--ai","--format","json"] => check
 ["check","--ai-type","impact"] => check
 ["check","--dev","--prod"] => check
+["check","--exclude","a","--exclude","b","--include","c"] => check
 ["check","--exclude","a","b"] => check
 ["check","--exit-code","--exit-code"] => check
 ["check","--exit-code=false"] => check
 ["check","--format"] => check
 ["check","--format","json"] => check
+["check","--format","json","--cwd","."] => check
 ["check","--format","json","--format","table"] => check
+["check","--format","minimal","--","react"] => check
+["check","--format","minimal","-y="] => check
 ["check","--format","xml"] => check
 ["check","--format=json"] => check
+["check","--formt","json"] => check
+["check","--frobnicate"] => check
+["check","--frobnicate","--no-color"] => check
+["check","--frobnicate","react"] => check
 ["check","--help"] => surface
 ["check","--include",""] => check
 ["check","--include","-x"] => check
@@ -1438,6 +1446,7 @@
 ["check","--unknown"] => check
 ["check","--version"] => check
 ["check","--version","--help"] => surface
+["check","-D","--dev"] => check
 ["check","-D","--exit-code","--include","@types/*","--exclude","x","--exclude","y","--format","minimal"] => check
 ["check","-D","-P"] => check
 ["check","-Dg"] => check
@@ -1446,6 +1455,8 @@
 ["check","bloom","status"] => check
 ["check","bloom","status","--help"] => surface
 ["check","list"] => check
+["check","react","--frobnicate"] => check
+["check","react","lodash"] => check
 ["check","ré"] => check
 ["check","status","--help"] => surface
 ["check","target"] => check
@@ -3073,6 +3084,7 @@
 ["outdated","--ai"] => outdated
 ["outdated","--format","json"] => outdated
 ["outdated","--format=json"] => outdated
+["outdated","--frobnicate"] => outdated
 ["outdated","--help"] => surface
 ["outdated","--long"] => outdated
 ["outdated","--no-color","-h"] => surface
