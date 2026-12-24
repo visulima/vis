@@ -1,4 +1,4 @@
-//! The native `vis toolchain status` against what the Node CLI did for the same workspaces
+//! The native `vis toolchain status` and `vis toolchain use` against what the Node CLI did for the same workspaces
 //! (`tests/fixtures/toolchain-golden.json`, written by `scripts/capture-toolchain-golden.mjs`): the exit status, stdout and stderr
 //! (the clock of pail's header masked, the workspace named `<ROOT>`) and the files a case names must be the capture's, with no Node
 //! at hand. The binary is started with `VIS_PARITY_DECLINE`, so a case it hands to Node fails here (exit 70) instead of passing

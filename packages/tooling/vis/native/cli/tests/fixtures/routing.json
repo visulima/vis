@@ -2616,7 +2616,7 @@
         { "args": ["toolchain", "detect", "--json"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
         { "args": ["toolchain", "status"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "note": "no manager and no pin: the report says so" },
         { "args": ["toolchain", "install"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "note": "install runs the managers" },
-        { "args": ["toolchain", "use", "node@22.13.0"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "note": "use writes files and runs the managers" },
+        { "args": ["toolchain", "use", "node@22.13.0"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "note": "no manager on PATH: the pail error, exit 1" },
         { "args": ["toolchain", "detect", "--help"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
         { "args": ["toolchain", "which", "--help"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
         { "args": ["toolchain", "which", "node", "--help"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
@@ -2980,6 +2980,21 @@
         { "args": ["advisories", "bloom", "sync", "--format", "json", "--cache-dir", "cache", "--source", "https://example.com"], "launcher": "native", "binary": "native", "env": { "CI": "1", "TERM": "dumb"}},
         { "args": ["advisories", "bloom", "sync", "--format", "json", "--cache-dir", "cache", "--source", "https://example.com"], "launcher": "node", "binary": "node", "env": { "CI": "1" }, "note": "not the workspace root", "directory": "packages/a"},
         { "args": ["advisories", "bloom", "sync", "--format", "json", "--cache-dir", "cache", "--source", "https://example.com"], "launcher": "native", "binary": "node", "env": { "CI": "1" }, "note": "a config is Node's, and the launcher leaves it to the binary", "files": { "vis.config.ts": "export default {};\n"}},
-        { "args": ["advisories", "bloom", "sync", "--format", "json", "--cache-dir", "cache", "--source", "https://example.com"], "launcher": "native", "binary": "node", "env": { "CI": "1" }, "note": "a Deno file is Node's", "files": { "deno.json": "{}\n"}}
+        { "args": ["advisories", "bloom", "sync", "--format", "json", "--cache-dir", "cache", "--source", "https://example.com"], "launcher": "native", "binary": "node", "env": { "CI": "1" }, "note": "a Deno file is Node's", "files": { "deno.json": "{}\n"}},
+        { "args": ["toolchain", "use", "node@22.13.0", "--dry-run"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "use", "--no-engines", "pnpm@10.32.1"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "use", "NodeJS@22"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "note": "the tool is read without regard to case and through its aliases" },
+        { "args": ["toolchain", "use", "node@22.13.0", "--dry-run"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "directory": "packages/a" },
+        { "args": ["toolchain", "use"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "note": "Node fails with a plain error that carries a stack" },
+        { "args": ["toolchain", "use", "node"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "use", "unknown@22"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "use", "node@^22"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "use", "node@22", "pnpm@10"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "use", "node@22", "--engines"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "use", "node@22", "--dry-run", "--dry-run"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "use", "node@22", "--dry-run"], "launcher": "node", "binary": "node" },
+        { "args": ["toolchain", "use", "node@22", "--dry-run"], "launcher": "node", "env": { "CI": "1" }, "platform": "win32" },
+        { "args": ["toolchain", "use", "node@22", "--dry-run"], "launcher": "node", "binary": "node", "env": { "CI": "1", "NODE_ENV": "test" } },
+        { "args": ["toolchain", "use", "--help"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } }
     ]
 }

@@ -37,13 +37,14 @@ use crate::toolchain_write::{self, Read};
 /// Files that pin tools in a format this does not read (`parseToolVersions`, `parseMiseToml`, `parsePrototools`).
 const UNSUPPORTED_FILES: [&str; 5] = [".tool-versions", ".prototools", ".mise.toml", "mise.toml", ".config/mise.toml"];
 
-/// Where a pin was read from (`PinSource`).
+/// Where a pin was read from (`PinSource`); `vis.config.ts` is the source of a pin typed on the command line.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Source {
     Engines,
     PackageManager,
     Nvmrc,
     NodeVersion,
+    Config,
 }
 
 impl Source {
@@ -53,6 +54,7 @@ impl Source {
             Self::PackageManager => "packageManager",
             Self::Nvmrc => ".nvmrc",
             Self::NodeVersion => ".node-version",
+            Self::Config => "vis.config.ts",
         }
     }
 }
@@ -261,7 +263,7 @@ fn preference(source: Source, tool: &str) -> &'static [&'static str] {
             "bun" => &["proto", "mise", "asdf"],
             _ => &["volta", "proto", "mise"],
         },
-        Source::Engines => &MANAGERS,
+        Source::Engines | Source::Config => &MANAGERS,
     }
 }
 
@@ -322,6 +324,18 @@ pub(crate) fn resolve_manager(pin: &Pin, detected: &[Detected], preferred: Optio
     }
 
     Resolved { name: "none", installed: false, note: Some("No manager knows how to install this tool".to_owned()) }
+}
+
+/// What `findInstalledManagers` asks each manager it finds: `<manager> --version`, in the order of `detected`. Every probe is a
+/// read-only query that Node repeats; `None` for an answer this cannot reproduce.
+pub(crate) fn probe_managers(detected: &[Detected]) -> Option<Vec<Option<String>>> {
+    detected
+        .iter()
+        .map(|manager| match manager.bin_path.as_deref() {
+            Some(binary) => query_version(binary, &["--version"]).ok(),
+            None => Some(None),
+        })
+        .collect()
 }
 
 /// `getToolchainStatus` for a workspace whose pins this reads, or `None` when Node must answer.
@@ -578,14 +592,7 @@ fn plan(args: &[String]) -> Option<Output> {
     }
 
     // Each manager that is a program on `PATH` is asked for its version.
-    let mut versions = Vec::with_capacity(state.detected.len());
-
-    for manager in &state.detected {
-        versions.push(match manager.bin_path.as_deref() {
-            Some(binary) => query_version(binary, &["--version"]).ok()?,
-            None => None,
-        });
-    }
+    let versions = probe_managers(&state.detected)?;
 
     let mut output = Output::default();
 

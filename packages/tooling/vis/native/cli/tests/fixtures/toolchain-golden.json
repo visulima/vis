@@ -1,5 +1,5 @@
 {
-    "$comment": "What the Node CLI does for `vis toolchain status` in a workspace of stubs; captured by scripts/capture-toolchain-golden.mjs, checked against the native binary by native/cli/tests/toolchain_golden.rs. `tools` maps a stub tool to what `--version` prints, `managers` a stub manager to its exit status for any call but `--version`, `files_after` names the files whose content is compared, and `expected` is the capture (status, masked stdout and stderr, files).",
+    "$comment": "What the Node CLI does for `vis toolchain status|use` in a workspace of stubs; captured by scripts/capture-toolchain-golden.mjs, checked against the native binary by native/cli/tests/toolchain_golden.rs. `tools` maps a stub tool to what `--version` prints, `managers` a stub manager to its exit status for any call but `--version`, `files_after` names the files whose content is compared, and `expected` is the capture (status, masked stdout and stderr, files).",
     "cases": [
         {
             "name": "status: nothing found",
@@ -189,6 +189,144 @@
                 "status": 0,
                 "stderr": "",
                 "stdout": "HH:MM:SS INFO ..................................................\n\n\nHH:MM:SS INFO ..................................................\n\n── Toolchain ───────────────────────\nHH:MM:SS INFO ..................................................\n\n  ⚠ fnm — referenced by .nvmrc but not installed\nHH:MM:SS INFO ..................................................\n\n  ⚠ nvm — referenced by .nvmrc but not installed\nHH:MM:SS INFO ..................................................\n\n\nHH:MM:SS INFO ..................................................\n\n── Tools ───────────────────────────\nHH:MM:SS INFO ..................................................\n\n  ✗ go 1.22 — not installed [engines] → proto (missing)\nHH:MM:SS NOTICE ................................................\n\n     proto can install go — run `vis toolchain install` after \nadding it to PATH\nHH:MM:SS INFO ..................................................\n\n  ⚠ pnpm 10.0.0 — actual 9.9.9 [packageManager]\nHH:MM:SS NOTICE ................................................\n\n     pnpm will activate 10.0.0 from the package.json pin on next\n invocation\nHH:MM:SS INFO ..................................................\n\n  ✓ node 22 — actual 22.1.0\nHH:MM:SS NOTICE ................................................\n\n     fnm can install node — run `vis toolchain install` after \nadding it to PATH\nHH:MM:SS INFO ..................................................\n\n\nHH:MM:SS NOTICE ................................................\n\n  Run `vis toolchain install` to install pinned versions.\n"
+            }
+        },
+        {
+            "name": "use: starts the manager and mirrors engines",
+            "args": [
+                "use",
+                "node@22.13.0"
+            ],
+            "files": {
+                "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"node\": \">=18\"\n  }\n}\n"
+            },
+            "managers": {
+                "proto": 0
+            },
+            "files_after": [
+                ".calls",
+                "package.json"
+            ],
+            "expected": {
+                "files": {
+                    ".calls": "pin node 22.13.0\n",
+                    "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"node\": \"22.13.0\"\n  }\n}\n"
+                },
+                "status": 0,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ...............................................................\n\n$ proto pin node 22.13.0\nHH:MM:SS NOTICE .............................................................\n\n  Will update .prototools — Pins node 22.13.0\nHH:MM:SS SUCCESS ............................................................\n\nPinned node to 22.13.0.\nHH:MM:SS SUCCESS ............................................................\n\nUpdated package.json engines.node → 22.13.0.\n"
+            }
+        },
+        {
+            "name": "use --dry-run",
+            "args": [
+                "use",
+                "pnpm@10.32.1",
+                "--dry-run"
+            ],
+            "managers": {
+                "volta": 0
+            },
+            "files_after": [
+                ".calls"
+            ],
+            "expected": {
+                "files": {
+                    ".calls": null
+                },
+                "status": 0,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ...............................................................\n\n$ volta pin pnpm@10.32.1\nHH:MM:SS NOTICE .............................................................\n\n  Will update package.json — Writes volta.pnpm\n"
+            }
+        },
+        {
+            "name": "use: nvm writes .nvmrc",
+            "args": [
+                "use",
+                "node@22.13.0"
+            ],
+            "files": {
+                ".nvmrc": "18\n"
+            },
+            "env": {
+                "NVM_DIR": "/nonexistent"
+            },
+            "files_after": [
+                ".nvmrc"
+            ],
+            "expected": {
+                "files": {
+                    ".nvmrc": "22.13.0\n"
+                },
+                "status": 0,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ...............................................................\n\n→ Writing <ROOT>/w/.nvmrc...\nHH:MM:SS SUCCESS ............................................................\n\nWrote 22.13.0 to .nvmrc.\nHH:MM:SS NOTICE .............................................................\n\n  nvm is a shell function — run `nvm use` to activate it in this shell.\n"
+            }
+        },
+        {
+            "name": "use: a manager that fails",
+            "args": [
+                "use",
+                "node@22.13.0"
+            ],
+            "files": {
+                "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"node\": \">=18\"\n  }\n}\n"
+            },
+            "managers": {
+                "proto": 3
+            },
+            "files_after": [
+                ".calls",
+                "package.json"
+            ],
+            "expected": {
+                "files": {
+                    ".calls": "pin node 22.13.0\n",
+                    "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"node\": \">=18\"\n  }\n}\n"
+                },
+                "status": 3,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ...............................................................\n\n$ proto pin node 22.13.0\nHH:MM:SS NOTICE .............................................................\n\n  Will update .prototools — Pins node 22.13.0\n"
+            }
+        },
+        {
+            "name": "use: no manager",
+            "args": [
+                "use",
+                "node@22.13.0"
+            ],
+            "expected": {
+                "files": {},
+                "status": 1,
+                "stderr": "HH:MM:SS ERROR ..............................................................\n\nThe best manager for node (proto) is not on PATH. proto can install node — \nrun `vis toolchain install` after adding it to PATH\n",
+                "stdout": ""
+            }
+        },
+        {
+            "name": "use --no-engines",
+            "args": [
+                "use",
+                "--no-engines",
+                "node@22.13.0"
+            ],
+            "files": {
+                "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"node\": \">=18\"\n  }\n}\n"
+            },
+            "managers": {
+                "mise": 0
+            },
+            "files_after": [
+                ".calls",
+                "package.json"
+            ],
+            "expected": {
+                "files": {
+                    ".calls": "use -- node@22.13.0\n",
+                    "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"node\": \">=18\"\n  }\n}\n"
+                },
+                "status": 0,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ...............................................................\n\n$ mise use -- node@22.13.0\nHH:MM:SS NOTICE .............................................................\n\n  Will update .mise.toml — Pins node 22.13.0\nHH:MM:SS SUCCESS ............................................................\n\nPinned node to 22.13.0.\n"
             }
         }
     ]

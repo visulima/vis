@@ -2052,14 +2052,18 @@ const hookAddMayRunNatively = (platform, environment, args, interactive) => {
     return hookAddShapeIsNative(args.slice(2));
 };
 
-// Whether `vis toolchain <detect|which|status>` can pass the binary's native gate (`toolchain_cmd.rs`, `toolchain_status.rs`): a unix CI run off
-// a terminal with none of the output settings and no colour warning from the Node runtime. `detect` takes no argument; `which` takes one tool of
-// `TOOLCHAIN_TOOLS`, typed in letters only (a missing or unknown tool is a plain `Error` in Node, so the binary hands it over); `status` takes
-// `--json` and `--exit-code` once each. The binary re-checks everything, including the workspace root, the config, `PATH`, the pins and the
-// managers, so this only skips the extra process for a call it would delegate anyway. `install` and `use` run managers and write files and
-// stay in Node, and so does Windows.
+// Whether `vis toolchain <detect|which|status|use>` can pass the binary's native gate (`toolchain_cmd.rs`, `toolchain_status.rs`,
+// `toolchain_use.rs`): a unix CI run off a terminal with none of the output settings and no colour warning from the Node runtime. `detect` takes
+// no argument; `which` takes one tool of `TOOLCHAIN_TOOLS`, typed in letters only (a missing or unknown tool is a plain `Error` in Node, so the
+// binary hands it over); `status` takes `--json` and `--exit-code` once each; `use` takes one `<tool>@<version>` (a known tool and a version of
+// letters, digits and `._+-`) with `--dry-run` and `--no-engines` once each. The binary re-checks everything, including the workspace root, the
+// config, `PATH`, the pins and the managers, so this only skips the extra process for a call it would delegate anyway. `install` runs managers
+// and stays in Node, and so does Windows.
 const TOOLCHAIN_TOOLS = new Set(["aube", "bun", "go", "node", "npm", "pnpm", "python", "ruby", "rust", "yarn"]);
+// `normalizeToolName` in `src/runtime/toolchain.ts`, for the names `use` reads.
+const TOOLCHAIN_TOOL_ALIASES = new Set([...TOOLCHAIN_TOOLS, "golang", "nodejs", "python3", "rustc"]);
 const TOOLCHAIN_TOOL_NAME = /^[a-z]+$/i;
+const TOOLCHAIN_USE_SPEC = /^([a-z][\w-]*)@([\w.+-]+)$/i;
 
 // The flags of a subcommand, each at most once.
 const toolchainFlagsAreNative = (words, flags) => {
@@ -2076,6 +2080,18 @@ const toolchainFlagsAreNative = (words, flags) => {
     return true;
 };
 
+const toolchainUseIsNative = (words) => {
+    const specs = words.filter((word) => !word.startsWith("-"));
+
+    if (specs.length !== 1) {
+        return false;
+    }
+
+    const match = TOOLCHAIN_USE_SPEC.exec(specs[0]);
+
+    return match !== null && TOOLCHAIN_TOOL_ALIASES.has(match[1].toLowerCase()) && toolchainFlagsAreNative(words.filter((word) => word.startsWith("-")), ["--dry-run", "--no-engines"]);
+};
+
 const toolchainShapeIsNative = (subcommand, args) => {
     const words = args.slice(2);
 
@@ -2085,6 +2101,9 @@ const toolchainShapeIsNative = (subcommand, args) => {
         }
         case "status": {
             return toolchainFlagsAreNative(words, ["--json", "--exit-code"]);
+        }
+        case "use": {
+            return toolchainUseIsNative(words);
         }
         default: {
             return args.length === 3 && TOOLCHAIN_TOOL_NAME.test(args[2]) && TOOLCHAIN_TOOLS.has(args[2].toLowerCase());
@@ -3046,11 +3065,11 @@ const NATIVE_SHAPE_GATES = new Map([
     ],
     // A task of a script-only workspace, answered when it exists; every error stays in Node.
     ["task-why", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => taskWhyMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
-    // `toolchain detect`, `which` and `status` (`toolchain_cmd.rs`, `toolchain_status.rs`); `install` and `use` are Node's.
+    // `toolchain detect`, `which`, `status` and `use` (`toolchain_cmd.rs`, `toolchain_status.rs`, `toolchain_use.rs`); `install` is Node's.
     [
         "toolchain",
         ({ args, environment, interactive, platform, subcommand }) => {
-            if (!["detect", "status", "which"].includes(subcommand)) {
+            if (!["detect", "status", "use", "which"].includes(subcommand)) {
                 return undefined;
             }
 

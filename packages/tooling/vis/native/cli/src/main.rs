@@ -146,7 +146,11 @@ mod toolchain;
 #[cfg(unix)]
 mod toolchain_cmd;
 #[cfg(unix)]
+mod toolchain_run;
+#[cfg(unix)]
 mod toolchain_status;
+#[cfg(unix)]
+mod toolchain_use;
 #[cfg(unix)]
 mod toolchain_write;
 mod typosquat;

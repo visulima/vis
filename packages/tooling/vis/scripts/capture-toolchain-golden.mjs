@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Captures what the Node CLI (`dist/bin.js`) does for the `vis toolchain status` cases of
+ * Captures what the Node CLI (`dist/bin.js`) does for the `vis toolchain status|use` cases of
  * `native/cli/tests/fixtures/toolchain-golden.json`, and writes it back as each case's `expected`: the exit status, stdout and
  * stderr (the clock of pail's header masked as `HH:MM:SS`, the workspace as `<ROOT>`) and the files a case names in `files_after`.
  * `native/cli/tests/toolchain_golden.rs` runs the native binary on the same cases and compares, so the Node behaviour is pinned

@@ -5,9 +5,13 @@ import { join } from "node:path";
 import type { Fixture } from "./destructive-parity-harness";
 
 /**
- * The stubs and workspaces the `vis toolchain` parity suites (`toolchain-status-parity.test.ts`) run both sides on. `PATH` is never the
- * machine's: every case gets stub directories, so the tools and managers that are found, and the paths that are printed, do not depend
- * on what is installed.
+ * The stubs and workspaces the `vis toolchain` parity suites (`toolchain-status-parity.test.ts`, `toolchain-use-parity.test.ts`) run both
+ * sides on. `PATH` is never the machine's: every case gets stub directories, so the tools and managers that are found, and the paths that
+ * are printed, do not depend on what is installed.
+ *
+ * A stub manager answers `--version` the way the real ones do and records every other call (its arguments, one line each)
+ * in `.calls` of the directory it is run from, which is the workspace root: the log is part of the tree both sides compare,
+ * so a run that started a manager with other arguments, in another place or not at all shows as a difference.
  */
 
 /** A file of a stub directory: a script that runs, a file that does not, a directory, a link. */
@@ -57,6 +61,14 @@ export class StubDirectories {
 
 /** A tool that answers `--version`. */
 export const tool = (version = "1.2.3"): string => `#!/bin/sh\necho ${version}\n`;
+
+/**
+ * A manager that answers `--version` (and records the probe in `.probes`, so a run that did not ask it, or asked it in another place,
+ * shows as a difference), and for any other call records its arguments in `.calls` and ends with `status`; `extra` runs first (to make
+ * noise, to write a file the way a real manager does) and may use `"$@"`.
+ */
+export const recording = (status = 0, extra = ""): string =>
+    `#!/bin/sh\ncase "$1" in\n  --version) echo "$@" >> .probes; echo 1.2.3; exit 0 ;;\nesac\n${extra}\necho "$@" >> .calls\nexit ${status}\n`;
 
 /** The environment that puts the directories on `PATH`, in the order given. */
 export const onPath = (...directories: string[]): Record<string, string> => {

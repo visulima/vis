@@ -14,7 +14,7 @@ import { binary, nodeEntry } from "./workspace-parity-harness";
  * with `src/runtime/toolchain.ts`) and the native path (`native/cli/src/toolchain_cmd.rs`). Both read the environment only: `PATH`,
  * `NVM_DIR`, `package.json` and the config files of the version managers. So every case runs both sides on identical throwaway
  * workspaces, with a `PATH` that holds only the stub tools of the case, and compares stdout, stderr, the exit status AND the whole
- * state left on disk (see `destructive-parity-harness.ts`). A shape the binary hands to Node (`install` and `use`, a `status` it does not answer, a
+ * state left on disk (see `destructive-parity-harness.ts`). A shape the binary hands to Node (`install`, a `status` or `use` it does not answer, a
  * missing or unknown tool, a config it cannot read as data, a manager whose answer it cannot reproduce) must decline before it prints
  * anything, and the delegated run must match Node.
  *
@@ -418,16 +418,17 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
     describe("handed to Node", () => {
         const empty = (): Record<string, string> => onPath(stubDirectory());
 
-        it("for the subcommands that run managers and write files", () => {
+        it("for the shapes of the subcommands that run managers and write files that the binary does not answer", () => {
             expect.hasAssertions();
 
-            // `status` is answered by `toolchain_status.rs` (see its parity suite): what it does not read stays Node's.
+            // `status` and `use` are answered by `toolchain_status.rs` and `toolchain_use.rs` (see their parity suites): what they do not read stays Node's.
             decline(workspace(), ["status", "extra"], empty());
             decline(workspace(), ["status", "--bogus"], empty());
             decline(workspace(), ["install"], empty());
             decline(workspace(), ["install", "--dry-run"], empty());
-            decline(workspace(), ["use", "node@22.13.0", "--dry-run"], empty());
-            decline(workspace({ "package.json": pkg() }), ["use", "pnpm@10.32.1"], onPath(stubDirectory({ pnpm: tool("10.0.0") })));
+            decline(workspace(), ["use"], empty());
+            decline(workspace(), ["use", "node@22.13.0", "--engines"], empty());
+            decline(workspace({ "package.json": pkg() }), ["use", "pnpm@10.32.1", "--dry-run", "--dry-run"], onPath(stubDirectory({ pnpm: tool("10.0.0") })));
         });
 
         it("outside CI", () => {
