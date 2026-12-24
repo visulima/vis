@@ -213,9 +213,13 @@ struct Plan {
     stdout: String,
 }
 
-/// Whether `inner` is `outer` or below it (component-wise, so `ab` is not below `a`).
+/// Whether one of two relative paths is the other or below it, component-wise (`ab` is not below `a`). Case is ignored,
+/// because on a case-insensitive file system `Packages/a` and `packages/a` are one directory.
 fn overlaps(first: &Path, second: &Path) -> bool {
-    first.starts_with(second) || second.starts_with(first)
+    let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_ascii_lowercase());
+    let (first, second) = (lower(first), lower(second));
+
+    first.starts_with(&second) || second.starts_with(&first)
 }
 
 /// `root/out`, when no part of it that exists is a link or a file, none is `.git` or `node_modules`, and the directory
@@ -325,6 +329,23 @@ fn plan(args: &[String]) -> Option<Result<Plan, String>> {
 
     // The scaffold clears and fills directories of its own; a project inside or around them would be read and cleared.
     if graph.projects.values().any(|project| overlaps(&out_relative, Path::new(&project.directory))) {
+        return None;
+    }
+
+    // A project tree that holds another focus tree is copied over itself, which `cpSync` and `fs::copy` do not agree on
+    // for a read-only file.
+    let focus_directories: Vec<&Path> = focus
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .map(|name| graph.projects.get(name).map(|project| Path::new(project.directory.as_str())))
+        .collect::<Option<_>>()?;
+
+    if focus_directories
+        .iter()
+        .enumerate()
+        .any(|(index, first)| focus_directories[index + 1..].iter().any(|second| overlaps(first, second)))
+    {
         return None;
     }
 
@@ -612,6 +633,17 @@ mod tests {
         assert_eq!(names(&["a"]), ["a", "b", "c", "d"]);
         assert_eq!(names(&["e", "a"]), ["e", "a", "d", "b", "c"]);
         assert_eq!(names(&["a", "a"]), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn paths_overlap_by_component_and_without_regard_to_case() {
+        for (first, second) in [("a", "a"), ("a/b", "a"), ("a", "a/b"), ("Packages/a", "packages/a/out")] {
+            assert!(overlaps(Path::new(first), Path::new(second)), "{first} {second}");
+        }
+
+        for (first, second) in [("ab", "a"), ("a/b", "a/c"), ("packages", "apps")] {
+            assert!(!overlaps(Path::new(first), Path::new(second)), "{first} {second}");
+        }
     }
 
     #[test]

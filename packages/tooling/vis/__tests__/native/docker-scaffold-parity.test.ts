@@ -477,6 +477,20 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             decline(graph(), ["--focus=app", ...KEEP], environment);
         });
 
+        it("with focus projects of which one holds the other", () => {
+            expect.hasAssertions();
+
+            const nested = graph({ "packages/app/sub/package.json": pkg("sub"), "packages/app/sub/readonly.txt": "r" });
+
+            decline(nested, ["--focus=app,sub", "--include-sources", ...KEEP]);
+        });
+
+        it("with an output directory that differs from a project only in case", () => {
+            expect.hasAssertions();
+
+            decline(graph(), ["--focus=app", "--out=Packages/app/out", "--include-sources", ...KEEP]);
+        });
+
         it("with a vis.config that is not a literal, or that changes the projects", () => {
             expect.hasAssertions();
 
