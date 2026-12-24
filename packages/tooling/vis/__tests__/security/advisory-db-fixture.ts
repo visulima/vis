@@ -1,7 +1,7 @@
 // eslint-disable-next-line n/no-unsupported-features/node-builtins -- node:sqlite is unflagged from Node 22.13, inside the ^22.14.0 engine range
 import { DatabaseSync } from "node:sqlite";
 
-// Same DDL the native reader creates (native/src/advisories/schema.rs). Seeding it directly keeps
+// Same DDL the native reader creates (native/core/src/advisories/schema.rs). Seeding it directly keeps
 // tests independent of the ingest path while still running the real native query against the file.
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS meta (ecosystem TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (ecosystem, key));

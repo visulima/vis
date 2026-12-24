@@ -7,9 +7,11 @@ license = "MIT"
 # The native addon, the `vis` CLI binary, and the shared `core` crate live in
 # this directory as a workspace. They are split so building the CLI
 # (`cargo build -p vis-cli`) does NOT compile the addon's heavy, toolchain-
-# sensitive deps (oxc, rusqlite, …) — a same-crate `[[bin]]` would, because Cargo
+# sensitive deps (oxc, …) — a same-crate `[[bin]]` would, because Cargo
 # always builds a package's library when building one of its binaries. Shared
 # logic ported off Node lives in the `core` crate, which the CLI depends on.
+# The advisory database (SQLite, zip) is the one heavy piece shared on purpose: it lives in
+# `core` behind the `advisories` feature, which the addon and the unix CLI build turn on.
 [workspace]
 members = [
   "cli",
@@ -27,7 +29,7 @@ crate-type = [
 ]
 
 [dependencies]
-vis-core = { path = "core" }
+vis-core = { path = "core", features = [ "advisories" ] }
 blake3 = "1"
 napi = { version = "3", features = [ "async" ] }
 napi-derive = "3"
@@ -48,7 +50,6 @@ serde = { version = "1", features = [ "derive" ] }
 serde_json = "1"
 sort-package-json = "1"
 which = "8"
-zip = { version = "9", default-features = false, features = [ "deflate" ] }
 
 [build-dependencies]
 napi-build = "2"

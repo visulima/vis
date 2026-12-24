@@ -3,9 +3,10 @@
 # A deliberately lean crate: it depends on `vis-core` (pure pm logic) plus the small
 # set needed by the `hook run` fast path (regex, prek-identify, serde_json), never
 # on the `vis-native` addon, so `cargo build -p vis-cli` stays fast and free of
-# the addon's heavy, toolchain-sensitive deps (rusqlite, …). The one exception is
-# the oxc parser, which reads `vis.config.*` files as data without running them.
-# Shared logic ported off Node lives in `vis-core`.
+# the addon's heavy, toolchain-sensitive deps (oxc's transformer, napi, …). The exceptions
+# are the oxc parser, which reads `vis.config.*` files as data without running them, and,
+# on unix, SQLite (rusqlite, bundled) through `vis-core`'s `advisories` feature for
+# `vis advisories status`: the same code the addon runs, so both read one database. Shared logic ported off Node lives in `vis-core`.
 #
 # Profiles ([profile.release] etc.) are inherited from the workspace root
 # (../Cargo.toml).
@@ -23,6 +24,9 @@ path = "src/main.rs"
 [target.'cfg(unix)'.dependencies]
 # `localtime_r` for the local clock in pail's header (see src/clean.rs).
 libc = "0.2"
+# The offline advisory database (schema, status, ingest), shared with the addon (src/advisories_status.rs). The route is
+# unix-only, so Windows builds link neither SQLite nor the zip reader.
+vis-core = { path = "../core", features = [ "advisories" ] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 # Only read when `NODE_EXTRA_CA_CERTS` or `SSL_CERT_FILE` is set (see src/http/tls.rs): the OS trust store

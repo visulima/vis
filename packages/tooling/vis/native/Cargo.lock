@@ -2688,9 +2688,12 @@ name = "vis-core"
 version = "0.1.0"
 dependencies = [
  "ec4rs",
+ "rusqlite",
  "secret-scanner-core",
+ "serde",
  "serde_json",
  "task-runner-core",
+ "zip",
 ]
 
 [[package]]
@@ -2717,7 +2720,6 @@ dependencies = [
  "sort-package-json",
  "vis-core",
  "which",
- "zip",
 ]
 
 [[package]]

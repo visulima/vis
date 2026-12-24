@@ -158,6 +158,8 @@ static ROUTES: &[Route] = &[
     #[cfg(unix)]
     answers(&["advisories", "prune"], crate::advisories_prune::run),
     #[cfg(unix)]
+    answers(&["advisories", "status"], crate::advisories_status::run),
+    #[cfg(unix)]
     answers(&["hook", "add"], crate::hook::add::run),
     #[cfg(unix)]
     answers(&["import"], crate::import::run),
@@ -337,6 +339,7 @@ mod tests {
         &["docker", "lint"],
         &["docker", "scaffold"],
         &["advisories", "prune"],
+        &["advisories", "status"],
         &["hook", "add"],
         &["import"],
         &["version"],

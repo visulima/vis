@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
@@ -25,6 +26,12 @@ pub struct EcosystemStatus {
 }
 
 pub fn status<P: AsRef<Path>>(db_path: P) -> Result<DbStatus, rusqlite::Error> {
+    status_waiting(db_path, None)
+}
+
+/// [`status`] that waits `busy_timeout` for a lock instead of the 5 seconds `rusqlite` waits by default. The native CLI
+/// probes with a zero wait and hands a locked database to Node, which then waits once itself.
+pub fn status_waiting<P: AsRef<Path>>(db_path: P, busy_timeout: Option<Duration>) -> Result<DbStatus, rusqlite::Error> {
     let path = db_path.as_ref();
     if !path.exists() {
         return Ok(DbStatus { exists: false, schema_version: 0, size_bytes: 0, ecosystems: Vec::new() });
@@ -33,6 +40,11 @@ pub fn status<P: AsRef<Path>>(db_path: P) -> Result<DbStatus, rusqlite::Error> {
     let size_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
 
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+
+    if let Some(timeout) = busy_timeout {
+        conn.busy_timeout(timeout)?;
+    }
+
     let schema_version =
         meta::read(&conn, meta::GLOBAL, meta::SCHEMA_VERSION)?.and_then(|v| v.parse().ok()).unwrap_or(0);
 

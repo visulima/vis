@@ -1,18 +1,14 @@
 //! Offline OSV advisory database.
 //!
-//! Schema, ingest, query, and per-ecosystem range matching for a single
-//! `<cache>/vis/advisories/db.sqlite` shared across every synced ecosystem.
+//! The schema, the ingest and the status of the single `<cache>/vis/advisories/db.sqlite` live in `vis-core`
+//! (`vis_core::advisories`), shared with the native CLI. This module re-exports them and adds the part only the addon
+//! needs: querying an ecosystem's rows and per-ecosystem range matching.
 
-pub mod ingest;
-pub mod meta;
-pub mod osv;
 pub mod query;
 pub mod range;
-pub mod schema;
-pub mod status;
-#[cfg(test)]
-mod test_support;
 
-pub use ingest::ingest;
 pub use query::{query, AdvisoryHit, QueryInput};
-pub use status::{status, DbStatus, EcosystemStatus};
+#[cfg(test)]
+pub use vis_core::advisories::osv;
+pub use vis_core::advisories::{ingest, schema, status};
+pub use vis_core::advisories::{DbStatus, EcosystemStatus};

@@ -2347,6 +2347,47 @@ const advisoriesPruneMayRunNatively = (platform, environment, args, cwd, interac
     return outputSettingsAreDefault(environment) && advisoriesPruneShapeIsNative(args.slice(2));
 };
 
+// Whether `vis advisories status` can pass the binary's native gate (`parse` and `answer` in `advisories_status.rs`): `--db <path>` with `--format json|table`,
+// each at most once and nothing else, at the root of a pnpm workspace in a CI context off a terminal. The table is a run of pail blocks, so it also needs a layout
+// that is decidable from the environment; the JSON document needs only the colour variables to be free of the Node runtime's warning. The path is printable ASCII without spaces and does not start with a dash. Without `--db`
+// the handler resolves the cache directory and creates it, which stays in Node. The binary re-checks everything, including the database it reads, and hands a
+// shape it cannot reproduce to Node before it prints anything; this only skips the extra process when it would delegate anyway. Windows stays in Node.
+const advisoriesStatusShape = (words) => {
+    const seen = new Set();
+    let json = false;
+
+    for (let index = 0; index < words.length;) {
+        const name = ["--db", "--format"].find((candidate) => optionValue(words, index, candidate) !== undefined);
+        const given = name === undefined ? undefined : optionValue(words, index, name);
+
+        if (given === undefined || given === false || seen.has(name)) {
+            return undefined;
+        }
+
+        const [value, next] = given;
+
+        if (name === "--db" ? !advisoriesPruneValueIsPath(value) : value !== "json" && value !== "table") {
+            return undefined;
+        }
+
+        json = json || (name === "--format" && value === "json");
+        seen.add(name);
+        index = next;
+    }
+
+    return seen.has("--db") ? { json } : undefined;
+};
+
+const advisoriesStatusMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) => {
+    if (platform === "win32" || interactive || !inCi(environment) || !cwdIsRoot(environment, cwd, holdsMarker) || !outputSettingsAreDefault(environment)) {
+        return false;
+    }
+
+    const shape = advisoriesStatusShape(args.slice(2));
+
+    return shape !== undefined && (shape.json ? colourIsDecidable(environment, args) : pailOutputIsDecidable(environment, args));
+};
+
 // Whether `vis docker init`, `vis docker prune` and `vis docker lint` can pass the binary's native gate (`plan` in `docker_init.rs`,
 // `docker_prune.rs` and `docker_lint.rs`): a unix CI run off a terminal with none of the output settings, and only the flags the binary reads.
 // `init`: `--dry-run` and `--force` once each, `--focus` and `--node` once each with a value (`--name value` or `--name=value`),
@@ -2729,15 +2770,20 @@ const alwaysNative = (command, subcommand, args, environment) => {
 // which costs a second Node boot. The notes name the binary's module for each command.
 const NATIVE_SHAPE_GATES = new Map([
     ["add", ({ args, environment, interactive, platform }) => helpOrNative(args, () => addMayRunNatively(platform, environment, args, interactive))],
-    // `advisories prune --db <path>` (`advisories_prune.rs`); `advisories bloom status` is routed by `alwaysNative` and the other `advisories` subcommands are Node's.
+    // `advisories prune --db <path>` (`advisories_prune.rs`) and `advisories status --db <path>` (`advisories_status.rs`); `advisories bloom status` is routed by
+    // `alwaysNative` and the other `advisories` subcommands are Node's.
     [
         "advisories",
         ({ args, cwd, environment, holdsMarker, interactive, platform, subcommand }) => {
-            if (subcommand !== "prune") {
-                return undefined;
+            if (subcommand === "prune") {
+                return helpOrNative(args, () => advisoriesPruneMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker));
             }
 
-            return helpOrNative(args, () => advisoriesPruneMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker));
+            if (subcommand === "status") {
+                return helpOrNative(args, () => advisoriesStatusMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker));
+            }
+
+            return undefined;
         },
     ],
     // `affected <target> --sparse-checkout`.

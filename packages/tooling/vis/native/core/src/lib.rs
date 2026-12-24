@@ -5,6 +5,8 @@
 //! `pm_detect.rs` / `pm_resolve.rs` are thin wrappers over them, so both front
 //! ends share one implementation. The per-function unit tests pin the argv output.
 
+#[cfg(feature = "advisories")]
+pub mod advisories;
 pub mod clean;
 pub mod date;
 pub mod detect;

@@ -28,7 +28,11 @@ use std::process::exit;
 mod add;
 mod advisories;
 #[cfg(unix)]
+mod advisories_db;
+#[cfg(unix)]
 mod advisories_prune;
+#[cfg(unix)]
+mod advisories_status;
 mod affected;
 mod attest;
 mod audit;

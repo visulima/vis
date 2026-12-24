@@ -281,7 +281,7 @@ fn chrono_iso_now() -> String {
 }
 
 fn format_iso8601(unix_secs: u64) -> String {
-    let (year, month, day) = vis_core::date::civil_from_days((unix_secs / 86_400) as i64);
+    let (year, month, day) = crate::date::civil_from_days((unix_secs / 86_400) as i64);
     let seconds = unix_secs % 86_400;
 
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", seconds / 3600, seconds % 3600 / 60, seconds % 60)

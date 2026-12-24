@@ -1,0 +1,511 @@
+{
+  "$comment": "Captured from the built Node CLI (`vis advisories status`) in a CI-like environment (CI=1, no colour, HOME and PATH only) on pnpm workspaces of the parity harness, one database per scenario written with node:sqlite. Masked: the root of the workspace is `<ROOT>`, the clock of pail's header is `HH:MM:SS`, the age in a row is `(Nd ago)`, the frames of a stack trace are `<FRAME>`. Read by the unit tests of native/cli/src/advisories_status.rs; the scenarios no test reads document the shapes the binary hands to Node (every error is a stack trace that names the installed bundle).",
+  "missing": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\n",
+    "stderr": "HH:MM:SS WARNING ............................................................\n\nNo advisory DB yet. Run vis advisories sync to populate.\n",
+    "treeChanges": []
+  },
+  "missing-json": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n  \"ecosystems\": [],\n  \"exists\": false,\n  \"schemaVersion\": 0,\n  \"sizeBytes\": 0\n}\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "empty-file": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 1,
+    "stdout": "",
+    "stderr": "Error: Advisory status read failed: no such table: meta\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n  code: 'GenericFailure'\n}\n",
+    "treeChanges": []
+  },
+  "empty-file-json": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "",
+    "stderr": "Error: Advisory status read failed: no such table: meta\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n  code: 'GenericFailure'\n}\n",
+    "treeChanges": []
+  },
+  "current": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nPyPI                  5   2024-01-01T00:00:00Z (Nd ago)   \"abc\"\nHH:MM:SS INFO ...............................................................\n\nnpm             123,456   2024-06-01T12:34:56Z (Nd ago)   \n\"0123456789abcdef0123456789abcdef\"\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "current-json": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n  \"ecosystems\": [\n    {\n      \"advisoryCount\": 5,\n      \"lastSyncIso\": \"2024-01-01T00:00:00Z\",\n      \"manifestEtag\": \"\\\"abc\\\"\",\n      \"name\": \"PyPI\"\n    },\n    {\n      \"advisoryCount\": 123456,\n      \"lastSyncIso\": \"2024-06-01T12:34:56Z\",\n      \"manifestEtag\": \"\\\"0123456789abcdef0123456789abcdef\\\"\",\n      \"name\": \"npm\"\n    }\n  ],\n  \"exists\": true,\n  \"schemaVersion\": 2,\n  \"sizeBytes\": 36864\n}\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "current-table": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "table"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nPyPI                  5   2024-01-01T00:00:00Z (Nd ago)   \"abc\"\nHH:MM:SS INFO ...............................................................\n\nnpm             123,456   2024-06-01T12:34:56Z (Nd ago)   \n\"0123456789abcdef0123456789abcdef\"\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "current-yaml": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "yaml"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nPyPI                  5   2024-01-01T00:00:00Z (Nd ago)   \"abc\"\nHH:MM:SS INFO ...............................................................\n\nnpm             123,456   2024-06-01T12:34:56Z (Nd ago)   \n\"0123456789abcdef0123456789abcdef\"\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "current-inline": {
+    "args": [
+      "--db=<ROOT>/cache/db.sqlite",
+      "--format=json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n  \"ecosystems\": [\n    {\n      \"advisoryCount\": 5,\n      \"lastSyncIso\": \"2024-01-01T00:00:00Z\",\n      \"manifestEtag\": \"\\\"abc\\\"\",\n      \"name\": \"PyPI\"\n    },\n    {\n      \"advisoryCount\": 123456,\n      \"lastSyncIso\": \"2024-06-01T12:34:56Z\",\n      \"manifestEtag\": \"\\\"0123456789abcdef0123456789abcdef\\\"\",\n      \"name\": \"npm\"\n    }\n  ],\n  \"exists\": true,\n  \"schemaVersion\": 2,\n  \"sizeBytes\": 36864\n}\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "current-relative": {
+    "args": [
+      "--db",
+      "cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nPyPI                  5   2024-01-01T00:00:00Z (Nd ago)   \"abc\"\nHH:MM:SS INFO ...............................................................\n\nnpm             123,456   2024-06-01T12:34:56Z (Nd ago)   \n\"0123456789abcdef0123456789abcdef\"\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "current-wal": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nPyPI                  5   2024-01-01T00:00:00Z (Nd ago)   \"abc\"\nHH:MM:SS INFO ...............................................................\n\nnpm             123,456   2024-06-01T12:34:56Z (Nd ago)   \n\"0123456789abcdef0123456789abcdef\"\n",
+    "stderr": "",
+    "treeChanges": [
+      "cache/db.sqlite-shm: - -> 608eeb7488:32768",
+      "cache/db.sqlite-wal: - -> da39a3ee5e:0"
+    ]
+  },
+  "current-wal-json": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n  \"ecosystems\": [\n    {\n      \"advisoryCount\": 5,\n      \"lastSyncIso\": \"2024-01-01T00:00:00Z\",\n      \"manifestEtag\": \"\\\"abc\\\"\",\n      \"name\": \"PyPI\"\n    },\n    {\n      \"advisoryCount\": 123456,\n      \"lastSyncIso\": \"2024-06-01T12:34:56Z\",\n      \"manifestEtag\": \"\\\"0123456789abcdef0123456789abcdef\\\"\",\n      \"name\": \"npm\"\n    }\n  ],\n  \"exists\": true,\n  \"schemaVersion\": 2,\n  \"sizeBytes\": 36864\n}\n",
+    "stderr": "",
+    "treeChanges": [
+      "cache/db.sqlite-shm: - -> 608eeb7488:32768",
+      "cache/db.sqlite-wal: - -> da39a3ee5e:0"
+    ]
+  },
+  "no-ecosystems": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\n",
+    "stderr": "HH:MM:SS WARNING ............................................................\n\nDB exists but contains no ecosystems. Run `vis advisories sync`.\n",
+    "treeChanges": []
+  },
+  "no-ecosystems-json": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n  \"ecosystems\": [],\n  \"exists\": true,\n  \"schemaVersion\": 2,\n  \"sizeBytes\": 36864\n}\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "old-schema": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v1   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nPyPI                  5   2024-01-01T00:00:00Z (Nd ago)   \"abc\"\nHH:MM:SS INFO ...............................................................\n\nnpm             123,456   2024-06-01T12:34:56Z (Nd ago)   \n\"0123456789abcdef0123456789abcdef\"\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "old-schema-json": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n  \"ecosystems\": [\n    {\n      \"advisoryCount\": 5,\n      \"lastSyncIso\": \"2024-01-01T00:00:00Z\",\n      \"manifestEtag\": \"\\\"abc\\\"\",\n      \"name\": \"PyPI\"\n    },\n    {\n      \"advisoryCount\": 123456,\n      \"lastSyncIso\": \"2024-06-01T12:34:56Z\",\n      \"manifestEtag\": \"\\\"0123456789abcdef0123456789abcdef\\\"\",\n      \"name\": \"npm\"\n    }\n  ],\n  \"exists\": true,\n  \"schemaVersion\": 1,\n  \"sizeBytes\": 36864\n}\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "new-schema": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v999   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nPyPI                  5   2024-01-01T00:00:00Z (Nd ago)   \"abc\"\nHH:MM:SS INFO ...............................................................\n\nnpm             123,456   2024-06-01T12:34:56Z (Nd ago)   \n\"0123456789abcdef0123456789abcdef\"\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "new-schema-json": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n  \"ecosystems\": [\n    {\n      \"advisoryCount\": 5,\n      \"lastSyncIso\": \"2024-01-01T00:00:00Z\",\n      \"manifestEtag\": \"\\\"abc\\\"\",\n      \"name\": \"PyPI\"\n    },\n    {\n      \"advisoryCount\": 123456,\n      \"lastSyncIso\": \"2024-06-01T12:34:56Z\",\n      \"manifestEtag\": \"\\\"0123456789abcdef0123456789abcdef\\\"\",\n      \"name\": \"npm\"\n    }\n  ],\n  \"exists\": true,\n  \"schemaVersion\": 999,\n  \"sizeBytes\": 36864\n}\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "no-version-row": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v0   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nPyPI                  5   2024-01-01T00:00:00Z (Nd ago)   \"abc\"\nHH:MM:SS INFO ...............................................................\n\nnpm             123,456   2024-06-01T12:34:56Z (Nd ago)   \n\"0123456789abcdef0123456789abcdef\"\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "junk-version": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v0   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nPyPI                  5   2024-01-01T00:00:00Z (Nd ago)   \"abc\"\nHH:MM:SS INFO ...............................................................\n\nnpm             123,456   2024-06-01T12:34:56Z (Nd ago)   \n\"0123456789abcdef0123456789abcdef\"\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "no-etag": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nnpm                  10   2024-06-01T12:34:56Z (Nd ago)   —\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "no-etag-json": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n  \"ecosystems\": [\n    {\n      \"advisoryCount\": 10,\n      \"lastSyncIso\": \"2024-06-01T12:34:56Z\",\n      \"manifestEtag\": null,\n      \"name\": \"npm\"\n    }\n  ],\n  \"exists\": true,\n  \"schemaVersion\": 2,\n  \"sizeBytes\": 36864\n}\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "never-synced": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nnpm                  10   never (never)         —\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "never-synced-json": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n  \"ecosystems\": [\n    {\n      \"advisoryCount\": 10,\n      \"lastSyncIso\": \"\",\n      \"manifestEtag\": null,\n      \"name\": \"npm\"\n    }\n  ],\n  \"exists\": true,\n  \"schemaVersion\": 2,\n  \"sizeBytes\": 36864\n}\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "ecosystem-only-junk-row": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nnpm                   0   never (never)         —\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "ecosystem-only-junk-row-json": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n  \"ecosystems\": [\n    {\n      \"advisoryCount\": 0,\n      \"lastSyncIso\": \"\",\n      \"manifestEtag\": null,\n      \"name\": \"npm\"\n    }\n  ],\n  \"exists\": true,\n  \"schemaVersion\": 2,\n  \"sizeBytes\": 36864\n}\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "odd-date": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nnpm                  10   yesterday (yesterday)   —\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "future-date": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nnpm                  10   2999-01-01T00:00:00Z (2999-01-01T00:00:00Z)   —\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "count-junk": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nnpm                   0   2024-06-01T12:34:56Z (Nd ago)   —\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "count-big": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n  \"ecosystems\": [\n    {\n      \"advisoryCount\": 4294967295,\n      \"lastSyncIso\": \"2024-06-01T12:34:56Z\",\n      \"manifestEtag\": null,\n      \"name\": \"npm\"\n    }\n  ],\n  \"exists\": true,\n  \"schemaVersion\": 2,\n  \"sizeBytes\": 36864\n}\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "long-ecosystem-name": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\na-very-long-ecosystem-name            1   2024-06-01T12:34:56Z (Nd ago)   \n—\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "corrupt": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 1,
+    "stdout": "",
+    "stderr": "Error: Advisory status read failed: file is not a database\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n  code: 'GenericFailure'\n}\n",
+    "treeChanges": []
+  },
+  "corrupt-json": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "",
+    "stderr": "Error: Advisory status read failed: file is not a database\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n  code: 'GenericFailure'\n}\n",
+    "treeChanges": []
+  },
+  "directory-as-db": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 1,
+    "stdout": "",
+    "stderr": "Error: Advisory status read failed: disk I/O error\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n  code: 'GenericFailure'\n}\n",
+    "treeChanges": []
+  },
+  "unreadable-file": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 1,
+    "stdout": "",
+    "stderr": "Error: Advisory status read failed: unable to open database file: <ROOT>/cache/db.sqlite\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n  code: 'GenericFailure'\n}\n",
+    "treeChanges": []
+  },
+  "readonly-dir": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nPyPI                  5   2024-01-01T00:00:00Z (Nd ago)   \"abc\"\nHH:MM:SS INFO ...............................................................\n\nnpm             123,456   2024-06-01T12:34:56Z (Nd ago)   \n\"0123456789abcdef0123456789abcdef\"\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "readonly-dir-wal": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 1,
+    "stdout": "",
+    "stderr": "Error: Advisory status read failed: attempt to write a readonly database\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n    at <FRAME>\n  code: 'GenericFailure'\n}\n",
+    "treeChanges": []
+  },
+  "plain-db-wal-leftovers": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nPyPI                  5   2024-01-01T00:00:00Z (Nd ago)   \"abc\"\nHH:MM:SS INFO ...............................................................\n\nnpm             123,456   2024-06-01T12:34:56Z (Nd ago)   \n\"0123456789abcdef0123456789abcdef\"\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "locked": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nPyPI                  5   2024-01-01T00:00:00Z (Nd ago)   \"abc\"\nHH:MM:SS INFO ...............................................................\n\nnpm             123,456   2024-06-01T12:34:56Z (Nd ago)   \n\"0123456789abcdef0123456789abcdef\"\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "locked-json": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n  \"ecosystems\": [\n    {\n      \"advisoryCount\": 5,\n      \"lastSyncIso\": \"2024-01-01T00:00:00Z\",\n      \"manifestEtag\": \"\\\"abc\\\"\",\n      \"name\": \"PyPI\"\n    },\n    {\n      \"advisoryCount\": 123456,\n      \"lastSyncIso\": \"2024-06-01T12:34:56Z\",\n      \"manifestEtag\": \"\\\"0123456789abcdef0123456789abcdef\\\"\",\n      \"name\": \"npm\"\n    }\n  ],\n  \"exists\": true,\n  \"schemaVersion\": 2,\n  \"sizeBytes\": 36864\n}\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "no-db-flag-default-path": {
+    "args": [],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/node_modules/.cache/vis/advisories/db.sqlite\n",
+    "stderr": "HH:MM:SS WARNING ............................................................\n\nNo advisory DB yet. Run vis advisories sync to populate.\n",
+    "treeChanges": []
+  },
+  "unknown-flag": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--bogus"
+    ],
+    "status": 1,
+    "stdout": "",
+    "stderr": "Found unknown option \"--bogus\"\n",
+    "treeChanges": []
+  },
+  "positional": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "extra"
+    ],
+    "status": 1,
+    "stdout": "",
+    "stderr": "Found unknown argument \"extra\"\n",
+    "treeChanges": []
+  },
+  "format-empty": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      ""
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nPyPI                  5   2024-01-01T00:00:00Z (Nd ago)   \"abc\"\nHH:MM:SS INFO ...............................................................\n\nnpm             123,456   2024-06-01T12:34:56Z (Nd ago)   \n\"0123456789abcdef0123456789abcdef\"\n",
+    "stderr": "",
+    "treeChanges": []
+  },
+  "db-empty": {
+    "args": [
+      "--db",
+      ""
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n",
+    "stderr": "HH:MM:SS WARNING ............................................................\n\nNo advisory DB yet. Run vis advisories sync to populate.\n",
+    "treeChanges": []
+  },
+  "db-missing-value": {
+    "args": [
+      "--db"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/node_modules/.cache/vis/advisories/db.sqlite\n",
+    "stderr": "HH:MM:SS WARNING ............................................................\n\nNo advisory DB yet. Run vis advisories sync to populate.\n",
+    "treeChanges": []
+  },
+  "db-twice": {
+    "args": [
+      "--db",
+      "x",
+      "--db",
+      "<ROOT>/cache/db.sqlite"
+    ],
+    "status": 0,
+    "stdout": "HH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS INFO ...............................................................\n\nSchema: v2   Size: 36 KB\nHH:MM:SS INFO ...............................................................\n\n\nHH:MM:SS INFO ...............................................................\n\nEcosystem    Advisories   Last sync           ETag\nHH:MM:SS INFO ...............................................................\n\n──────────   ──────────   ─────────────────   ──────\nHH:MM:SS INFO ...............................................................\n\nPyPI                  5   2024-01-01T00:00:00Z (Nd ago)   \"abc\"\nHH:MM:SS INFO ...............................................................\n\nnpm             123,456   2024-06-01T12:34:56Z (Nd ago)   \n\"0123456789abcdef0123456789abcdef\"\n",
+    "stderr": "",
+    "treeChanges": []
+  }
+}

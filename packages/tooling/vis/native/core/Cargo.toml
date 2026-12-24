@@ -3,7 +3,9 @@
 # the `vis-native` napi addon wraps it (`src/pm_detect.rs`, `src/pm_resolve.rs`),
 # so there is one implementation of each.
 #
-# Pure std + serde_json (+ the dependency-free ec4rs) only — no napi, so the lean CLI build stays fast.
+# Pure std + serde_json (+ the dependency-free ec4rs) only — no napi, so the lean CLI build stays fast. The one exception is
+# the `advisories` feature (`src/advisories/`): the offline advisory database, which needs SQLite and a zip reader. Only the
+# napi addon and the unix build of the CLI turn it on, so nothing else that depends on this crate compiles either.
 [package]
 name = "vis-core"
 version = "0.1.0"
@@ -14,8 +16,25 @@ publish = false
 [lib]
 crate-type = [ "rlib" ]
 
+[features]
+default = []
+# The advisory database: schema, ingest and status, shared by the addon and the CLI. `float_roundtrip` is the setting the CLI
+# already reads JSON with, so a score parsed on either side has the same bits.
+advisories = [
+  "dep:rusqlite",
+  "dep:serde",
+  "dep:zip",
+  "serde_json/float_roundtrip"
+]
+
 [dependencies]
 serde_json = "1"
+rusqlite = { version = "0.41", features = [
+  "bundled",
+  "blob"
+], optional = true }
+serde = { version = "1", features = [ "derive" ], optional = true }
+zip = { version = "9", default-features = false, features = [ "deflate" ], optional = true }
 # `.editorconfig` lookup shared by the addon and the CLI, so both resolve the same indent and line ending.
 ec4rs = "1"
 

@@ -88,7 +88,7 @@ export class AdvisoryDbNotFoundError extends Error {
     }
 }
 
-/** Schema version the native reader writes. Must match NATIVE_KNOWN_VERSION in native/src/advisories/schema.rs. */
+/** Schema version the native reader writes. Must match NATIVE_KNOWN_VERSION in native/core/src/advisories/schema.rs. */
 export const ADVISORY_DB_SCHEMA_VERSION = 2;
 
 /** An existing advisory database was written by an older build. `vis advisories sync` rebuilds it. */
