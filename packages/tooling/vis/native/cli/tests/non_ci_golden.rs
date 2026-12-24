@@ -32,6 +32,8 @@ struct Case {
     #[serde(default)]
     env: BTreeMap<String, String>,
     files: BTreeMap<String, String>,
+    #[serde(default)]
+    home: BTreeMap<String, String>,
     native: bool,
     #[serde(default)]
     written: Vec<String>,
@@ -72,6 +74,16 @@ fn the_binary_answers_outside_ci_as_node_did() {
         fs::create_dir_all(&root).expect("create case directory");
         fs::create_dir_all(base.join("h")).expect("create home directory");
 
+        for (name, content) in &case.home {
+            write(&base.join("h").join(name), content);
+        }
+
+        // What an earlier run left, to see that a hand-over leaves it alone.
+        let location =
+            |name: &str| name.strip_prefix("~/").map_or_else(|| root.join(name), |rest| base.join("h").join(rest));
+        let before: Vec<Option<String>> =
+            case.written.iter().map(|name| fs::read_to_string(location(name)).ok()).collect();
+
         for (name, content) in fixture.workspace.iter().chain(&case.files) {
             write(&root.join(name), content);
         }
@@ -109,7 +121,7 @@ fn the_binary_answers_outside_ci_as_node_did() {
             }
 
             for name in &case.written {
-                let content = fs::read_to_string(root.join(name)).ok().map(|text| text.replace(&base_text, "<ROOT>"));
+                let content = fs::read_to_string(location(name)).ok().map(|text| text.replace(&base_text, "<ROOT>"));
 
                 if content != case.expected.files.get(name).cloned().flatten() {
                     problems.push(format!("{name}: {content:?}, expected {:?}", case.expected.files.get(name)));
@@ -124,9 +136,9 @@ fn the_binary_answers_outside_ci_as_node_did() {
                 problems.push(format!("a hand-over printed\n{stdout}\n{stderr}"));
             }
 
-            for name in &case.written {
-                if root.join(name).exists() && !case.files.contains_key(name) {
-                    problems.push(format!("{name} was written by a run that hands over"));
+            for (name, was) in case.written.iter().zip(&before) {
+                if fs::read_to_string(location(name)).ok() != *was {
+                    problems.push(format!("{name} was changed by a run that hands over"));
                 }
             }
         }

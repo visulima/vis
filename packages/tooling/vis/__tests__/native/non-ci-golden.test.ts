@@ -29,15 +29,23 @@ const WORKSPACE: Record<string, string> = {
     "pnpm-workspace.yaml": 'packages:\n  - "packages/*"\n',
 };
 
+const IMPLODE_HOME: Record<string, string> = {
+    ".bashrc": "alias a=b\r\nexport PATH=$HOME/.vis/bin:$PATH\r\n",
+    ".vis/bin/vis": "x",
+    ".zshrc": 'export A=1\nexport PATH="$HOME/.vis/bin:$PATH"\nexport B=2\n',
+};
+
 interface Case {
     args: string[];
     env?: Record<string, string>;
     expected?: { files: Record<string, string | null>; status: number; stderr: string; stdout: string };
     files: Record<string, string>;
+    /** Files of the home directory (`~/.vis`, the shell profiles). */
+    home?: Record<string, string>;
     name: string;
     /** What the binary does with the case: answer it, or hand it to Node. */
     native: boolean;
-    /** The files whose content after the run the capture records. */
+    /** The files whose content after the run the capture records; a name that starts with `~/` is in the home directory. */
     written?: string[];
 }
 
@@ -47,6 +55,11 @@ const input: Omit<Case, "expected">[] = [
     { args: ["ignore", "--target", "npm", "--write"], files: { ".npmignore": "dist\n" }, name: "ignore: a write into an existing file", native: true, written: [".npmignore"] },
     { args: ["ignore"], env: { FORCE_COLOR: "1" }, files: {}, name: "ignore: the dimmed hint when colour is forced", native: true },
     { args: ["ignore", "--target=bogus"], files: {}, name: "ignore: a target only Node judges", native: false, written: [".dockerignore"] },
+    { args: ["implode"], files: {}, name: "implode: nothing installed", native: true },
+    { args: ["implode", "--yes"], files: {}, name: "implode: nothing installed, with --yes", native: true },
+    { args: ["implode", "--yes"], files: {}, home: IMPLODE_HOME, name: "implode: ~/.vis removed and a profile cleaned", native: true, written: ["~/.vis/bin/vis", "~/.zshrc", "~/.bashrc"] },
+    { args: ["implode", "--frobnicate"], files: {}, home: IMPLODE_HOME, name: "implode: an option it does not declare", native: true, written: ["~/.vis/bin/vis", "~/.zshrc"] },
+    { args: ["implode"], files: {}, home: IMPLODE_HOME, name: "implode: no flag, where Node asks (and fails without a terminal)", native: false, written: ["~/.vis/bin/vis", "~/.zshrc"] },
 ];
 
 const mask = (text: string, base: string): string => text.replaceAll(base, "<ROOT>").replaceAll(/\b\d{2}:\d{2}:\d{2}\b/g, "<TIME>");
@@ -58,6 +71,11 @@ const capture = (item: Omit<Case, "expected">): Case => {
     try {
         mkdirSync(workspace);
         mkdirSync(join(base, "h"));
+
+        for (const [name, content] of Object.entries(item.home ?? {})) {
+            mkdirSync(dirname(join(base, "h", name)), { recursive: true });
+            writeFileSync(join(base, "h", name), content);
+        }
 
         for (const [name, content] of Object.entries({ ...WORKSPACE, ...item.files })) {
             mkdirSync(dirname(join(workspace, name)), { recursive: true });
@@ -72,7 +90,9 @@ const capture = (item: Omit<Case, "expected">): Case => {
         const files: Record<string, string | null> = {};
 
         for (const name of item.written ?? []) {
-            files[name] = existsSync(join(workspace, name)) ? mask(readFileSync(join(workspace, name), "utf8"), base) : null;
+            const path = name.startsWith("~/") ? join(base, "h", name.slice(2)) : join(workspace, name);
+
+            files[name] = existsSync(path) ? mask(readFileSync(path, "utf8"), base) : null;
         }
 
         // A run the binary hands to Node prints Node's output, which is not the binary's to match (and a stack trace names the checkout and the

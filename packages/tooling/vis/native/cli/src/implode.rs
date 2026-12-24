@@ -10,8 +10,9 @@
 //!   trace, so it answers that run, except when there is nothing to remove (`~/.vis` is not there), which prints
 //!   one line either way. `implode` takes no positional, so an option or word it does not declare is Node's
 //!   error, printed here in Node's words (stderr, exit 1) once the context below has been checked;
-//! - the quiet context of the cache commands (a pnpm workspace root, CI, no terminal on stdout or stderr, no
-//!   `vis.config`, no Deno file, default output settings), and a `HOME` that is a normalised absolute path,
+//! - the quiet context of the cache commands (a pnpm workspace root, no terminal on stdout or stderr, no
+//!   `vis.config`, no Deno file, default output settings; in CI or not, because `implode` is on the skip list of Node's
+//!   first-run check and prints the same outside CI), and a `HOME` that is a normalised absolute path,
 //!   because Node builds every path with `os.homedir()` and `@visulima/path`;
 //! - a `~/.vis` that is a real directory this process may delete, and shell profiles that are regular UTF-8
 //!   files. Node writes a profile through a temporary file renamed over it (which would replace a symlink, and
@@ -29,7 +30,7 @@ use crate::cache::dirs::{is_plain_posix_path, resolve};
 use crate::cache::flags::{parse_aliased, Arguments};
 use crate::cache::quiet_workspace_root;
 use crate::error::WrapperError;
-use crate::node_context::{output_settings_are_default, quiet_context};
+use crate::node_context::{output_settings_are_default, quiet_context_with, FirstRun};
 use crate::output::{write_stdout, write_streams};
 
 /// `SHELL_PROFILES` in `handler.ts`, relative to the home directory, in the order Node visits them.
@@ -139,9 +140,12 @@ fn reply(args: &[String]) -> Option<Reply> {
     let yes = parsed.flag("yes");
 
     let cwd = env::current_dir().ok()?;
-    let root = quiet_workspace_root(&cwd)?;
+    let root = quiet_workspace_root(&cwd, FirstRun::Skipped)?;
 
-    if !quiet_context(&cwd, &root) || io::stdout().is_terminal() || !output_settings_are_default() {
+    if !quiet_context_with(&cwd, &root, FirstRun::Skipped)
+        || io::stdout().is_terminal()
+        || !output_settings_are_default()
+    {
         return None;
     }
 

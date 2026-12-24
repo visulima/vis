@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::process::exit;
 
 use crate::js::{js_number, json_string};
-use crate::node_context::{any_ancestor_has, in_ci, monorepo_root, output_settings_are_default, DENO_FILES};
+use crate::node_context::{any_ancestor_has, monorepo_root, output_settings_are_default, FirstRun, DENO_FILES};
 
 use dirs::{read_directories, store_directories, vis_cache_dir, Scope, Target};
 use entries::{collect_entries, now_ms, store_stats, total_size, Entry, Stats};
@@ -274,10 +274,10 @@ fn size_output(options: &Options, directories: &[String]) -> Option<String> {
 /// The workspace root of a run the cache commands can answer, or `None` when Node must: the pnpm root
 /// [`monorepo_root`] finds, with CI set, a quiet stderr, no Deno file and no inherited root for another
 /// directory. The commands that print pail blocks add their own layout checks on top.
-pub(crate) fn quiet_workspace_root(cwd: &Path) -> Option<PathBuf> {
+pub(crate) fn quiet_workspace_root(cwd: &Path, first_run: FirstRun) -> Option<PathBuf> {
     let root = monorepo_root(cwd)?;
 
-    if !in_ci() || io::stderr().is_terminal() || crate::term::node_warns_about_colour() {
+    if !first_run.allows(&root) || io::stderr().is_terminal() || crate::term::node_warns_about_colour() {
         return None;
     }
 
@@ -311,7 +311,7 @@ enum Reply {
 fn answer(args: &[String]) -> Option<Reply> {
     let (options, rejection) = parse(args)?;
     let cwd = env::current_dir().ok()?;
-    let root = quiet_workspace_root(&cwd)?;
+    let root = quiet_workspace_root(&cwd, FirstRun::CiOnly)?;
 
     let settings = read_settings(&cwd, &root)?;
 

@@ -35,7 +35,7 @@ use crate::cache::flags::{self, Arguments};
 use crate::cache::format::format_bytes;
 use crate::cache::quiet_workspace_root;
 use crate::cache::settings::read_settings;
-use crate::node_context::output_settings_are_default;
+use crate::node_context::{output_settings_are_default, FirstRun};
 use crate::output::Output;
 use crate::pail::{Layout, Level};
 use crate::removal::{removable_directory, removable_file};
@@ -151,7 +151,7 @@ enum Reply {
 fn plan(args: &[String]) -> Option<Reply> {
     let (request, rejection) = parse(args)?;
     let cwd = env::current_dir().ok()?;
-    let root = quiet_workspace_root(&cwd)?;
+    let root = quiet_workspace_root(&cwd, FirstRun::CiOnly)?;
 
     if io::stdout().is_terminal() || !output_settings_are_default() {
         return None;

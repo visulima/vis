@@ -56,7 +56,7 @@ use crate::cache::quiet_workspace_root;
 use crate::cache::settings::read_settings;
 use crate::collation::{collate, root_collation};
 use crate::js::{json_number, random_uuid};
-use crate::node_context::output_settings_are_default;
+use crate::node_context::{output_settings_are_default, FirstRun};
 use crate::output::Output;
 use crate::pail::{Layout, Level};
 use crate::summary::json_text;
@@ -408,7 +408,7 @@ fn block(layout: Layout, level: Level, message: &str) -> Option<String> {
 fn answer(args: &[String]) -> Option<Output> {
     let request = parse(args)?;
     let cwd = env::current_dir().ok()?;
-    let root = quiet_workspace_root(&cwd)?;
+    let root = quiet_workspace_root(&cwd, FirstRun::CiOnly)?;
 
     if io::stdout().is_terminal() || !output_settings_are_default() {
         return None;

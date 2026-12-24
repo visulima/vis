@@ -1059,10 +1059,15 @@ fn implode_leaves_the_rejection_to_node_outside_the_context_it_answers_in() {
     let args = ["implode", "--frobnicate"];
     let invocation = args.join(" ");
 
-    assert_delegated(&scratch.run_with(&args, &[]), &invocation);
+    // `implode` is on the skip list of Node's first-run check, so outside CI it prints the same error as in CI.
+    let outside_ci = scratch.run_without_node(&args, &[]);
+
+    assert_eq!(stderr(&outside_ci), "Found unknown option \"--frobnicate\"\n");
+    assert_eq!(outside_ci.status.code(), Some(1));
 
     for setting in [("NODE_ENV", "test"), ("DEBUG", "1"), ("PAIL_LOG_LEVEL", "error"), ("CEREBRO_OUTPUT_LEVEL", "16")] {
         assert_delegated(&scratch.run_with(&args, &[("CI", "1"), setting]), &invocation);
+        assert_delegated(&scratch.run_with(&args, &[setting]), &invocation);
     }
 }
 

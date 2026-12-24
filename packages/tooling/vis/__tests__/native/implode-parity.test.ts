@@ -85,10 +85,10 @@ const environmentOf = (side: Side, extra: Record<string, string> = {}): Record<s
 };
 
 /** The native side must answer, and leave the same disk and output as Node. */
-const expectParity = (home: Files, args: string[], extra: Record<string, string> = {}, cwd = ""): Result => {
+const expectParity = (home: Files, args: string[], extra: Record<string, string> = {}, cwd = "", ci = true): Result => {
     const { native, node } = sides(home, cwd);
-    const nodeResult = harness.runNode(args, node.workspace, environmentOf(node, extra));
-    const nativeResult = harness.runNative(args, native.workspace, environmentOf(native, extra));
+    const nodeResult = harness.runNode(args, node.workspace, environmentOf(node, extra), ci);
+    const nativeResult = harness.runNative(args, native.workspace, environmentOf(native, extra), ci);
 
     expect(nativeResult.status, `native stderr: ${nativeResult.stderr}`).not.toBe(70);
     expect(normalized(nativeResult, native)).toStrictEqual(normalized(nodeResult, node));
@@ -264,6 +264,44 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         });
     });
 
+    // `implode` is on the skip list of Node's first-run check (the warning about a missing `vis.config`, the prompt to create one), so
+    // outside CI, with no terminal on any stream, it prints what it prints in CI, and the binary answers it the same way (plan 025, decision 1b).
+    describe("answered natively outside CI", () => {
+        it.each([[["--yes"], 0], [["-y"], 0], [["--force"], 1], [["--yes", "extra"], 1], [["--frobnicate", "--yes"], 1]] as [string[], number][])("prints what Node prints, and leaves the same disk, for %j", (args: string[], status: number) => {
+            expect.hasAssertions();
+
+            for (const home of [installed(), { ".zshrc": ZSHRC }]) {
+                expect(expectParity(home, args, {}, "", false).status).toBe(status);
+            }
+        });
+
+        it("has nothing to do without ~/.vis, with no flag as well", () => {
+            expect.hasAssertions();
+
+            expect(expectParity({ ".zshrc": ZSHRC }, [], {}, "", false).stdout).toBe("vis is not installed (no ~/.vis directory found).\n");
+        });
+
+        it("answers from a directory below the workspace root, with a config-less workspace", () => {
+            expect.hasAssertions();
+
+            expectParity(installed(), ["--yes"], {}, "packages/app", false);
+        });
+
+        it.each(SHORT_COLOUR_ENVIRONMENTS)("prints the same in %j", (environment) => {
+            expect.hasAssertions();
+
+            expectParity(installed(), ["--yes"], environment, "", false);
+        });
+
+        it("hands the run to Node when the workspace has a vis.config, as it does in CI", () => {
+            expect.hasAssertions();
+
+            expectDelegation(installed(), ["--yes"], {}, false, (side) => {
+                writeFileSync(join(side.workspace, "vis.config.json"), "{}\n");
+            });
+        });
+    });
+
     // `implode` takes no positional, so a token it does not declare is Node's error, which the binary prints in Node's words.
     describe("rejected natively, as Node does", () => {
         it.each([[["--force"]], [["--yes", "extra"]], [["extra"]], [["--no-yes"]], [["-y", "--json"]], [["--ye"]], [["--frobnicate", "--yes"]], [["--"]], [["extra", "-a-b"]], [["extra", "--zz"]]])("with the arguments %j", (args: string[]) => {
@@ -302,12 +340,6 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect.hasAssertions();
 
             expectDelegation(installed(), args);
-        });
-
-        it("outside CI", () => {
-            expect.hasAssertions();
-
-            expectDelegation(installed(), ["--yes"], { VIS_CLI_TEST: "1" }, false);
         });
 
         it.each([{ DEBUG: "1" }, { CEREBRO_OUTPUT_LEVEL: "64" }, { NODE_ENV: "test" }, { PAIL_LOG_LEVEL: "debug" }, { FORCE_COLOR: "1", NO_COLOR: "1" }])("with %j in the environment", (environment) => {

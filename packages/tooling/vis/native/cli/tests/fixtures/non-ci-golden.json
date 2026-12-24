@@ -89,6 +89,117 @@
         "stderr": "",
         "stdout": ""
       }
+    },
+    {
+      "args": [
+        "implode"
+      ],
+      "files": {},
+      "name": "implode: nothing installed",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "",
+        "stdout": "vis is not installed (no ~/.vis directory found).\n"
+      }
+    },
+    {
+      "args": [
+        "implode",
+        "--yes"
+      ],
+      "files": {},
+      "name": "implode: nothing installed, with --yes",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "",
+        "stdout": "vis is not installed (no ~/.vis directory found).\n"
+      }
+    },
+    {
+      "args": [
+        "implode",
+        "--yes"
+      ],
+      "files": {},
+      "home": {
+        ".bashrc": "alias a=b\r\nexport PATH=$HOME/.vis/bin:$PATH\r\n",
+        ".vis/bin/vis": "x",
+        ".zshrc": "export A=1\nexport PATH=\"$HOME/.vis/bin:$PATH\"\nexport B=2\n"
+      },
+      "name": "implode: ~/.vis removed and a profile cleaned",
+      "native": true,
+      "written": [
+        "~/.vis/bin/vis",
+        "~/.zshrc",
+        "~/.bashrc"
+      ],
+      "expected": {
+        "files": {
+          "~/.vis/bin/vis": null,
+          "~/.zshrc": "export A=1\nexport B=2\n",
+          "~/.bashrc": "alias a=b\r\n"
+        },
+        "status": 0,
+        "stderr": "",
+        "stdout": "This will remove:\n  <ROOT>/h/.vis/\n  Lines in <ROOT>/h/.zshrc\n  Lines in <ROOT>/h/.bashrc\nCleaned <ROOT>/h/.zshrc\nCleaned <ROOT>/h/.bashrc\n\n✓ Removed <ROOT>/h/.vis\n✓ vis has been uninstalled.\n"
+      }
+    },
+    {
+      "args": [
+        "implode",
+        "--frobnicate"
+      ],
+      "files": {},
+      "home": {
+        ".bashrc": "alias a=b\r\nexport PATH=$HOME/.vis/bin:$PATH\r\n",
+        ".vis/bin/vis": "x",
+        ".zshrc": "export A=1\nexport PATH=\"$HOME/.vis/bin:$PATH\"\nexport B=2\n"
+      },
+      "name": "implode: an option it does not declare",
+      "native": true,
+      "written": [
+        "~/.vis/bin/vis",
+        "~/.zshrc"
+      ],
+      "expected": {
+        "files": {
+          "~/.vis/bin/vis": "x",
+          "~/.zshrc": "export A=1\nexport PATH=\"$HOME/.vis/bin:$PATH\"\nexport B=2\n"
+        },
+        "status": 1,
+        "stderr": "Found unknown option \"--frobnicate\"\n",
+        "stdout": ""
+      }
+    },
+    {
+      "args": [
+        "implode"
+      ],
+      "files": {},
+      "home": {
+        ".bashrc": "alias a=b\r\nexport PATH=$HOME/.vis/bin:$PATH\r\n",
+        ".vis/bin/vis": "x",
+        ".zshrc": "export A=1\nexport PATH=\"$HOME/.vis/bin:$PATH\"\nexport B=2\n"
+      },
+      "name": "implode: no flag, where Node asks (and fails without a terminal)",
+      "native": false,
+      "written": [
+        "~/.vis/bin/vis",
+        "~/.zshrc"
+      ],
+      "expected": {
+        "files": {
+          "~/.vis/bin/vis": "x",
+          "~/.zshrc": "export A=1\nexport PATH=\"$HOME/.vis/bin:$PATH\"\nexport B=2\n"
+        },
+        "status": 1,
+        "stderr": "",
+        "stdout": ""
+      }
     }
   ],
   "workspace": {

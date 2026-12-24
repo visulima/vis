@@ -221,13 +221,23 @@ pub(crate) fn native_context() -> bool {
 /// root `root`: CI, a non-terminal stderr, no runtime warning about the colour variables, and no config or
 /// Deno file at or above either one.
 pub(crate) fn quiet_context(cwd: &Path, root: &Path) -> bool {
-    quiet_environment(cwd, root) && [cwd, root].iter().all(|directory| !has_vis_config(directory))
+    quiet_context_with(cwd, root, FirstRun::CiOnly)
+}
+
+/// [`quiet_context`] for a command that is also answered outside CI (see [`FirstRun`]).
+pub(crate) fn quiet_context_with(cwd: &Path, root: &Path, first_run: FirstRun) -> bool {
+    quiet_environment_with(cwd, root, first_run) && [cwd, root].iter().all(|directory| !has_vis_config(directory))
 }
 
 /// [`quiet_context`] without the config check: CI, a non-terminal stderr, no runtime warning about the colour
 /// variables, and no Deno file at or above `cwd` or `root`. A command that reads the config itself asks this one.
 pub(crate) fn quiet_environment(cwd: &Path, root: &Path) -> bool {
-    in_ci() && quiet_streams_and_files(cwd, root)
+    quiet_environment_with(cwd, root, FirstRun::CiOnly)
+}
+
+/// [`quiet_environment`] for a command that is also answered outside CI (see [`FirstRun`]).
+pub(crate) fn quiet_environment_with(cwd: &Path, root: &Path, first_run: FirstRun) -> bool {
+    first_run.allows(root) && quiet_streams_and_files(cwd, root)
 }
 
 /// [`quiet_environment`] without the CI requirement: a non-terminal stderr, no runtime warning about the colour variables,
@@ -280,6 +290,29 @@ const NODE_CONFIG_FILES: [&str; 6] =
 /// 1b: native output without Node's notices). A command that asks this instead of [`in_ci`] runs outside CI too.
 pub(crate) fn first_run_is_quiet(root: &Path) -> bool {
     in_ci() || NODE_CONFIG_FILES.iter().any(|name| root.join(name).exists()) || !io::stdin().is_terminal()
+}
+
+/// How a command stands to the first-run check above, which decides whether the command is also answered outside CI.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum FirstRun {
+    /// The command is answered in CI only.
+    CiOnly,
+    /// Node's first-run check applies to the command: it is answered outside CI where [`first_run_is_quiet`] says Node does not
+    /// stop at a prompt.
+    Checked,
+    /// The command is on the skip list of Node's first-run check (`implode`): nothing is printed or asked outside CI either.
+    Skipped,
+}
+
+impl FirstRun {
+    /// Whether a run of this command in `root` is one the command answers, as far as CI and the first-run check go.
+    pub(crate) fn allows(self, root: &Path) -> bool {
+        match self {
+            Self::CiOnly => in_ci(),
+            Self::Checked => first_run_is_quiet(root),
+            Self::Skipped => true,
+        }
+    }
 }
 
 /// Whether none of the settings that change what Node prints for a run are in the environment: pail's level

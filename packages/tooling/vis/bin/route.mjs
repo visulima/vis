@@ -223,14 +223,14 @@ const cleanMayRunNatively = (platform, environment, args, interactive) => {
     return flags.every((flag) => known.has(flag)) && new Set(flags).size === flags.length;
 };
 
-// Whether `vis implode` can pass the binary's native gate (`reply` in `implode.rs`): any argument list, in a CI context off a
-// terminal. The binary parses the arguments with the tree `manifest.json` describes (`native/cli/src/clap_tree`): `implode` takes
+// Whether `vis implode` can pass the binary's native gate (`reply` in `implode.rs`): any argument list, in CI or not (`implode` is on the skip
+// list of Node's first-run check, so it prints the same outside CI), off a terminal. The binary parses the arguments with the tree `manifest.json` describes (`native/cli/src/clap_tree`): `implode` takes
 // no positional, so an option or word it does not declare is Node's error, printed in Node's words, and `--yes`/`-y` is the
 // answer. It re-checks everything, including the workspace, the home directory and the profiles it would edit, and hands every
 // other shape back to Node before it does anything. It leaves out a colour flag among the arguments (`bin.ts` turns it into
 // `NO_COLOR`, which only Node reads). Windows stays in Node.
 const implodeMayRunNatively = (platform, environment, args, interactive) =>
-    platform !== "win32" && !interactive && inCi(environment) && !nodeWarnsAboutColour(environment) && outputSettingsAreDefault(environment) && !args.some((argument) => isColourFlag(argument));
+    platform !== "win32" && !interactive && !nodeWarnsAboutColour(environment) && outputSettingsAreDefault(environment) && !args.some((argument) => isColourFlag(argument));
 
 // Variables that send `vis run` to Node: the remote cache, the cache location, selection, concurrency,
 // logging. Same list as `NODE_ONLY_VARIABLES` in `native/cli/src/run.rs`; keep them in step. The CI providers'
