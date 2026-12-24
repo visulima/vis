@@ -989,15 +989,11 @@ fn hook_list_uninstall_and_replay_leave_the_rejection_to_node_when_the_output_se
         let args = join(command, &["--frobnicate"]);
         let invocation = args.join(" ");
 
-        if command[0] == "hook" {
-            // Outside CI, off a terminal, Node's error is printed in the same words: it comes before the first-run warning.
-            let outside_ci = scratch.run_without_node(&args, &[("COLUMNS", "80")]);
+        // Outside CI, off a terminal, Node's error is printed in the same words: it comes before the first-run warning.
+        let outside_ci = scratch.run_without_node(&args, &[("COLUMNS", "80")]);
 
-            assert_eq!(stderr(&outside_ci), "Found unknown option \"--frobnicate\"\n", "{invocation}");
-            assert_eq!(outside_ci.status.code(), Some(1), "{invocation}");
-        } else {
-            assert_delegated(&scratch.run_with(&args, &[("COLUMNS", "80")]), &invocation);
-        }
+        assert_eq!(stderr(&outside_ci), "Found unknown option \"--frobnicate\"\n", "{invocation}");
+        assert_eq!(outside_ci.status.code(), Some(1), "{invocation}");
 
         for setting in
             [("NODE_ENV", "test"), ("DEBUG", "1"), ("PAIL_LOG_LEVEL", "error"), ("CEREBRO_OUTPUT_LEVEL", "16")]

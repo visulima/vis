@@ -92,7 +92,10 @@ fn the_binary_answers_outside_ci_as_node_did() {
             .args(&case.args)
             .current_dir(&root)
             .env_clear()
+            // A terminal size, as in the capture: a pail line wraps the same whatever the length of the workspace path.
+            .env("COLUMNS", "200")
             .env("HOME", base.join("h"))
+            .env("LINES", "50")
             .env("PATH", "")
             .env("VIS_NO_UPDATE_CHECK", "1")
             .env("VIS_PARITY_DECLINE", "1")

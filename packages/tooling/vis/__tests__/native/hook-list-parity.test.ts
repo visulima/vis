@@ -299,6 +299,12 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             harness.expectParity(hooks({ "pre-commit": "# a\necho a\n" }, directory), args, {}, "", false);
         });
 
+        it.each(["vis.config.json", "vis.config.ts"])("a run outside CI where the root has a %s is declined, as it is in CI", (config) => {
+            expect.hasAssertions();
+
+            harness.expectDelegation(workspaceFiles({ ".vis/hooks/pre-commit": "# a\necho a\n", [config]: "export default {  };\n" }), [], {}, false);
+        });
+
         it.each([...COLOUR_ENVIRONMENTS, ...DEVELOPER_ENVIRONMENTS])("a run outside CI prints the same in %j", (environment) => {
             expect.hasAssertions();
 

@@ -308,10 +308,10 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             run(workspaceFiles(DISPATCHER), args, installed, {}, false, false);
         });
 
-        it("a run outside CI where the root has a config is declined, as it is in CI", () => {
+        it.each(["vis.config.json", "vis.config.ts"])("a run outside CI where the root has a %s is declined, as it is in CI", (config) => {
             expect.hasAssertions();
 
-            const [, nativeRoot] = harness.pair(workspaceFiles({ ...DISPATCHER, "vis.config.json": "{}\n" }));
+            const [, nativeRoot] = harness.pair(workspaceFiles({ ...DISPATCHER, [config]: "export default {  };\n" }));
 
             prepare(nativeRoot, installed);
 

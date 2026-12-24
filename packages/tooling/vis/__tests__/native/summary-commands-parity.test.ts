@@ -7,8 +7,10 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
-import { COLOUR_ENVIRONMENTS, DELEGATED_COLOUR_ENVIRONMENTS } from "./colour-environments";
+import { COLOUR_ENVIRONMENTS, DELEGATED_COLOUR_ENVIRONMENTS, DEVELOPER_ENVIRONMENTS } from "./colour-environments";
 import { PARITY_DECLINE } from "./parity-decline";
+import { hasPython, runWithTerminalStdin } from "./stdin-terminal";
+import { FIRST_RUN_WARNING } from "./workspace-parity-harness";
 
 /**
  * `vis cache why` and `vis replay` exist twice: the Node handlers (`src/commands/cache/why.ts`,
@@ -78,9 +80,9 @@ const workspaceFor = (name: string): string => {
 };
 
 /** Environment that keeps Node's notices off, in a CI context. */
-const environment = (extra: Record<string, string> = {}): Record<string, string> => {
+const environment = (extra: Record<string, string> = {}, ci = true): Record<string, string> => {
     return {
-        CI: "1",
+        ...(ci ? { CI: "1" } : {}),
         HOME: process.env["HOME"] ?? "",
         PATH: process.env["PATH"] ?? "",
         VIS_NO_UPDATE_CHECK: "1",
@@ -399,6 +401,48 @@ describe.skipIf(process.platform === "win32" || !nodeAddonLoads())("vis cache wh
         expect(native.status).toBe(node.status);
         expect(normalize(native.stdout, root)).toBe(normalize(node.stdout, root));
         expect(normalize(native.stderr, root)).toBe(normalize(node.stderr, root));
+    });
+
+    // `replay` is also answered outside CI, off a terminal, where Node would not stop at its first-run prompt: Node then prints what it prints
+    // in CI plus, for a root with no config, one warning on stderr, which the binary leaves out (plan 025, decision 1b). `cache why` is not
+    // yet, so it stays out of this block.
+    it.each(cases.filter((entry) => entry.command === "replay" && !entry.delegates).map((entry) => [title(entry), entry] as const))("outside CI, prints what Node prints, but for its first-run warning: %s", (_title, entry: Case) => {
+        expect.assertions(3);
+
+        const root = workspaceFor(entry.workspace);
+        const extra = entry.env ?? {};
+        const argv = argvOf(entry);
+        const node = spawnSync(process.execPath, [nodeEntry, ...argv], { cwd: root, encoding: "utf8", env: environment(extra, false) });
+        const native = spawnSync(nativeBinary, argv, { cwd: root, encoding: "utf8", env: environment(extra, false) });
+
+        expect(native.status).toBe(node.status);
+        expect(normalize(native.stdout, root)).toBe(normalize(node.stdout, root));
+        expect(normalize(native.stderr, root)).toBe(normalize(node.stderr, root).replace(FIRST_RUN_WARNING, ""));
+    });
+
+    it.each(DEVELOPER_ENVIRONMENTS)("outside CI, prints what Node prints in %j", (env) => {
+        expect.assertions(3);
+
+        const root = workspaceFor("history");
+        const argv = ["replay", "--task", "app:build"];
+        const node = spawnSync(process.execPath, [nodeEntry, ...argv], { cwd: root, encoding: "utf8", env: environment(env, false) });
+        const native = spawnSync(nativeBinary, argv, { cwd: root, encoding: "utf8", env: environment(env, false) });
+
+        expect(native.status).toBe(node.status);
+        expect(normalize(native.stdout, root)).toBe(normalize(node.stdout, root));
+        expect(normalize(native.stderr, root)).toBe(normalize(node.stderr, root).replace(FIRST_RUN_WARNING, ""));
+    });
+
+    it.skipIf(!hasPython)("outside CI, hands the run to Node when stdin is a terminal, and answers in CI", () => {
+        expect.assertions(3);
+
+        const root = workspaceFor("history");
+        const outside = runWithTerminalStdin([nativeBinary, "replay"], root, environment({}, false));
+        const inCi = runWithTerminalStdin([nativeBinary, "replay"], root, environment());
+
+        expect(outside.status).toBe(70);
+        expect(outside.stdout).toBe("");
+        expect(inCi.status).not.toBe(70);
     });
 
     it.each(cases.filter((entry) => entry.delegates).map((entry) => [title(entry), entry] as const))("hands the call to Node, which prints it: %s", (_title, entry: Case) => {

@@ -19,7 +19,7 @@ use serde_json::value::RawValue;
 
 use crate::cache::entries::{mtime_ms, sorted_entries};
 use crate::js::{is_index_like, MAX_SAFE_INTEGER};
-use crate::node_context::{in_ci, monorepo_root, output_settings_are_default, quiet_context};
+use crate::node_context::{monorepo_root, output_settings_are_default, quiet_context_with, FirstRun};
 use crate::output::Output;
 use crate::pail::{pail_width, Layout, Level};
 use crate::run_summary::{Probe, ProbeId, Summary};
@@ -27,9 +27,9 @@ use crate::text::is_ascii_graphic;
 
 /// The workspace root and pail layout of a run the native path may answer, or `None` when Node has
 /// to: Windows (pail's clock is unix-only there and its paths come from `@visulima/path`), a
-/// context that is not CI, a terminal, a `vis.config`, a Deno file, or a root whose path the Node
+/// context that is not CI (unless `first_run` lets the command answer outside CI too), a terminal, a `vis.config`, a Deno file, or a root whose path the Node
 /// side would normalise differently. `json` runs print raw, so colour does not matter there.
-pub(crate) fn context(args: &[String], json: bool) -> Option<(PathBuf, Layout)> {
+pub(crate) fn context(args: &[String], json: bool, first_run: FirstRun) -> Option<(PathBuf, Layout)> {
     if !cfg!(unix) {
         return None;
     }
@@ -42,7 +42,7 @@ pub(crate) fn context(args: &[String], json: bool) -> Option<(PathBuf, Layout)> 
     let cwd = env::current_dir().ok()?;
     let root = monorepo_root(&cwd)?;
 
-    if !in_ci() || !quiet_context(&cwd, &root) || io::stdout().is_terminal() {
+    if !quiet_context_with(&cwd, &root, first_run) || io::stdout().is_terminal() {
         return None;
     }
 

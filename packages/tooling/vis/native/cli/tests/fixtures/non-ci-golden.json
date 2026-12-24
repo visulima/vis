@@ -175,6 +175,82 @@
     },
     {
       "args": [
+        "replay"
+      ],
+      "files": {},
+      "name": "replay: no run recorded",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 1,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n<TIME> ERROR ......................................................................................................................................................................................\n\nNo previous run summary found. Run a task first to populate `<ROOT>/w/.vis/last-summary.json`.\n",
+        "stdout": ""
+      }
+    },
+    {
+      "args": [
+        "replay",
+        "--format",
+        "json"
+      ],
+      "files": {},
+      "name": "replay: no run recorded, as JSON",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 1,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "{\n  \"error\": \"no-summary\",\n  \"runId\": null\n}\n"
+      }
+    },
+    {
+      "args": [
+        "replay",
+        "--list"
+      ],
+      "files": {},
+      "name": "replay: the list of no runs",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "<TIME> INFO .......................................................................................................................................................................................\n\nNo recorded runs found in <ROOT>/w/.vis/runs/. Run with --summarize to record a run.\n"
+      }
+    },
+    {
+      "args": [
+        "replay",
+        "--task",
+        "app:build"
+      ],
+      "files": {},
+      "name": "replay: a task of no run",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 1,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n<TIME> ERROR ......................................................................................................................................................................................\n\nNo previous run summary found. Run a task first to populate `<ROOT>/w/.vis/last-summary.json`.\n",
+        "stdout": ""
+      }
+    },
+    {
+      "args": [
+        "replay",
+        "--frobnicate"
+      ],
+      "files": {},
+      "name": "replay: an option it does not declare",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 1,
+        "stderr": "Found unknown option \"--frobnicate\"\n",
+        "stdout": ""
+      }
+    },
+    {
+      "args": [
         "implode"
       ],
       "files": {},

@@ -353,11 +353,12 @@ const cacheHashMayRunNatively = (platform, environment, args, interactive) => {
 // `--format`, `--run` and `--task` with a value, `--failed` and `--list`, prints Node's error for an option or word the command
 // does not declare, and hands every other shape back to Node before it does anything (a global option, an odd value). It leaves
 // out what the binary cannot decide: a colour flag among the arguments (`bin.ts` turns it into `NO_COLOR`), and a table in a
-// colour context (the JSON is written raw, so colour does not matter there). Windows stays in Node.
-const replayMayRunNatively = (platform, environment, args, interactive) => {
+// colour context (the JSON is written raw, so colour does not matter there). It answers outside CI too, where Node would not stop at its
+// first-run prompt (`firstRunIsQuiet`). Windows stays in Node.
+const replayMayRunNatively = (platform, environment, args, cwd, interactive, stdinIsTerminal) => {
     const flags = args.slice(1);
 
-    if (platform === "win32" || interactive || !inCi(environment) || !outputSettingsAreDefault(environment) || args.some((argument) => isColourFlag(argument))) {
+    if (platform === "win32" || interactive || !firstRunIsQuiet(environment, cwd, stdinIsTerminal) || !outputSettingsAreDefault(environment) || args.some((argument) => isColourFlag(argument))) {
         return false;
     }
 
@@ -1638,7 +1639,7 @@ const taskWhyMayRunNatively = (platform, environment, args, cwd, interactive, ho
 };
 
 // Whether `vis hook list`, `validate`, `install` and `uninstall` can pass the binary's native gate (`parse` and `answer` in `hook/{list,validate,install,uninstall}.rs`), at the root
-// of a pnpm workspace in a CI context off a terminal. `validate` and `install` take the plain command or one `--hooks-dir` that is a relative path of plain segments the argument
+// of a pnpm workspace off a terminal, in CI (and, for `list` and `uninstall`, outside it too: `firstRunIsQuiet`). `validate` and `install` take the plain command or one `--hooks-dir` that is a relative path of plain segments the argument
 // parser keeps as a string (`install --force` is Node's); `list` and `uninstall` take any argument list (`hookMayRunNatively`). The binary re-checks everything, including the files of
 // the hooks directory and the repository, so this only skips the extra process when it would delegate anyway. Only `hook list` answers on Windows.
 const HOOKS_DIRECTORY_START = /^(?:[A-Z_]|\.[A-Z_])/i;
@@ -2809,7 +2810,7 @@ const NATIVE_SHAPE_GATES = new Map([
         },
     ],
     // A recorded run, a task of it, or the list of runs.
-    ["replay", ({ args, environment, interactive, platform }) => helpOrNative(args, () => replayMayRunNatively(platform, environment, args, interactive))],
+    ["replay", ({ args, cwd, environment, interactive, platform, stdinIsTerminal }) => helpOrNative(args, () => replayMayRunNatively(platform, environment, args, cwd, interactive, stdinIsTerminal))],
     // `run <target>`, answered only when every task is a cache hit; the binary hands every other run to Node.
     ["run", ({ args, cacheMayExist, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => runMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker, cacheMayExist))],
     // The JSON BOM of a pnpm workspace: `--format json`, `--output`, `--focus`, `--include-dev`.

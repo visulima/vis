@@ -62,7 +62,7 @@ pub(crate) fn portable_context_decline_with(first_run: FirstRun) -> Option<&'sta
     [
         (!output_settings_are_default(), "an output setting (NODE_ENV, DEBUG, PAIL_LOG_LEVEL, CEREBRO_*) is set"),
         (io::stdout().is_terminal(), "stdout is a terminal"),
-        (!native_context_with(first_run), "not a CI run at the root of a pnpm workspace with a quiet stderr"),
+        (!native_context_with(first_run), "not a run Node answers quietly (CI, or outside it where `FirstRun` allows) at the root of a pnpm workspace"),
     ]
     .into_iter()
     .find_map(|(declined, reason)| declined.then_some(reason))
@@ -225,8 +225,9 @@ pub(crate) fn workspace_root(cwd: &Path) -> Option<(PathBuf, Manager)> {
 /// Node resolves the workspace root with `@visulima/package`'s search. This crate reproduces it
 /// only for the working directory being the root ([`native_root_is_cwd`]); any other root delegates.
 /// Node also warns about a missing `vis.config` and about Deno files, but only outside CI, and it
-/// prints tips and notices on a terminal. So the native path needs CI, a non-terminal stderr, and no
-/// config or Deno file at or above the working directory.
+/// prints tips and notices on a terminal. So the native path needs CI (or, for a command that is also
+/// answered outside CI, a run [`FirstRun`] allows), a non-terminal stderr, and no config or Deno file
+/// at or above the working directory.
 pub(crate) fn native_context() -> bool {
     native_context_with(FirstRun::CiOnly)
 }

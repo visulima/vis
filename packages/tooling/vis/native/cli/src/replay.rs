@@ -9,7 +9,8 @@
 //!
 //! - the flags above, each at most once, parsed by the tree `manifest.json` describes (see [`crate::clap_tree`]); a
 //!   token `replay` does not declare is Node's error, printed in Node's words (exit 1); the quiet context of
-//!   `cache hash`;
+//!   `cache hash`, in CI or not (outside CI, off a terminal, Node adds only the first-run warning of a root with no
+//!   `vis.config`, which this module leaves out, and asks to create the config when stdin is a terminal, which goes to Node);
 //! - a summary that deserializes into the exact shape below (the fields printed are strings and
 //!   integers a JavaScript number holds exactly, `null` is never read as a missing value);
 //! - table output for printable ASCII only, because the column widths count UTF-16 units;
@@ -22,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cache::flags;
 use crate::cache::format::iso;
+use crate::node_context::FirstRun;
 use crate::output::Output;
 use crate::pail::{Layout, Level};
 use crate::run_summary::{summary_path, Probe, ProbeId};
@@ -422,7 +424,7 @@ fn list(request: &Request, root: &Path, layout: Layout) -> Option<Output> {
 /// Runs the native path, or `None` to delegate. Reads the context first and prints nothing.
 fn native(args: &[String]) -> Option<Output> {
     let (request, rejection) = parse(args)?;
-    let (root, layout) = context(args, request.json)?;
+    let (root, layout) = context(args, request.json, FirstRun::Checked)?;
 
     if let Some(text) = rejection {
         return Some(Output { stdout: String::new(), stderr: format!("{text}\n"), exit_code: 1 });

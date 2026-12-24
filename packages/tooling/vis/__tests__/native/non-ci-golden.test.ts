@@ -60,6 +60,11 @@ const input: Omit<Case, "expected">[] = [
     { args: ["hook", "list", "--hooks-dir", "hooks"], files: { "hooks/commit-msg": "#!/bin/sh\necho check\n" }, name: "hook list: another hooks directory", native: true },
     { args: ["hook", "list", "--frobnicate"], files: {}, name: "hook list: an option it does not declare", native: true },
     { args: ["hook", "uninstall"], files: {}, name: "hook uninstall: no custom hooks path", native: true },
+    { args: ["replay"], files: {}, name: "replay: no run recorded", native: true },
+    { args: ["replay", "--format", "json"], files: {}, name: "replay: no run recorded, as JSON", native: true },
+    { args: ["replay", "--list"], files: {}, name: "replay: the list of no runs", native: true },
+    { args: ["replay", "--task", "app:build"], files: {}, name: "replay: a task of no run", native: true },
+    { args: ["replay", "--frobnicate"], files: {}, name: "replay: an option it does not declare", native: true },
     { args: ["implode"], files: {}, name: "implode: nothing installed", native: true },
     { args: ["implode", "--yes"], files: {}, name: "implode: nothing installed, with --yes", native: true },
     { args: ["implode", "--yes"], files: {}, home: IMPLODE_HOME, name: "implode: ~/.vis removed and a profile cleaned", native: true, written: ["~/.vis/bin/vis", "~/.zshrc", "~/.bashrc"] },
@@ -90,7 +95,8 @@ const capture = (item: Omit<Case, "expected">): Case => {
         const result = spawnSync(process.execPath, [nodeEntry, ...item.args], {
             cwd: workspace,
             encoding: "utf8",
-            env: { HOME: join(base, "h"), PATH: process.env["PATH"] ?? "", VIS_NO_UPDATE_CHECK: "1", ...item.env },
+            // A terminal size, so a pail line wraps the same whatever the length of the workspace path (`/tmp` on one system, `/private/tmp` on another).
+            env: { COLUMNS: "200", HOME: join(base, "h"), LINES: "50", PATH: process.env["PATH"] ?? "", VIS_NO_UPDATE_CHECK: "1", ...item.env },
         });
         const files: Record<string, string | null> = {};
 

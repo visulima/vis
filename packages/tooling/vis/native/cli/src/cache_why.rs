@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cache_hash::{parse, Request};
 use crate::js::PROTOTYPE_NAMES;
+use crate::node_context::FirstRun;
 use crate::output::Output;
 use crate::pail::{Layout, Level};
 use crate::run_summary::{summary_path, Details, Probe, ProbeId, Summary, Task};
@@ -479,7 +480,7 @@ fn answer(request: &Request, summary: Option<Summary>, root: &Path, layout: Layo
 /// Runs the native path, or `None` to delegate. Reads the context first and prints nothing.
 fn native(args: &[String]) -> Option<Output> {
     let request = parse("why", args)?;
-    let (root, layout) = context(args, request.json)?;
+    let (root, layout) = context(args, request.json, FirstRun::CiOnly)?;
     let summary = load_summary::<Summary>(&summary_path(&root, request.run.as_deref()))?;
 
     answer(&request, summary, &root, layout)
