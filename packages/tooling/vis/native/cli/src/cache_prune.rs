@@ -236,7 +236,7 @@ fn size(value: &str) -> Option<f64> {
 /// prints for a token the command does not declare. `None` for a shape that is Node's.
 fn parse(args: &[String]) -> Option<(Request, Option<String>)> {
     let Arguments { parsed, rejection } =
-        flags::parse("prune", args, &[], &["cache-dir", "scope", "keep-last", "max-age-days", "max-size"])?;
+        flags::parse("prune", args, &[], &["cache-dir", "scope", "keep-last", "max-age-days", "max-size"], None)?;
     let request = Request {
         cache_dir: parsed.value("cache-dir").map(str::to_owned),
         scope: Scope::from_flag(parsed.value("scope"))?,

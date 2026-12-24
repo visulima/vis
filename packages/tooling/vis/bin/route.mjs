@@ -319,24 +319,21 @@ const runMayRunNatively = (platform, environment, args, cwd, interactive, holdsM
 const listMayRunNatively = (platform, environment, args, interactive) =>
     !interactive && inCi(environment) && !nodeWarnsAboutColour(environment) && outputSettingsAreDefault(environment) && colourIsDecidable(environment, args);
 
-// Whether `vis cache hash` can pass the binary's native gate (`native` in `cache_hash.rs`). The
-// binary re-checks the context and every shape (one task id, `--format json|table`, `--run <id>`),
-// so this only skips the extra process for a call that would be delegated anyway: no task id, a
-// flag the binary does not know, or a table in a colour context the binary cannot decide (the JSON is written
-// raw, so colour does not matter there). It stays in Node on Windows
-// (pail's clock is unix-only there).
-const CACHE_HASH_FLAG = /^--(?:format|run)(?:=.*)?$/;
-
+// Whether `vis cache hash` and `vis cache why` can pass the binary's native gate (`native` in `cache_hash.rs` and `cache_why.rs`):
+// any argument list, in a CI context off a terminal. The binary parses the arguments with the tree `manifest.json` describes
+// (`native/cli/src/clap_tree`) and answers one task id with `--format json|table` and `--run <id>`. Both commands take a
+// positional, so a token they do not declare is their handler's: the binary hands every other shape back to Node, before it
+// does anything. It leaves out a table in a colour context it cannot decide (the JSON is written raw, so colour does not matter
+// there), and stays in Node on Windows (pail's clock is unix-only there).
 const cacheHashAsksForJson = (flags) => flags.includes("--format=json") || flags.some((flag, index) => flag === "--format" && flags[index + 1] === "json");
 
 const cacheHashMayRunNatively = (platform, environment, args, interactive) => {
-    const flags = args.slice(2);
-
-    if (platform === "win32" || interactive || !inCi(environment) || !outputSettingsAreDefault(environment) || flags.length === 0 || !flags.every((token) => !token.startsWith("-") || CACHE_HASH_FLAG.test(token))) {
+    if (platform === "win32" || interactive || !inCi(environment) || !outputSettingsAreDefault(environment)) {
         return false;
     }
 
-    return cacheHashAsksForJson(flags) || pailOutputIsDecidable(environment, args);
+    // `bin.ts` turns a colour flag into `NO_COLOR`, which only Node reads, whatever the format.
+    return !args.some((argument) => isColourFlag(argument)) && (cacheHashAsksForJson(args.slice(2)) || pailOutputIsDecidable(environment, args));
 };
 
 // Whether `vis replay` can pass the binary's native gate (`parse` and `native` in `replay.rs`): `--format`, `--run` and

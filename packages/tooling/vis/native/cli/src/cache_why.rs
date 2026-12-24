@@ -478,7 +478,7 @@ fn answer(request: &Request, summary: Option<Summary>, root: &Path, layout: Layo
 
 /// Runs the native path, or `None` to delegate. Reads the context first and prints nothing.
 fn native(args: &[String]) -> Option<Output> {
-    let request = parse(args)?;
+    let request = parse("why", args)?;
     let (root, layout) = context(args, request.json)?;
     let summary = load_summary::<Summary>(&summary_path(&root, request.run.as_deref()))?;
 

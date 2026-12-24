@@ -1,4 +1,4 @@
-//! The flag syntax the native cache commands accept. The subcommands without a positional are parsed by the tree that
+//! The flag syntax the native cache commands accept. `cache clean`, `prune`, `hash` and `why` are parsed by the tree that
 //! `manifest.json` describes (see [`parse`] and [`crate::clap_tree`]); the other commands that read their words with
 //! [`split`] and [`take_value`] accept `--name value` and `--name=value`, each flag once, with a value that does not
 //! start like another flag.
@@ -19,13 +19,20 @@ pub(crate) struct Arguments {
 /// `None` is a hand-over to Node, for everything the native answer does not reproduce:
 ///
 /// - a declared option outside `flags` and `values` (the globals included);
-/// - a value that is empty or starts with a dash, and an option given twice (an array in Node, while the tree keeps
-///   the last one);
+/// - a value or positional word that is empty or starts with a dash, an option given twice (an array in Node, while
+///   the tree keeps the last one), and a `--` (the tree takes what follows it as words, Node reads it differently);
 /// - a shape `clap` rejects and Node accepts (`--type` with no value, `--dry-run=1`), which the tree reports as a
 ///   hand-over.
 ///
-/// `flags` and `values` name options the command declares, so reading them cannot fail.
-pub(crate) fn parse(subcommand: &str, args: &[String], flags: &[&str], values: &[&str]) -> Option<Arguments> {
+/// `flags`, `values` and `positional` name what the command declares, so reading them cannot fail. A command with a
+/// positional is tolerant: a token it does not declare is the handler's, so the run is Node's and never an error.
+pub(crate) fn parse(
+    subcommand: &str,
+    args: &[String],
+    flags: &[&str],
+    values: &[&str],
+    positional: Option<&str>,
+) -> Option<Arguments> {
     if args.get(1).map(String::as_str) != Some(subcommand) {
         return None;
     }
@@ -38,10 +45,16 @@ pub(crate) fn parse(subcommand: &str, args: &[String], flags: &[&str], values: &
         Outcome::Passthrough | Outcome::Decline => return None,
     };
 
-    let declared = |id: &&str| flags.contains(id) || values.contains(id);
+    let words = positional.map_or_else(Vec::new, |name| parsed.positionals(name));
+    let declared = |id: &&str| {
+        flags.contains(id) || values.contains(id) || positional.is_some_and(|name| *id == format!("positional:{name}"))
+    };
+    let plain = |value: &str| !value.is_empty() && !value.starts_with('-');
 
     if !parsed.passed().iter().all(declared)
-        || values.iter().any(|name| parsed.value(name).is_some_and(|value| value.is_empty() || value.starts_with('-')))
+        || (positional.is_some() && tokens.iter().any(|token| token == "--"))
+        || !words.iter().all(|word| plain(word))
+        || values.iter().any(|name| parsed.value(name).is_some_and(|value| !plain(value)))
         || flags.iter().chain(values).any(|name| tokens.iter().filter(|token| names(token, name)).count() > 1)
     {
         return None;

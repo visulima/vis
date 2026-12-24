@@ -131,8 +131,13 @@ fn option(definition: &OptionDef) -> Option<Arg> {
         }
     }
 
+    // A repeated option keeps its last value, the values of a `multiple` one add up. The positional does not override
+    // itself (as `Command::args_override_self` would make it): a second word, with an option between the two, is a
+    // word beyond it, which the command's handler reads.
+    let own = definition.name.clone();
+
     Some(match definition.kind.as_str() {
-        "boolean" => arg.action(ArgAction::SetTrue),
+        "boolean" => arg.action(ArgAction::SetTrue).overrides_with(own),
         "string" | "number" => {
             // A negative number is a value for every option, whatever its type (see the module comment).
             let arg = arg.value_name(definition.name.clone()).allow_negative_numbers(true);
@@ -141,7 +146,7 @@ fn option(definition: &OptionDef) -> Option<Arg> {
                 // Node's `multiple` takes every following word up to the next option.
                 arg.action(ArgAction::Append).num_args(1..)
             } else {
-                arg.action(ArgAction::Set).num_args(1)
+                arg.action(ArgAction::Set).num_args(1).overrides_with(own)
             }
         }
         _ => return None,
@@ -167,8 +172,7 @@ pub(crate) fn build(command: &manifest::Command, globals: &[OptionDef]) -> Optio
     let mut tree = Command::new(command.name.clone())
         .disable_help_flag(true)
         .disable_version_flag(true)
-        .disable_help_subcommand(true)
-        .args_override_self(true);
+        .disable_help_subcommand(true);
 
     let own: Vec<&OptionDef> = command.options.iter().flatten().collect();
     let declared = |name: &str, alias: Option<&str>| {
@@ -206,9 +210,10 @@ fn matches(tree: &Command, tokens: &[String]) -> Result<ArgMatches, clap::Error>
 }
 
 /// What `clap` says of a token the command does not take: one it has no option for, or a word after its positional
-/// is full. Node reads both as tokens it does not know (the second is one more `rawUnknown` entry).
+/// is full (next to it, or with an option between the two). Node reads both as tokens it does not know (the second is
+/// one more `rawUnknown` entry, or one more word of the handler's argument list).
 fn is_extra_token(kind: ErrorKind) -> bool {
-    matches!(kind, ErrorKind::UnknownArgument | ErrorKind::TooManyValues)
+    matches!(kind, ErrorKind::UnknownArgument | ErrorKind::TooManyValues | ErrorKind::ArgumentConflict)
 }
 
 fn is_unknown(result: Result<ArgMatches, clap::Error>) -> bool {

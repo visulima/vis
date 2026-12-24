@@ -30,6 +30,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::cache::dirs::default_task_cache_directory;
+use crate::cache::flags::{self, Arguments};
 use crate::collation::{collate, root_collation};
 use crate::output::Output;
 use crate::pail::{Layout, Level};
@@ -51,44 +52,32 @@ pub(crate) struct Request {
     pub(crate) run: Option<String>,
 }
 
-/// Parses the arguments of `cache hash` (`args[0]` is `cache`, `args[1]` is `hash`) the way cerebro
-/// does for this command, or `None` for a shape that is Node's: one task id, and at most one each
-/// of `--format <json|table>` and `--run <id>`, in either spelling.
-pub(crate) fn parse(args: &[String]) -> Option<Request> {
-    let mut task_id: Option<&str> = None;
-    let mut format: Option<&str> = None;
-    let mut run: Option<&str> = None;
-    let mut tokens = args.iter().skip(2).map(String::as_str);
+/// Parses the arguments of `cache hash` or `cache why` (`args[0]` is `cache`, `args[1]` the subcommand) with the tree
+/// `manifest.json` describes, or `None` for a shape that is Node's: one task id, and at most one each of
+/// `--format <json|table>` and `--run <id>`, in either spelling. The command has a positional, so a token it does not
+/// declare is its handler's and Node answers the run.
+pub(crate) fn parse(subcommand: &str, args: &[String]) -> Option<Request> {
+    let Arguments { parsed, rejection: None } =
+        flags::parse(subcommand, args, &[], &["format", "run"], Some("taskId"))?
+    else {
+        return None;
+    };
 
-    while let Some(token) = tokens.next() {
-        let (slot, value) = match token {
-            "--format" => (&mut format, tokens.next()?),
-            "--run" => (&mut run, tokens.next()?),
-            _ if token.starts_with("--format=") => (&mut format, &token["--format=".len()..]),
-            _ if token.starts_with("--run=") => (&mut run, &token["--run=".len()..]),
-            _ if token.starts_with('-') => return None,
-            _ => (&mut task_id, token),
-        };
-
-        // A value that looks like a flag is cerebro's to interpret.
-        if slot.is_some() || value.starts_with('-') {
-            return None;
-        }
-
-        *slot = Some(value);
-    }
-
-    let json = match format {
+    let json = match parsed.value("format") {
         None | Some("table") => false,
         Some("json") => true,
         Some(_) => return None,
     };
 
+    let run = parsed.value("run");
+
     if run.is_some_and(|id| !valid_run_id(id)) {
         return None;
     }
 
-    Some(Request { task_id: task_id.filter(|id| !id.is_empty())?.to_owned(), json, run: run.map(str::to_owned) })
+    let [task_id] = parsed.positionals("taskId")[..] else { return None };
+
+    Some(Request { task_id: task_id.to_owned(), json, run: run.map(str::to_owned) })
 }
 
 #[derive(Serialize)]
@@ -295,7 +284,7 @@ fn answer(request: &Request, summary: Option<Summary>, root: &Path, layout: Layo
 
 /// Runs the native path, or `None` to delegate. Reads the context first and prints nothing.
 fn native(args: &[String]) -> Option<Output> {
-    let request = parse(args)?;
+    let request = parse("hash", args)?;
     let (root, layout) = context(args, request.json)?;
     let summary = load_summary::<Summary>(&summary_path(&root, request.run.as_deref()))?;
 
@@ -330,15 +319,15 @@ mod tests {
 
     #[test]
     fn parses_the_shapes_it_answers() {
-        assert_eq!(parse(&argv(&["cache", "hash", "a:b"])), request("a:b", false, None));
-        assert_eq!(parse(&argv(&["cache", "hash", "a:b", "--format", "json"])), request("a:b", true, None));
-        assert_eq!(parse(&argv(&["cache", "hash", "--format=json", "a:b"])), request("a:b", true, None));
+        assert_eq!(parse("hash", &argv(&["cache", "hash", "a:b"])), request("a:b", false, None));
+        assert_eq!(parse("hash", &argv(&["cache", "hash", "a:b", "--format", "json"])), request("a:b", true, None));
+        assert_eq!(parse("hash", &argv(&["cache", "hash", "--format=json", "a:b"])), request("a:b", true, None));
         assert_eq!(
-            parse(&argv(&["cache", "hash", "--format", "table", "a:b", "--run", "r-1.2_x"])),
+            parse("hash", &argv(&["cache", "hash", "--format", "table", "a:b", "--run", "r-1.2_x"])),
             request("a:b", false, Some("r-1.2_x"))
         );
         assert_eq!(
-            parse(&argv(&["cache", "hash", "a:b", "--run=2026-11-22T07-37-56-589Z_x"])),
+            parse("hash", &argv(&["cache", "hash", "a:b", "--run=2026-11-22T07-37-56-589Z_x"])),
             request("a:b", false, Some("2026-11-22T07-37-56-589Z_x"))
         );
     }
@@ -362,9 +351,28 @@ mod tests {
             &["cache", "hash", "a:b", "-v"],
             &["cache", "hash", "a:b", "--help"],
             &["cache", "hash", ""],
+            &["cache", "hash", "--", "a:b"],
+            &["cache", "hash", "a:b", "--"],
+            &["cache", "hash", "-5"],
+            &["cache", "hash", "a:b", "--format="],
+            &["cache", "hash", "a:b", "--run="],
+            &["cache", "hash", "a:b", "--run=1", "--run=2"],
+            &["cache", "hash", "a:b", "--frobnicate"],
+            &["cache", "hash", "--frobnicate", "a:b"],
+            &["cache", "hash", "a:b", "--cwd", "."],
+            &["cache", "hash", "a:b", "--debug"],
+            &["cache", "hash", "a:b", "--no-color"],
+            &["cache", "hash", "a:b", "--run", "--format", "json"],
         ] {
-            assert_eq!(parse(&argv(shape)), None, "{shape:?}");
+            assert_eq!(parse("hash", &argv(shape)), None, "{shape:?}");
         }
+    }
+
+    #[test]
+    fn a_subcommand_reads_only_its_own_words() {
+        assert!(parse("why", &argv(&["cache", "why", "a:b"])).is_some());
+        assert_eq!(parse("why", &argv(&["cache", "hash", "a:b"])), None);
+        assert_eq!(parse("hash", &argv(&["cache", "why", "a:b"])), None);
     }
 
     #[test]

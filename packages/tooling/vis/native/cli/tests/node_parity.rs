@@ -767,3 +767,55 @@ fn cache_clean_and_prune_leave_the_rejection_to_node_outside_the_context_they_an
         assert_delegated(&scratch.run_with(&flagged, &[("CI", "1"), ("COLUMNS", "80")]), &flagged.join(" "));
     }
 }
+
+// ---- `vis cache hash` and `vis cache why` ---------------------------------------------------
+
+#[test]
+fn cache_hash_and_why_hand_a_token_they_do_not_declare_to_node() {
+    let shapes: [&[&str]; 14] = [
+        &["app:build", "--format=json", "app:other"],
+        &["app:build", "--format", "json", "app:other"],
+        &["app:build", "--frobnicate"],
+        &["--frobnicate", "app:build"],
+        &["app:build", "--formt", "json"],
+        &["app:build", "extra"],
+        &["app:build", "--format"],
+        &["app:build", "--run="],
+        &["app:build", "--run", "1", "--run", "2"],
+        &["--", "app:build"],
+        &["-5"],
+        &["app:build", "--cwd", "."],
+        &["app:build", "--debug"],
+        &[],
+    ];
+
+    for command in ["hash", "why"] {
+        for shape in shapes {
+            let scratch = pnpm_root("cache-tolerant");
+            let args: Vec<&str> = ["cache", command].into_iter().chain(shape.iter().copied()).collect();
+            let output = scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80")]);
+
+            assert_delegated(&output, &args.join(" "));
+            assert_eq!(stderr(&output), "", "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn cache_hash_and_why_leave_an_unknown_token_to_node_outside_the_context_they_answer_in() {
+    for command in ["hash", "why"] {
+        let scratch = pnpm_root("cache-tolerant-context");
+        let args = ["cache", command, "app:build", "--frobnicate"];
+        let invocation = args.join(" ");
+
+        assert_delegated(&scratch.run_with(&args, &[("COLUMNS", "80")]), &invocation);
+        assert_delegated(
+            &scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80"), ("NODE_ENV", "test")]),
+            &invocation,
+        );
+
+        let flagged = ["cache", command, "app:build", "--frobnicate", "--no-color"];
+
+        assert_delegated(&scratch.run_with(&flagged, &[("CI", "1"), ("COLUMNS", "80")]), &flagged.join(" "));
+    }
+}

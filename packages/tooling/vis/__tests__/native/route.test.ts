@@ -1157,6 +1157,48 @@ describe("launcher routing (bin/route.mjs)", () => {
         });
     });
 
+    describe("`vis cache hash` and `vis cache why` gate (cacheHashMayRunNatively)", () => {
+        const ci = { CI: "1" };
+
+        // The binary parses every argument list itself (native/cli/src/clap_tree) and hands what it does not answer back to Node.
+        it.each([
+            [["cache", "hash", "app:build"]],
+            [["cache", "hash", "app:build", "--format", "json"]],
+            [["cache", "hash", "app:build", "--frobnicate"]],
+            [["cache", "hash", "app:build", "--json"]],
+            [["cache", "hash"]],
+            [["cache", "why", "app:build", "--run=r-1"]],
+            [["cache", "why", "app:build", "extra"]],
+            [["cache", "why", "--frobnicate", "app:build"]],
+            [["cache", "why"]],
+        ])("routes `vis %j` in a non-interactive CI context", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(true);
+        });
+
+        // `bin.ts` turns a colour flag into `NO_COLOR`, which only Node reads.
+        it.each([[["cache", "hash", "app:build", "--no-color"]], [["cache", "hash", "app:build", "--frobnicate", "--color"]], [["cache", "why", "app:build", "--no-color"]], [["cache", "hash", "app:build", "--format=json", "--no-color"]], [["cache", "why", "app:build", "--format", "json", "--color"]]])(
+            "keeps `vis %j` in Node",
+            (args: string[]) => {
+                expect.assertions(1);
+
+                expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(false);
+            },
+        );
+
+        it.each([
+            ["outside CI", "linux", {}, false],
+            ["on a terminal", "linux", ci, true],
+            ["on Windows", "win32", ci, false],
+            ["with NODE_ENV=test", "linux", { ...ci, NODE_ENV: "test" }, false],
+        ])("keeps `vis cache hash app:build --frobnicate` in Node %s", (_label: string, platform: string, environment: Record<string, string>, interactive: boolean) => {
+            expect.assertions(1);
+
+            expect(routesToNative(["cache", "hash", "app:build", "--frobnicate"], platform, environment, "/work/app", interactive)).toBe(false);
+        });
+    });
+
     // The binary decides pail's colour itself (`piped_colour_level` in term.rs, the same rules as Node's detection) and prints
     // the codes Node prints, so a colour environment no longer keeps a command in Node. What it cannot decide stays there.
     describe("colour environments", () => {

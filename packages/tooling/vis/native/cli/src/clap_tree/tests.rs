@@ -605,3 +605,25 @@ fn a_variadic_positional_takes_every_word_before_the_first_unknown_token() {
     assert!(parsed.positionals("template").is_empty());
     assert!(parsed.flag("list"));
 }
+
+#[test]
+fn a_second_word_after_an_option_does_not_replace_the_positional() {
+    let probe = command(
+        r#"{"name":"probe","argument":{"name":"target","type":"string"},"passthrough":true,"options":[{"name":"format","type":"string"},{"name":"json","type":"boolean"},{"name":"tag","type":"string","multiple":true}]}"#,
+    );
+
+    assert_eq!(parsed(&probe, &["a", "--json"]).positionals("target"), ["a"]);
+    assert!(passes_through(&probe, &["a", "b"]));
+    assert!(passes_through(&probe, &["a", "--json", "b"]));
+    assert!(passes_through(&probe, &["a", "--format=json", "b"]));
+    assert!(passes_through(&probe, &["a", "--format", "json", "b"]));
+    // A repeated option keeps its last value; the values of a `multiple` one add up.
+    assert_eq!(parsed(&probe, &["a", "--format=json", "--format=table"]).value("format"), Some("table"));
+
+    let all = |tokens: &[&str]| -> Vec<String> {
+        parsed(&probe, tokens).0.get_many::<String>("tag").unwrap().cloned().collect()
+    };
+
+    assert_eq!(all(&["--tag", "a", "--tag", "b"]), ["a", "b"]);
+    assert_eq!(all(&["--tag", "a", "b", "--json", "--tag", "c"]), ["a", "b", "c"]);
+}

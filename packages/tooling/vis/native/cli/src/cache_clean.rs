@@ -128,7 +128,8 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
 /// Parses the arguments after `cache clean` with the tree `manifest.json` describes: the request, and the lines Node
 /// prints for a token the command does not declare. `None` for a shape that is Node's.
 fn parse(args: &[String]) -> Option<(Request, Option<String>)> {
-    let Arguments { parsed, rejection } = flags::parse("clean", args, &["dry-run", "force"], &["cache-dir", "type"])?;
+    let Arguments { parsed, rejection } =
+        flags::parse("clean", args, &["dry-run", "force"], &["cache-dir", "type"], None)?;
     let request = Request {
         cache_dir: parsed.value("cache-dir").map(str::to_owned),
         target: Target::from_flag(parsed.value("type"))?,

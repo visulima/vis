@@ -198,6 +198,19 @@ const cases: Case[] = [
     why(["app:build", "--run", "../x"], { delegates: true }),
     why(["app:build", "--run", ""], { delegates: true }),
     why([], { delegates: true }),
+    // The command has a positional, so a token it does not declare is its handler's, and the binary never judges it.
+    why(["app:build", "--frobnicate"], { delegates: true }),
+    why(["--frobnicate", "app:build"], { delegates: true }),
+    why(["app:build", "--formt", "json"], { delegates: true }),
+    why(["app:build", "--format=json", "app:same"], { delegates: true }),
+    why(["app:build", "--format", "json", "app:same"], { delegates: true }),
+    why(["app:build", "--format"], { delegates: true }),
+    why(["app:build", "--run="], { delegates: true }),
+    why(["--", "app:build"], { delegates: true }),
+    why(["-5"], { delegates: true }),
+    why(["app:build", "--cwd", "."], { delegates: true }),
+    why(["app:build", "--debug"], { delegates: true }),
+    why(["app:build", "--frobnicate", "--no-color"], { delegates: true }),
 
     // replay: the latest run, as a table and as JSON.
     replay([]),

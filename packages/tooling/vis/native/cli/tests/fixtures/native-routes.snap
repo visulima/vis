@@ -1094,8 +1094,10 @@
 ["cache","hash"] => cache hash
 ["cache","hash","--"] => cache hash
 ["cache","hash","--","--help"] => cache hash
+["cache","hash","--","app:build"] => cache hash
 ["cache","hash","--format","json"] => cache hash
 ["cache","hash","--format=json","app:build"] => cache hash
+["cache","hash","--frobnicate","app:build"] => cache hash
 ["cache","hash","--help"] => surface
 ["cache","hash","--no-color","-h"] => surface
 ["cache","hash","--version"] => cache hash
@@ -1103,12 +1105,21 @@
 ["cache","hash","-h"] => surface
 ["cache","hash","app:build"] => cache hash
 ["cache","hash","app:build","--color"] => cache hash
+["cache","hash","app:build","--cwd","."] => cache hash
+["cache","hash","app:build","--format"] => cache hash
 ["cache","hash","app:build","--format","json"] => cache hash
 ["cache","hash","app:build","--format=JSON"] => cache hash
+["cache","hash","app:build","--format=json","--no-color"] => cache hash
+["cache","hash","app:build","--format=json","app:other"] => cache hash
+["cache","hash","app:build","--formt","json"] => cache hash
+["cache","hash","app:build","--frobnicate"] => cache hash
+["cache","hash","app:build","--frobnicate","--no-color"] => cache hash
 ["cache","hash","app:build","--json"] => cache hash
 ["cache","hash","app:build","--no-color"] => cache hash
 ["cache","hash","app:build","--run","../x"] => cache hash
 ["cache","hash","app:build","--run","r-1","--format=table"] => cache hash
+["cache","hash","app:build","--run="] => cache hash
+["cache","hash","app:build","extra"] => cache hash
 ["cache","hash","bloom","status"] => cache hash
 ["cache","hash","bloom","status","--help"] => surface
 ["cache","hash","list"] => cache hash
@@ -1222,20 +1233,31 @@
 ["cache","why"] => cache why
 ["cache","why","--"] => cache why
 ["cache","why","--","--help"] => cache why
+["cache","why","--","app:build"] => cache why
 ["cache","why","--format","json"] => cache why
 ["cache","why","--format=json","app:build"] => cache why
+["cache","why","--frobnicate","app:build"] => cache why
 ["cache","why","--help"] => surface
 ["cache","why","--no-color","-h"] => surface
 ["cache","why","--version"] => cache why
 ["cache","why","--version","--help"] => surface
 ["cache","why","-h"] => surface
 ["cache","why","app:build"] => cache why
+["cache","why","app:build","--cwd","."] => cache why
+["cache","why","app:build","--format"] => cache why
 ["cache","why","app:build","--format","json"] => cache why
+["cache","why","app:build","--format","json","--color"] => cache why
 ["cache","why","app:build","--format=JSON"] => cache why
+["cache","why","app:build","--format=json","app:other"] => cache why
+["cache","why","app:build","--formt","json"] => cache why
+["cache","why","app:build","--frobnicate"] => cache why
+["cache","why","app:build","--frobnicate","--no-color"] => cache why
 ["cache","why","app:build","--json"] => cache why
 ["cache","why","app:build","--no-color"] => cache why
 ["cache","why","app:build","--run","../x"] => cache why
 ["cache","why","app:build","--run","r-1","--format=table"] => cache why
+["cache","why","app:build","--run="] => cache why
+["cache","why","app:build","extra"] => cache why
 ["cache","why","bloom","status"] => cache why
 ["cache","why","bloom","status","--help"] => surface
 ["cache","why","list"] => cache why
@@ -1660,6 +1682,7 @@
 ["docker","lint","-h"] => surface
 ["docker","lint","-x"] => docker lint
 ["docker","lint","123"] => docker lint
+["docker","lint","Dockerfile","--json","b"] => docker lint
 ["docker","lint","a","b"] => docker lint
 ["docker","lint","apps/web/Dockerfile"] => docker lint
 ["docker","lint","bloom","status"] => docker lint
