@@ -62,6 +62,8 @@ mod docker_init;
 mod docker_lint;
 #[cfg(unix)]
 mod docker_prune;
+#[cfg(unix)]
+mod docker_scaffold;
 mod error;
 mod exec;
 mod fs_write;
