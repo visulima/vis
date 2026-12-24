@@ -1012,7 +1012,7 @@ describe("launcher routing (bin/route.mjs)", () => {
         const cwd = "/work/app";
         const ciEnvironment = { CI: "1", PATH: "/usr/bin", VIS_MONOREPO_ROOT: cwd };
         // Directories that hold a root marker. Only `cwd` by default, so the working directory is the root.
-        const route = (args: string[], overrides: Partial<{ cwd: string; environment: Record<string, string>; markers: string[] }> = {}) => {
+        const route = (args: string[], overrides: Partial<{ cwd: string; environment: Record<string, string>; markers: string[]; stdinIsTerminal: boolean }> = {}) => {
             const markedDirectories = new Set(overrides.markers ?? [cwd]);
 
             return routesToNative(
@@ -1022,12 +1022,12 @@ describe("launcher routing (bin/route.mjs)", () => {
                 overrides.cwd ?? cwd,
                 false,
                 (directory: string) => markedDirectories.has(directory),
+                undefined,
+                overrides.stdinIsTerminal ?? false,
             );
         };
 
         it.each([
-            ["CI is 0", { CI: "0", VIS_MONOREPO_ROOT: cwd }],
-            ["CI is false", { CI: "false", VIS_MONOREPO_ROOT: cwd }],
             ["VIS_MONOREPO_ROOT is another directory", { CI: "1", VIS_MONOREPO_ROOT: "/work" }],
             ["FORCE_COLOR and NO_COLOR are both set", { CI: "1", FORCE_COLOR: "1", NO_COLOR: "1", VIS_MONOREPO_ROOT: cwd }],
             ["a PM2 process runs it without CI set", { CONTINUOUS_INTEGRATION: "1", PM2_HOME: "/home/pm2", pm_id: "0", VIS_MONOREPO_ROOT: cwd }],
@@ -1035,6 +1035,20 @@ describe("launcher routing (bin/route.mjs)", () => {
             expect.assertions(1);
 
             expect(route(["ignore"], { environment })).toBe(false);
+        });
+
+        // Outside CI, off a terminal, Node prints what it prints in CI plus one first-run warning on stderr for a root with no config,
+        // which the binary leaves out; with a terminal on stdin Node asks to create the config, which only Node can do.
+        it.each([
+            ["CI is 0", { CI: "0", VIS_MONOREPO_ROOT: cwd }],
+            ["CI is false", { CI: "false", VIS_MONOREPO_ROOT: cwd }],
+            ["CI is unset", { VIS_MONOREPO_ROOT: cwd }],
+        ])("routes `vis ignore` when %s and stdin is not a terminal, and delegates it when stdin is one", (_label: string, environment: Record<string, string>) => {
+            expect.assertions(3);
+
+            expect(route(["ignore"], { environment })).toBe(true);
+            expect(route(["ignore"], { environment, stdinIsTerminal: true })).toBe(false);
+            expect(route(["ignore"], { environment: { ...environment, CI: "1" }, stdinIsTerminal: true })).toBe(true);
         });
 
         it.each([

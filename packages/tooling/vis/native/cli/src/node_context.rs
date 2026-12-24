@@ -268,6 +268,20 @@ pub(crate) fn in_ci() -> bool {
         .any(|key| env::var_os(key).is_some_and(|value| value != "0" && value != "false"))
 }
 
+/// The config files the Node loader reads (`CONFIG_FILES` in `src/config/config.ts`). `vis.config.json`, which
+/// [`crate::vis_config::NAMES`] lists as well, is not one of them.
+const NODE_CONFIG_FILES: [&str; 6] =
+    ["vis.config.ts", "vis.config.mts", "vis.config.cts", "vis.config.js", "vis.config.mjs", "vis.config.cjs"];
+
+/// Whether Node, started in this context, passes its first-run check without a prompt (`config-loader.ts`): the check is
+/// skipped in CI, and outside CI it asks to create a `vis.config.ts` only when stdin is a terminal and the workspace
+/// `root` holds none. Everything else outside CI prints what a CI run prints, except that a root without a config gets one
+/// warning on stderr ("No vis.config.ts found. Run 'vis init' ..."), which the native commands leave out (plan 025, decision
+/// 1b: native output without Node's notices). A command that asks this instead of [`in_ci`] runs outside CI too.
+pub(crate) fn first_run_is_quiet(root: &Path) -> bool {
+    in_ci() || NODE_CONFIG_FILES.iter().any(|name| root.join(name).exists()) || !io::stdin().is_terminal()
+}
+
 /// Whether none of the settings that change what Node prints for a run are in the environment: pail's level
 /// (`NODE_ENV` of `test` or `debug`, `DEBUG`, `PAIL_LOG_LEVEL`) and cerebro's output level (`CEREBRO_*`). A run with
 /// any of them goes to Node. The launcher keeps the same list in `outputSettingsAreDefault` (`bin/route.mjs`);

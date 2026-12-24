@@ -1131,14 +1131,20 @@ fn ignore_leaves_the_rejection_to_node_outside_the_context_it_answers_in() {
     let args = ["ignore", "--frobnicate"];
     let invocation = args.join(" ");
 
-    assert_delegated(&scratch.run_with(&args, &[("COLUMNS", "80")]), &invocation);
+    // Outside CI, off a terminal, Node's error is printed in the same words: it comes before the first-run warning.
+    let outside_ci = scratch.run_without_node(&args, &[("COLUMNS", "80")]);
+
+    assert_eq!(stderr(&outside_ci), "Found unknown option \"--frobnicate\"\n");
+    assert_eq!(outside_ci.status.code(), Some(1));
 
     for setting in [("NODE_ENV", "test"), ("DEBUG", "1"), ("PAIL_LOG_LEVEL", "error"), ("CEREBRO_OUTPUT_LEVEL", "16")] {
         assert_delegated(&scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80"), setting]), &invocation);
+        assert_delegated(&scratch.run_with(&args, &[("COLUMNS", "80"), setting]), &invocation);
     }
 
     scratch.write("vis.config.ts", "export default {};\n");
     assert_delegated(&scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80")]), &invocation);
+    assert_delegated(&scratch.run_with(&args, &[("COLUMNS", "80")]), &invocation);
 }
 
 // ---- `vis run`, `vis exec` and `vis dlx` read their arguments with the manifest's tree ------

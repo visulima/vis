@@ -56,6 +56,9 @@ struct Case {
     #[serde(rename = "note")]
     _note: Option<String>,
     platform: Option<String>,
+    /// stdin is a terminal: the launcher's half of a case that outside CI would stop at a prompt. The binary cannot be given one.
+    #[serde(default, rename = "stdinIsTerminal")]
+    stdin_is_terminal: bool,
     /// Put an executable `pnpm`, `npm`, `yarn` and `bun` that exit 0 on `PATH`. A command that runs the
     /// package manager natively then answers instead of failing to find one and handing over to Node.
     #[serde(default, rename = "stubPackageManagers")]
@@ -206,9 +209,9 @@ fn binary_routes_match_the_shared_fixture() {
     for (index, case) in fixture.cases.iter().enumerate() {
         // The launcher's platform and terminal rules have no counterpart here: the binary cannot be
         // given a terminal, and on Windows the launcher keeps the call away from it.
-        let Some(expected) =
-            case.binary.filter(|_| case.platform.as_deref().unwrap_or("linux") == "linux" && !case.interactive)
-        else {
+        let Some(expected) = case.binary.filter(|_| {
+            case.platform.as_deref().unwrap_or("linux") == "linux" && !case.interactive && !case.stdin_is_terminal
+        }) else {
             continue;
         };
 

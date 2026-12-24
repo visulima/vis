@@ -1,5 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isatty } from "node:tty";
 
 import { GROUP_LISTINGS } from "./group-listing.mjs";
 
@@ -136,6 +137,18 @@ const rootIsCwd = (cwd, holdsMarker = holdsRootMarker) => {
 // `is-in-ci`: `CI` or `CONTINUOUS_INTEGRATION` set to anything but `0` or `false`.
 const inCi = (environment) => ["CI", "CONTINUOUS_INTEGRATION"].some((key) => environment[key] !== undefined && environment[key] !== "0" && environment[key] !== "false");
 
+// The config files Node loads (`CONFIG_FILES` in `src/config/config.ts`); `vis.config.json` is not one of them.
+const NODE_CONFIG_FILES = ["vis.config.ts", "vis.config.mts", "vis.config.cts", "vis.config.js", "vis.config.mjs", "vis.config.cjs"];
+
+// Whether Node, started in this context, goes through its first-run check without a prompt: in CI it is skipped, and outside CI it
+// prompts to create `vis.config.ts` only when stdin is a terminal and the workspace root holds no config. Without a terminal on
+// stdin and without a config it prints one warning on stderr ("No vis.config.ts found. Run 'vis init' ..."), which the binary leaves
+// out (plan 025, decision 1b); with a config Node prints nothing there. Same rule as `first_run_is_quiet` in
+// `native/cli/src/node_context.rs`; the launcher only knows the working directory, so a config above it is left to the binary.
+// `stdinIsTerminal` is read only for a run outside CI (`isatty(0)` asks the descriptor without opening a stream: `process.stdin` would turn a
+// piped stdin non-blocking for the commands the launcher runs in its own process, `x` among them); a caller that knows passes it.
+const firstRunIsQuiet = (environment, cwd, stdinIsTerminal) => inCi(environment) || !(stdinIsTerminal ?? isatty(0)) || NODE_CONFIG_FILES.some((name) => existsSync(join(cwd, name)));
+
 // The variables that change how Node's `fetch` reaches a server or whom it trusts, or that the native HTTP client reads
 // differently: the proxy variables and Node's switch for reading them, the CA files, and the Node options. The binary keeps
 // the same list in `NETWORK_VARIABLES` (`http/node_fetch.rs`); the shared cases of `native/cli/tests/fixtures/routing.json` run
@@ -172,13 +185,15 @@ const cwdIsRoot = (environment, cwd, holdsMarker) => {
 
 // Whether `vis ignore` can pass the binary's native gate (`native_context` in `ignore.rs`). The
 // binary re-checks everything; this only skips the extra process when it would delegate anyway.
-// It never answers `ignore` on Windows (path handling differs there).
-const ignoreMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) => {
+// It never answers `ignore` on Windows (path handling differs there). It answers in CI and outside it, off a terminal, with
+// no config at all (the binary declines one): outside CI Node then prompts when stdin is a terminal, and otherwise prints
+// the first-run warning, which the binary leaves out (`firstRunIsQuiet`).
+const ignoreMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker, stdinIsTerminal) => {
     if (platform === "win32" || interactive) {
         return false;
     }
 
-    if (!inCi(environment) || !outputSettingsAreDefault(environment)) {
+    if (!firstRunIsQuiet(environment, cwd, stdinIsTerminal) || !outputSettingsAreDefault(environment)) {
         return false;
     }
 
@@ -2718,7 +2733,7 @@ const NATIVE_SHAPE_GATES = new Map([
         },
     ],
     ["i", ({ args, environment, interactive, platform }) => helpOrNative(args, () => installMayRunNatively(platform, environment, args, interactive))],
-    ["ignore", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => ignoreMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
+    ["ignore", ({ args, cwd, environment, holdsMarker, interactive, platform, stdinIsTerminal }) => helpOrNative(args, () => ignoreMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker, stdinIsTerminal))],
     // The self-uninstall: `--yes`, or nothing to remove.
     ["implode", ({ args, environment, interactive, platform }) => helpOrNative(args, () => implodeMayRunNatively(platform, environment, args, interactive))],
     // The `--dry-run` plan and what an import refuses before git (`import.rs`); the import itself runs `git subtree add` and is Node's.
@@ -2898,14 +2913,14 @@ const routesListingOrCompletionToNative = (args, command, subcommand) => {
 
 // The routing of the commands that have their own native shapes: `true` or `false` when the
 // command decides, `undefined` when it is left to the help-surface rule in `routesToNative`.
-const routesCommandToNative = (args, platform, environment, cwd, interactive, holdsMarker = holdsRootMarker, cacheMayExist = taskCacheMayExist) => {
+const routesCommandToNative = (args, platform, environment, cwd, interactive, holdsMarker = holdsRootMarker, cacheMayExist = taskCacheMayExist, stdinIsTerminal = undefined) => {
     const [command = "", subcommand] = args;
 
     if (alwaysNative(command, subcommand, args, environment)) {
         return true;
     }
 
-    const gated = NATIVE_SHAPE_GATES.get(command)?.({ args, cacheMayExist, cwd, environment, holdsMarker, interactive, platform, subcommand });
+    const gated = NATIVE_SHAPE_GATES.get(command)?.({ args, cacheMayExist, cwd, environment, holdsMarker, interactive, platform, stdinIsTerminal, subcommand });
 
     if (gated !== undefined) {
         return gated;
@@ -2924,8 +2939,9 @@ const routesToNative = (
     interactive = Boolean(process.stdout.isTTY || process.stderr.isTTY),
     holdsMarker = holdsRootMarker,
     cacheMayExist = taskCacheMayExist,
+    stdinIsTerminal = undefined,
 ) => {
-    const decided = routesCommandToNative(args, platform, environment, cwd, interactive, holdsMarker, cacheMayExist);
+    const decided = routesCommandToNative(args, platform, environment, cwd, interactive, holdsMarker, cacheMayExist, stdinIsTerminal);
 
     if (decided !== undefined) {
         return decided;

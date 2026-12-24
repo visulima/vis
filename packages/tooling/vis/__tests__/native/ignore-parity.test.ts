@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
-import { COLOUR_ENVIRONMENTS, DELEGATED_COLOUR_ENVIRONMENTS } from "./colour-environments";
+import { COLOUR_ENVIRONMENTS, DELEGATED_COLOUR_ENVIRONMENTS, DEVELOPER_ENVIRONMENTS } from "./colour-environments";
+import { hasPython, runWithTerminalStdin } from "./stdin-terminal";
 
 /**
  * `vis ignore` exists twice: the Node command (`src/commands/ignore/handler.ts`) and the native
@@ -43,6 +44,9 @@ const VARIANTS: string[][] = [
 ];
 
 const IGNORE_FILES = [".dockerignore", ".npmignore", ".slugignore", ".vercelignore"];
+
+/** What Node prints on stderr, outside CI, for a workspace root that has no `vis.config` (`config-loader.ts`). */
+const FIRST_RUN_WARNING = "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n";
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "vis-ignore-parity-")));
 
@@ -190,20 +194,131 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         expect(ignoreFilesIn(nativeDirectory)[".dockerignore"]).toContain("# Added by vis ignore");
     }, 60_000);
 
-    it("delegates outside CI and matches Node's stdout and exit status", () => {
-        expect.assertions(2);
+    // Outside CI, with stdin not a terminal (the runs here have a pipe), Node prints what it prints in CI plus, for a root without a
+    // config, one warning on stderr. The binary answers and leaves that warning out (plan 025, decision 1b).
+    describe("outside CI", () => {
+        const missingEntry = (): string => join(scratch, "missing-entry.js");
 
-        const directory = copyFixture("empty-project");
-        const native = run(binary as string, ["ignore"], directory, {
-            VIS_FALLBACK_ENTRY: nodeEntry,
-            VIS_MONOREPO_ROOT: directory,
-            VIS_NODE: process.execPath,
-        });
-        const node = run(process.execPath, [nodeEntry, "ignore"], directory, { VIS_MONOREPO_ROOT: directory });
+        /** Node's CLI with `CI` unset (and the same `VIS_MONOREPO_ROOT` as the CI runs above). */
+        const nodeOutsideCi = (args: string[], cwd: string, extraEnv: Record<string, string> = {}) => run(process.execPath, [nodeEntry, "ignore", ...args], cwd, { VIS_MONOREPO_ROOT: cwd, ...extraEnv });
 
-        expect(native.status).toBe(node.status);
-        expect(native.stdout).toBe(node.stdout);
-    }, 60_000);
+        /** The binary with `CI` unset and no Node to hand a run to: a run that is not answered natively fails. */
+        const nativeOutsideCi = (args: string[], cwd: string, extraEnv: Record<string, string> = {}) =>
+            run(binary as string, ["ignore", ...args], cwd, { VIS_FALLBACK_ENTRY: missingEntry(), VIS_FALLBACK_ENTRY_OVERRIDE: missingEntry(), ...extraEnv });
+
+        it.each(NATIVE_FIXTURES)("prints what Node prints, but for its first-run warning, for %s", (fixture) => {
+            expect.assertions(21);
+
+            // `--target=bogus` is Node's error, which the binary hands over (and which fails here, with no Node to hand it to).
+            for (const variant of VARIANTS.filter((shape) => shape[0] !== "--target=bogus")) {
+                const nativeDirectory = copyFixture(fixture);
+                const nodeDirectory = copyFixture(fixture);
+                const native = nativeOutsideCi(variant, nativeDirectory);
+                const node = nodeOutsideCi(variant, nodeDirectory);
+
+                expect(native.status).toBe(node.status);
+                expect(native.stdout).toBe(node.stdout);
+                // The only line Node prints that the binary does not: the first-run warning of a root without a config.
+                expect(native.stderr).toBe(node.stderr.replace(FIRST_RUN_WARNING, ""));
+            }
+        }, 120_000);
+
+        it("leaves the files as Node does after the same steps", () => {
+            expect.assertions(2);
+
+            const nativeDirectory = copyFixture("existing-dockerignore");
+            const nodeDirectory = copyFixture("existing-dockerignore");
+
+            for (const step of [["--write"], [], ["--write"], ["--json"]]) {
+                nativeOutsideCi(step, nativeDirectory);
+                nodeOutsideCi(step, nodeDirectory);
+            }
+
+            expect(ignoreFilesIn(nativeDirectory)).toStrictEqual(ignoreFilesIn(nodeDirectory));
+            expect(ignoreFilesIn(nativeDirectory)[".dockerignore"]).toContain("# Added by vis ignore");
+        }, 60_000);
+
+        it("hands a root with a config to Node", () => {
+            expect.assertions(2);
+
+            const configured = (): string => {
+                const directory = copyFixture("empty-project");
+
+                writeFileSync(join(directory, "vis.config.ts"), "export default {  };\n");
+
+                return directory;
+            };
+            const native = nativeOutsideCi([], configured());
+            const delegated = run(binary as string, ["ignore"], configured(), { VIS_FALLBACK_ENTRY: nodeEntry, VIS_NODE: process.execPath });
+
+            expect(native.status).not.toBe(0);
+            expect(delegated.stdout).toBe(run(process.execPath, [nodeEntry, "ignore"], configured(), {}).stdout);
+        }, 60_000);
+
+        // A root marker Node cannot parse is a warning of its own on stderr ("Failed to detect workspace"), which the binary does not print:
+        // it hands the run to Node, in CI and outside it.
+        it.each([["package.json", "{nope"], ["package.json", ""], ["lerna.json", "{nope"]])("hands a root with a malformed %s (%j) to Node, and prints what Node prints", (marker, content) => {
+            expect.assertions(8);
+
+            for (const ci of [true, false]) {
+                const nodeDirectory = copyFixture("empty-project");
+                const nativeDirectory = copyFixture("empty-project");
+
+                writeFileSync(join(nodeDirectory, marker), content);
+                writeFileSync(join(nativeDirectory, marker), content);
+
+                const environment = ci ? { CI: "1" } : {};
+                const declined = run(binary as string, ["ignore", "--json"], nativeDirectory, { ...environment, VIS_FALLBACK_ENTRY: missingEntry(), VIS_FALLBACK_ENTRY_OVERRIDE: missingEntry() });
+                const delegated = run(binary as string, ["ignore", "--json"], nativeDirectory, { ...environment, VIS_FALLBACK_ENTRY: nodeEntry, VIS_NODE: process.execPath });
+                const node = run(process.execPath, [nodeEntry, "ignore", "--json"], nodeDirectory, environment);
+
+                expect(declined.status).not.toBe(0);
+                expect(declined.stdout).toBe("");
+                expect(delegated.stdout).toBe(node.stdout);
+                expect(delegated.stderr.replaceAll(nativeDirectory, nodeDirectory)).toBe(node.stderr);
+            }
+        }, 60_000);
+
+        it.each([...COLOUR_ENVIRONMENTS, ...DEVELOPER_ENVIRONMENTS])("prints what Node prints in the colour environment %j", (colour) => {
+            expect.assertions(12);
+
+            for (const variant of [[], ["--target", "npm"], ["--json"]]) {
+                const native = nativeOutsideCi(variant, copyFixture("existing-dockerignore"), colour);
+                const node = nodeOutsideCi(variant, copyFixture("existing-dockerignore"), colour);
+
+                expect(native.status).toBe(node.status);
+                expect(native.stdout).toBe(node.stdout);
+                expect(native.stderr).toBe(node.stderr.replace(FIRST_RUN_WARNING, ""));
+                expect(native.status).toBe(0);
+            }
+        }, 60_000);
+
+        // Outside CI Node asks to create a config when stdin is a terminal and the root has none: only Node can do that. The binary
+        // is told to decline silently (exit 70) instead of handing over, so a hand-over shows without starting Node's prompt.
+        it.skipIf(!hasPython)("hands the run to Node when stdin is a terminal, and answers when CI is set", () => {
+            expect.assertions(4);
+
+            const environment = { HOME: process.env["HOME"] ?? "", PATH: process.env["PATH"] ?? "", VIS_NO_UPDATE_CHECK: "1", VIS_PARITY_DECLINE: "1" };
+            const outside = runWithTerminalStdin([binary as string, "ignore"], copyFixture("empty-project"), environment);
+            const inCi = runWithTerminalStdin([binary as string, "ignore"], copyFixture("empty-project"), { ...environment, CI: "1" });
+
+            expect(outside.status).toBe(70);
+            expect(outside.stdout).toBe("");
+            expect(inCi.status).toBe(0);
+            expect(inCi.stdout).toBe(nodeRun([], copyFixture("empty-project")).stdout);
+        }, 60_000);
+
+        it("prints Node's error for an undeclared option, without the warning, as Node does", () => {
+            expect.assertions(3);
+
+            const native = nativeOutsideCi(["--frobnicate"], copyFixture("empty-project"));
+            const node = nodeOutsideCi(["--frobnicate"], copyFixture("empty-project"));
+
+            expect(native.status).toBe(1);
+            expect(native.stderr).toBe(node.stderr);
+            expect(node.stderr).not.toContain("No vis.config.ts found");
+        }, 60_000);
+    });
 
     // `ignore` takes no positional, so an option or word it does not declare is Node's error, which the binary prints in
     // Node's words. A missing fallback entry makes a delegated run fail, so every pass here was answered natively.

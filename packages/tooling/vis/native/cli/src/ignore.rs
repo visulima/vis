@@ -7,8 +7,10 @@
 //! `manifest.json` describes (see [`crate::clap_tree`]). `ignore` takes no positional, so an option or word it does not
 //! declare is Node's error, printed here in Node's words (stderr, exit 1) in the same context as an answer.
 //! Anything else (`--cwd`, unknown or invalid targets, non-UTF-8 files), a config or Deno file, a terminal, a colour
-//! flag, and a run outside CI all go to Node via [`crate::process::delegate`]. The dimmed hint of the preview is
-//! coloured when Node's colour detection says so ([`crate::term::piped_colour_level`]).
+//! flag, and a run outside CI that Node would stop at a prompt (stdin is a terminal and there is no config) all go to Node
+//! via [`crate::process::delegate`]. A run outside CI that Node would not stop at is answered without the first-run
+//! warning it prints on stderr ([`first_run_is_quiet`]). The dimmed hint of the preview is coloured when Node's colour
+//! detection says so ([`crate::term::piped_colour_level`]).
 
 use std::collections::HashSet;
 use std::env;
@@ -22,8 +24,11 @@ use crate::cache::flags::{parse_command, Arguments};
 use crate::error::WrapperError;
 use crate::fs_write::{open_for_write, overwrite};
 use crate::js::trim;
-use crate::node_context::{any_ancestor_has, in_ci, native_root_is_cwd, output_settings_are_default, DENO_FILES};
+use crate::node_context::{
+    any_ancestor_has, first_run_is_quiet, native_root_is_cwd, output_settings_are_default, DENO_FILES,
+};
 use crate::output::{write_stdout, write_streams};
+use crate::root_search::read_json;
 use crate::vis_config::has_vis_config;
 
 /// Shared by every target. Order matters: it is the output order.
@@ -132,9 +137,15 @@ fn native_context(cwd: &Path, args: &[String]) -> Option<bool> {
         return None;
     }
 
+    // Node's root search reads these two markers, and a parse failure is its own warning on stderr ("Failed to detect workspace").
+    if ["package.json", "lerna.json"].iter().any(|name| cwd.join(name).exists() && read_json(&cwd.join(name)).is_none())
+    {
+        return None;
+    }
+
     let colour = crate::term::piped_colour_level(args)? > 0;
 
-    (in_ci() && !has_vis_config(cwd) && !any_ancestor_has(cwd, &DENO_FILES)).then_some(colour)
+    (first_run_is_quiet(cwd) && !has_vis_config(cwd) && !any_ancestor_has(cwd, &DENO_FILES)).then_some(colour)
 }
 
 /// Answer the invocation, or delegate to Node. `args` is the lossy view used for parsing;

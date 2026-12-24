@@ -1,0 +1,99 @@
+{
+  "cases": [
+    {
+      "args": [
+        "ignore"
+      ],
+      "files": {},
+      "name": "ignore: the preview of a root with no config",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "# Added by vis ignore\n.git\n.gitattributes\n.gitignore\n.editorconfig\n.vscode/\n.idea/\n.DS_Store\n*.md\nLICENSE*\nLICENCE*\nCHANGELOG*\nCONTRIBUTING*\nAUTHORS*\ndocs/\ndoc/\nexamples/\nexample/\n.github/\n.gitlab-ci.yml\n.circleci/\nappveyor.yml\n.eslintrc*\neslint.config.*\n.prettierrc*\nprettier.config.*\n*.log\nnpm-debug.log*\n*.d.ts\n*.map\n*.flow\ntsconfig*.json\n__tests__/\n__mocks__/\ntest/\ntests/\n*.test.*\n*.spec.*\ncoverage/\n.nyc_output/\nnode_modules\n.vis/\nDockerfile*\n.dockerignore\n(43 new pattern(s); re-run with --write to save .dockerignore)\n"
+      }
+    },
+    {
+      "args": [
+        "ignore",
+        "--json"
+      ],
+      "files": {},
+      "name": "ignore: the JSON of a root with no config",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "{\n  \"added\": [\n    \".git\",\n    \".gitattributes\",\n    \".gitignore\",\n    \".editorconfig\",\n    \".vscode/\",\n    \".idea/\",\n    \".DS_Store\",\n    \"*.md\",\n    \"LICENSE*\",\n    \"LICENCE*\",\n    \"CHANGELOG*\",\n    \"CONTRIBUTING*\",\n    \"AUTHORS*\",\n    \"docs/\",\n    \"doc/\",\n    \"examples/\",\n    \"example/\",\n    \".github/\",\n    \".gitlab-ci.yml\",\n    \".circleci/\",\n    \"appveyor.yml\",\n    \".eslintrc*\",\n    \"eslint.config.*\",\n    \".prettierrc*\",\n    \"prettier.config.*\",\n    \"*.log\",\n    \"npm-debug.log*\",\n    \"*.d.ts\",\n    \"*.map\",\n    \"*.flow\",\n    \"tsconfig*.json\",\n    \"__tests__/\",\n    \"__mocks__/\",\n    \"test/\",\n    \"tests/\",\n    \"*.test.*\",\n    \"*.spec.*\",\n    \"coverage/\",\n    \".nyc_output/\",\n    \"node_modules\",\n    \".vis/\",\n    \"Dockerfile*\",\n    \".dockerignore\"\n  ],\n  \"file\": \".dockerignore\",\n  \"target\": \"docker\"\n}\n"
+      }
+    },
+    {
+      "args": [
+        "ignore",
+        "--target",
+        "npm",
+        "--write"
+      ],
+      "files": {
+        ".npmignore": "dist\n"
+      },
+      "name": "ignore: a write into an existing file",
+      "native": true,
+      "written": [
+        ".npmignore"
+      ],
+      "expected": {
+        "files": {
+          ".npmignore": "dist\n\n# Added by vis ignore\n.git\n.gitattributes\n.gitignore\n.editorconfig\n.vscode/\n.idea/\n.DS_Store\n*.md\nLICENSE*\nLICENCE*\nCHANGELOG*\nCONTRIBUTING*\nAUTHORS*\ndocs/\ndoc/\nexamples/\nexample/\n.github/\n.gitlab-ci.yml\n.circleci/\nappveyor.yml\n.eslintrc*\neslint.config.*\n.prettierrc*\nprettier.config.*\n*.log\nnpm-debug.log*\n*.d.ts\n*.map\n*.flow\ntsconfig*.json\n__tests__/\n__mocks__/\ntest/\ntests/\n*.test.*\n*.spec.*\ncoverage/\n.nyc_output/\n"
+        },
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "Added 39 pattern(s) to .npmignore.\n"
+      }
+    },
+    {
+      "args": [
+        "ignore"
+      ],
+      "env": {
+        "FORCE_COLOR": "1"
+      },
+      "files": {},
+      "name": "ignore: the dimmed hint when colour is forced",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "# Added by vis ignore\n.git\n.gitattributes\n.gitignore\n.editorconfig\n.vscode/\n.idea/\n.DS_Store\n*.md\nLICENSE*\nLICENCE*\nCHANGELOG*\nCONTRIBUTING*\nAUTHORS*\ndocs/\ndoc/\nexamples/\nexample/\n.github/\n.gitlab-ci.yml\n.circleci/\nappveyor.yml\n.eslintrc*\neslint.config.*\n.prettierrc*\nprettier.config.*\n*.log\nnpm-debug.log*\n*.d.ts\n*.map\n*.flow\ntsconfig*.json\n__tests__/\n__mocks__/\ntest/\ntests/\n*.test.*\n*.spec.*\ncoverage/\n.nyc_output/\nnode_modules\n.vis/\nDockerfile*\n.dockerignore\n\u001b[2m(43 new pattern(s); re-run with --write to save .dockerignore)\u001b[22m\n"
+      }
+    },
+    {
+      "args": [
+        "ignore",
+        "--target=bogus"
+      ],
+      "files": {},
+      "name": "ignore: a target only Node judges",
+      "native": false,
+      "written": [
+        ".dockerignore"
+      ],
+      "expected": {
+        "files": {
+          ".dockerignore": null
+        },
+        "status": 1,
+        "stderr": "",
+        "stdout": ""
+      }
+    }
+  ],
+  "workspace": {
+    "package.json": "{\n  \"name\": \"root\",\n  \"private\": true\n}\n",
+    "pnpm-lock.yaml": "lockfileVersion: 9\n",
+    "pnpm-workspace.yaml": "packages:\n  - \"packages/*\"\n"
+  }
+}
