@@ -205,6 +205,8 @@ const PARITY_CASES: ParityCase[] = [
     { args: ["exec", "probe", "007", "1e3", "0x10", "true", "-1", "--1", "a=b", "@scope/pkg", "./rel", "/abs", "~"], label: "words that look like numbers, flags or paths" },
     { args: ["exec", "probe", "--fix", "-p", "--max-warnings=0", "--ext", ".ts,.tsx", "--no-cache", "-x", "--noEmit", "--camelCase"], label: "tool options pass through" },
     { args: ["exec", "--", "probe", "--fix", "src/**/*.ts"], label: "a command after the separator" },
+    { args: ["exec", "probe", "--frobnicate", "src", "-x", "--y=1"], label: "an option the command does not know after the command is the tool's" },
+    { args: ["exec", "--", "probe", "--frobnicate"], label: "an unknown option after a command that follows the separator" },
     { args: ["exec", "--runtime=deno", "probe"], label: "a runtime Node would reject is not looked at for a local command" },
     { args: ["exec", "--runtime=bun", "probe", "a"], label: "the bun runtime is not looked at either" },
     {
@@ -255,6 +257,12 @@ const PARITY_CASES: ParityCase[] = [
 
 /** Shapes that stay with Node, each with the reason in the label. */
 const DELEGATED_CASES: { args: string[]; env?: Record<string, string>; label: string; layout?: Layout }[] = [
+    { args: ["exec", "--frobnicate", "probe"], label: "an option the command does not know before the command" },
+    { args: ["exec", "--recursiv", "probe"], label: "a misspelt option before the command" },
+    { args: ["exec", "-F", "probe"], label: "-F, which takes the command too" },
+    { args: ["exec", "--filter=a", "probe"], label: "--filter=a, which goes on taking words" },
+    { args: ["exec", "-v", "probe"], label: "-v before the command" },
+    { args: ["exec", "--no-color", "probe"], label: "--no-color before the command" },
     { args: ["exec", "probe", "-v"], label: "-v after the command" },
     { args: ["exec", "probe", "-q"], label: "-q after the command" },
     { args: ["exec", "probe", "-rc"], label: "a cluster of short options" },

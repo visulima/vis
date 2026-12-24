@@ -651,3 +651,148 @@ fn a_second_word_after_an_option_does_not_replace_the_positional() {
     assert_eq!(all(&["--tag", "a", "--tag", "b"]), ["a", "b"]);
     assert_eq!(all(&["--tag", "a", "b", "--json", "--tag", "c"]), ["a", "b", "c"]);
 }
+
+/// `parse_trailing` as the `exec` handler reads it: the command, then every word as it stands.
+fn trailing(tokens: &[&str]) -> Outcome {
+    parse_trailing(&["exec"], &words(tokens))
+}
+
+fn trailing_words(tokens: &[&str]) -> Vec<String> {
+    match trailing(tokens) {
+        Outcome::Parsed(found) => found.positionals("command").into_iter().map(str::to_owned).collect(),
+        other => panic!("{tokens:?} did not parse: {other:?}"),
+    }
+}
+
+#[test]
+fn a_trailing_positional_takes_the_command_and_everything_after_it_as_it_stands() {
+    assert_eq!(trailing_words(&["tool"]), ["tool"]);
+    assert_eq!(
+        trailing_words(&["tool", "--fix", "-x", "a & b", "--y=1", "-1"]),
+        ["tool", "--fix", "-x", "a & b", "--y=1", "-1"]
+    );
+    // An option of the command after the command is the program's word here; the caller decides what Node does with it.
+    assert_eq!(trailing_words(&["tool", "-r", "--filter", "a", "--"]), ["tool", "-r", "--filter", "a", "--"]);
+    assert_eq!(trailing_words(&["-r", "-c", "tool", "x"]), ["tool", "x"]);
+    assert_eq!(trailing_words(&["-r", "--", "tool", "--fix"]), ["tool", "--fix"]);
+    assert!(trailing_words(&[]).is_empty());
+    assert!(trailing_words(&["-r"]).is_empty());
+
+    let Outcome::Parsed(found) = trailing(&["-r", "--filter", "a", "--", "tool"]) else { panic!("parses") };
+
+    assert!(found.flag("recursive"));
+    assert_eq!(found.values("filter"), ["a"]);
+    assert_eq!(found.passed(), ["filter", "positional:command", "recursive"]);
+}
+
+#[test]
+fn a_trailing_positional_leaves_what_comes_before_the_command_to_the_usual_rules() {
+    // An option the command does not know before the command is Node's (it reports the missing command).
+    assert!(matches!(trailing(&["--frobnicate", "tool"]), Outcome::Passthrough));
+    assert!(matches!(trailing(&["-z", "tool"]), Outcome::Passthrough));
+    // A shape the two parsers read differently, before the command or as the value of an option that stands before it.
+    for shape in
+        [&["--filter=a", "tool"][..], &["--parallel", "true", "tool"], &["--parallel=1", "tool"], &["-Fjson", "tool"]]
+    {
+        assert!(matches!(trailing(shape), Outcome::Decline | Outcome::Passthrough), "{shape:?}");
+    }
+
+    // The words after the command are the program's: no shape among them is a hand-over here.
+    for shape in [&["tool", "-5abc"][..], &["tool", "--parallel=1"], &["tool", "-Fjson"], &["tool", "--force=x"]] {
+        assert!(matches!(trailing(shape), Outcome::Parsed(_)), "{shape:?}");
+    }
+
+    assert!(matches!(parse_trailing(&["nope"], &words(&["a"])), Outcome::Decline));
+}
+
+#[test]
+fn the_words_node_reads_after_a_command_are_the_options_the_command_and_the_lean_entry_declare() {
+    let reads = |list: &[&str]| names_an_option(&["exec"], &words(list));
+
+    for word in [
+        "-v",
+        "-q",
+        "-h",
+        "-V",
+        "-c",
+        "-r",
+        "-w",
+        "-F",
+        "-rc",
+        "-xv",
+        "-c=1",
+        "--verbose",
+        "--quiet",
+        "--debug",
+        "--help",
+        "--version",
+        "--color",
+        "--no-color",
+        "--runtime",
+        "--runtime=bun",
+        "--filter=a",
+        "--shell-mode",
+        "--recursive",
+        "--parallel",
+        "--reverse",
+        "--workspace-root",
+        "--no-verbose",
+        "--no-recursive",
+        "--no-workspace-root=x",
+    ] {
+        assert!(reads(&[word]), "{word}");
+    }
+
+    for word in [
+        "a & b",
+        "$HOME",
+        "*",
+        "",
+        "-",
+        "--",
+        "-x",
+        "-p",
+        "-fix",
+        "-1",
+        "--fix",
+        "--no-cache",
+        "--Verbose",
+        "--camelCase",
+        "--shellMode",
+        "--verb",
+        "--list=a",
+        "src/**/*.ts",
+        "--flag=value with spaces",
+        "--env-file=x",
+    ] {
+        assert!(!reads(&[word]), "{word}");
+    }
+
+    assert!(reads(&["a", "b", "-v"]));
+    assert!(!reads(&[]));
+    // A command the manifest does not know reads everything.
+    assert!(names_an_option(&["nope"], &words(&["a"])));
+}
+
+#[test]
+fn every_value_of_a_repeated_option_is_known() {
+    let Outcome::Parsed(found) = parse(&["list"], &words(&["--tag", "a", "b", "--json", "--tag", "c"])) else {
+        panic!("parses")
+    };
+
+    assert_eq!(found.values("tag"), ["a", "b", "c"]);
+    assert!(found.values("exclude").is_empty());
+}
+
+#[test]
+fn the_trailing_tree_of_every_command_with_a_positional_is_one_clap_accepts() {
+    let manifest = Manifest::load();
+
+    for command in manifest.commands.iter().filter(|command| command.argument.is_some()) {
+        let globals = if command.lean { &manifest.lean_global_options } else { &manifest.global_options };
+        let mut command = command.clone();
+
+        command.argument.as_mut().unwrap().multiple = true;
+        build_in(&command, globals, true).unwrap().debug_assert();
+    }
+}

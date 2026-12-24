@@ -76,10 +76,10 @@ pub(crate) mod reason {
     /// gap leaves to it.
     pub(crate) const EXEC_LOCAL_BIN_TEXT: &str =
         "an `exec` with text, a `Path` variable or a working directory that Node reads differently";
-    /// A local `.bin` command followed by a word Node's option parser reads (`-v`, `--no-color`, `--`, ...): a
-    /// parity gap.
-    pub(crate) const EXEC_LOCAL_BIN_OPTION: &str =
-        "a local `.bin` command followed by an option word that Node's parser reads";
+    /// An `exec` with an option or word before the command that the command does not know, an option that changes
+    /// what Node prints or sets for the program (`--verbose`, `--no-color`, ...), a value Node's parser reads
+    /// differently, or a word after the command that it reads itself (`-v`, `--no-color`, `--`, ...): a parity gap.
+    pub(crate) const EXEC_OPTION: &str = "an `exec` option or word that Node's parser reads";
     /// A local `.bin` file that cannot be started (no execute bit, a directory, a missing interpreter) or that has
     /// no interpreter line: Node prints its own error, a parity gap.
     pub(crate) const EXEC_LOCAL_BIN_START: &str = "a local `.bin` file that cannot be started";
@@ -376,7 +376,7 @@ mod kind_tests {
             ATTEST_VERIFY_LEAF => Kind::Ruled,
             EXEC_LOCAL_BIN_PLATFORM => Kind::Parity,
             EXEC_LOCAL_BIN_TEXT => Kind::Parity,
-            EXEC_LOCAL_BIN_OPTION => Kind::Parity,
+            EXEC_OPTION => Kind::Parity,
             EXEC_LOCAL_BIN_START => Kind::Parity,
             ADD_SAVE_TYPES => Kind::Ruled,
             INSTALL_LOCKFILE_CHANGES => Kind::Parity,

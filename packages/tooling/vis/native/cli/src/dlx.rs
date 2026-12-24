@@ -19,7 +19,11 @@
 //! - flags: `--no-info`, `-y`/`--yes`, `--offline`, `-s`/`--silent`, `-c`/`--shell-mode`, each at most once, and
 //!   `-p`/`--package <word>` directly followed by another flag (the option takes every word up to the next
 //!   flag, so a package or argument after it would be swallowed). The other words are the package and its
-//!   arguments, none starting with a dash: Node drops an unknown flag and has a `--` of its own;
+//!   arguments, none starting with a dash: Node drops an unknown flag and has a `--` of its own. The arguments are
+//!   read by the tree `manifest.json` describes (see [`crate::clap_tree`], `parse_variadic`: the words before the
+//!   first token it does not know are the package and its arguments, which Node's handler reads as one list). A
+//!   token the tree does not know, a value the two parsers read differently (`--yes=false`, `-s true`), and every
+//!   declared option this module does not reproduce (`--info`, a global option) are Node's, before anything is run;
 //! - installer: what the project's lockfiles say, with nothing in the environment or a `packageManager` pin
 //!   that Node reads (`VIS_INSTALLER`, `VIS_RUNTIME`, `aube` on `PATH`, Corepack).
 //!
@@ -36,6 +40,7 @@ use vis_core::detect::{detect_package_manager, DetectPackageManagerOptions};
 use vis_core::lockfiles::LOCKFILES;
 use vis_core::resolve::{resolve_dlx, DlxOptions, ResolvedCommand};
 
+use crate::clap_tree::{self, Outcome};
 use crate::inspect::{commit, parse_package, CacheAction, Packuments};
 use crate::pm_run::{on_path, ManagerRun};
 
@@ -292,80 +297,78 @@ fn is_registry_spec(package: &str) -> bool {
     !package.strip_prefix('@').unwrap_or(package).contains(':')
 }
 
-/// The flags and words after `dlx`: exact tokens, each flag at most once. Anything else is `None`.
+/// The ids of the options and the positional the tree reports that this module reproduces; any other the command or the
+/// lean entry declares (`--info`, `--verbose`, `--no-color`, ...) is Node's.
+const NATIVE_IDS: [&str; 7] = ["no-info", "offline", "package", "positional:package", "shell-mode", "silent", "yes"];
+
+/// The spellings of the flags this module reproduces, by option: bundles (`-sc`), values (`--yes=false`) and the other
+/// declared flags are Node's. Every one but `--package` is read once.
+const SPELLINGS: [(&str, &[&str]); 6] = [
+    ("no-info", &["--no-info"]),
+    ("yes", &["-y", "--yes"]),
+    ("offline", &["--offline"]),
+    ("silent", &["-s", "--silent"]),
+    ("shell-mode", &["-c", "--shell-mode"]),
+    ("package", &["-p", "--package"]),
+];
+
+/// The option a token spells exactly, as [`SPELLINGS`] has it.
+fn spelled(token: &str) -> Option<&'static str> {
+    SPELLINGS.iter().find(|(_, names)| names.contains(&token)).map(|(option, _)| *option)
+}
+
+/// The flags and words after `dlx`, read with the tree the manifest describes. `None` is a hand-over to Node:
+/// a token the tree does not know, a shape the two parsers read differently, a declared option that is not
+/// reproduced, a flag that is not spelled exactly or is given twice (a repeated boolean reaches Node's handler as a
+/// list), and a `-p` value that is not one plain word directly followed by another flag (the option takes every word
+/// up to the next flag, so what follows would be swallowed).
 fn parse(args: &[String]) -> Option<Flags> {
     if args.first().map(String::as_str) != Some("dlx") {
         return None;
     }
 
-    let mut flags = Flags::default();
-    let mut seen: Vec<&'static str> = Vec::new();
-    let mut index = 1;
+    let tokens = args.get(1..)?;
+    let Outcome::Parsed(found) = clap_tree::parse_variadic(&["dlx"], tokens) else { return None };
 
-    while index < args.len() {
-        let token = args[index].as_str();
-        let key = match token {
-            "--no-info" => {
-                flags.no_info = true;
-                "no-info"
-            }
-            "-y" | "--yes" => {
-                flags.yes = true;
-                "yes"
-            }
-            "--offline" => {
-                flags.offline = true;
-                "offline"
-            }
-            "-s" | "--silent" => {
-                flags.silent = true;
-                "silent"
-            }
-            "-c" | "--shell-mode" => {
-                flags.shell_mode = true;
-                "shell-mode"
-            }
-            "-p" | "--package" => {
-                // The option takes every word up to the next flag: it must be exactly one, then a known flag.
-                let value = args.get(index + 1)?;
-                let after = args.get(index + 2)?;
-
-                if value.is_empty() || value.starts_with('-') || !is_known_flag(after) {
-                    return None;
-                }
-
-                flags.packages.push(value.clone());
-                index += 2;
-
-                continue;
-            }
-            // Any other flag, a bundle like `-sc`, a value like `--yes=false`, `--info`, and `--`.
-            _ if token.starts_with('-') => return None,
-            _ => {
-                flags.words.push(token.to_owned());
-                index += 1;
-
-                continue;
-            }
-        };
-
-        // A repeated boolean reaches Node's handler as a list.
-        if seen.contains(&key) {
-            return None;
-        }
-
-        seen.push(key);
-        index += 1;
+    if !found.passed().iter().all(|id| NATIVE_IDS.contains(id)) {
+        return None;
     }
 
-    (!flags.words.is_empty()).then_some(flags)
-}
+    let mut seen: Vec<&'static str> = Vec::new();
 
-fn is_known_flag(token: &str) -> bool {
-    matches!(
-        token,
-        "--no-info" | "-y" | "--yes" | "--offline" | "-s" | "--silent" | "-c" | "--shell-mode" | "-p" | "--package"
-    )
+    for (index, token) in tokens.iter().enumerate().filter(|(_, token)| token.starts_with('-')) {
+        let option = spelled(token)?;
+
+        if option == "package" {
+            // One plain word, then a flag this module reads.
+            let value = tokens.get(index + 1)?;
+            let after = tokens.get(index + 2)?;
+
+            if value.is_empty() || value.starts_with('-') || spelled(after).is_none() {
+                return None;
+            }
+        } else if seen.contains(&option) {
+            return None;
+        } else {
+            seen.push(option);
+        }
+    }
+
+    let words: Vec<String> = found.positionals("package").into_iter().map(str::to_owned).collect();
+    let packages: Vec<String> = found.values("package").into_iter().map(str::to_owned).collect();
+
+    // `-p` takes every word up to the next flag: one word each, as the loop above checked.
+    let declared = tokens.iter().filter(|token| matches!(token.as_str(), "-p" | "--package")).count();
+
+    (!words.is_empty() && packages.len() == declared).then(|| Flags {
+        no_info: found.flag("no-info"),
+        offline: found.flag("offline"),
+        yes: found.flag("yes"),
+        packages,
+        shell_mode: found.flag("shell-mode"),
+        silent: found.flag("silent"),
+        words,
+    })
 }
 
 #[cfg(test)]
@@ -445,6 +448,40 @@ mod tests {
         assert!(parse(&tokens(&["dlx", "cowsay", "-s", "-s"])).is_none());
         assert!(parse(&tokens(&["dlx", "cowsay", "--silent", "-s"])).is_none());
         assert!(parse(&tokens(&["x", "cowsay"])).is_none());
+    }
+
+    #[test]
+    fn a_token_the_tree_does_not_know_or_this_module_does_not_reproduce_is_node_s() {
+        for shape in [
+            &["--frobnicate", "cowsay"][..],
+            &["cowsay", "--frobnicate"],
+            &["cowsay", "hi", "--frobnicate", "x"],
+            &["--no-info", "--frobnicate", "cowsay", "hi"],
+            &["cowsay", "--verbose"],
+            &["cowsay", "-v"],
+            &["--no-color", "cowsay"],
+            &["--debug", "cowsay"],
+            &["--cwd", ".", "cowsay"],
+            &["cowsay", "-p"],
+            &["cowsay", "-p", "a"],
+            &["--runtime", "node", "cowsay"],
+            &["-s", "true", "cowsay"],
+            &["--silent=true", "cowsay"],
+        ] {
+            let mut args = vec!["dlx".to_owned()];
+
+            args.extend(shape.iter().map(|word| (*word).to_owned()));
+
+            assert!(parse(&args).is_none(), "{shape:?}");
+        }
+    }
+
+    #[test]
+    fn words_around_a_flag_are_one_list_of_the_package_and_its_arguments() {
+        let flags = parse(&tokens(&["dlx", "--no-info", "cowsay", "hi", "-y", "there"])).unwrap();
+
+        assert_eq!(flags.words, ["cowsay", "hi", "there"]);
+        assert!(flags.yes);
     }
 
     #[test]

@@ -1140,3 +1140,121 @@ fn ignore_leaves_the_rejection_to_node_outside_the_context_it_answers_in() {
     scratch.write("vis.config.ts", "export default {};\n");
     assert_delegated(&scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80")]), &invocation);
 }
+
+// ---- `vis run`, `vis exec` and `vis dlx` read their arguments with the manifest's tree ------
+
+/// The run was handed to Node and nothing ran before it: the manager's stub prints on stdout, so any line before the
+/// `NODE:` one would show a child that was started first.
+fn assert_handed_over_before_anything_ran(output: &Output, invocation: &str) {
+    assert_delegated(output, invocation);
+    assert_eq!(stdout(output).trim_end().lines().count(), 1, "something ran first: {}", stdout(output));
+    assert_eq!(stderr(output), "", "{invocation}");
+}
+
+#[test]
+fn exec_hands_over_what_node_reads_before_it_starts_anything() {
+    let shapes: [&[&str]; 14] = [
+        // An option the command does not know before the command: Node reports the missing command.
+        &["exec", "--frobnicate", "eslint"],
+        &["exec", "--recursiv", "eslint"],
+        &["exec", "-z", "eslint", "."],
+        // A `multiple` option takes the command too, with a space or an `=`.
+        &["exec", "-F", "eslint"],
+        &["exec", "--filter=app", "eslint"],
+        &["exec", "-r", "--filter", "eslint"],
+        // A declared option the binary does not reproduce, before the command or after it.
+        &["exec", "-v", "eslint"],
+        &["exec", "--no-color", "eslint"],
+        &["exec", "--debug", "eslint"],
+        &["exec", "eslint", "-v"],
+        &["exec", "eslint", "--no-color", "."],
+        &["exec", "eslint", "--", "."],
+        &["exec", "-r", "eslint", "--filter=a"],
+        &["exec", "--parallel", "true", "eslint"],
+    ];
+
+    for shape in shapes {
+        let scratch = pnpm_root("exec-tree-handover");
+
+        assert_handed_over_before_anything_ran(&scratch.run(shape), &shape.join(" "));
+    }
+}
+
+#[test]
+fn exec_passes_what_follows_the_command_to_the_manager_as_it_stands() {
+    for (shape, printed) in [
+        (&["exec", "eslint", "--fix", "src"][..], "PNPM:exec eslint --fix src\n"),
+        (&["exec", "eslint", "--frobnicate", "-x", "--y=1", "-1"], "PNPM:exec eslint --frobnicate -x --y=1 -1\n"),
+        (&["exec", "--", "eslint", "--fix"], "PNPM:exec eslint --fix\n"),
+        (&["exec", "--", "--help"], "PNPM:exec --help\n"),
+    ] {
+        let scratch = pnpm_root("exec-tree-trailing");
+
+        assert_eq!(stdout(&scratch.run(shape)), printed, "{shape:?}");
+    }
+}
+
+#[test]
+fn dlx_hands_over_what_node_reads_before_it_starts_anything() {
+    let shapes: [&[&str]; 14] = [
+        &["dlx", "--no-info", "--frobnicate", "cowsay", "hi"],
+        &["dlx", "--no-info", "--no-inof", "cowsay"],
+        &["dlx", "--no-info", "cowsay", "--frobnicate"],
+        &["dlx", "--no-info", "cowsay", "hi", "--frobnicate", "bye"],
+        &["dlx", "--no-info", "cowsay", "-x"],
+        &["dlx", "--no-info", "--", "cowsay", "hi"],
+        &["dlx", "--no-info", "cowsay", "--"],
+        &["dlx", "--no-info", "cowsay", "--verbose"],
+        &["dlx", "--no-info", "--no-color", "cowsay"],
+        &["dlx", "--no-info", "cowsay", "--info"],
+        &["dlx", "--no-info", "cowsay", "--yes=false"],
+        &["dlx", "--no-info", "-sc", "echo"],
+        &["dlx", "--no-info", "cowsay", "-s", "-s"],
+        &["dlx", "--no-info", "cowsay", "-p", "x"],
+    ];
+
+    for shape in shapes {
+        let scratch = pnpm_root("dlx-tree-handover");
+        let output = scratch.run_with(shape, &[("CI", "1"), ("COLUMNS", "80")]);
+
+        assert_handed_over_before_anything_ran(&output, &shape.join(" "));
+    }
+}
+
+#[test]
+fn dlx_reads_the_words_around_a_flag_as_one_list() {
+    let scratch = pnpm_root("dlx-tree-words");
+    let output =
+        scratch.run_with(&["dlx", "--no-info", "cowsay", "hi", "-y", "there"], &[("CI", "1"), ("COLUMNS", "80")]);
+
+    assert_eq!(stdout(&output), "PNPM:dlx cowsay hi there\n", "{}", stderr(&output));
+}
+
+#[test]
+fn run_hands_over_what_the_handler_reads_before_it_starts_anything() {
+    let shapes: [&[&str]; 13] = [
+        &["run", "build", "--frobnicate"],
+        &["run", "build", "--no-chache"],
+        &["run", "build", "-x"],
+        &["run", "--frobnicate", "build"],
+        &["run", "build", "--no-cache", "--frobnicate"],
+        &["run", "build", "--", "--reporter=verbose"],
+        &["run", "build", "--"],
+        &["run", "build", "extra"],
+        &["run", "build", "--filter", "app"],
+        &["run", "build", "--verbose"],
+        &["run", "build", "--parallel", "2"],
+        &["run", "build", "--cache"],
+        &["run"],
+    ];
+
+    for shape in shapes {
+        let scratch = pnpm_root("run-tree-handover");
+
+        scratch.write("packages/app/package.json", "{\"name\":\"app\",\"scripts\":{\"build\":\"echo built\"}}");
+
+        let output = scratch.run_with(shape, &[("CI", "1"), ("COLUMNS", "80")]);
+
+        assert_handed_over_before_anything_ran(&output, &shape.join(" "));
+    }
+}

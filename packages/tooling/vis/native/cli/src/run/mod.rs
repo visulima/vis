@@ -51,6 +51,7 @@ use task_runner_core::{lookup_entry, lookup_entry_with_outputs, CacheLookup, Run
 #[cfg(unix)]
 use task_runner_core::{OUTPUTS_ARCHIVE_FILE, OUTPUTS_MANIFEST_FILE};
 
+use crate::clap_tree::{self, Outcome};
 use crate::process::reason;
 
 use crate::collation::{collate, root_collation};
@@ -122,27 +123,48 @@ fn parse_slots(text: &str) -> Option<usize> {
 }
 
 /// Whether the arguments are `run <target>` with a plain target, followed by `--no-cache` and `--parallel=<n>`, each
-/// at most once, in any order.
+/// at most once, in any order. They are read with the tree `manifest.json` describes (see [`crate::clap_tree`]): `run`
+/// takes a positional, so a token the tree does not know (an unknown option, a second word) is Node's handler's, and so
+/// is every declared option this module does not reproduce (`--filter`, `--cache`, a global option), a `--` (the
+/// words after it are the task's) and a shape the two parsers read differently.
 fn parse(args: &[String]) -> Option<Invocation<'_>> {
-    let [command, target, flags @ ..] = args else { return None };
+    let [command, tokens @ ..] = args else { return None };
+    let target = tokens.first()?;
 
-    if command != "run" || !is_target_word(target) {
+    // The target stands first: an option before it is a shape Node's parser reads in its own way.
+    if command != "run" || !is_target_word(target) || tokens.iter().any(|token| token == "--") {
         return None;
     }
 
-    let mut invocation = Invocation { target, no_cache: false, slots: None };
+    let Outcome::Parsed(found) = clap_tree::parse(&["run"], tokens) else { return None };
 
-    for flag in flags {
-        if flag == "--no-cache" && !invocation.no_cache {
-            invocation.no_cache = true;
-        } else {
-            let slots = flag.strip_prefix("--parallel=").filter(|_| invocation.slots.is_none())?;
-
-            invocation.slots = Some(parse_slots(slots)?);
-        }
+    if !found.passed().iter().all(|id| matches!(*id, "no-cache" | "parallel" | "positional:target"))
+        || found.positionals("target") != [target.as_str()]
+    {
+        return None;
     }
 
-    Some(invocation)
+    // Only the two flags, spelled out and given once: a flag and its `--no-` twin override each other in the tree (the
+    // last one wins), which Node refuses; `--parallel 2` and a repeated `--no-cache` (an array in Node) are not read here.
+    let given = |prefix: &str| tokens[1..].iter().filter(|token| token.starts_with(prefix)).count();
+    let no_cache = found.flag("no-cache");
+    let slots = found.value("parallel");
+
+    if !tokens[1..].iter().all(|token| token == "--no-cache" || token.starts_with("--parallel="))
+        || given("--no-cache") != usize::from(no_cache)
+        || given("--parallel") != usize::from(slots.is_some())
+    {
+        return None;
+    }
+
+    Some(Invocation {
+        target,
+        no_cache,
+        slots: match slots {
+            Some(text) => Some(parse_slots(text)?),
+            None => None,
+        },
+    })
 }
 
 /// A name that renders on one line and needs no escaping: printable ASCII, no space, not a flag.
@@ -705,6 +727,24 @@ mod tests {
             &["run", "build", "--parallel=1e1"],
             &["run", "build", "--parallel=100001"],
             &["run", "build", "--cache"],
+            &["run", "build", "--cache", "--no-cache"],
+            &["run", "build", "--no-cache", "--cache"],
+            &["run", "build", "--cache", "--parallel=2", "--no-cache"],
+            &["run", "build", "--frobnicate"],
+            &["run", "build", "--no-chache"],
+            &["run", "build", "-x"],
+            &["run", "build", "--no-cache", "-x"],
+            &["run", "--frobnicate", "build"],
+            &["run", "build", "--filter", "a"],
+            &["run", "build", "-F", "a"],
+            &["run", "build", "--verbose"],
+            &["run", "build", "--cwd", "."],
+            &["run", "build", "--"],
+            &["run", "build", "--", "--reporter=verbose"],
+            &["run", "build", "--no-cache", "--", "x"],
+            &["run", "build", "--no-cache=1"],
+            &["run", "build", "--no-cache", "true"],
+            &["run", "build", "--parallel=2", "--frobnicate"],
             &["list"],
         ] {
             assert_eq!(parse(&argv(shape)), None, "{shape:?}");

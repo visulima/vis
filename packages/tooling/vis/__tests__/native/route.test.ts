@@ -630,15 +630,18 @@ describe("launcher routing (bin/route.mjs)", () => {
             expect(routesToNative(args, "linux", { COLUMNS: "20", FORCE_COLOR: "1" }, "/work/app", false)).toBe(true);
         });
 
+        // Any argument list reaches the binary, which reads it with the manifest's tree and hands what it does not answer to Node
+        // before anything runs: `--info` (the panel Node renders), a missing package, a `--`, an option the command does not know
+        // (Node drops it), a bundle, a repeated flag, a value on a flag, a global option.
         it.each([
-            // `--info` shows the panel on every run, which Node renders.
             [["dlx", "--info", "cowsay"]],
-            // Shapes of the command line.
             [["dlx"]],
             [["dlx", "--no-info"]],
             [["dlx", "--no-info", "cowsay", "--"]],
             [["dlx", "--no-info", "cowsay", "--version"]],
             [["dlx", "--no-info", "cowsay", "-x"]],
+            [["dlx", "--no-info", "cowsay", "--frobnicate"]],
+            [["dlx", "--no-info", "--frobnicate", "cowsay", "hi"]],
             [["dlx", "--no-info", "-sc", "echo"]],
             [["dlx", "--no-info", "cowsay", "-s", "-s"]],
             [["dlx", "--no-info", "-p", "a", "b", "c"]],
@@ -646,7 +649,15 @@ describe("launcher routing (bin/route.mjs)", () => {
             [["dlx", "--no-info", "--package=a", "-c", "x"]],
             [["dlx", "--no-info", "-p", "-c", "x"]],
             [["dlx", "--no-info", "cowsay", "--yes=false"]],
-        ])("keeps `vis %j` in Node", (args: string[]) => {
+            [["dlx", "--no-info", "cowsay", "--verbose"]],
+        ])("routes `vis %j` to the binary, which hands it to Node", (args: string[]) => {
+            expect.assertions(1);
+
+            expect(routesToNative(args, "linux", {}, "/work/app", false)).toBe(true);
+        });
+
+        // `bin.ts` turns a colour flag into `NO_COLOR` for the package, which only Node reads.
+        it.each([[["dlx", "--no-info", "cowsay", "--no-color"]], [["dlx", "--color", "--no-info", "cowsay"]]])("keeps `vis %j` in Node", (args: string[]) => {
             expect.assertions(1);
 
             expect(routesToNative(args, "linux", {}, "/work/app", false)).toBe(false);
@@ -1473,14 +1484,34 @@ describe("launcher routing (bin/route.mjs)", () => {
                 },
             );
 
-            it.each([[["run", "build", "test"]], [["run", "build", "--parallel", "2"]], [["run", "build", "--cache"]], [["run", "--no-cache", "build"]], [["run", "build", "--no-cache", "--parallel=2", "-x"]]])(
-                "keeps `vis %j` in Node",
-                (shape: string[]) => {
-                    expect.assertions(1);
+            // Any argument list reaches the binary, which reads it with the manifest's tree and hands what it does not answer to
+            // Node before it does anything: a second word, an option the command does not know, a declared option it does not
+            // reproduce, task arguments after a `--`.
+            it.each([
+                [["run"]],
+                [["run", "build", "test"]],
+                [["run", "build", "--parallel", "2"]],
+                [["run", "build", "--cache"]],
+                [["run", "--no-cache", "build"]],
+                [["run", "build", "--no-cache", "--parallel=2", "-x"]],
+                [["run", "build", "--frobnicate"]],
+                [["run", "build", "--no-chache"]],
+                [["run", "build", "-x"]],
+                [["run", "build", "--", "--reporter=verbose"]],
+                [["run", "build", "--", "--help"]],
+                [["run", "--filter", "a", "build"]],
+            ])("routes `vis %j` to the binary, which hands it to Node", (shape: string[]) => {
+                expect.assertions(1);
 
-                    expect(routesToNative(shape, "darwin", ci, "/work/app", false, unixRoot, cache)).toBe(false);
-                },
-            );
+                expect(routesToNative(shape, "darwin", ci, "/work/app", false, unixRoot, cache)).toBe(true);
+            });
+
+            // `bin.ts` turns a colour flag into `NO_COLOR`, which only Node reads.
+            it.each([[["run", "build", "--no-color"]], [["run", "build", "--color"]], [["run", "build", "--", "--color"]]])("keeps `vis %j` in Node", (shape: string[]) => {
+                expect.assertions(1);
+
+                expect(routesToNative(shape, "darwin", ci, "/work/app", false, unixRoot, cache)).toBe(false);
+            });
 
             it("keeps a run with a NODE_OPTIONS setting other than the heap sizes in Node", () => {
                 expect.assertions(4);
@@ -1493,11 +1524,15 @@ describe("launcher routing (bin/route.mjs)", () => {
                 expect(run("--max-old-space-size=4096\v")).toBe(false);
             });
 
-            it("keeps the flags in Node on Windows", () => {
-                expect.assertions(2);
+            it("keeps the flags, and every shape but one target, in Node on Windows", () => {
+                expect.assertions(6);
 
                 expect(routesToNative(["run", "build", "--no-cache"], "win32", ci, root, false, holdsMarker, cache)).toBe(false);
                 expect(routesToNative(["run", "build", "--parallel=2"], "win32", ci, root, false, holdsMarker, cache)).toBe(false);
+                expect(routesToNative(["run", "build", "--frobnicate"], "win32", ci, root, false, holdsMarker, cache)).toBe(false);
+                expect(routesToNative(["run", "build", "--", "x"], "win32", ci, root, false, holdsMarker, cache)).toBe(false);
+                expect(routesToNative(["run", "--frobnicate"], "win32", ci, root, false, holdsMarker, cache)).toBe(false);
+                expect(routesToNative(["run"], "win32", ci, root, false, holdsMarker, cache)).toBe(false);
             });
         });
     });

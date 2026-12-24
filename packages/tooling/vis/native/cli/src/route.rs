@@ -196,7 +196,7 @@ pub(crate) enum Dispatch {
     Version,
     /// `complete -- <words…>`, the endpoint of the generated completion scripts.
     Complete,
-    /// `run <target>` and nothing else: answered only when every task is a local cache hit.
+    /// Any `run`: the run module answers `run <target>` with the flags it reproduces and hands every other shape to Node.
     CachedRun,
     /// `__pm-shim <pm> [args…]`, whose entry has its own signature.
     PmShim,
@@ -245,14 +245,9 @@ pub(crate) fn route(args: &[String]) -> Dispatch {
         "--version" | "-V" if !help => return Dispatch::Version,
         "complete" if args.get(1).map(String::as_str) == Some("--") => return Dispatch::Complete,
         "__pm-shim" => return Dispatch::PmShim,
-        // `run <target>`, and the flags a run takes; the run module checks the rest.
-        "run"
-            if (2..=4).contains(&args.len())
-                && !help
-                && args[2..].iter().all(|flag| flag == "--no-cache" || flag.starts_with("--parallel=")) =>
-        {
-            return Dispatch::CachedRun;
-        }
+        // Any `run`, whatever follows: the run module reads the arguments with the manifest's tree, answers
+        // `run <target>` with the flags it reproduces, and hands every other shape back to Node.
+        "run" if !help => return Dispatch::CachedRun,
         _ => {}
     }
 

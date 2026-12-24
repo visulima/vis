@@ -1071,7 +1071,27 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, tasks that mi
         expectHandedOver(workspace(RAN), ["run", "build"], baseEnvironment({ __CF_USER_TEXT_ENCODING: "garbage" }), "an environment the binary cannot hand a task the way Node does");
     });
 
-    it.each([[["run", "build", "--parallel=0"]], [["run", "build", "--parallel=05"]], [["run", "build", "--no-cache", "--no-cache"]]])("hands `vis %j` to Node", (args) => {
+    // The manifest's tree reads `run` as tolerant: a token it does not know, a second word, a `--` (the task's own arguments)
+    // and every declared option the binary does not reproduce are the handler's, and the task has not started when the
+    // run is handed over.
+    it.each([
+        [["run", "build", "--parallel=0"]],
+        [["run", "build", "--parallel=05"]],
+        [["run", "build", "--no-cache", "--no-cache"]],
+        [["run", "build", "--frobnicate"]],
+        [["run", "build", "--no-chache"]],
+        [["run", "build", "-x"]],
+        [["run", "--frobnicate", "build"]],
+        [["run", "build", "--no-cache", "--frobnicate"]],
+        [["run", "build", "--", "--reporter=verbose"]],
+        [["run", "build", "--"]],
+        [["run", "build", "extra"]],
+        [["run", "build", "--filter", "p1"]],
+        [["run", "build", "--verbose"]],
+        [["run", "build", "--parallel", "2"]],
+        [["run", "build", "--cache"]],
+        [["run"]],
+    ])("hands `vis %j` to Node", (args) => {
         expect.hasAssertions();
 
         expectHandedOver(workspace(RAN), args, baseEnvironment());

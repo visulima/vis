@@ -260,12 +260,12 @@ const HEAP_SIZE_OPTION = /^--max-(?:old|semi)-space-size=\d+$/;
 
 const nodeOptionsAreInert = (value) => value === undefined || value.split(NODE_OPTIONS_SEPARATOR).every((option) => option === "" || HEAP_SIZE_OPTION.test(option));
 
-// The flags the binary takes after the target of `vis run` (`parse` in `native/cli/src/run/mod.rs`, which checks the
-// value of `--parallel=`), not on Windows.
-const RUN_NATIVE_FLAG = /^--no-cache$|^--parallel=/;
-
-// Whether `vis run <target>` can pass the binary's native gate (`attempt` in `run/mod.rs`): one plain target, in a CI
+// Whether `vis run` can pass the binary's native gate (`attempt` in `run/mod.rs`): any argument list, in a CI
 // context (or piped outside CI, off Windows) off a terminal, with none of the variables above, from a workspace root.
+// The binary reads the arguments with the tree `manifest.json` describes (`native/cli/src/clap_tree`): it answers one
+// plain target with `--no-cache` and `--parallel=<n>` after it, and hands every other shape to Node before it does
+// anything: an unknown option or word (the handler's own error), every other declared option, task arguments after a
+// `--`. A colour flag stays in Node, where `bin.ts` turns it into `NO_COLOR`.
 // The binary re-checks everything and hands to Node, before printing anything, a run it cannot answer: one whose tasks
 // do not all hit, unless it can run the ones that miss (unix only, and for several tasks only where no project depends
 // on another; a run of several hits over projects that depend on each other is handed over on every platform) and store
@@ -276,11 +276,12 @@ const RUN_NATIVE_FLAG = /^--no-cache$|^--parallel=/;
 // (`tests/windows_node_parity.rs`), and what it cannot reproduce there (a toolchain pin, a task order the file system
 // decides) it hands back like any other miss.
 const runMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker, cacheMayExist) => {
-    if (interactive || nodeWarnsAboutColour(environment) || args.length < 2 || args.length > 4 || args[1].startsWith("-")) {
+    if (interactive || nodeWarnsAboutColour(environment) || args.some((argument) => isColourFlag(argument))) {
         return false;
     }
 
-    if (!args.slice(2).every((flag) => RUN_NATIVE_FLAG.test(flag)) || (platform === "win32" && args.length !== 2)) {
+    // Windows is answered for a run of hits alone, with the target and nothing else.
+    if (platform === "win32" && (args.length !== 2 || args[1].startsWith("-"))) {
         return false;
     }
 
@@ -1047,61 +1048,21 @@ const infoMayRunNatively = (platform, environment, args, interactive) => {
     return flags.length - words.length <= 1 && words.length > 0 && words.every((word) => INFO_WORD.test(word) && word !== "true" && word !== "false");
 };
 
-// The flags `vis dlx` takes natively (`parse` in `dlx.rs`), each at most once.
-const DLX_FLAGS = [["--no-info"], ["-y", "--yes"], ["--offline"], ["-s", "--silent"], ["-c", "--shell-mode"]];
-
-// The words of `vis dlx`, its `-p` packages and its flags, or `undefined` for a shape the binary does not answer: no other
-// flag, no `--`, and `-p <word>` directly followed by another flag, because the option takes every word up to the next one.
-const dlxShape = (rest) => {
-    const shape = { flags: new Set(), packages: [], words: [] };
-    const isFlag = (token) => token === "-p" || token === "--package" || DLX_FLAGS.some((names) => names.includes(token));
-
-    for (let index = 0; index < rest.length; index += 1) {
-        const token = rest[index];
-
-        if (token === "-p" || token === "--package") {
-            const [value, after] = [rest[index + 1], rest[index + 2]];
-
-            if (value === undefined || value === "" || value.startsWith("-") || after === undefined || !isFlag(after)) {
-                return undefined;
-            }
-
-            shape.packages.push(value);
-            index += 1;
-        } else if (token.startsWith("-")) {
-            const group = DLX_FLAGS.find((names) => names.includes(token));
-
-            if (group === undefined || shape.flags.has(group[0])) {
-                return undefined;
-            }
-
-            shape.flags.add(group[0]);
-        } else {
-            shape.words.push(token);
-        }
-    }
-
-    return shape.words.length > 0 ? shape : undefined;
-};
-
-// Whether `vis dlx` can pass the binary's native gate (`plan` in `dlx.rs`): the shapes above, and an environment that
-// leaves the installer and Node's output alone. The first-run gate is the binary's to decide (it does nothing with
-// `--no-info`, `--yes`, CI or a stream that is not a terminal, and on a terminal it looks the package up and answers only
-// for a version already approved), and so are the lockfiles, `packageManager` pins and `aube` on `PATH`; this only skips
-// the extra process for a shape the binary would delegate anyway. The lean entry reads no config and no workspace root,
-// and prints nothing of its own.
-const dlxMayRunNatively = (platform, environment, args) => {
-    if (
-        platform === "win32"
-        || nodeWarnsAboutColour(environment)
-        || ["DEBUG", "VIS_INSTALLER", "VIS_RUNTIME"].some((key) => environment[key] !== undefined)
-        || Object.keys(environment).some((key) => key.startsWith("CEREBRO_"))
-    ) {
-        return false;
-    }
-
-    return dlxShape(args.slice(1)) !== undefined;
-};
+// Whether `vis dlx` can pass the binary's native gate (`plan` in `dlx.rs`): any argument list, in an environment that
+// leaves the installer and Node's output alone. The binary reads the arguments with the tree `manifest.json` describes
+// (`native/cli/src/clap_tree`) and hands every shape it does not answer to Node before it runs anything: a token the
+// command does not know (Node drops it), `--`, a bundle like `-sc`, a flag given twice or with a value, `--info`,
+// a global option. A colour flag stays in Node, where `bin.ts` turns it into `NO_COLOR` for the package. The first-run gate is the
+// binary's to decide (it does nothing with `--no-info`, `--yes`, CI or a stream that is not a terminal, and on a terminal
+// it looks the package up and answers only for a version already approved), and so are the lockfiles, `packageManager`
+// pins and `aube` on `PATH`; this only skips the extra process for a run the binary would delegate anyway. The lean
+// entry reads no config and no workspace root, and prints nothing of its own.
+const dlxMayRunNatively = (platform, environment, args) =>
+    platform !== "win32"
+    && !nodeWarnsAboutColour(environment)
+    && !["DEBUG", "VIS_INSTALLER", "VIS_RUNTIME"].some((key) => environment[key] !== undefined)
+    && !Object.keys(environment).some((key) => key.startsWith("CEREBRO_"))
+    && !args.some((argument) => isColourFlag(argument));
 
 // Whether `vis sync ci-workflow` can pass the binary's native gate (`native_root` and `parse` in
 // `ci_workflow/mod.rs`): the generator and its `--check`, with `--check` at most once and any number of

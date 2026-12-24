@@ -90,6 +90,11 @@ impl Parsed {
         self.0.get_many::<String>(name)?.next_back().map(String::as_str)
     }
 
+    /// Every value of a string option, in the order given (none when it was not given).
+    pub(crate) fn values(&self, name: &str) -> Vec<&str> {
+        self.0.get_many::<String>(name).map_or_else(Vec::new, |values| values.map(String::as_str).collect())
+    }
+
     /// Whether a flag was given.
     pub(crate) fn flag(&self, name: &str) -> bool {
         self.0.get_flag(name)
@@ -153,8 +158,13 @@ fn option(definition: &OptionDef) -> Option<Arg> {
     })
 }
 
-fn positional(definition: &ArgDef) -> Arg {
+fn positional(definition: &ArgDef, trailing: bool) -> Arg {
     let arg = Arg::new(positional_id(&definition.name)).value_name(definition.name.clone());
+
+    // The first word and everything after it, an option-looking one too, is the positional's (see [`parse_trailing`]).
+    if trailing {
+        return arg.action(ArgAction::Append).num_args(1..).trailing_var_arg(true);
+    }
 
     // Never required: a missing positional is the handler's error to report, not the parser's.
     if definition.multiple {
@@ -168,7 +178,13 @@ fn positional(definition: &ArgDef) -> Arg {
 ///
 /// `None` when the manifest holds something the tree cannot express (an option of an unknown kind, an alias of more
 /// than one letter), which the tests rule out for every command.
+#[cfg(test)]
 pub(crate) fn build(command: &manifest::Command, globals: &[OptionDef]) -> Option<Command> {
+    build_in(command, globals, false)
+}
+
+/// [`build`], with the positional taking everything from its first word on when `trailing` is set.
+fn build_in(command: &manifest::Command, globals: &[OptionDef], trailing: bool) -> Option<Command> {
     let mut tree = Command::new(command.name.clone())
         .disable_help_flag(true)
         .disable_version_flag(true)
@@ -197,7 +213,7 @@ pub(crate) fn build(command: &manifest::Command, globals: &[OptionDef]) -> Optio
     }
 
     if let Some(definition) = &command.argument {
-        tree = tree.arg(positional(definition));
+        tree = tree.arg(positional(definition, trailing));
     }
 
     Some(tree)
@@ -305,14 +321,37 @@ fn flag_with_a_value_node_drops(
 
 /// Parses `tokens` against `command`'s tree.
 fn parse_command(command: &manifest::Command, globals: &[OptionDef], tokens: &[String]) -> Outcome {
-    if reads_differently(command, globals, tokens) {
+    read_command(command, globals, tokens, false)
+}
+
+/// [`parse_command`]; with `trailing` the positional takes its first word and everything after it as it stands.
+fn read_command(command: &manifest::Command, globals: &[OptionDef], tokens: &[String], trailing: bool) -> Outcome {
+    // The words a trailing positional takes are the handler's own, so only the tokens before them are checked.
+    if !trailing && reads_differently(command, globals, tokens) {
         return Outcome::Decline;
     }
 
-    let Some(tree) = build(command, globals) else { return Outcome::Decline };
+    let Some(tree) = build_in(command, globals, trailing) else { return Outcome::Decline };
     let strict = is_strict(command);
 
     match matches(&tree, tokens) {
+        Ok(found) if trailing => {
+            let taken = command
+                .argument
+                .as_ref()
+                .and_then(|argument| found.get_many::<String>(&positional_id(&argument.name)))
+                .map_or(0, |values| values.len());
+
+            // The tokens before the command and the command itself (an option may be followed by a word Node reads as
+            // its value, `--parallel true`).
+            let read = tokens.len() - taken + usize::from(taken > 0);
+
+            if reads_differently(command, globals, &tokens[..read]) {
+                Outcome::Decline
+            } else {
+                Outcome::Parsed(Parsed(found))
+            }
+        }
         Ok(found) if !strict || !tokens.iter().any(|token| token == "--") => Outcome::Parsed(Parsed(found)),
         // A tolerant command is never told it is wrong: Node's handler reads what the tree does not know.
         Err(error) if !strict && is_extra_token(error.kind()) => Outcome::Passthrough,
@@ -388,6 +427,56 @@ pub(crate) fn parse_variadic(path: &[&str], tokens: &[String]) -> Outcome {
         }
         None => Outcome::Decline,
     }
+}
+
+/// [`parse`] for a command whose handler passes every word from the first positional on to a program it starts
+/// (`exec`: the command, then its arguments). Node's parser stops reading options at that word: what follows it,
+/// a `--tool-flag` or a `-x`, is the program's. The tree does the same, so the positional is the command and its
+/// arguments, in order ([`Parsed::positionals`]), and only the tokens before the command are read as options. A token
+/// before the command that the command does not know is [`Outcome::Passthrough`], as in [`parse`].
+///
+/// A word after the command can still be one Node's parser reads wherever it stands (an option the command declares,
+/// a global one, a `--`): [`names_an_option`] says which, and the caller hands those over.
+pub(crate) fn parse_trailing(path: &[&str], tokens: &[String]) -> Outcome {
+    match Leaf::load(path) {
+        Some(Leaf { mut command, globals }) => {
+            if let Some(argument) = command.argument.as_mut() {
+                argument.multiple = true;
+            }
+
+            read_command(&command, &globals, tokens, true)
+        }
+        None => Outcome::Decline,
+    }
+}
+
+/// Whether any of `words` is a token Node's parser takes for an option of the command at `path` or a global one, wherever
+/// it stands: `--name`, `--name=value` and the `--no-name` form of each long name, and any word with a short alias in it
+/// (`-r`, `-rc`, `-x=c`), the one-letter alias as a long word (`--r`) and a word with one dash and another in its name (`-a-b`, which Node splits). A bare `--` is not one. For a command that passes its trailing words to a program, these
+/// are the words Node reads itself instead.
+pub(crate) fn names_an_option(path: &[&str], words: &[String]) -> bool {
+    let Some(Leaf { command, globals }) = Leaf::load(path) else { return true };
+    let options = || command.options.iter().flatten().chain(&globals);
+
+    words.iter().any(|word| match word.strip_prefix("--") {
+        Some(long) => {
+            let name = long.split('=').next().unwrap_or(long);
+            // Cerebro folds `--no-<name>` into every boolean option, so a negated word is read the same way.
+            let bare = name.strip_prefix("no-").unwrap_or(name);
+
+            // A one-letter alias is a long option as well (`--r` is `--recursive`).
+            options().any(|option| {
+                option.name == name || option.name == bare || option.alias.as_deref().is_some_and(|alias| alias == name)
+            })
+        }
+        None => {
+            word.strip_prefix('-').is_some_and(|short| {
+                short
+                    .chars()
+                    .any(|letter| options().any(|option| option.alias.as_deref() == Some(letter.to_string().as_str())))
+            }) || has_dash_in_short_name(word)
+        }
+    })
 }
 
 /// Parses the arguments after the words of the command at `path` (`["cache", "list"]`).

@@ -1684,12 +1684,14 @@ fn exec_without_a_command_reports_usage() {
     assert_eq!(stderr, "vis exec: No command specified. Usage: vis exec <command> [args...]\n");
 }
 
+/// Node reads `--filter` with no value as an option that took no words and reports the missing command in its own
+/// words, so the binary no longer words an error of its own: the run is Node's, which this test has none of.
 #[test]
-fn exec_filter_without_a_value_reports_the_flag() {
+fn exec_filter_without_a_value_is_left_to_node() {
     let (code, stderr) = run_failing(&["exec", "--filter"], "pnpm-lock.yaml");
 
-    assert_eq!(code, Some(1));
-    assert_eq!(stderr, "vis exec: --filter requires a value\n");
+    assert_eq!(code, Some(127));
+    assert!(stderr.contains("needs Node"), "stderr: {stderr}");
 }
 
 #[test]

@@ -14,8 +14,11 @@
 //! signal). Neither the runtime nor the installer is looked at on this path, as in Node. It is answered on unix
 //! only: on Windows Node itself starts only a `.exe` shim directly, so the run stays with Node there.
 //!
-//! What Node does that this path does not reproduce goes to Node before anything is printed: a word after the
-//! command that Node's own option parser reads (`-v`, `--no-color`, a `--`, ...), a file that cannot be started
+//! The arguments are read by the tree `manifest.json` describes (see [`crate::clap_tree`], `parse_trailing`): options
+//! up to the command, and from the command on every word is the program's. What Node does that this path does not
+//! reproduce goes to Node before anything is started or printed: an option or word the tree does not know before the
+//! command (Node answers it with its own error), a global output option (`--verbose`, `--no-color`, ...), a word after
+//! the command that Node's own option parser reads (`-v`, `--no-color`, a `--`, ...), a file that cannot be started
 //! (Node prints the error), and, for a command that is not a local binary, a runtime that is neither `node` nor
 //! `bun` (Node's error text) and an installer chosen by `VIS_INSTALLER`, `aube` on `PATH` or Corepack.
 
@@ -29,6 +32,7 @@ use std::process::Command;
 use vis_core::detect::detect_package_manager;
 use vis_core::resolve::{resolve_exec, ExecOptions};
 
+use crate::clap_tree::{self, Outcome};
 use crate::error::{self, WrapperError};
 use crate::pm_run::run_resolved;
 use crate::process::{delegate_because, node_exit_code, reason, Kind};
@@ -103,50 +107,13 @@ fn installer_left_to_node(parsed: &Parsed, cwd: &Path) -> bool {
         || crate::pm_detect::corepack_applies(cwd)
 }
 
-/// The long option names Node's parser takes from anywhere after the command: cerebro's seven global options, the
-/// runtime and the six options of `exec`. Each one changes what the child sees (the output level and the colour
-/// variables) or what runs (a package filter, shell mode), so a word with one of them stays with Node.
-const OPTIONS_NODE_READS: [&str; 14] = [
-    "color",
-    "debug",
-    "filter",
-    "help",
-    "no-color",
-    "parallel",
-    "quiet",
-    "recursive",
-    "reverse",
-    "runtime",
-    "shell-mode",
-    "verbose",
-    "version",
-    "workspace-root",
-];
-
-/// The short options Node's parser takes from anywhere after the command, alone or inside a cluster (`-rc`): `-v`,
-/// `-q`, `-h`, `-V`, `-c`, `-r`, `-w` and `-F`.
-const SHORT_OPTIONS_NODE_READS: [char; 8] = ['v', 'q', 'h', 'V', 'c', 'r', 'w', 'F'];
-
-/// Whether Node's option parser reads `word`, or changes how it reaches the command: it takes the `--` that
-/// follows the command, any of [`OPTIONS_NODE_READS`] (with or without `=value`), a cluster of short options, and
-/// `--env-file`, which the Node runtime itself reads from the command line, and the `--no-` form of each name. Over-inclusive on purpose: a word that
-/// is handed over only costs the fast path, one that is run wrongly costs a wrong answer.
-fn node_reads_option(word: &str) -> bool {
-    if word == "--" {
-        return true;
-    }
-
-    if let Some(long) = word.strip_prefix("--") {
-        let name = long.split('=').next().unwrap_or(long);
-        // Cerebro folds `--no-<name>` into every boolean option, so a negated word is read the same way.
-        let bare = name.strip_prefix("no-").unwrap_or(name);
-
-        return OPTIONS_NODE_READS.contains(&name)
-            || OPTIONS_NODE_READS.contains(&bare)
-            || name.starts_with("env-file");
-    }
-
-    word.strip_prefix('-').is_some_and(|short| short.chars().any(|letter| SHORT_OPTIONS_NODE_READS.contains(&letter)))
+/// Whether Node's option parser reads `word` after the command, or changes how it reaches the command: the `--` that
+/// follows the command, `--env-file`, which the Node runtime itself reads from the command line, and every option
+/// the command or the lean entry declares ([`clap_tree::names_an_option`]). Over-inclusive on purpose: a word that is
+/// handed over only costs the fast path, one that is run wrongly costs a wrong answer.
+fn node_reads_any(words: &[String]) -> bool {
+    words.iter().any(|word| word == "--" || word.strip_prefix("--").is_some_and(|name| name.starts_with("env-file")))
+        || clap_tree::names_an_option(&["exec"], words)
 }
 
 /// `PATH` as Node builds it for a command in `cwd` (`buildEnhancedPath`): the `.bin` chain joined with `:`, then
@@ -201,8 +168,8 @@ fn starts_as_program(file: &Path) -> bool {
 
 /// Starts the local binary the way Node's `runLocalExec` does and returns the exit status to adopt. What Node
 /// would not do the same way goes to Node before anything is started: a platform where only a `.exe` shim starts
-/// directly, text that is not UTF-8 (Node decodes it), a `Path` variable (Node rewrites it too), a word after the
-/// command that Node's parser reads, and a file that cannot be started (Node prints the error).
+/// directly, text that is not UTF-8 (Node decodes it), a `Path` variable (Node rewrites it too), a command that starts
+/// with a dash, and a file that cannot be started (Node prints the error).
 fn run_local(binary: &Path, parsed: &Parsed, directory: &Path, raw_args: &[OsString]) -> i32 {
     if !cfg!(unix) {
         delegate_because(reason::EXEC_LOCAL_BIN_PLATFORM, Kind::of(reason::EXEC_LOCAL_BIN_PLATFORM), raw_args);
@@ -221,8 +188,10 @@ fn run_local(binary: &Path, parsed: &Parsed, directory: &Path, raw_args: &[OsStr
 
     let opts = &parsed.opts;
 
-    if opts.command.starts_with('-') || opts.args.iter().any(|word| node_reads_option(word)) {
-        delegate_because(reason::EXEC_LOCAL_BIN_OPTION, Kind::of(reason::EXEC_LOCAL_BIN_OPTION), raw_args);
+    // A command that starts with a dash (only after a `--`) is found in `.bin` only as a file of that name, which Node
+    // reads as an option when it looks at its own arguments.
+    if opts.command.starts_with('-') {
+        delegate_because(reason::EXEC_OPTION, Kind::of(reason::EXEC_OPTION), raw_args);
     }
 
     // A file the kernel does not start by itself fails in Node; the library call this path makes would hand it
@@ -247,7 +216,9 @@ fn run_local(binary: &Path, parsed: &Parsed, directory: &Path, raw_args: &[OsStr
 
 /// Runs the command and returns the exit status to adopt, or the failure to report.
 fn try_run(args: &[String], raw_args: &[OsString]) -> Result<i32, WrapperError> {
-    let parsed = parse(&args[1..]).map_err(|error| WrapperError::usage("exec", error.to_string()))?;
+    let Some(parsed) = parse(&args[1..]) else {
+        delegate_because(reason::EXEC_OPTION, Kind::of(reason::EXEC_OPTION), raw_args);
+    };
     let opts = &parsed.opts;
 
     if opts.command.is_empty() {
@@ -291,63 +262,90 @@ fn resolve_pm(runtime: Option<&str>, cwd: &str) -> (String, String) {
     (detected.name, detected.version.unwrap_or_default())
 }
 
-/// Parse exec's flags. Mirrors cerebro's `stopAtFirstUnknown`: vis options are
-/// consumed only until the first positional (the command) or a `--` separator;
-/// everything from the command onward is forwarded verbatim to it.
-fn parse(args: &[String]) -> Result<Parsed, String> {
-    let mut opts = ExecOptions::default();
-    let mut runtime = None;
-    let mut command_found = false;
-    let mut index = 0;
+/// Whether the tokens before the command name one of the options that take a single value (a boolean, or `--runtime`)
+/// twice, by name, by alias or inside a cluster (`-r -r`, `-cc`, `--r -r`): Node reads a repeated one as a list and fails.
+fn repeats_a_flag(head: &[String]) -> bool {
+    const FLAGS: [(&str, Option<char>); 6] = [
+        ("recursive", Some('r')),
+        ("parallel", None),
+        ("reverse", None),
+        ("shell-mode", Some('c')),
+        ("workspace-root", Some('w')),
+        ("runtime", None),
+    ];
 
-    while index < args.len() {
-        let argument = &args[index];
+    let mut seen = [0_u8; FLAGS.len()];
 
-        if command_found {
-            opts.args.push(argument.clone());
-            index += 1;
-            continue;
-        }
+    for token in head {
+        let mut bump = |index: usize| seen[index] = seen[index].saturating_add(1);
 
-        match argument.as_str() {
-            "--" => {
-                index += 1;
+        if let Some(long) = token.strip_prefix("--") {
+            let name = long.split('=').next().unwrap_or(long);
 
-                if let Some(command) = args.get(index) {
-                    opts.command = command.clone();
-                    command_found = true;
-                    index += 1;
+            for (index, (flag, alias)) in FLAGS.iter().enumerate() {
+                if name == *flag || alias.is_some_and(|letter| name.len() == 1 && name.starts_with(letter)) {
+                    bump(index);
                 }
-
-                continue;
             }
-            "-c" | "--shell-mode" => opts.shell_mode = true,
-            "-r" | "--recursive" => opts.recursive = true,
-            "-w" | "--workspace-root" => opts.workspace_root = true,
-            "--parallel" => opts.parallel = true,
-            "--reverse" => opts.reverse = true,
-            "-F" | "--filter" => {
-                index += 1;
-                opts.filter.push(args.get(index).ok_or("--filter requires a value")?.clone());
-            }
-            other if other.starts_with("--filter=") => opts.filter.push(other["--filter=".len()..].to_owned()),
-            other if other.starts_with("--runtime=") => runtime = Some(other["--runtime=".len()..].to_owned()),
-            "--runtime" => {
-                index += 1;
-                runtime = Some(args.get(index).ok_or("--runtime requires a value")?.clone());
-            }
-            // First positional (or any unknown token) is the command; cerebro
-            // stops option parsing here and forwards the rest to it.
-            other => {
-                opts.command = other.to_owned();
-                command_found = true;
+        } else if let Some(short) = token.strip_prefix('-') {
+            for letter in short.chars() {
+                for (index, (_, alias)) in FLAGS.iter().enumerate() {
+                    if *alias == Some(letter) {
+                        bump(index);
+                    }
+                }
             }
         }
-
-        index += 1;
     }
 
-    Ok(Parsed { opts, runtime })
+    seen.iter().any(|count| *count > 1)
+}
+
+/// The ids of the options and the positional the tree reports that this path reproduces; any other the command or
+/// the lean entry declares (`--verbose`, `--debug`, `--quiet`, `--color`, `--no-color`, `--version`, `--help`) changes
+/// what Node prints or sets for the program, so the run is Node's.
+const NATIVE_IDS: [&str; 8] =
+    ["filter", "parallel", "positional:command", "recursive", "reverse", "runtime", "shell-mode", "workspace-root"];
+
+/// Reads the arguments after `exec` with the tree the manifest describes. `None` is a hand-over to Node, decided before
+/// anything is started: a token before the command that the command does not know (Node reports a missing command), a
+/// value that is missing or that clap and Node read differently (`--filter` with no value, `--filter=a`, which Node goes on
+/// to extend with the next words), an option this path does not reproduce, and a word after the command that
+/// Node's own option parser reads.
+fn parse(tokens: &[String]) -> Option<Parsed> {
+    let Outcome::Parsed(found) = clap_tree::parse_trailing(&["exec"], tokens) else { return None };
+
+    if !found.passed().iter().all(|id| NATIVE_IDS.contains(id)) {
+        return None;
+    }
+
+    let mut words = found.positionals("command").into_iter();
+    let command = words.next().unwrap_or_default().to_owned();
+    let rest: Vec<String> = words.map(str::to_owned).collect();
+
+    // With no command at all, only the bare `vis exec` is reported here (see `try_run`): an option that took the
+    // words (`-F a eslint`) is Node's to read.
+    if (command.is_empty() && !tokens.is_empty())
+        || node_reads_any(&rest)
+        // The lean entry turns its debug output on for a `--debug` anywhere in the arguments, after a `--` too.
+        || command == "--debug"
+        || repeats_a_flag(&tokens[..tokens.len() - rest.len() - usize::from(!command.is_empty())])
+    {
+        return None;
+    }
+
+    let opts = ExecOptions {
+        command,
+        args: rest,
+        shell_mode: found.flag("shell-mode"),
+        recursive: found.flag("recursive"),
+        workspace_root: found.flag("workspace-root"),
+        parallel: found.flag("parallel"),
+        reverse: found.flag("reverse"),
+        filter: found.values("filter").into_iter().map(str::to_owned).collect(),
+    };
+
+    Some(Parsed { opts, runtime: found.value("runtime").map(str::to_owned) })
 }
 
 #[cfg(test)]
@@ -356,7 +354,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        bin_directories, enhanced_path, local_bin, node_reads_option, parse, single_package, starts_as_program,
+        bin_directories, enhanced_path, local_bin, node_reads_any, parse, single_package, starts_as_program,
         MAX_ANCESTOR_WALK,
     };
 
@@ -382,11 +380,55 @@ mod tests {
     }
 
     #[test]
-    fn filter_takes_a_value_in_both_forms() {
-        let parsed = parse(&args(&["-F", "@scope/a", "--filter=@scope/b", "eslint"])).unwrap();
+    fn filter_before_the_command_takes_the_command_too_unless_a_separator_ends_it() {
+        // `--filter=a` and `-F a` are Node's `multiple` option: it takes the command after them too, so both are Node's.
+        assert!(parse(&args(&["-F", "@scope/a", "--filter=@scope/b", "eslint"])).is_none());
+        assert!(parse(&args(&["--filter=a", "eslint"])).is_none());
+        assert!(parse(&args(&["-F", "a", "eslint"])).is_none());
 
-        assert_eq!(parsed.opts.filter, ["@scope/a", "@scope/b"]);
+        let parsed = parse(&args(&["-F", "@scope/a", "--", "eslint"])).unwrap();
+
+        assert_eq!(parsed.opts.filter, ["@scope/a"]);
         assert_eq!(parsed.opts.command, "eslint");
+    }
+
+    #[test]
+    fn a_cluster_of_known_flags_is_read_as_node_reads_it() {
+        let parsed = parse(&args(&["-rc", "eslint"])).unwrap();
+
+        assert!(parsed.opts.recursive && parsed.opts.shell_mode);
+        assert_eq!(parsed.opts.command, "eslint");
+    }
+
+    #[test]
+    fn what_node_reads_or_refuses_beyond_the_plain_shapes_is_node_s() {
+        for shape in [
+            &["-r", "-r", "eslint"][..],
+            &["--parallel", "--parallel", "eslint"],
+            &["-cc", "eslint"],
+            &["-c", "--shell-mode", "eslint"],
+            &["--r", "-r", "eslint"],
+            &["--runtime=bun", "--runtime=node", "eslint"],
+            &["eslint", "--r"],
+            &["eslint", "--c"],
+            &["eslint", "--V=1"],
+            &["eslint", "-a-b"],
+            &["--", "--debug"],
+        ] {
+            assert!(parse(&args(shape)).is_none(), "{shape:?}");
+        }
+
+        // Each flag once, and the same letters as the tool's words.
+        assert!(parse(&args(&["-r", "-c", "eslint", "-x"])).is_some());
+        assert!(parse(&args(&["eslint", "--rr", "-k=a-b"])).is_some());
+    }
+
+    #[test]
+    fn a_command_after_a_double_dash_may_start_with_a_dash() {
+        let parsed = parse(&args(&["--", "--help"])).unwrap();
+
+        assert_eq!(parsed.opts.command, "--help");
+        assert!(parsed.opts.args.is_empty());
     }
 
     #[test]
@@ -402,17 +444,62 @@ mod tests {
     fn runtime_flag_in_both_forms() {
         assert_eq!(parse(&args(&["--runtime", "bun", "x"])).unwrap().runtime.as_deref(), Some("bun"));
         assert_eq!(parse(&args(&["--runtime=bun", "x"])).unwrap().runtime.as_deref(), Some("bun"));
+        assert_eq!(parse(&args(&["--runtime=", "x"])).unwrap().runtime.as_deref(), Some(""));
     }
 
     #[test]
     fn tokens_after_the_command_are_forwarded_verbatim() {
-        // Tool flags after the command are forwarded to the tool. This matches
-        // the fixed Node handler (verified empirically against cerebro), which
-        // now forwards rawUnknown instead of dropping it.
+        // Tool flags after the command are forwarded to the tool, as the Node handler does with `rawUnknown`.
         let parsed = parse(&args(&["eslint", "--fix", "src"])).unwrap();
 
         assert_eq!(parsed.opts.command, "eslint");
         assert_eq!(parsed.opts.args, ["--fix", "src"]);
+
+        let parsed = parse(&args(&["-c", "tool", "-x", "--y=1", "-1", "a & b"])).unwrap();
+
+        assert!(parsed.opts.shell_mode);
+        assert_eq!(parsed.opts.args, ["-x", "--y=1", "-1", "a & b"]);
+    }
+
+    #[test]
+    fn what_node_answers_for_an_option_before_the_command_is_node_s() {
+        for shape in [
+            &["--frobnicate", "eslint"][..],
+            &["-z", "eslint"],
+            &["-r", "--frobnicate", "eslint"],
+            &["--filter"],
+            &["-F"],
+            &["--runtime"],
+            &["--parallel=1", "eslint"],
+            &["--parallel", "true", "eslint"],
+        ] {
+            assert!(parse(&args(shape)).is_none(), "{shape:?}");
+        }
+    }
+
+    #[test]
+    fn a_global_option_this_path_does_not_reproduce_is_node_s() {
+        for shape in [
+            &["--verbose", "eslint"][..],
+            &["-v", "eslint"],
+            &["--debug", "eslint"],
+            &["-q", "eslint"],
+            &["--no-color", "eslint"],
+            &["--color", "eslint"],
+            &["--version", "eslint"],
+            &["-V", "eslint"],
+            &["eslint", "--no-color"],
+            &["eslint", "-v"],
+        ] {
+            assert!(parse(&args(shape)).is_none(), "{shape:?}");
+        }
+    }
+
+    #[test]
+    fn a_bare_exec_is_left_to_the_caller_and_any_other_missing_command_is_node_s() {
+        assert!(parse(&args(&[])).unwrap().opts.command.is_empty());
+        assert!(parse(&args(&["-r"])).is_none());
+        assert!(parse(&args(&["-F", "a", "eslint"])).is_none());
     }
 
     #[test]
@@ -508,7 +595,7 @@ mod tests {
 
         assert!(single_package(&plain));
 
-        for flag in [&["-r"][..], &["-w"], &["--parallel"], &["--reverse"], &["-c"], &["-F", "a"], &["--filter=a"]] {
+        for flag in [&["-r"][..], &["-w"], &["--parallel"], &["--reverse"], &["-c"], &["-F", "a", "--"]] {
             let words: Vec<&str> = flag.iter().copied().chain(["eslint"]).collect();
 
             assert!(!single_package(&parse(&args(&words)).unwrap().opts), "{flag:?}");
@@ -552,7 +639,7 @@ mod tests {
             "--env-file=x",
             "--env-file-if-exists=x",
         ] {
-            assert!(node_reads_option(word), "{word}");
+            assert!(node_reads_any(&args(&[word])), "{word}");
         }
 
         for word in [
@@ -575,7 +662,7 @@ mod tests {
             "src/**/*.ts",
             "--flag=value with spaces",
         ] {
-            assert!(!node_reads_option(word), "{word}");
+            assert!(!node_reads_any(&args(&[word])), "{word}");
         }
     }
 
