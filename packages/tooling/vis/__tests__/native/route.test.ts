@@ -855,7 +855,19 @@ describe("launcher routing (bin/route.mjs)", () => {
             expect(route(args)).toBe(false);
         });
 
-        it.each([[{}], [{ CI: "1", NODE_ENV: "test" }], [{ CI: "1", NODE_ENV: "debug" }], [{ CI: "1", DEBUG: "1" }], [{ CI: "1", PAIL_LOG_LEVEL: "error" }], [{ CEREBRO_OUTPUT_LEVEL: "16", CI: "1" }], [{ CI: "1", FORCE_COLOR: "1", NO_COLOR: "1" }]])(
+        // Outside CI, off a terminal, where Node would not stop at its first-run prompt, the binary answers too (`firstRunIsQuiet`).
+        it("routes a JSON scan outside CI when stdin is not a terminal, and delegates it when stdin is one", () => {
+            expect.assertions(3);
+
+            const outside = (stdinIsTerminal: boolean, environment: Record<string, string> = {}) =>
+                routesToNative(["secrets", "--format", "json"], "linux", environment, root, false, (directory: string) => directory === root, undefined, stdinIsTerminal);
+
+            expect(outside(false)).toBe(true);
+            expect(outside(true)).toBe(false);
+            expect(outside(true, ci)).toBe(true);
+        });
+
+        it.each([[{ CI: "1", NODE_ENV: "test" }], [{ CI: "1", NODE_ENV: "debug" }], [{ CI: "1", DEBUG: "1" }], [{ CI: "1", PAIL_LOG_LEVEL: "error" }], [{ CEREBRO_OUTPUT_LEVEL: "16", CI: "1" }], [{ CI: "1", FORCE_COLOR: "1", NO_COLOR: "1" }]])(
             "delegates a JSON scan in the environment %j",
             (environment: Record<string, string>) => {
                 expect.assertions(1);

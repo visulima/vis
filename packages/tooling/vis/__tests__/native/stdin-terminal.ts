@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
 
 /**
- * Runs a command with a pseudo-terminal as stdin and both output streams piped: the situation of `cmd | cat` typed at a prompt,
- * where Node outside CI asks to create a `vis.config.ts` when the workspace root has none. Node's prompt and the binary's hand-over
- * to it can only be told apart from a terminal on stdin, which `spawnSync` cannot give a child, so the pty comes from `python3`.
+ * Runs a command with a pseudo-terminal as stdin (or as stdout) and the other streams piped. A terminal on stdin is the situation of
+ * `cmd | cat` typed at a prompt, where Node outside CI asks to create a `vis.config.ts` when the workspace root has none; a terminal on
+ * stdout is where Node writes the terminal title. Neither can be told apart from a hand-over without a real terminal, which `spawnSync`
+ * cannot give a child, so the pty comes from `python3`.
  */
 const SCRIPT = [
     "import json, os, pty, subprocess, sys",

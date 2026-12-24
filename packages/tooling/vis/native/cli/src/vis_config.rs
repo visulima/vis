@@ -17,7 +17,6 @@ use oxc_parser::Parser;
 use oxc_span::SourceType;
 use serde_json::{Map, Number, Value};
 
-use crate::node_context::any_ancestor_has;
 use crate::root_search::config_root;
 
 /// Top-level keys the native path must leave to Node. `runtime` and `extends` change what
@@ -168,7 +167,8 @@ fn configs(cwd: &Path) -> Vec<PathBuf> {
 
 /// Whether `cwd` or one of its ancestors holds a `vis.config.*` file.
 pub(crate) fn has_vis_config(cwd: &Path) -> bool {
-    any_ancestor_has(cwd, &NAMES)
+    // Node lists the directory, so a link that leads nowhere is a config it fails to load; `exists` would not see it.
+    cwd.ancestors().any(|directory| NAMES.iter().any(|name| directory.join(name).symlink_metadata().is_ok()))
 }
 
 /// What a value of an inert key must be, so a config that is wrong in a way Node's loader may trip over is not
@@ -494,6 +494,16 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
 
         dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_link_that_leads_nowhere_counts_as_a_config() {
+        let dir = scratch("dangling-link");
+
+        std::os::unix::fs::symlink(dir.join("missing.ts"), dir.join("vis.config.ts")).unwrap();
+
+        assert!(has_vis_config(&dir));
     }
 
     #[test]

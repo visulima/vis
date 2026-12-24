@@ -483,16 +483,16 @@ const optionValue = (args, index, name) => {
     return undefined;
 };
 
-// Whether `vis secrets` can pass the binary's native gate (`parse` and `context` in `secrets/mod.rs`): any argument list, in a CI
-// context off a terminal. The binary parses the arguments with the tree `manifest.json` describes (`native/cli/src/clap_tree`) and
+// Whether `vis secrets` can pass the binary's native gate (`parse` and `context` in `secrets/mod.rs`): any argument list, in CI or
+// outside it where Node would not stop at its first-run prompt (`firstRunIsQuiet`), off a terminal. The binary parses the arguments with the tree `manifest.json` describes (`native/cli/src/clap_tree`) and
 // answers the working-tree scan with `--format json|sarif|text`, `--quiet` and `--baseline <file>`, each at most once, and the text
 // view only with `--quiet`. `secrets` takes paths as its positional, so a token it does not declare is its handler's: the binary
 // hands every other shape back to Node, before it scans anything. It re-checks everything, including the workspace root and the
 // ignore and config files, and leaves out what only Node can decide. Like `ignore`, it stays in Node when the working directory is
 // not the workspace root. Like `clean`, it never answers on Windows or on a terminal, and not where `NODE_ENV`, `DEBUG`,
 // `PAIL_LOG_LEVEL` or `CEREBRO_*` output settings could change what the status lines look like.
-const secretsMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) => {
-    if (platform === "win32" || interactive || !inCi(environment) || !cwdIsRoot(environment, cwd, holdsMarker) || !pailOutputIsDecidable(environment, args)) {
+const secretsMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker, stdinIsTerminal) => {
+    if (platform === "win32" || interactive || !firstRunIsQuiet(environment, cwd, stdinIsTerminal) || !cwdIsRoot(environment, cwd, holdsMarker) || !pailOutputIsDecidable(environment, args)) {
         return false;
     }
 
@@ -2816,7 +2816,7 @@ const NATIVE_SHAPE_GATES = new Map([
     // The JSON BOM of a pnpm workspace: `--format json`, `--output`, `--focus`, `--include-dev`.
     ["sbom", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => sbomMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     // The plain working-tree scan.
-    ["secrets", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => secretsMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
+    ["secrets", ({ args, cwd, environment, holdsMarker, interactive, platform, stdinIsTerminal }) => helpOrNative(args, () => secretsMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker, stdinIsTerminal))],
     // `security list --json`, `security keys-refresh`, `security sync` and `security verify-lockfile`; `run` and `tripwire` run scripts or install, and follow the help rule below.
     [
         "security",

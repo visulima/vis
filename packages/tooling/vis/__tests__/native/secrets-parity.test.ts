@@ -8,7 +8,9 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
-import { COLOUR_VARIABLES, DELEGATED_COLOUR_ENVIRONMENTS, SHORT_COLOUR_ENVIRONMENTS } from "./colour-environments";
+import { COLOUR_VARIABLES, DELEGATED_COLOUR_ENVIRONMENTS, DEVELOPER_ENVIRONMENTS, SHORT_COLOUR_ENVIRONMENTS } from "./colour-environments";
+import { hasPython, runWithTerminalStdin } from "./stdin-terminal";
+import { FIRST_RUN_WARNING } from "./workspace-parity-harness";
 
 /**
  * `vis secrets` exists twice: the Node handler (`src/commands/secrets/handler.ts`, over the scanner
@@ -341,6 +343,49 @@ describe.skipIf(!ready)("vis secrets: native vs Node", () => {
         expect(native.status).toBe(node.status);
     }, TIMEOUT);
 
+    // Outside CI, off a terminal, where Node would not stop at its first-run prompt, Node prints what it prints in CI plus, for a root with no
+    // config, one warning on stderr, which the binary leaves out (plan 025, decision 1b). The fixtures have no `vis.config`.
+    it.each(NATIVE)("%s %j is answered natively outside CI and matches Node but for the first-run warning", (fixture, args) => {
+        expect.assertions(4);
+
+        const directory = directoryOf(fixture);
+        const node = runNode(directory, args, false);
+        const native = runNative(directory, args, false, paths.stub);
+
+        expect(native.stdout).not.toContain(marker);
+        expect(normalize(native.stdout, directory)).toBe(normalize(node.stdout, directory));
+        expect(normalize(native.stderr, directory)).toBe(normalize(node.stderr, directory).replace(FIRST_RUN_WARNING, ""));
+        expect(native.status).toBe(node.status);
+    }, TIMEOUT);
+
+    it.each(DEVELOPER_ENVIRONMENTS)("outside CI, prints the same status lines in %j", (colour) => {
+        expect.assertions(4);
+
+        const directory = directoryOf("oneFinding");
+        const node = runNode(directory, ["--format", "json"], false, undefined, colour);
+        const native = runNative(directory, ["--format", "json"], false, paths.stub, undefined, colour);
+
+        expect(native.stdout).not.toContain(marker);
+        expect(normalize(native.stdout, directory)).toBe(normalize(node.stdout, directory));
+        expect(normalize(native.stderr, directory)).toBe(normalize(node.stderr, directory).replace(FIRST_RUN_WARNING, ""));
+        expect(native.status).toBe(node.status);
+    }, TIMEOUT);
+
+    // The stub entry answers with the marker, which only a hand-over to Node reaches; the entry also tells the binary where the scanner package is.
+    it.skipIf(!hasPython)("outside CI, hands the run to Node when stdin is a terminal and the root has no config, and answers in CI", () => {
+        expect.assertions(3);
+
+        const directory = directoryOf("clean");
+        const defined = Object.entries(contextEnvironment(false)).flatMap(([name, value]) => (value === undefined ? [] : [[name, value] as const]));
+        const environment: Record<string, string> = { ...Object.fromEntries(defined), VIS_FALLBACK_ENTRY: paths.stub, VIS_FALLBACK_ENTRY_OVERRIDE: paths.stub, VIS_NODE: process.execPath, VIS_VERSION: version };
+        const outside = runWithTerminalStdin([binary as string, "secrets", "--format", "json"], directory, environment);
+        const inCi = runWithTerminalStdin([binary as string, "secrets", "--format", "json"], directory, { ...environment, CI: "1" });
+
+        expect(outside.stdout).toContain(marker);
+        expect(inCi.stdout).not.toContain(marker);
+        expect(inCi.status).toBe(0);
+    }, TIMEOUT);
+
     // pail pads its header with dots to the terminal width and wraps the message to it. Every status
     // kind (warning and notice with findings, success without) runs at narrow, wide and unset widths.
     it.each([
@@ -418,7 +463,6 @@ describe.skipIf(!ready)("vis secrets: native vs Node", () => {
     }, TIMEOUT);
 
     it.each([
-        ["outside CI", {}, false],
         ["with NODE_ENV=test, which silences pail's status lines in Node", { NODE_ENV: "test" }, true],
         ["with a CEREBRO_ variable, which sets Node's output level", { CEREBRO_OUTPUT_LEVEL: "16" }, true],
         ...DELEGATED_COLOUR_ENVIRONMENTS.map((colour) => [`with ${JSON.stringify(colour)}, which makes the Node runtime warn with its process id`, colour, true] as const),

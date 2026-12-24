@@ -37,7 +37,7 @@ use serde_json::Value;
 
 use crate::cache::flags::{parse_command, Arguments};
 use crate::js::is_truthy;
-use crate::node_context::{ci_root_context, quiet_context};
+use crate::node_context::{ci_root_context_with, quiet_context_with, FirstRun};
 use crate::output::write_streams;
 use crate::pail::{Layout, Level as LogLevel};
 
@@ -114,11 +114,11 @@ fn context(args: &[String]) -> Option<Context> {
 
     // Node scans the workspace root; the text view prints paths relative to the working directory.
     // Both agree only when the root is the working directory.
-    if !ci_root_context(&cwd) {
+    if !ci_root_context_with(&cwd, FirstRun::Checked) {
         return None;
     }
 
-    if !quiet_context(&cwd, &cwd) {
+    if !quiet_context_with(&cwd, &cwd, FirstRun::Checked) {
         return None;
     }
 
