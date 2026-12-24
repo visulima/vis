@@ -89,6 +89,21 @@ pub(crate) fn worktree_state(cwd: &Path) -> Worktree {
     }
 }
 
+/// Whether the index holds a gitlink (a submodule), or `None` when `git` cannot say. A directory that appears where a
+/// gitlink is recorded is a change `git status` reads, which is why the one run that makes a directory before it asks git
+/// leaves a repository with a gitlink to Node.
+pub(crate) fn has_gitlink(cwd: &Path) -> Option<bool> {
+    let output = Command::new("git")
+        .args(["ls-files", "--stage"])
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+
+    output.status.success().then(|| output.stdout.split(|byte| *byte == b'\n').any(|line| line.starts_with(b"160000 ")))
+}
+
 /// The message of the `VisUserError` `assertCleanWorktree` throws, with its line end.
 pub(crate) const DIRTY_WORKTREE: &str =
     "Working tree has uncommitted changes. Commit or stash them before running this command.\n";

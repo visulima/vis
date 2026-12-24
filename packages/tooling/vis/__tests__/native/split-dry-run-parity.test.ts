@@ -315,13 +315,6 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             declined({}, ["lib", "--no-dry-run", "-o", "out"]);
         });
 
-        it("a real run that Node refuses before it runs git", () => {
-            expect.hasAssertions();
-
-            handedOver({}, ["lib"]);
-            handedOver({}, []);
-        });
-
         it("a flag given twice, in a form the parser reads differently, or that the command does not read", () => {
             expect.hasAssertions();
 

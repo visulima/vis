@@ -3897,6 +3897,7 @@
 ["split","--format","json"] => split
 ["split","--help"] => surface
 ["split","--no-color","-h"] => surface
+["split","--output","../out"] => split
 ["split","--version"] => split
 ["split","--version","--help"] => surface
 ["split","-h"] => surface
@@ -3915,10 +3916,15 @@
 ["split","a","--dry-run","-o="] => split
 ["split","a","--dry-run","-o=out"] => split
 ["split","a","--output","../out"] => split
+["split","a","--output","../out","--force","--remove"] => split
+["split","a","--output","../out","--output","../x"] => split
+["split","a","--output","../out","--remote"] => split
+["split","a","--output","../out","--remove"] => split
 ["split","a","b","--dry-run"] => split
 ["split","bloom","status"] => split
 ["split","bloom","status","--help"] => surface
 ["split","list"] => split
+["split","nope","--output","../out"] => split
 ["split","status","--help"] => surface
 ["split","target"] => split
 ["split","target","--help"] => surface

@@ -2642,8 +2642,8 @@
         { "args": ["split", "--dry-run"], "launcher": "native", "binary": "node", "env": { "CI": "1" }, "files": { "vis.config.ts": "export default {};\n" }, "directory": "packages/a", "note": "Node loads the config from the workspace root only" },
         { "args": ["split", "--help"], "launcher": "native", "binary": "native" },
         { "args": ["split", "a", "--dry-run", "--help"], "launcher": "native", "binary": "native" },
-        { "args": ["split", "a"], "launcher": "node", "binary": "node", "env": { "CI": "1" }, "note": "a real run writes, so it is Node's" },
-        { "args": ["split", "a", "--output", "../out"], "launcher": "node", "binary": "node", "env": { "CI": "1" } },
+        { "args": ["split", "a"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "note": "a real run writes, so it is Node's, but the missing --output is refused before anything runs" },
+        { "args": ["split", "a", "--output", "../out"], "launcher": "native", "binary": "node", "env": { "CI": "1" }, "note": "no git on the PATH of this fixture, which Node reports with an error of its own" },
         { "args": ["split", "a", "--dry-run"], "launcher": "node", "binary": "node" },
         { "args": ["split", "a", "--dry-run"], "launcher": "node", "env": { "CI": "1" }, "interactive": true },
         { "args": ["split", "a", "--dry-run"], "launcher": "node", "env": { "CI": "1" }, "platform": "win32" },
@@ -3164,6 +3164,18 @@
         { "args": ["import", "x", "--prefix", "p", "--squash", "--squash"], "launcher": "node", "binary": "node", "env": { "CI": "1" }, "git": "inside" },
         { "args": ["import", "x", "--prefix", "p"], "launcher": "node", "binary": "node", "env": { "CI": "1", "DEBUG": "1" }, "git": "inside" },
         { "args": ["import", "x", "--prefix", "p"], "launcher": "node", "env": { "CI": "1" }, "platform": "win32" },
-        { "args": ["import", "x", "--prefix", "p"], "launcher": "node", "env": { "CI": "1" }, "interactive": true }
+        { "args": ["import", "x", "--prefix", "p"], "launcher": "node", "env": { "CI": "1" }, "interactive": true },
+        { "args": ["split", "a", "--output", "../out"], "launcher": "native", "binary": "node", "env": { "CI": "1" }, "git": "clean", "note": "without --remove the run goes straight to git subtree split: Node's, handed over before the output directory is made" },
+        { "args": ["split", "a", "--output", "../out", "--remove"], "launcher": "native", "binary": "node", "env": { "CI": "1" }, "git": "clean", "note": "a clean tree: the removal commit is Node's" },
+        { "args": ["split", "a", "--output", "../out", "--remove"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "git": "inside", "note": "a tree the stub git reports as changed: the refusal comes after the output directory is made" },
+        { "args": ["split", "--output", "../out"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "git": "clean", "note": "no package" },
+        { "args": ["split", "nope", "--output", "../out"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "git": "clean", "note": "an unknown package" },
+        { "args": ["split", "a", "--output", "../out"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "git": "outside", "note": "not a working tree" },
+        { "args": ["split", "a", "--output", "../out", "--force", "--remove"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "git": "inside" },
+        { "args": ["split", "a", "--output", "../out", "--output", "../x"], "launcher": "node", "binary": "node", "env": { "CI": "1" }, "git": "inside" },
+        { "args": ["split", "a", "--output", "../out", "--remote"], "launcher": "node", "binary": "node", "env": { "CI": "1" }, "git": "inside" },
+        { "args": ["split", "a", "--output", "../out"], "launcher": "node", "binary": "node", "env": { "CI": "1", "DEBUG": "1" }, "git": "inside" },
+        { "args": ["split", "a", "--output", "../out"], "launcher": "node", "env": { "CI": "1" }, "platform": "win32" },
+        { "args": ["split", "a", "--output", "../out"], "launcher": "node", "env": { "CI": "1" }, "interactive": true }
     ]
 }

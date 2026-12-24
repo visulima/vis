@@ -1,5 +1,4 @@
-//! The native `vis import` and `vis split` against what the Node CLI did for the same workspaces (the `split` cases follow with the
-//! native `split` answer)
+//! The native `vis import` and `vis split` against what the Node CLI did for the same workspaces
 //! (`tests/fixtures/import-split-golden.json`, written by `scripts/capture-import-split-golden.mjs`): the mistakes the two report
 //! before they start git, and the directory a refused `split --remove` leaves behind. The exit status, stdout, stderr (the
 //! directory of the case named `<BASE>`) and the whole tree the run ends in, with its modes, must be the capture's, with no Node

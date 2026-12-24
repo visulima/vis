@@ -2104,10 +2104,13 @@ const toolchainMayRunNatively = (subcommand, platform, environment, args, intera
 };
 
 // Whether `vis split` can pass the binary's native gate (`parse` and `plan` in `split.rs`): a unix CI run off a terminal with none of the output
-// settings, and `--dry-run` with at most one package word, `--annotate`, `--force`, `--push` and `--remove` once each
+// settings, and at most one package word, `--dry-run`, `--annotate`, `--force`, `--push` and `--remove` once each
 // (bare), and `--output` (`-o`), `--branch` (`-b`) and `--remote` once each with a value (`--name value`, `--name=value`, or the short form with a
-// separate value). The package and every value are strings to the Node CLI, so each is printable ASCII without a space, a `%` or a leading dash. The real run, which writes and runs git, stays in Node. The binary re-checks everything, including the workspace, the config
-// and the git working tree, so this only skips the extra process for a call it would delegate anyway. Windows stays in Node.
+// separate value). The package and every value are strings to the Node CLI, so each is printable ASCII without a space, a `%` or a leading dash. Without
+// `--dry-run` the binary answers only what the handler refuses before it starts git (no package, no output, an unknown package, an output that is not
+// empty, a dirty tree under `--remove`); the run itself, which commits and runs git, stays in Node, and the binary hands it over before it writes anything.
+// The binary re-checks everything, including the workspace, the config and the git working tree, so this only skips the extra process for a call it
+// would delegate anyway. Windows stays in Node.
 const SPLIT_FLAGS = new Map([
     ["--annotate", false],
     ["--branch", true],
@@ -2170,7 +2173,7 @@ const splitShapeIsNative = (flags) => {
         }
     }
 
-    return seen.has("--dry-run");
+    return true;
 };
 
 const splitMayRunNatively = (platform, environment, args, interactive) => {
@@ -3129,7 +3132,7 @@ const NATIVE_SHAPE_GATES = new Map([
     ],
     // Every flag, for a pnpm workspace in CI; the binary hands every file or setting it cannot reproduce to Node.
     ["sort-package-json", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => sortPackageJsonMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
-    // The staged `--dry-run` plan of `split`: the git commands a real run would execute, printed from a package that resolves in the workspace (`split.rs`); the real run is Node's.
+    // The staged `--dry-run` plan of `split`: the git commands a real run would execute, printed from a package that resolves in the workspace, and what a real run refuses before git (`split.rs`); the real run is Node's.
     ["split", ({ args, environment, interactive, platform }) => helpOrNative(args, () => splitMayRunNatively(platform, environment, args, interactive))],
     // The plain-command `staged` block over a git range (`--diff <range>`) or under `--quiet`; every other run is Node's.
     ["staged", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => stagedMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],

@@ -17,12 +17,12 @@ import { binary, Harness, json, nodeEntry, workspaceFiles } from "./workspace-pa
  * stdout, stderr and the tree each run ended in: every file with its bytes and mode, every directory with its mode, the workspace and the
  * directory beside it that the case names with `--output`. The shapes the binary hands over must do it before it writes anything (exit 70
  * without a Node entry, the tree, `HEAD` and the refs unchanged, no output directory made): Node is not run on those, because a clean tree would really import or split.
- *
- * Only the `import` shapes are answered so far; the `split` ones follow with their own cases in this file.
  */
 
 const repository = new Harness(["import"], { branch: "main" });
+const splitRepository = new Harness(["split"], { branch: "main" });
 const plain = new Harness(["import"]);
+const splitPlain = new Harness(["split"]);
 
 const FILES: Files = workspaceFiles({ "packages/app/package.json": json({ name: "@s/app" }), "packages/lib/package.json": json({ name: "lib" }) });
 
@@ -72,6 +72,8 @@ interface Setup {
     /** Written after the commit, so the tree is dirty. */
     dirty?: Files;
     files?: Files;
+    /** Records a submodule at this path in the index of both workspaces, after the commit. */
+    gitlink?: string;
 }
 
 /** The directories of a case share their parent with the other cases of a suite, so each case's `out` is named after the case. */
@@ -108,9 +110,16 @@ const prepare = (suite: Harness, args: string[], setup: Setup): Prepared => {
         for (const name of setup.directories ?? []) {
             mkdirSync(join(side, renamed(name)), { recursive: true });
         }
+
+        if (setup.gitlink !== undefined) {
+            const result = spawnSync("git", ["update-index", "--add", "--cacheinfo", `160000,${"a".repeat(40)},${setup.gitlink}`], { cwd: root, encoding: "utf8" });
+
+            expect(result.status, result.stderr).toBe(0);
+        }
     }
 
-    return { args: args.map((argument) => argument.replace("../out", `../${output}`)), native, node, output, sides };
+    // `<SIDE>/<OUT>` names the case's directory beside the native workspace, for an absolute output: only a hand-over (which runs the native side alone) uses it.
+    return { args: args.map((argument) => argument.replace("../out", `../${output}`).replace("<SIDE>", sides[1]).replace("<OUT>", output)), native, node, output, sides };
 };
 
 /** The outcome of a run with the workspace and the directory it names beside it: no path of the case left in the text. */
@@ -158,11 +167,13 @@ const DIRTY: Files = { "notes.txt": "x\n" };
 describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry))("vis import and vis split, real runs: native vs Node", () => {
     beforeAll(() => {
         repository.setup("vis-real-import-");
+        splitRepository.setup("vis-real-split-");
         plain.setup("vis-real-import-plain-");
+        splitPlain.setup("vis-real-split-plain-");
     });
 
     afterAll(() => {
-        for (const suite of [repository, plain]) {
+        for (const suite of [repository, splitRepository, plain, splitPlain]) {
             suite.teardown();
         }
     });
@@ -275,6 +286,165 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             handedOver(repository, ["../up", "--prefix", "p"], { dirty: DIRTY, files: { "vis.config.ts": "export default { ...process.env.X };\n" } });
             handedOver(repository, ["../up", "--prefix", "p"], { dirty: DIRTY }, { DEBUG: "1" });
             handedOver(repository, ["../up", "--prefix", "p"], { dirty: DIRTY }, { CEREBRO_OUTPUT_LEVEL: "16" });
+        });
+    });
+
+    describe("split: the mistakes before git", () => {
+        it("answers a missing package, and a missing --output", () => {
+            expect.hasAssertions();
+
+            expect(parity(splitRepository, []).stderr).toBe("Missing <package>. Pass a project name or a workspace-relative path.\n");
+            expect(parity(splitRepository, ["--output", "../out"]).stderr).toContain("Missing <package>");
+            expect(parity(splitRepository, ["lib"]).stderr).toBe("Missing --output <dir>. Pass the destination directory for the new repo (or use --dry-run).\n");
+            expect(parity(splitPlain, ["lib"]).stderr).toContain("Missing --output");
+            expect(parity(splitPlain, []).stderr).toContain("Missing <package>");
+        });
+
+        it("answers a root that is not a git working tree, naming the root", () => {
+            expect.hasAssertions();
+
+            const result = parity(splitPlain, ["lib", "--output", "../out"]);
+
+            expect(result.stderr).toMatch(/^Not a git repository: \/.+\. Run inside a git working tree\.\n$/);
+        });
+
+        it("answers an unknown package, with the projects it knows", () => {
+            expect.hasAssertions();
+
+            expect(parity(splitRepository, ["nope", "--output", "../out"]).stderr).toBe('Unknown package "nope". Known projects: @s/app, lib.\n');
+            expect(parity(splitRepository, ["packages/none", "-o", "../out"]).stderr).toContain('Unknown package "packages/none"');
+            expect(parity(splitRepository, ["nope", "--output", "../out", "--remove"], { dirty: DIRTY }).stderr).toContain("Unknown package");
+        });
+    });
+
+    describe("split: the output directory", () => {
+        it.each([
+            ["a file", { "out/keep.txt": "k\n" }, []],
+            ["a directory", {}, ["out/inner"]],
+            ["a hidden file", { "out/.hidden": "" }, []],
+        ])("answers an --output that holds %s, and makes nothing", (_name, beside, directories) => {
+            expect.hasAssertions();
+
+            const result = parity(splitRepository, ["lib", "--output", "../out"], { beside, directories });
+
+            expect(result.stderr).toMatch(/^\/.+\/out\d+ is not empty\. Re-run with --force to use it anyway\.\n$/);
+            expect(result.status).toBe(1);
+        });
+
+        it("answers an --output with a trailing slash, and one below the root", () => {
+            expect.hasAssertions();
+
+            expect(parity(splitRepository, ["lib", "--output", "../out/"], { beside: { "out/keep.txt": "k\n" } }).stderr).toMatch(/\/out\d+\/ is not empty/);
+            expect(parity(splitRepository, ["lib", "--output", "out"], { files: { "out/keep.txt": "k\n" } }).stderr).toMatch(/\/\d+\/out is not empty/);
+        });
+
+        it("checks the output before the tree", () => {
+            expect.hasAssertions();
+
+            expect(parity(splitRepository, ["lib", "--output", "../out", "--remove"], { beside: { "out/keep.txt": "k\n" }, dirty: DIRTY }).stderr).toContain("is not empty");
+        });
+
+        it("hands a run over that is not refused: an empty or forced output, or no --remove", () => {
+            expect.hasAssertions();
+
+            handedOver(splitRepository, ["lib", "--output", "../out"]);
+            handedOver(splitRepository, ["lib", "--output", "../out"], { directories: ["out"] });
+            handedOver(splitRepository, ["lib", "--output", "../out", "--force"], { beside: { "out/keep.txt": "k\n" } });
+            handedOver(splitRepository, ["lib", "--output", "../out"], { dirty: DIRTY });
+            handedOver(splitRepository, ["lib", "--output", "../out", "--remove"]);
+            handedOver(splitRepository, ["lib", "--output", "../out", "--remove", "--push", "--remote", "x"]);
+        });
+
+        it("hands over an --output that is a file, which Node reports with an error of its own", () => {
+            expect.hasAssertions();
+
+            handedOver(splitRepository, ["lib", "--output", "../out", "--remove"], { beside: { out: "a file\n" }, dirty: DIRTY });
+        });
+    });
+
+    describe("split --remove on a dirty tree", () => {
+        it("answers it, and leaves the output directory made, as Node does", () => {
+            expect.hasAssertions();
+
+            const result = parity(splitRepository, ["@s/app", "--output", "../out", "--remove"], { dirty: DIRTY });
+
+            expect(result.stderr).toBe("Working tree has uncommitted changes. Commit or stash them before running this command.\n");
+            expect(result.status).toBe(1);
+        });
+
+        it("makes every missing directory of a nested output", () => {
+            expect.hasAssertions();
+
+            parity(splitRepository, ["lib", "--output", "../out/a/b/c", "--remove"], { dirty: DIRTY });
+        });
+
+        it("leaves an existing empty output as it is", () => {
+            expect.hasAssertions();
+
+            parity(splitRepository, ["lib", "--output", "../out", "--remove"], { directories: ["out"], dirty: DIRTY });
+        });
+
+        it("accepts a non-empty output under --force", () => {
+            expect.hasAssertions();
+
+            parity(splitRepository, ["lib", "--output", "../out", "--force", "--remove"], { beside: { "out/keep.txt": "k\n" }, dirty: DIRTY });
+        });
+
+        it("makes an output below the root, which git reads as nothing", () => {
+            expect.hasAssertions();
+
+            parity(splitRepository, ["lib", "-o", "out/dir", "--remove"], { dirty: DIRTY });
+        });
+
+        it("for every other flag, a modified file, and from a project directory", () => {
+            expect.hasAssertions();
+
+            parity(splitRepository, ["lib", "--output", "../out", "--remote", "git@h:x/y.git", "--push", "--annotate", "--branch", "dev", "--remove"], { dirty: DIRTY });
+            parity(splitRepository, ["lib", "--output", "../out", "--remove"], { dirty: { "packages/lib/package.json": '{"name":"lib","x":1}\n' } });
+            parity(splitRepository, ["lib", "--output", "../out", "--remove"], { dirty: DIRTY }, "packages/app");
+        });
+
+        it("hands over a repository with a submodule, where the directory itself changes what git status says", () => {
+            expect.hasAssertions();
+
+            handedOver(splitRepository, ["lib", "--output", "vendor/sub", "--remove"], { dirty: DIRTY, gitlink: "vendor/sub" });
+            handedOver(splitRepository, ["lib", "--output", "../out", "--remove"], { dirty: DIRTY, gitlink: "vendor/sub" });
+        });
+
+        it("takes away the directories it made when a later one cannot be made, before it hands over", () => {
+            expect.hasAssertions();
+
+            handedOver(splitRepository, ["lib", "--output", "<SIDE>/<OUT>/new/.", "--remove"], { dirty: DIRTY });
+            handedOver(splitRepository, ["lib", "--output", `<SIDE>/<OUT>/new/${"x".repeat(300)}`, "--remove"], { dirty: DIRTY });
+        });
+
+        it("makes no directory when the output cannot be made, which Node reports with an error of its own", () => {
+            expect.hasAssertions();
+
+            handedOver(splitRepository, ["lib", "--output", "../out/file/sub", "--remove"], { beside: { "out/file": "a file\n" }, dirty: DIRTY });
+        });
+    });
+
+    describe("split: hands the run to Node before it writes anything", () => {
+        it.each([
+            ["a repeated --output", ["lib", "--output", "../out", "-o", "../x", "--remove"]],
+            ["an inline short alias", ["lib", "-o=../out", "--remove"]],
+            ["a value that starts with a dash", ["lib", "--output", "-x", "--remove"]],
+            ["a missing value", ["lib", "--output", "../out", "--remote"]],
+            ["a second positional", ["lib", "app", "--output", "../out", "--remove"]],
+            ["a flag the command does not have", ["lib", "--output", "../out", "--remove", "--frobnicate"]],
+            ["a value that holds a space", ["lib", "--output", "../out dir", "--remove"]],
+        ])("for %s", (_name, args) => {
+            expect.hasAssertions();
+
+            handedOver(splitRepository, args, { dirty: DIRTY });
+        });
+
+        it("when git cannot be started, and outside CI's settings", () => {
+            expect.hasAssertions();
+
+            handedOver(splitRepository, ["lib", "--output", "../out", "--remove"], { dirty: DIRTY }, { PATH: "/nonexistent-vis-real-split" });
+            handedOver(splitRepository, ["lib", "--output", "../out", "--remove"], { dirty: DIRTY }, { DEBUG: "1" });
         });
     });
 });

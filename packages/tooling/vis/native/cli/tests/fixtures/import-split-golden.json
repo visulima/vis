@@ -339,6 +339,686 @@
                     "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
                 }
             }
+        },
+        {
+            "name": "split: no package",
+            "command": "split",
+            "args": [],
+            "expected": {
+                "status": 1,
+                "stderr": "Missing <package>. Pass a project name or a workspace-relative path.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: no output",
+            "command": "split",
+            "args": [
+                "app"
+            ],
+            "expected": {
+                "status": 1,
+                "stderr": "Missing --output <dir>. Pass the destination directory for the new repo (or use --dry-run).\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: no package with an output",
+            "command": "split",
+            "args": [
+                "--output",
+                "../out"
+            ],
+            "expected": {
+                "status": 1,
+                "stderr": "Missing <package>. Pass a project name or a workspace-relative path.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: not a repository",
+            "command": "split",
+            "args": [
+                "@s/app",
+                "--output",
+                "../out"
+            ],
+            "git": false,
+            "expected": {
+                "status": 1,
+                "stderr": "Not a git repository: <BASE>/w. Run inside a git working tree.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: no output outside a repository",
+            "command": "split",
+            "args": [
+                "@s/app"
+            ],
+            "git": false,
+            "expected": {
+                "status": 1,
+                "stderr": "Missing --output <dir>. Pass the destination directory for the new repo (or use --dry-run).\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: an unknown package",
+            "command": "split",
+            "args": [
+                "nope",
+                "--output",
+                "../out"
+            ],
+            "expected": {
+                "status": 1,
+                "stderr": "Unknown package \"nope\". Known projects: @s/app, lib.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: an unknown path",
+            "command": "split",
+            "args": [
+                "packages/none",
+                "--output",
+                "../out"
+            ],
+            "expected": {
+                "status": 1,
+                "stderr": "Unknown package \"packages/none\". Known projects: @s/app, lib.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: a directory without a package.json",
+            "command": "split",
+            "args": [
+                "packages/empty",
+                "--output",
+                "../out"
+            ],
+            "dirs": [
+                "packages/empty"
+            ],
+            "expected": {
+                "status": 1,
+                "stderr": "Unknown package \"packages/empty\". Known projects: @s/app, lib.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/empty": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: an output that holds a file",
+            "command": "split",
+            "args": [
+                "@s/app",
+                "--output",
+                "../out"
+            ],
+            "base_files": {
+                "out/keep.txt": "k\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "<BASE>/out is not empty. Re-run with --force to use it anyway.\n",
+                "stdout": "",
+                "tree": {
+                    "out": "dir 755",
+                    "w": "dir 755",
+                    "out/keep.txt": "file 644 6b0a",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: an output that holds a directory",
+            "command": "split",
+            "args": [
+                "@s/app",
+                "-o",
+                "../out"
+            ],
+            "dirs_base": [
+                "out/inner"
+            ],
+            "expected": {
+                "status": 1,
+                "stderr": "<BASE>/out is not empty. Re-run with --force to use it anyway.\n",
+                "stdout": "",
+                "tree": {
+                    "out": "dir 755",
+                    "w": "dir 755",
+                    "out/inner": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: an absolute output that holds a file",
+            "command": "split",
+            "args": [
+                "lib",
+                "--output",
+                "<BASE>/abs/out"
+            ],
+            "base_files": {
+                "abs/out/keep.txt": "k\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "<BASE>/abs/out is not empty. Re-run with --force to use it anyway.\n",
+                "stdout": "",
+                "tree": {
+                    "abs": "dir 755",
+                    "w": "dir 755",
+                    "abs/out": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "abs/out/keep.txt": "file 644 6b0a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: an output below the root that holds a file",
+            "command": "split",
+            "args": [
+                "lib",
+                "--output",
+                "out"
+            ],
+            "files": {
+                "out/keep.txt": "k\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "<BASE>/w/out is not empty. Re-run with --force to use it anyway.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/out": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/out/keep.txt": "file 644 6b0a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: an output with a trailing slash",
+            "command": "split",
+            "args": [
+                "lib",
+                "--output",
+                "../out/"
+            ],
+            "base_files": {
+                "out/keep.txt": "k\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "<BASE>/out/ is not empty. Re-run with --force to use it anyway.\n",
+                "stdout": "",
+                "tree": {
+                    "out": "dir 755",
+                    "w": "dir 755",
+                    "out/keep.txt": "file 644 6b0a",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: --remove on a dirty tree makes the output directory",
+            "command": "split",
+            "args": [
+                "@s/app",
+                "--output",
+                "../out",
+                "--remove"
+            ],
+            "dirty": {
+                "notes.txt": "x\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "Working tree has uncommitted changes. Commit or stash them before running this command.\n",
+                "stdout": "",
+                "tree": {
+                    "out": "dir 755",
+                    "w": "dir 755",
+                    "w/notes.txt": "file 644 780a",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: --remove makes every missing directory of a nested output",
+            "command": "split",
+            "args": [
+                "@s/app",
+                "--output",
+                "../a/b/c/out",
+                "--remove"
+            ],
+            "dirty": {
+                "notes.txt": "x\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "Working tree has uncommitted changes. Commit or stash them before running this command.\n",
+                "stdout": "",
+                "tree": {
+                    "a": "dir 755",
+                    "w": "dir 755",
+                    "a/b": "dir 755",
+                    "w/notes.txt": "file 644 780a",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "a/b/c": "dir 755",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "a/b/c/out": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: --remove with an absolute output",
+            "command": "split",
+            "args": [
+                "lib",
+                "--output",
+                "<BASE>/abs/deep/out",
+                "--remove"
+            ],
+            "dirty": {
+                "notes.txt": "x\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "Working tree has uncommitted changes. Commit or stash them before running this command.\n",
+                "stdout": "",
+                "tree": {
+                    "abs": "dir 755",
+                    "w": "dir 755",
+                    "abs/deep": "dir 755",
+                    "w/notes.txt": "file 644 780a",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "abs/deep/out": "dir 755",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: --remove with an output below the root",
+            "command": "split",
+            "args": [
+                "lib",
+                "-o",
+                "out/dir",
+                "--remove"
+            ],
+            "dirty": {
+                "notes.txt": "x\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "Working tree has uncommitted changes. Commit or stash them before running this command.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/notes.txt": "file 644 780a",
+                    "w/out": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/out/dir": "dir 755",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: --remove leaves an existing empty output as it is",
+            "command": "split",
+            "args": [
+                "lib",
+                "--output",
+                "../out",
+                "--remove"
+            ],
+            "dirs_base": [
+                "out"
+            ],
+            "dirty": {
+                "notes.txt": "x\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "Working tree has uncommitted changes. Commit or stash them before running this command.\n",
+                "stdout": "",
+                "tree": {
+                    "out": "dir 755",
+                    "w": "dir 755",
+                    "w/notes.txt": "file 644 780a",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: --remove with --force on a non-empty output",
+            "command": "split",
+            "args": [
+                "lib",
+                "--output",
+                "../out",
+                "--force",
+                "--remove"
+            ],
+            "base_files": {
+                "out/keep.txt": "k\n"
+            },
+            "dirty": {
+                "notes.txt": "x\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "Working tree has uncommitted changes. Commit or stash them before running this command.\n",
+                "stdout": "",
+                "tree": {
+                    "out": "dir 755",
+                    "w": "dir 755",
+                    "out/keep.txt": "file 644 6b0a",
+                    "w/notes.txt": "file 644 780a",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: --remove with the rest of the flags",
+            "command": "split",
+            "args": [
+                "lib",
+                "--output",
+                "../out",
+                "--remote",
+                "git@h:x/y.git",
+                "--push",
+                "--annotate",
+                "--branch",
+                "dev",
+                "--remove"
+            ],
+            "dirty": {
+                "notes.txt": "x\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "Working tree has uncommitted changes. Commit or stash them before running this command.\n",
+                "stdout": "",
+                "tree": {
+                    "out": "dir 755",
+                    "w": "dir 755",
+                    "w/notes.txt": "file 644 780a",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: --remove on a modified file",
+            "command": "split",
+            "args": [
+                "lib",
+                "--output",
+                "../out",
+                "--remove"
+            ],
+            "dirty": {
+                "packages/lib/package.json": "{\"name\":\"lib\",\"x\":1}\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "Working tree has uncommitted changes. Commit or stash them before running this command.\n",
+                "stdout": "",
+                "tree": {
+                    "out": "dir 755",
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962222c2278223a317d0a"
+                }
+            }
+        },
+        {
+            "name": "split: the output is checked before the tree",
+            "command": "split",
+            "args": [
+                "lib",
+                "--output",
+                "../out",
+                "--remove"
+            ],
+            "base_files": {
+                "out/keep.txt": "k\n"
+            },
+            "dirty": {
+                "notes.txt": "x\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "<BASE>/out is not empty. Re-run with --force to use it anyway.\n",
+                "stdout": "",
+                "tree": {
+                    "out": "dir 755",
+                    "w": "dir 755",
+                    "out/keep.txt": "file 644 6b0a",
+                    "w/notes.txt": "file 644 780a",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "split: the unknown package is reported before the tree",
+            "command": "split",
+            "args": [
+                "nope",
+                "--output",
+                "../out",
+                "--remove"
+            ],
+            "dirty": {
+                "notes.txt": "x\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "Unknown package \"nope\". Known projects: @s/app, lib.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/notes.txt": "file 644 780a",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
         }
     ]
 }
