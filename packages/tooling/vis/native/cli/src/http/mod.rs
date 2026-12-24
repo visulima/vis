@@ -107,10 +107,25 @@ impl HttpConfig {
 /// A successful (2xx) response, the body already decompressed.
 #[derive(Debug)]
 pub(crate) struct Response {
+    #[cfg_attr(not(unix), allow(dead_code, reason = "read by the unix-only advisories bloom sync"))]
+    pub status: u16,
+    /// The headers of the final response, names lower-cased, values as sent.
+    #[cfg_attr(not(unix), allow(dead_code, reason = "read by the unix-only advisories bloom sync"))]
+    pub headers: Vec<(String, Vec<u8>)>,
     pub body: Vec<u8>,
 }
 
 impl Response {
+    /// The values of every header called `name` (any case), in the order they arrived.
+    #[cfg_attr(not(unix), allow(dead_code, reason = "read by the unix-only advisories bloom sync"))]
+    pub(crate) fn header_values(&self, name: &str) -> Vec<&[u8]> {
+        self.headers
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_slice())
+            .collect()
+    }
+
     pub(crate) fn text(&self) -> Result<&str, HttpError> {
         std::str::from_utf8(&self.body).map_err(|error| HttpError::Decode(format!("the body is not UTF-8: {error}")))
     }
@@ -185,6 +200,14 @@ impl HttpClient {
             let status = response.status().as_u16();
             let location = response.headers().get("location").and_then(|value| value.to_str().ok()).map(str::to_owned);
 
+            // A `Location` that is not text is still a redirect for a caller that leaves redirects to someone else.
+            if !self.config.follow_redirects
+                && matches!(status, 301 | 302 | 303 | 307 | 308)
+                && response.headers().contains_key("location")
+            {
+                return Err(HttpError::Redirect(status));
+            }
+
             if let (true, Some(location)) = (matches!(status, 301 | 302 | 303 | 307 | 308), location) {
                 if !self.config.follow_redirects {
                     return Err(HttpError::Redirect(status));
@@ -205,6 +228,11 @@ impl HttpClient {
                 continue;
             }
 
+            let headers: Vec<(String, Vec<u8>)> = response
+                .headers()
+                .iter()
+                .map(|(name, value)| (name.as_str().to_owned(), value.as_bytes().to_vec()))
+                .collect();
             let body = response
                 .body_mut()
                 .with_config()
@@ -213,7 +241,7 @@ impl HttpClient {
                 .map_err(|error| HttpError::from_ureq(error, &host))?;
 
             if (200..300).contains(&status) {
-                return Ok(Response { body });
+                return Ok(Response { status, headers, body });
             }
 
             return Err(HttpError::Status { code: status, body: String::from_utf8_lossy(&body).into_owned() });

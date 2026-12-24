@@ -2385,6 +2385,60 @@ const advisoriesStatusMayRunNatively = (platform, environment, args, cwd, intera
     return shape !== undefined && (shape.json ? colourIsDecidable(environment, args) : pailOutputIsDecidable(environment, args));
 };
 
+// Whether `vis advisories bloom sync` can pass the binary's native gate (`parse` and `context_decline` in `advisories_bloom_sync/mod.rs`): `--format json` and
+// `--cache-dir <dir>`, with `--force` and `--source <url>`, each at most once and nothing else, in the context of the other commands that print a document and a
+// progress row (a unix CI run off a terminal at the root of a pnpm workspace, no output setting that makes Node trace the command), with no colour, the glyphs
+// of a Unicode terminal, a locale that groups digits the American way (the row prints a count), and no proxy, CA file or Node option (the run asks the mirror).
+// Without `--cache-dir` the lookup creates directories, and the table output draws a live progress UI even into a pipe: both stay in Node. The binary re-checks
+// everything, including the `--source` (only the built-in host is read, and only in the plain spellings of its URL) and the cache directory, and hands what it
+// cannot reproduce to Node before it writes anything; this only skips the extra process when it would delegate anyway. Windows stays in Node.
+const PLAIN_LOCALES = new Set(["", "C", "C.utf8", "C.UTF-8", "en_US", "en_US.utf8", "en_US.UTF-8", "POSIX"]);
+
+const localeIsPlain = (environment) => ["LC_ALL", "LC_MESSAGES", "LANG"].every((name) => environment[name] === undefined || PLAIN_LOCALES.has(environment[name]));
+
+const advisoriesBloomSyncShapeIsNative = (words) => {
+    const seen = new Set();
+
+    for (let index = 0; index < words.length;) {
+        if (words[index] === "--force" && !seen.has("--force")) {
+            seen.add("--force");
+            index += 1;
+
+            continue;
+        }
+
+        const name = ["--cache-dir", "--format", "--source"].find((candidate) => optionValue(words, index, candidate) !== undefined);
+        const given = name === undefined ? undefined : optionValue(words, index, name);
+
+        if (given === undefined || given === false || seen.has(name)) {
+            return false;
+        }
+
+        const [value, next] = given;
+
+        if (name === "--format" && value !== "json") {
+            return false;
+        }
+
+        seen.add(name);
+        index = next;
+    }
+
+    return seen.has("--cache-dir") && seen.has("--format");
+};
+
+const advisoriesBloomSyncMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) =>
+    platform !== "win32"
+    && !interactive
+    && inCi(environment)
+    && cwdIsRoot(environment, cwd, holdsMarker)
+    && debugOutputIsDefault(environment)
+    && !args.some((argument) => isColourFlag(argument))
+    && addColourIsPlain(environment)
+    && networkEnvironmentIsPlain(environment)
+    && localeIsPlain(environment)
+    && advisoriesBloomSyncShapeIsNative(args.slice(3));
+
 // Whether `vis docker init`, `vis docker prune` and `vis docker lint` can pass the binary's native gate (`plan` in `docker_init.rs`,
 // `docker_prune.rs` and `docker_lint.rs`): a unix CI run off a terminal with none of the output settings, and only the flags the binary reads.
 // `init`: `--dry-run` and `--force` once each, `--focus` and `--node` once each with a value (`--name value` or `--name=value`),
@@ -2767,11 +2821,15 @@ const alwaysNative = (command, subcommand, args, environment) => {
 // which costs a second Node boot. The notes name the binary's module for each command.
 const NATIVE_SHAPE_GATES = new Map([
     ["add", ({ args, environment, interactive, platform }) => helpOrNative(args, () => addMayRunNatively(platform, environment, args, interactive))],
-    // `advisories prune --db <path>` (`advisories_prune.rs`) and `advisories status --db <path>` (`advisories_status.rs`); `advisories bloom status` is routed by
+    // `advisories prune --db <path>` (`advisories_prune.rs`), `advisories status --db <path>` (`advisories_status.rs`) and `advisories bloom sync --format json --cache-dir <dir>` (`advisories_bloom_sync/`); `advisories bloom status` is routed by
     // `alwaysNative` and the other `advisories` subcommands are Node's.
     [
         "advisories",
         ({ args, cwd, environment, holdsMarker, interactive, platform, subcommand }) => {
+            if (subcommand === "bloom" && args[2] === "sync") {
+                return helpOrNative(args, () => advisoriesBloomSyncMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker));
+            }
+
             if (subcommand === "prune") {
                 return helpOrNative(args, () => advisoriesPruneMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker));
             }

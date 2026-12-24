@@ -213,7 +213,7 @@ fn read_text(path: &Path) -> Option<Option<String>> {
     }
 }
 
-const MANIFEST_ORDER: [&str; 12] = [
+pub(crate) const MANIFEST_ORDER: [&str; 12] = [
     "advisoryCount",
     "bloomByteLen",
     "bloomKHashes",
@@ -228,7 +228,7 @@ const MANIFEST_ORDER: [&str; 12] = [
     "targetFpr",
 ];
 
-fn object(pairs: &[(&str, String)]) -> String {
+pub(crate) fn object(pairs: &[(&str, String)]) -> String {
     let body: Vec<String> = pairs.iter().map(|(key, value)| format!("    \"{key}\": {value}")).collect();
 
     format!("{{\n{}\n  }}", body.join(",\n"))

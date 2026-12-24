@@ -15,6 +15,7 @@
 ["--color","advisories"] => surface
 ["--color","advisories","bloom"] => surface
 ["--color","advisories","bloom","status"] => surface
+["--color","advisories","bloom","sync"] => surface
 ["--color","advisories","prune"] => surface
 ["--color","advisories","status"] => surface
 ["--color","affected"] => surface
@@ -204,6 +205,7 @@
 ["--no-color","advisories"] => surface
 ["--no-color","advisories","bloom"] => surface
 ["--no-color","advisories","bloom","status"] => surface
+["--no-color","advisories","bloom","sync"] => surface
 ["--no-color","advisories","prune"] => surface
 ["--no-color","advisories","status"] => surface
 ["--no-color","affected"] => surface
@@ -389,6 +391,7 @@
 ["--quiet","advisories"] => surface
 ["--quiet","advisories","bloom"] => surface
 ["--quiet","advisories","bloom","status"] => surface
+["--quiet","advisories","bloom","sync"] => surface
 ["--quiet","advisories","prune"] => surface
 ["--quiet","advisories","status"] => surface
 ["--quiet","affected"] => surface
@@ -766,7 +769,40 @@
 ["advisories","bloom","status","target"] => advisories bloom status
 ["advisories","bloom","status","target","--help"] => surface
 ["advisories","bloom","status","target","other"] => advisories bloom status
-["advisories","bloom","sync"] => surface
+["advisories","bloom","sync"] => advisories bloom sync
+["advisories","bloom","sync","--"] => advisories bloom sync
+["advisories","bloom","sync","--","--help"] => advisories bloom sync
+["advisories","bloom","sync","--cache-dir","cache"] => advisories bloom sync
+["advisories","bloom","sync","--cache-dir=cache","--format=json","--source=https://example.com"] => advisories bloom sync
+["advisories","bloom","sync","--format","json"] => advisories bloom sync
+["advisories","bloom","sync","--format","json","--cache-dir","cache"] => advisories bloom sync
+["advisories","bloom","sync","--format","json","--cache-dir","cache","--cache-dir","other","--source","https://example.com"] => advisories bloom sync
+["advisories","bloom","sync","--format","json","--cache-dir","cache","--force","--force","--source","https://example.com"] => advisories bloom sync
+["advisories","bloom","sync","--format","json","--cache-dir","cache","--force","--source","https://endevco.github.io/osv-bloom"] => advisories bloom sync
+["advisories","bloom","sync","--format","json","--cache-dir","cache","--force","--source","https://example.com"] => advisories bloom sync
+["advisories","bloom","sync","--format","json","--cache-dir","cache","--force=true","--source","https://example.com"] => advisories bloom sync
+["advisories","bloom","sync","--format","json","--cache-dir","cache","--source"] => advisories bloom sync
+["advisories","bloom","sync","--format","json","--cache-dir","cache","--source","ftp://example.com"] => advisories bloom sync
+["advisories","bloom","sync","--format","json","--cache-dir","cache","--source","https://EndEvCo.github.io/osv-bloom"] => advisories bloom sync
+["advisories","bloom","sync","--format","json","--cache-dir","cache","--source","https://endevco.github.io/osv-bloom?x=1"] => advisories bloom sync
+["advisories","bloom","sync","--format","json","--cache-dir","cache","--source","https://example.com"] => advisories bloom sync
+["advisories","bloom","sync","--format","json","--cache-dir","cache","--source","https://example.com","--no-color"] => advisories bloom sync
+["advisories","bloom","sync","--format","json","--cache-dir","cache","--unknown","--source","https://example.com"] => advisories bloom sync
+["advisories","bloom","sync","--format","json","--cache-dir","cache","extra","--source","https://example.com"] => advisories bloom sync
+["advisories","bloom","sync","--format","json","--source","https://example.com"] => advisories bloom sync
+["advisories","bloom","sync","--format","table","--cache-dir","cache","--source","https://example.com"] => advisories bloom sync
+["advisories","bloom","sync","--help"] => surface
+["advisories","bloom","sync","--no-color","-h"] => surface
+["advisories","bloom","sync","--version"] => advisories bloom sync
+["advisories","bloom","sync","--version","--help"] => surface
+["advisories","bloom","sync","-h"] => surface
+["advisories","bloom","sync","bloom","status"] => advisories bloom sync
+["advisories","bloom","sync","bloom","status","--help"] => surface
+["advisories","bloom","sync","list"] => advisories bloom sync
+["advisories","bloom","sync","status","--help"] => surface
+["advisories","bloom","sync","target"] => advisories bloom sync
+["advisories","bloom","sync","target","--help"] => surface
+["advisories","bloom","sync","target","other"] => advisories bloom sync
 ["advisories","bloom","target"] => surface
 ["advisories","bloom","target","--help"] => surface
 ["advisories","bloom","target","other"] => surface

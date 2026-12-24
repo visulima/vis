@@ -28,6 +28,8 @@ use std::process::exit;
 mod add;
 mod advisories;
 #[cfg(unix)]
+mod advisories_bloom_sync;
+#[cfg(unix)]
 mod advisories_db;
 #[cfg(unix)]
 mod advisories_prune;
