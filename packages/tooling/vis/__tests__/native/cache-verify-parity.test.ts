@@ -570,6 +570,32 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expectHandover(built, [TASK, "--json"]);
         });
 
+        // The command has a positional, so a token it does not declare is its handler's, and the binary never judges it.
+        it("hands over a token it does not declare, and the shapes clap reads differently from Node", () => {
+            expect.hasAssertions();
+
+            const built = workspace(entries["dist"], dist);
+
+            for (const args of [
+                [TASK, "--frobnicate"],
+                ["--frobnicate", TASK],
+                [TASK, "--formt", "json"],
+                [TASK, "--format"],
+                [TASK, "--cache-dir="],
+                [TASK, "--cache-dir", "-x"],
+                [TASK, "--format=json", "other:build"],
+                [TASK, "--format", "json", "other:build"],
+                ["--", TASK],
+                ["-5"],
+                [TASK, "--cwd", "."],
+                [TASK, "--debug"],
+                [TASK, "--frobnicate", "--no-color"],
+                [TASK, "--format=json", "--no-color"],
+            ]) {
+                expectHandover(built, args);
+            }
+        });
+
         it("hands over a table in a colour context it cannot decide", () => {
             expect.hasAssertions();
 

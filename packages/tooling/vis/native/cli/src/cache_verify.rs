@@ -50,7 +50,7 @@ use task_runner_core::{
 
 use crate::cache::dirs::{read_directories, Scope};
 use crate::cache::entries::mtime_ms;
-use crate::cache::flags;
+use crate::cache::flags::{self, Arguments};
 use crate::cache::format::iso;
 use crate::cache::quiet_workspace_root;
 use crate::cache::settings::read_settings;
@@ -72,40 +72,23 @@ struct Request {
     json: bool,
 }
 
-/// The arguments after `cache verify`, or `None` for a shape that is Node's: one task id and at most one each of the
-/// three flags, in either spelling.
+/// The arguments after `cache verify`, read with the tree `manifest.json` describes, or `None` for a shape that is
+/// Node's: one task id and at most one each of the three options, in either spelling. The command has a positional, so
+/// a token it does not declare is its handler's and Node answers the run.
 fn parse(args: &[String]) -> Option<Request> {
-    let (mut task_id, mut cache_dir, mut format, mut scope): (Option<&str>, Option<&str>, Option<&str>, Option<&str>) =
-        (None, None, None, None);
-    let mut tokens = args.iter().skip(2);
+    let Arguments { parsed, rejection: None } =
+        flags::parse("verify", args, &[], &["cache-dir", "format", "scope"], Some("taskId"))?
+    else {
+        return None;
+    };
 
-    while let Some(token) = tokens.next() {
-        let (name, inline) = flags::split(token);
-
-        let slot = match name {
-            "--cache-dir" => &mut cache_dir,
-            "--format" => &mut format,
-            "--scope" => &mut scope,
-            _ if token.starts_with('-') => return None,
-            _ => {
-                if task_id.is_some() {
-                    return None;
-                }
-
-                task_id = Some(token.as_str());
-
-                continue;
-            }
-        };
-
-        flags::take_value(slot, inline, &mut tokens)?;
-    }
+    let [task_id] = parsed.positionals("taskId")[..] else { return None };
 
     Some(Request {
-        task_id: task_id.filter(|id| !id.is_empty() && is_ascii_graphic(id))?.to_owned(),
-        cache_dir: cache_dir.map(str::to_owned),
-        scope: Scope::from_flag(scope)?,
-        json: match format {
+        task_id: Some(task_id).filter(|id| is_ascii_graphic(id))?.to_owned(),
+        cache_dir: parsed.value("cache-dir").map(str::to_owned),
+        scope: Scope::from_flag(parsed.value("scope"))?,
+        json: match parsed.value("format") {
             None | Some("table") => false,
             Some("json") => true,
             Some(_) => return None,
@@ -563,6 +546,14 @@ mod tests {
             &["cache", "verify", "--", "a"],
             &["cache", "verify", "a b"],
             &["cache", "verify", "caf\u{e9}"],
+            &["cache", "verify", "a", "--frobnicate"],
+            &["cache", "verify", "--frobnicate", "a"],
+            &["cache", "verify", "a", "--format=json", "b"],
+            &["cache", "verify", "a", "--cache-dir", "-x"],
+            &["cache", "verify", "a", "--cwd", "."],
+            &["cache", "verify", "a", "--no-color"],
+            &["cache", "verify", "-5"],
+            &["cache", "verify", ""],
         ] {
             assert!(parse(&argv(shape)).is_none(), "{shape:?}");
         }

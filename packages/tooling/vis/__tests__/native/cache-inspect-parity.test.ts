@@ -410,6 +410,41 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         both("unknown type", "plain", "node", ["cache", "size", "--type=nope"]);
         both("repeated flag", "plain", "node", ["cache", "list", "--format", "json", "--format", "table"]);
         both("a global flag", "plain", "node", ["cache", "list", "--format", "json", "--no-color"]);
+
+        // Neither command takes a positional, so an option or word it does not declare is Node's error, printed by the binary
+        // in Node's words (`native/cli/src/clap_tree`), from the first unknown token to the end of the arguments.
+        for (const command of ["list", "size"]) {
+            for (const extra of [
+                ["--frobnicate"],
+                ["--scop", "all"],
+                ["--format", "json", "--frobnicate", "y"],
+                ["extra"],
+                ["-x"],
+                ["--FORMAT", "json"],
+                ["--format=json", "extra", "--scope", "all"],
+                ["--", "--format"],
+                [""],
+                ["ünï"],
+            ]) {
+                both("an unknown token", "plain", "native", ["cache", command, ...extra]);
+            }
+
+            // Shapes Node reads differently from `clap`, or where a global option sits beside the error.
+            for (const extra of [["--frobnicate", "--debug"], ["--debug", "--frobnicate"], ["--frobnicate", "--"], ["--frobnicate", "--cwd", "."], ["--format"], ["--cache-dir="], ["--frobnicate", "-q"]]) {
+                both("an unknown token, handed over", "plain", "node", ["cache", command, ...extra]);
+            }
+        }
+
+        both("an unknown token after a value Node reads differently", "plain", "node", ["cache", "size", "--type=nope", "--frobnicate"]);
+
+        // `list` declares no `--type`.
+        both("--type on list", "plain", "native", ["cache", "list", "--type", "ai"]);
+        both("--type on size, misspelt", "plain", "native", ["cache", "size", "--typ", "ai"]);
+
+        // The output settings change what Node logs around an error, so a rejection under them is Node's.
+        for (const settings of [{ NODE_ENV: "test" }, { PAIL_LOG_LEVEL: "error" }]) {
+            both("an unknown token under output settings", "plain", "node", ["cache", "list", "--frobnicate"], settings);
+        }
     });
 
     afterAll(() => {

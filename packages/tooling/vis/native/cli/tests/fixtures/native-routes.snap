@@ -1169,17 +1169,26 @@
 ["cache","list"] => cache list
 ["cache","list","--"] => cache list
 ["cache","list","--","--help"] => cache list
+["cache","list","--cwd","."] => cache list
+["cache","list","--format"] => cache list
 ["cache","list","--format","json"] => cache list
+["cache","list","--format","json","--frobnicate","y"] => cache list
 ["cache","list","--format","json","--no-color"] => cache list
 ["cache","list","--format=json","--scope","all"] => cache list
+["cache","list","--frobnicate"] => cache list
+["cache","list","--frobnicate","--debug"] => cache list
+["cache","list","--frobnicate","--force","true"] => cache list
 ["cache","list","--help"] => surface
 ["cache","list","--no-color","-h"] => surface
+["cache","list","--scop","all"] => cache list
 ["cache","list","--scope","bogus"] => cache list
+["cache","list","--type","ai"] => cache list
 ["cache","list","--version"] => cache list
 ["cache","list","--version","--help"] => surface
 ["cache","list","-h"] => surface
 ["cache","list","bloom","status"] => cache list
 ["cache","list","bloom","status","--help"] => surface
+["cache","list","extra"] => cache list
 ["cache","list","list"] => cache list
 ["cache","list","status","--help"] => surface
 ["cache","list","target"] => cache list
@@ -1224,15 +1233,24 @@
 ["cache","size"] => cache size
 ["cache","size","--"] => cache size
 ["cache","size","--","--help"] => cache size
+["cache","size","--cwd","."] => cache size
+["cache","size","--format"] => cache size
 ["cache","size","--format","json"] => cache size
+["cache","size","--format","json","--frobnicate","y"] => cache size
+["cache","size","--frobnicate"] => cache size
+["cache","size","--frobnicate","--debug"] => cache size
+["cache","size","--frobnicate","--force","true"] => cache size
 ["cache","size","--help"] => surface
 ["cache","size","--no-color","-h"] => surface
+["cache","size","--scop","all"] => cache size
+["cache","size","--typ","ai"] => cache size
 ["cache","size","--type","task","--format=json"] => cache size
 ["cache","size","--version"] => cache size
 ["cache","size","--version","--help"] => surface
 ["cache","size","-h"] => surface
 ["cache","size","bloom","status"] => cache size
 ["cache","size","bloom","status","--help"] => surface
+["cache","size","extra"] => cache size
 ["cache","size","list"] => cache size
 ["cache","size","status","--help"] => surface
 ["cache","size","target"] => cache size
@@ -1245,18 +1263,28 @@
 ["cache","verify"] => cache verify
 ["cache","verify","--"] => cache verify
 ["cache","verify","--","--help"] => cache verify
+["cache","verify","--","app:build"] => cache verify
 ["cache","verify","--format","json"] => cache verify
 ["cache","verify","--format=json","app:build"] => cache verify
 ["cache","verify","--format=json","app:build","--scope=all","--cache-dir","cache"] => cache verify
+["cache","verify","--frobnicate","app:build"] => cache verify
 ["cache","verify","--help"] => surface
 ["cache","verify","--no-color","-h"] => surface
 ["cache","verify","--version"] => cache verify
 ["cache","verify","--version","--help"] => surface
 ["cache","verify","-h"] => surface
 ["cache","verify","app:build"] => cache verify
+["cache","verify","app:build","--cache-dir="] => cache verify
+["cache","verify","app:build","--cwd","."] => cache verify
+["cache","verify","app:build","--format"] => cache verify
 ["cache","verify","app:build","--format","json"] => cache verify
 ["cache","verify","app:build","--format","json","--format","table"] => cache verify
 ["cache","verify","app:build","--format=JSON"] => cache verify
+["cache","verify","app:build","--format=json","--no-color"] => cache verify
+["cache","verify","app:build","--format=json","app:other"] => cache verify
+["cache","verify","app:build","--formt","json"] => cache verify
+["cache","verify","app:build","--frobnicate"] => cache verify
+["cache","verify","app:build","--frobnicate","--no-color"] => cache verify
 ["cache","verify","app:build","--json"] => cache verify
 ["cache","verify","app:build","--no-color"] => cache verify
 ["cache","verify","app:build","--scope","bogus"] => cache verify

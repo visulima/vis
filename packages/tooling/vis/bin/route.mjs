@@ -406,43 +406,17 @@ const cacheCleanMayRunNatively = (platform, environment, args, interactive) =>
 // size Node reads differently, the entries it would remove) back to Node before it does anything.
 const cachePruneMayRunNatively = cacheCleanMayRunNatively;
 
-// Whether `vis cache verify` can pass the binary's native gate (`parse` and `answer` in `cache_verify.rs`): one task id and
-// `--cache-dir`, `--scope` and `--format`, each with a value, in a CI context off a terminal. The binary re-checks everything,
-// including the cache entry and the names in it, so this only skips the extra process for a call it would delegate anyway: no
-// task id, a second one, another flag, or a table in a colour context the binary cannot decide (the JSON is written raw, so
-// colour does not matter there). It stays in Node on Windows.
-const CACHE_VERIFY_VALUE_FLAG = /^--(?:cache-dir|scope|format)$/;
-const CACHE_VERIFY_INLINE_FLAG = /^--(?:cache-dir|scope|format)=.+$/;
-
-const cacheVerifyMayRunNatively = (platform, environment, args, interactive) => {
-    if (platform === "win32" || interactive || !inCi(environment) || !outputSettingsAreDefault(environment)) {
-        return false;
-    }
-
-    const flags = args.slice(2);
-    let taskIds = 0;
-
-    for (const [index, token] of flags.entries()) {
-        if (CACHE_VERIFY_INLINE_FLAG.test(token) || CACHE_VERIFY_VALUE_FLAG.test(token)) {
-            continue;
-        }
-
-        if (token.startsWith("-")) {
-            return false;
-        }
-
-        if (!CACHE_VERIFY_VALUE_FLAG.test(flags[index - 1] ?? "")) {
-            taskIds += 1;
-        }
-    }
-
-    return taskIds === 1 && (cacheHashAsksForJson(flags) || pailOutputIsDecidable(environment, args));
-};
+// Whether `vis cache verify` can pass the binary's native gate (`parse` and `answer` in `cache_verify.rs`): the gate of `cache hash`
+// above, whose positional and options it shares. The binary answers one task id with `--cache-dir`, `--scope` and `--format`, each
+// with a value, hands every other shape back to Node before it does anything, and re-checks the cache entry and the names in it.
+const cacheVerifyMayRunNatively = cacheHashMayRunNatively;
 
 // Whether `vis cache list|size` can pass the binary's native gate (`answer` in `cache.rs`). The binary
 // re-checks everything, including the flags, the root and the config; this only skips the extra process
-// when it would delegate anyway: not on Windows, not in a terminal, and only in a CI context. `hash` and
-// `why` (`cache_why.rs`, the same flags) have their own, stricter gate above.
+// when it would delegate anyway: not on Windows, not in a terminal, and only in a CI context. Any argument
+// list may pass: the binary prints Node's error for an option or word the commands do not declare, once it has
+// checked the output settings too (`NODE_ENV` and `PAIL_LOG_LEVEL` change what Node logs around an error, so such a
+// run goes on to Node). `hash`, `why` and `verify` have their own, stricter gate above.
 const cacheMayRunNatively = (subcommand, platform, environment, args, interactive) => {
     if (subcommand === "hash" || subcommand === "why") {
         return cacheHashMayRunNatively(platform, environment, args, interactive);

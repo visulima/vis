@@ -6,7 +6,10 @@
 //!
 //! - flags: `--cache-dir`, `--scope`, `--format` (both commands) and `--type` (`size`), each once, with
 //!   a value Node does not rewrite (`shared|worktree|all`, `table|json`, a known store). An unknown value
-//!   makes Node warn through pail, so it is Node's;
+//!   makes Node warn through pail, so it is Node's. The arguments are parsed by the tree `manifest.json`
+//!   describes (see [`flags::parse`]): neither command takes a positional, so an option or word it does not
+//!   declare is Node's error, printed here in Node's words (stderr, exit 1) once the checks below have passed
+//!   and the output settings are the default (`output_settings_are_default`);
 //! - the workspace root is the pnpm root [`monorepo_root`] finds, with CI set and a quiet stderr. A
 //!   `vis.config.*` is read only at that root, and only as a literal (see [`settings::read_settings`]);
 //! - output that Node frames with pail (a missing or empty cache directory in table form, the `# <dir>`
@@ -32,10 +35,11 @@ use std::path::{Path, PathBuf};
 use std::process::exit;
 
 use crate::js::{js_number, json_string};
-use crate::node_context::{any_ancestor_has, in_ci, monorepo_root, DENO_FILES};
+use crate::node_context::{any_ancestor_has, in_ci, monorepo_root, output_settings_are_default, DENO_FILES};
 
 use dirs::{read_directories, store_directories, vis_cache_dir, Scope, Target};
 use entries::{collect_entries, now_ms, store_stats, total_size, Entry, Stats};
+use flags::Arguments;
 use format::{format_age, format_bytes, iso};
 use settings::read_settings;
 
@@ -59,43 +63,31 @@ struct Options {
     target: Target,
 }
 
-/// Parses the arguments after `cache`. `None` for any shape Node must answer.
-fn parse(args: &[String]) -> Option<Options> {
-    let command = match args.get(1).map(String::as_str) {
-        Some("list") => Subcommand::List,
-        Some("size") => Subcommand::Size,
+/// Parses the arguments after `cache` with the tree `manifest.json` describes: the options, and the lines Node prints for
+/// a token the command does not declare. `None` for any shape Node must answer.
+fn parse(args: &[String]) -> Option<(Options, Option<String>)> {
+    let (command, subcommand, values): (_, _, &[&str]) = match args.get(1).map(String::as_str) {
+        Some("list") => (Subcommand::List, "list", &["cache-dir", "format", "scope"]),
+        Some("size") => (Subcommand::Size, "size", &["cache-dir", "format", "scope", "type"]),
         _ => return None,
     };
 
-    let (mut cache_dir, mut format, mut scope, mut target): (Option<&str>, Option<&str>, Option<&str>, Option<&str>) =
-        (None, None, None, None);
-    let mut tokens = args.iter().skip(2);
+    let Arguments { parsed, rejection } = flags::parse(subcommand, args, &[], values, None)?;
 
-    while let Some(token) = tokens.next() {
-        let (name, inline) = flags::split(token);
-
-        let slot = match name {
-            "--cache-dir" => &mut cache_dir,
-            "--format" => &mut format,
-            "--scope" => &mut scope,
-            "--type" if command == Subcommand::Size => &mut target,
-            _ => return None,
-        };
-
-        flags::take_value(slot, inline, &mut tokens)?;
-    }
-
-    Some(Options {
+    let options = Options {
         command,
-        cache_dir: cache_dir.map(str::to_owned),
-        format: match format {
+        cache_dir: parsed.value("cache-dir").map(str::to_owned),
+        format: match parsed.value("format") {
             None | Some("table") => Format::Table,
             Some("json") => Format::Json,
             Some(_) => return None,
         },
-        scope: Scope::from_flag(scope)?,
-        target: Target::from_flag(target)?,
-    })
+        scope: Scope::from_flag(parsed.value("scope"))?,
+        // `list` declares no `--type`, and the tree has no such option to read.
+        target: Target::from_flag(values.contains(&"type").then(|| parsed.value("type")).flatten())?,
+    };
+
+    Some((options, rejection))
 }
 
 /// `runList`. `None` for the pail-framed outcomes, which are Node's.
@@ -307,13 +299,28 @@ pub(crate) fn quiet_workspace_root(cwd: &Path) -> Option<PathBuf> {
     Some(root)
 }
 
-/// The text to print, or `None` when Node must answer.
-fn answer(args: &[String]) -> Option<String> {
-    let options = parse(args)?;
+/// What a native run ends with.
+enum Reply {
+    /// The listing or the sizes, on stdout.
+    Text(String),
+    /// The lines Node prints on stderr for a token the command does not declare; the run exits 1.
+    Rejection(String),
+}
+
+/// The reply, or `None` when Node must answer.
+fn answer(args: &[String]) -> Option<Reply> {
+    let (options, rejection) = parse(args)?;
     let cwd = env::current_dir().ok()?;
     let root = quiet_workspace_root(&cwd)?;
 
     let settings = read_settings(&cwd, &root)?;
+
+    // The context is checked as for an answer, and so are the output settings, which change what Node logs around an
+    // error: a run Node would print its own notices around is Node's.
+    if let Some(text) = rejection {
+        return output_settings_are_default().then_some(Reply::Rejection(text));
+    }
+
     let directories = read_directories(&root, options.cache_dir.as_deref(), options.scope, &settings)?;
 
     match options.command {
@@ -324,6 +331,7 @@ fn answer(args: &[String]) -> Option<String> {
         },
         Subcommand::Size => size_output(&options, &directories),
     }
+    .map(Reply::Text)
 }
 
 /// Answers `vis cache list` / `vis cache size` natively or hands the whole invocation to Node.
@@ -336,8 +344,11 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
         );
     }
 
-    match answer(args) {
-        Some(text) => {
+    // The text is printed as typed, which a word that is not UTF-8 would not survive.
+    let reply = if raw_args.iter().any(|argument| argument.to_str().is_none()) { None } else { answer(args) };
+
+    match reply {
+        Some(Reply::Text(text)) => {
             let mut stdout = io::stdout().lock();
 
             if stdout.write_all(text.as_bytes()).and_then(|()| stdout.flush()).is_err() {
@@ -345,6 +356,11 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
             }
 
             exit(0);
+        }
+        Some(Reply::Rejection(text)) => {
+            crate::output::write_streams(&format!("cache {}", args[1]), "", &format!("{text}\n"));
+
+            exit(1);
         }
         None => crate::process::delegate_because(
             "a `cache list` or `cache size` shape the binary does not answer",
@@ -362,26 +378,63 @@ mod tests {
         list.iter().map(|item| (*item).to_owned()).collect()
     }
 
+    /// The options of a shape the binary answers, with no rejection.
+    fn options(shape: &[&str]) -> Option<Options> {
+        match parse(&argv(shape)) {
+            Some((options, None)) => Some(options),
+            _ => None,
+        }
+    }
+
+    /// The lines Node prints for a shape the binary rejects.
+    fn rejection(shape: &[&str]) -> Option<String> {
+        parse(&argv(shape)).and_then(|(_, rejection)| rejection)
+    }
+
     #[test]
     fn only_the_plain_shapes_parse() {
-        assert!(parse(&argv(&["cache", "list"])).is_some());
-        assert!(parse(&argv(&["cache", "list", "--format", "json", "--scope=all", "--cache-dir", "x"])).is_some());
-        assert!(parse(&argv(&["cache", "size", "--type=deps-dev"])).is_some());
+        assert!(options(&["cache", "list"]).is_some());
+        assert!(options(&["cache", "list", "--format", "json", "--scope=all", "--cache-dir", "x"]).is_some());
+        assert!(options(&["cache", "size", "--type=deps-dev"]).is_some());
+        assert!(
+            options(&["cache", "size", "--format=table", "--format", "json"]).is_none(),
+            "a repeated flag is Node's"
+        );
 
         for shape in [
-            &["cache", "list", "--type", "ai"][..],
-            &["cache", "list", "--format", "yaml"],
+            &["cache", "list", "--format", "yaml"][..],
             &["cache", "list", "--format=JSON"],
             &["cache", "list", "--scope", "bogus"],
             &["cache", "size", "--type=nope"],
             &["cache", "list", "--format"],
             &["cache", "list", "--format", "json", "--format", "table"],
             &["cache", "list", "--cache-dir="],
-            &["cache", "list", "extra"],
+            &["cache", "list", "--cache-dir", "-x"],
             &["cache", "list", "--cwd", "."],
+            &["cache", "list", "--frobnicate", "--debug"],
+            &["cache", "list", "--format", "json", "--format", "table", "--frobnicate"],
+            &["cache", "size", "--type=nope", "--frobnicate"],
             &["cache", "clean"],
         ] {
             assert!(parse(&argv(shape)).is_none(), "{shape:?}");
         }
+    }
+
+    #[test]
+    fn rejects_what_the_command_does_not_declare_in_nodes_words() {
+        assert_eq!(
+            rejection(&["cache", "list", "--type", "ai"]).as_deref(),
+            Some("Found unknown option \"--type\"\nFound unknown argument \"ai\"")
+        );
+        assert_eq!(
+            rejection(&["cache", "size", "--frobnicate"]).as_deref(),
+            Some("Found unknown option \"--frobnicate\"")
+        );
+        assert_eq!(
+            rejection(&["cache", "size", "--typ", "ai"]).as_deref(),
+            Some("Found unknown option \"--typ\", did you mean --type?\nFound unknown argument \"ai\"")
+        );
+        assert_eq!(rejection(&["cache", "list", "extra"]).as_deref(), Some("Found unknown argument \"extra\""));
+        assert_eq!(rejection(&["cache", "list", "--format", "json"]), None);
     }
 }

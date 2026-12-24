@@ -819,3 +819,94 @@ fn cache_hash_and_why_leave_an_unknown_token_to_node_outside_the_context_they_an
         assert_delegated(&scratch.run_with(&flagged, &[("CI", "1"), ("COLUMNS", "80")]), &flagged.join(" "));
     }
 }
+
+// ---- `vis cache list`, `vis cache size` and `vis cache verify` ------------------------------
+
+#[test]
+fn cache_list_and_size_reject_what_they_do_not_declare_in_nodes_words() {
+    for command in ["list", "size"] {
+        assert_cache_rejection(&["cache", command, "--frobnicate"], "Found unknown option \"--frobnicate\"\n");
+        assert_cache_rejection(
+            &["cache", command, "--scop", "all"],
+            "Found unknown option \"--scop\", did you mean --scope?\nFound unknown argument \"all\"\n",
+        );
+        assert_cache_rejection(&["cache", command, "extra"], "Found unknown argument \"extra\"\n");
+        assert_cache_rejection(
+            &["cache", command, "--format", "json", "--frobnicate", "y"],
+            "Found unknown option \"--frobnicate\"\nFound unknown argument \"y\"\n",
+        );
+    }
+
+    assert_cache_rejection(
+        &["cache", "list", "--type", "ai"],
+        "Found unknown option \"--type\"\nFound unknown argument \"ai\"\n",
+    );
+    assert_cache_rejection(
+        &["cache", "size", "--typ", "ai"],
+        "Found unknown option \"--typ\", did you mean --type?\nFound unknown argument \"ai\"\n",
+    );
+}
+
+#[test]
+fn cache_list_and_size_hand_over_what_clap_rejects_and_node_accepts() {
+    let shapes: [&[&str]; 7] = [
+        &["list", "--format"],
+        &["list", "--cache-dir="],
+        &["list", "--format", "json", "--format", "table"],
+        &["list", "--cwd", "."],
+        &["size", "--frobnicate", "--debug"],
+        &["size", "--frobnicate", "--"],
+        &["size", "--type=nope", "--frobnicate"],
+    ];
+
+    for shape in shapes {
+        let scratch = pnpm_root("cache-inspect-value");
+        let args: Vec<&str> = std::iter::once("cache").chain(shape.iter().copied()).collect();
+        let output = scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80")]);
+
+        assert_delegated(&output, &args.join(" "));
+        assert_eq!(stderr(&output), "", "{args:?}");
+    }
+}
+
+#[test]
+fn cache_list_and_size_leave_the_rejection_to_node_when_the_output_settings_are_not_the_default() {
+    for command in ["list", "size"] {
+        let scratch = pnpm_root("cache-inspect-context");
+        let args = ["cache", command, "--frobnicate"];
+        let invocation = args.join(" ");
+
+        assert_delegated(&scratch.run_with(&args, &[("COLUMNS", "80")]), &invocation);
+
+        for setting in
+            [("NODE_ENV", "test"), ("DEBUG", "1"), ("PAIL_LOG_LEVEL", "error"), ("CEREBRO_OUTPUT_LEVEL", "16")]
+        {
+            assert_delegated(&scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80"), setting]), &invocation);
+        }
+    }
+}
+
+#[test]
+fn cache_verify_hands_a_token_it_does_not_declare_to_node() {
+    let shapes: [&[&str]; 10] = [
+        &["app:build", "--frobnicate"],
+        &["--frobnicate", "app:build"],
+        &["app:build", "--formt", "json"],
+        &["app:build", "extra"],
+        &["app:build", "--format"],
+        &["app:build", "--cache-dir="],
+        &["app:build", "--format=json", "app:other"],
+        &["--", "app:build"],
+        &["app:build", "--cwd", "."],
+        &[],
+    ];
+
+    for shape in shapes {
+        let scratch = pnpm_root("cache-verify-tolerant");
+        let args: Vec<&str> = ["cache", "verify"].into_iter().chain(shape.iter().copied()).collect();
+        let output = scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80")]);
+
+        assert_delegated(&output, &args.join(" "));
+        assert_eq!(stderr(&output), "", "{args:?}");
+    }
+}

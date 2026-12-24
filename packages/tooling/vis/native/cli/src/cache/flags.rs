@@ -1,7 +1,7 @@
-//! The flag syntax the native cache commands accept. `cache clean`, `prune`, `hash` and `why` are parsed by the tree that
-//! `manifest.json` describes (see [`parse`] and [`crate::clap_tree`]); the other commands that read their words with
-//! [`split`] and [`take_value`] accept `--name value` and `--name=value`, each flag once, with a value that does not
-//! start like another flag.
+//! The flag syntax the native cache commands accept. Every `cache` subcommand is parsed by the tree that `manifest.json`
+//! describes (see [`parse`] and [`crate::clap_tree`]); the commands outside `cache` that read their words with [`split`]
+//! and [`take_value`] accept `--name value` and `--name=value`, each flag once, with a value that does not start like
+//! another flag.
 
 use crate::clap_tree::{self, Outcome, Parsed};
 
