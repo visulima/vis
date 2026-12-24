@@ -3,6 +3,7 @@
 //! A run that fails a check is handed to Node whole.
 
 use std::env;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::HttpConfig;
@@ -32,6 +33,29 @@ const NETWORK_VARIABLES: [&str; 12] = [
 /// Whether none of [`NETWORK_VARIABLES`] is set.
 pub(crate) fn network_environment_is_plain() -> bool {
     NETWORK_VARIABLES.iter().all(|name| env::var_os(name).is_none())
+}
+
+/// [`network_environment_is_plain`] for a command that lets a run name the one CA file Node reads on its own,
+/// `NODE_EXTRA_CA_CERTS`: `None` when any other variable of the list is set, or that one is set but empty; `Some(None)`
+/// for a plain environment; `Some(Some(file))` with the file it names. The launcher keeps the same rule in
+/// `networkEnvironmentIsPlainBesidesTheExtraCa` (`bin/route.mjs`).
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn plain_environment_with_extra_ca() -> Option<Option<PathBuf>> {
+    if NETWORK_VARIABLES.iter().any(|name| *name != "NODE_EXTRA_CA_CERTS" && env::var_os(name).is_some()) {
+        return None;
+    }
+
+    match env::var_os("NODE_EXTRA_CA_CERTS") {
+        None => Some(None),
+        Some(file) if file.is_empty() => None,
+        Some(file) => Some(Some(PathBuf::from(file))),
+    }
+}
+
+/// Whether the file `NODE_EXTRA_CA_CERTS` names is one Node reads without a word: it exists and holds certificates only.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn extra_ca_file_is_plain(file: &Path) -> bool {
+    super::tls::holds_only_certificates(file)
 }
 
 /// `config` with the one fixed limit a Node module gives its `fetch` (`limit`) whatever `VIS_HTTP_TIMEOUT` and

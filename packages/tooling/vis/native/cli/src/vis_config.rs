@@ -130,11 +130,16 @@ pub fn native_backend_pin(state: &ConfigState) -> Option<&str> {
 /// config pins (`install.backend` unless it is `native_backend_pin`, `install.corepack`), the
 /// keys in `NODE_ONLY_KEYS`, and any config it cannot read as data at all.
 pub fn requires_node(state: &ConfigState) -> bool {
+    requires_node_except(state, &[])
+}
+
+/// [`requires_node`] for a command that reads the keys named in `except` of `NODE_ONLY_KEYS` itself.
+pub fn requires_node_except(state: &ConfigState, except: &[&str]) -> bool {
     match state {
         ConfigState::Absent => false,
         ConfigState::Dynamic => true,
         ConfigState::Static(value) => {
-            NODE_ONLY_KEYS.iter().any(|key| value.get(*key).is_some())
+            NODE_ONLY_KEYS.iter().any(|key| !except.contains(key) && value.get(*key).is_some())
                 || value.get("install").is_some_and(|install| {
                     !install.is_object()
                         || install.get("corepack").is_some()

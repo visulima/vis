@@ -1,6 +1,6 @@
-//! What `vis advisories status` needs beyond its own module (`advisories_status.rs`): the flags of the shapes the binary
-//! answers, the context it answers them in, and the JavaScript forms of numbers and times its output uses
-//! (`toLocaleString`, `toFixed`, `Date.parse`).
+//! What `vis advisories status` and `vis advisories sync` have in common (`advisories_status.rs`, `advisories_sync.rs`): the
+//! flags of the shapes the binary answers, the context it answers them in, and the JavaScript forms of numbers and times
+//! their output uses (`toLocaleString`, `toFixed`, `Date.parse`).
 //!
 //! Both commands read the advisory database through `vis_core::advisories`, the code the Node path reaches through the
 //! addon, so what is read or written is the same by construction; this crate only has to decide, before it touches the file,
@@ -12,28 +12,32 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::cache::flags;
+use crate::http::x509::days_from_civil;
 use crate::node_context::config_context_is_native;
 use crate::process::reason;
 use crate::text::is_ascii_graphic;
 use crate::vis_config::{self, ConfigState};
 
-/// The flags of `advisories status` this crate reads.
+/// The flags of `advisories status` and `advisories sync` this crate reads.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Flags {
     pub(crate) db: String,
+    pub(crate) ecosystem: Option<String>,
+    pub(crate) force: bool,
     pub(crate) json: bool,
+    pub(crate) source: Option<String>,
 }
 
 /// The flags of a run, or `None` for a shape that is Node's. `args` is the full argv, so the first two words are the
-/// command (`advisories status`).
+/// command (`advisories status`); `sync` adds `--ecosystem`, `--source` and `--force`.
 ///
 /// `--db` is required: without it the handler resolves the cache directory through `findCacheDirSync`, which creates it.
 /// Each flag is given once, as `--name value` or `--name=value`, with a value that does not start with a dash (the parser
 /// would read it as another flag) and, for the path, is printable ASCII without spaces (pail wraps the path it prints, and
 /// counts anything else differently). `--format` is `json` or `table`: any other word is the text output in Node, which
 /// the binary does not claim.
-pub(crate) fn parse(args: &[String]) -> Option<Flags> {
-    let (mut db, mut format) = (None, None);
+pub(crate) fn parse(args: &[String], sync: bool) -> Option<Flags> {
+    let (mut db, mut format, mut ecosystem, mut source, mut force) = (None, None, None, None, false);
     let mut tokens = args.iter().skip(2);
 
     while let Some(token) = tokens.next() {
@@ -42,6 +46,10 @@ pub(crate) fn parse(args: &[String]) -> Option<Flags> {
         match name {
             "--db" => flags::take_value(&mut db, inline, &mut tokens)?,
             "--format" => flags::take_value(&mut format, inline, &mut tokens)?,
+            "--ecosystem" if sync => flags::take_value(&mut ecosystem, inline, &mut tokens)?,
+            "--source" if sync => flags::take_value(&mut source, inline, &mut tokens)?,
+            // A boolean flag with a value (`--force=false`, `--force no`) is read another way.
+            "--force" if sync && inline.is_none() && !force => force = true,
             _ => return None,
         }
     }
@@ -52,14 +60,20 @@ pub(crate) fn parse(args: &[String]) -> Option<Flags> {
         Some(_) => return None,
     };
 
-    Some(Flags { db: db.filter(|value| is_ascii_graphic(value))?.to_owned(), json })
+    Some(Flags {
+        db: db.filter(|value| is_ascii_graphic(value))?.to_owned(),
+        ecosystem: ecosystem.map(str::to_owned),
+        force,
+        json,
+        source: source.map(str::to_owned),
+    })
 }
 
 /// The working directory and the config of a run Node would answer the way the binary does, or the reason it would not:
 /// a unix CI run off a terminal at the root of a pnpm workspace with none of the settings that change what Node prints,
-/// and a `vis.config` that is absent or a literal (Node still loads it, but nothing in it changes these commands except what
-/// `sync` reads from it itself).
-pub(crate) fn context() -> Result<(PathBuf, ConfigState), &'static str> {
+/// and a `vis.config` that is absent or a literal. A literal config with a `security` block is Node's too, unless
+/// `reads_security` says the command reads that block itself (`sync` does: it reads `security.audit.advisories`).
+pub(crate) fn context(reads_security: bool) -> Result<(PathBuf, ConfigState), &'static str> {
     if !config_context_is_native() {
         return Err("not a CI run at the root of a pnpm workspace with default output");
     }
@@ -67,7 +81,7 @@ pub(crate) fn context() -> Result<(PathBuf, ConfigState), &'static str> {
     let cwd = env::current_dir().map_err(|_| "the working directory is unreadable")?;
     let state = vis_config::read(&cwd);
 
-    if vis_config::requires_node(&state) {
+    if vis_config::requires_node_except(&state, if reads_security { &["security"] } else { &[] }) {
         return Err(crate::process::config_reason(&state, reason::CONFIG_NEEDS_NODE, reason::CONFIG_STATIC_NODE_ONLY));
     }
 
@@ -142,6 +156,23 @@ pub(crate) fn format_bytes(bytes: u64) -> Option<String> {
     Some(format!("{text} {}", UNITS[exponent]))
 }
 
+/// `formatDuration` of `commands/advisories/sync.ts`: whole milliseconds below a second, else seconds with one decimal.
+pub(crate) fn format_duration(milliseconds: u64) -> String {
+    if milliseconds < 1000 {
+        return format!("{milliseconds}ms");
+    }
+
+    // `(ms / 1000).toFixed(1)`: the digit comes from the exact value of the double, which `{:.1}` rounds the same way, but for
+    // the values that are exactly halfway (a quarter of a second, three quarters), where `toFixed` takes the larger.
+    if milliseconds % 500 == 250 {
+        let tenths = (milliseconds + 50) / 100;
+
+        return format!("{}.{}s", tenths / 10, tenths % 10);
+    }
+
+    format!("{:.1}s", milliseconds as f64 / 1000.0)
+}
+
 /// Milliseconds since the epoch, as `Date.now()`.
 pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
@@ -188,17 +219,6 @@ pub(crate) fn parse_iso_seconds(iso: &str) -> Option<i64> {
     Some((days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second) * 1000)
 }
 
-/// The day count since 1970-01-01 of a civil date (the inverse of `vis_core::date::civil_from_days`).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year.rem_euclid(400);
-    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-
-    era * 146_097 + day_of_era - 719_468
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,31 +229,56 @@ mod tests {
 
     #[test]
     fn a_status_run_needs_a_database_path_and_takes_only_the_format() {
-        let flags = parse(&argv(&["advisories", "status", "--db", "a/db.sqlite", "--format=json"])).unwrap();
+        let flags = parse(&argv(&["advisories", "status", "--db", "a/db.sqlite", "--format=json"]), false).unwrap();
 
         assert_eq!((flags.db.as_str(), flags.json), ("a/db.sqlite", true));
-        assert!(
-            parse(&argv(&["advisories", "status", "--db", "x", "--format", "table"])).is_some_and(|flags| !flags.json)
-        );
+        assert!(parse(&argv(&["advisories", "status", "--db", "x", "--format", "table"]), false)
+            .is_some_and(|flags| !flags.json));
+        assert_eq!(parse(&argv(&["advisories", "status"]), false), None);
+        assert_eq!(parse(&argv(&["advisories", "status", "--db", "x", "--force"]), false), None);
+        assert_eq!(parse(&argv(&["advisories", "status", "--db", "x", "--ecosystem", "npm"]), false), None);
+    }
+
+    #[test]
+    fn a_sync_run_reads_its_own_flags_once_each() {
+        let flags = parse(
+            &argv(&[
+                "advisories",
+                "sync",
+                "--db",
+                "x",
+                "--ecosystem=npm",
+                "--source",
+                "https://a.test",
+                "--force",
+                "--format",
+                "json",
+            ]),
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(flags.ecosystem.as_deref(), Some("npm"));
+        assert_eq!(flags.source.as_deref(), Some("https://a.test"));
+        assert!(flags.force && flags.json);
 
         for words in [
-            &["advisories", "status"][..],
-            &["advisories", "status", "--db", "x", "--force"],
-            &["advisories", "status", "--db", "x", "--ecosystem", "npm"],
-            &["advisories", "status", "--db", "x", "--db", "y"],
-            &["advisories", "status", "--db", "x", "--format", "json", "--format", "json"],
-            &["advisories", "status", "--db", "x", "--format", "yaml"],
-            &["advisories", "status", "--db", "x", "--format", "JSON"],
-            &["advisories", "status", "--db", "x", "--format"],
-            &["advisories", "status", "--db", "x", "extra"],
-            &["advisories", "status", "--db", "x", "--bogus"],
-            &["advisories", "status", "--db", "a b"],
-            &["advisories", "status", "--db", "caf\u{e9}"],
-            &["advisories", "status", "--db", "-x"],
-            &["advisories", "status", "--db", ""],
-            &["advisories", "status", "--db"],
+            &["advisories", "sync", "--db", "x", "--force", "--force"][..],
+            &["advisories", "sync", "--db", "x", "--force=false"],
+            &["advisories", "sync", "--db", "x", "--ecosystem", "a", "--ecosystem", "b"],
+            &["advisories", "sync", "--db", "x", "--source", ""],
+            &["advisories", "sync", "--db", "x", "extra"],
+            &["advisories", "sync", "--db", "x", "--format", "yaml"],
+            &["advisories", "sync", "--db", "x", "--format", "JSON"],
+            &["advisories", "sync", "--db", "x", "--format"],
+            &["advisories", "sync", "--db", "a b"],
+            &["advisories", "sync", "--db", "caf\u{e9}"],
+            &["advisories", "sync", "--db", "-x"],
+            &["advisories", "sync", "--db", ""],
+            &["advisories", "sync", "--db"],
+            &["advisories", "sync", "--db", "x", "--bogus"],
         ] {
-            assert_eq!(parse(&argv(words)), None, "{words:?}");
+            assert_eq!(parse(&argv(words), true), None, "{words:?}");
         }
     }
 
@@ -269,6 +314,23 @@ mod tests {
         // The exact powers are where `Math.log(n) / Math.log(1024)` is not trusted.
         for bytes in [1024, 1 << 20, 1 << 30] {
             assert_eq!(format_bytes(bytes), None);
+        }
+    }
+
+    #[test]
+    fn durations_print_milliseconds_then_seconds() {
+        for (milliseconds, text) in [
+            (0, "0ms"),
+            (999, "999ms"),
+            (1000, "1.0s"),
+            (1150, "1.1s"),
+            (1250, "1.3s"),
+            (1450, "1.4s"),
+            (1650, "1.6s"),
+            (1750, "1.8s"),
+            (12_345, "12.3s"),
+        ] {
+            assert_eq!(format_duration(milliseconds), text);
         }
     }
 

@@ -18,7 +18,9 @@
 
 mod error;
 pub(crate) mod node_fetch;
+mod stream;
 mod tls;
+pub(crate) mod x509;
 
 #[cfg(test)]
 mod tests;
@@ -49,6 +51,9 @@ pub(crate) struct HttpConfig {
     /// hand the run to something that follows redirects differently.
     pub follow_redirects: bool,
     pub extra_ca_files: Vec<PathBuf>,
+    /// `true` trusts the certificates of `extra_ca_files` and nothing else: neither the bundled roots nor the OS store. A
+    /// command that must never accept a server Node would refuse sets it, because Node adds the file to its own roots.
+    pub extra_roots_only: bool,
     /// `None` sends every request direct. [`HttpConfig::from_env`] fills it from the proxy variables.
     pub proxy: Option<Proxy>,
     pub user_agent: String,
@@ -62,6 +67,7 @@ impl Default for HttpConfig {
             max_body: DEFAULT_MAX_BODY,
             follow_redirects: true,
             extra_ca_files: Vec::new(),
+            extra_roots_only: false,
             proxy: None,
             user_agent: "vis".to_owned(),
         }
@@ -163,7 +169,11 @@ impl HttpClient {
                 .http_status_as_error(false)
                 .user_agent(self.config.user_agent.as_str())
                 .proxy(self.config.proxy.clone())
-                .tls_config(tls::tls_config(&self.config.extra_ca_files))
+                .tls_config(if self.config.extra_roots_only {
+                    tls::tls_config_only(&self.config.extra_ca_files)
+                } else {
+                    tls::tls_config(&self.config.extra_ca_files)
+                })
                 .build()
                 .into()
         })

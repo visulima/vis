@@ -2435,6 +2435,98 @@ const advisoriesBloomSyncMayRunNatively = (platform, environment, args, cwd, int
     && localeIsPlain(environment)
     && advisoriesBloomSyncShapeIsNative(args.slice(3));
 
+// `NETWORK_VARIABLES` without `NODE_EXTRA_CA_CERTS`, which `vis advisories sync` lets a run set (to a PEM file of certificates; the binary reads
+// the file itself and trusts nothing but it). The binary keeps the rule in `plain_environment_with_extra_ca` (`http/node_fetch.rs`).
+const networkEnvironmentIsPlainBesidesTheExtraCa = (environment) =>
+    NETWORK_VARIABLES.every((name) => name === "NODE_EXTRA_CA_CERTS" || environment[name] === undefined) && environment.NODE_EXTRA_CA_CERTS !== "";
+
+// Whether ICU's default locale prints numbers the way en-US does: the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set and not empty is the
+// C locale or en-US. The binary keeps the same list in `locale_is_en_us` (`advisories_db.rs`).
+const EN_US_LOCALES = new Set(["C", "C.utf8", "C.UTF-8", "en_US", "en_US.utf8", "en_US.UTF8", "en_US.UTF-8", "POSIX"]);
+
+const numberLocaleIsEnUs = (environment) => {
+    const named = ["LC_ALL", "LC_MESSAGES", "LANG"].map((name) => environment[name]).find((value) => value !== undefined && value !== "");
+
+    return named === undefined || EN_US_LOCALES.has(named);
+};
+
+// The names `canonicalEcosystem` (`src/security/multi-eco-lockfiles.ts`) maps, lower case; the binary keeps them in `ALIASES` (`advisories_sync.rs`).
+const ADVISORY_ECOSYSTEM_ALIASES = new Set([
+    "cargo",
+    "composer",
+    "crates.io",
+    "dart",
+    "go",
+    "gradle",
+    "hex",
+    "maven",
+    "npm",
+    "nuget",
+    "packagist",
+    "pub",
+    "pypi",
+    "rubygems",
+    "swift",
+    "swifturl",
+]);
+
+// Whether `vis advisories sync` can pass the binary's native gate (`parse` and `plan` in `advisories_sync.rs`): `--db <path>` with `--format json`, at most
+// one of `--ecosystem <name>` (one name of the alias table), `--source <https url>` and `--force`, each once and nothing else, at the root of a pnpm
+// workspace in a CI context off a terminal, with no colour, a locale that prints digits as en-US does and a network environment with no proxy and no
+// certificate variable but `NODE_EXTRA_CA_CERTS`. The text output drives a live renderer and stays in Node. The binary re-checks everything, including the
+// database, the source and its host, and hands a shape it cannot reproduce to Node before it has written anything; this only skips the extra process when
+// it would delegate anyway. Windows stays in Node.
+const advisoriesSyncShapeIsNative = (words) => {
+    const seen = new Set();
+
+    for (let index = 0; index < words.length;) {
+        if (words[index] === "--force" && !seen.has("--force")) {
+            seen.add("--force");
+            index += 1;
+
+            continue;
+        }
+
+        const name = ["--db", "--format", "--ecosystem", "--source"].find((candidate) => optionValue(words, index, candidate) !== undefined);
+        const given = name === undefined ? undefined : optionValue(words, index, name);
+
+        if (given === undefined || given === false || seen.has(name)) {
+            return false;
+        }
+
+        const [value, next] = given;
+        const valid = {
+            "--db": advisoriesPruneValueIsPath(value),
+            "--ecosystem": ADVISORY_ECOSYSTEM_ALIASES.has(value.toLowerCase()),
+            "--format": value === "json",
+            "--source": value.startsWith("https://"),
+        }[name];
+
+        if (!valid) {
+            return false;
+        }
+
+        seen.add(name);
+        index = next;
+    }
+
+    return seen.has("--db") && seen.has("--format");
+};
+
+const advisoriesSyncMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) => {
+    if (platform === "win32" || interactive || !inCi(environment) || !cwdIsRoot(environment, cwd, holdsMarker) || !outputSettingsAreDefault(environment)) {
+        return false;
+    }
+
+    return (
+        colourIsDecidable(environment, args)
+        && environment.TERM !== "linux"
+        && numberLocaleIsEnUs(environment)
+        && networkEnvironmentIsPlainBesidesTheExtraCa(environment)
+        && advisoriesSyncShapeIsNative(args.slice(2))
+    );
+};
+
 // Whether `vis docker init`, `vis docker prune` and `vis docker lint` can pass the binary's native gate (`plan` in `docker_init.rs`,
 // `docker_prune.rs` and `docker_lint.rs`): a unix CI run off a terminal with none of the output settings, and only the flags the binary reads.
 // `init`: `--dry-run` and `--force` once each, `--focus` and `--node` once each with a value (`--name value` or `--name=value`),
@@ -2817,7 +2909,8 @@ const alwaysNative = (command, subcommand, args, environment) => {
 // which costs a second Node boot. The notes name the binary's module for each command.
 const NATIVE_SHAPE_GATES = new Map([
     ["add", ({ args, environment, interactive, platform }) => helpOrNative(args, () => addMayRunNatively(platform, environment, args, interactive))],
-    // `advisories prune --db <path>` (`advisories_prune.rs`), `advisories status --db <path>` (`advisories_status.rs`) and `advisories bloom sync --format json --cache-dir <dir>` (`advisories_bloom_sync/`); `advisories bloom status` is routed by
+    // `advisories prune --db <path>` (`advisories_prune.rs`), `advisories status --db <path>` (`advisories_status.rs`), `advisories sync --db <path> --format json`
+    // (`advisories_sync.rs`) and `advisories bloom sync --format json --cache-dir <dir>` (`advisories_bloom_sync/`); `advisories bloom status` is routed by
     // `alwaysNative` and the other `advisories` subcommands are Node's.
     [
         "advisories",
@@ -2832,6 +2925,10 @@ const NATIVE_SHAPE_GATES = new Map([
 
             if (subcommand === "status") {
                 return helpOrNative(args, () => advisoriesStatusMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker));
+            }
+
+            if (subcommand === "sync") {
+                return helpOrNative(args, () => advisoriesSyncMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker));
             }
 
             return undefined;

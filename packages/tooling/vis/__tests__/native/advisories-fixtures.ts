@@ -1,13 +1,19 @@
 import type { ChildProcess } from "node:child_process";
-import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { createServer } from "node:https";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 // eslint-disable-next-line n/no-unsupported-features/node-builtins -- node:sqlite is unflagged from Node 22.13, inside the ^22.14.0 engine range
 import { DatabaseSync } from "node:sqlite";
+import { crc32 } from "node:zlib";
 
 /**
- * Fixtures of the advisories parity suites: SQLite databases written with `node:sqlite` (so the tests never depend on the
- * ingest path they check) and a process that holds a lock on a database.
+ * Fixtures of the advisories parity suites (`advisories-status-parity.test.ts`, `advisories-sync-parity.test.ts`):
+ * SQLite databases written with `node:sqlite` (so the tests never depend on the ingest path they check), a zip writer, a
+ * TLS server standing in for the OSV mirror, and a process that holds a lock on a database.
  */
 
 /** The DDL the ingest writes (`native/core/src/advisories/schema.rs`). */
@@ -75,6 +81,203 @@ export const writeAdvisoryDatabase = (path: string, { ecosystems = [], extra, ve
 
     extra?.(database);
     database.close();
+};
+
+/** Every row of every table of the database at `path`, with the time of the last sync replaced, as one text. */
+export const dumpAdvisoryDatabase = (path: string): string => {
+    const database = new DatabaseSync(path, { readOnly: true });
+    const lines: string[] = [];
+
+    for (const { name } of database.prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]) {
+        lines.push(`# ${name}`);
+
+        const kind = database.prepare("SELECT type FROM sqlite_master WHERE name = ?").get(name) as { type: string };
+
+        if (kind.type === "table") {
+            const columns = (database.prepare(`PRAGMA table_info("${name}")`).all() as unknown[]).length;
+            const order = Array.from({ length: columns }, (_unused, index) => index + 1).join(", ");
+
+            for (const row of database.prepare(`SELECT * FROM "${name}" ORDER BY ${order}`).all()) {
+                lines.push(JSON.stringify(row).replaceAll(/"value":"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"/g, '"value":"<TIMESTAMP>"'));
+            }
+        }
+    }
+
+    lines.push(`# schema ${JSON.stringify(database.prepare("SELECT type, name, sql FROM sqlite_master ORDER BY name").all())}`);
+    database.close();
+
+    return lines.join("\n");
+};
+
+/** One advisory of the OSV format, affecting `name` in `ecosystem` before `fixed`. */
+export const advisoryJson = (id: string, name: string, ecosystem = "npm", fixed = "1.0.1"): string =>
+    JSON.stringify({
+        affected: [{ package: { ecosystem, name }, ranges: [{ events: [{ introduced: "0" }, { fixed }], type: "SEMVER" }] }],
+        aliases: [`CVE-${id}`],
+        id,
+        modified: "2024-01-01T00:00:00Z",
+        published: "2023-01-01T00:00:00Z",
+        summary: `summary of ${id}`,
+    });
+
+/** A zip with the entries stored uncompressed (`name` to `content`). */
+export const storedZip = (entries: Record<string, Buffer | string>): Buffer => {
+    const locals: Buffer[] = [];
+    const directory: Buffer[] = [];
+    let offset = 0;
+
+    for (const [name, content] of Object.entries(entries)) {
+        const data = Buffer.from(content);
+        const label = Buffer.from(name);
+        const checksum = crc32(data);
+        const local = Buffer.alloc(30);
+
+        local.writeUInt32LE(0x04_03_4B_50, 0);
+        local.writeUInt16LE(20, 4);
+        local.writeUInt32LE(checksum, 14);
+        local.writeUInt32LE(data.length, 18);
+        local.writeUInt32LE(data.length, 22);
+        local.writeUInt16LE(label.length, 26);
+        locals.push(local, label, data);
+
+        const central = Buffer.alloc(46);
+
+        central.writeUInt32LE(0x02_01_4B_50, 0);
+        central.writeUInt16LE(20, 4);
+        central.writeUInt16LE(20, 6);
+        central.writeUInt32LE(checksum, 16);
+        central.writeUInt32LE(data.length, 20);
+        central.writeUInt32LE(data.length, 24);
+        central.writeUInt16LE(label.length, 28);
+        central.writeUInt32LE(offset, 42);
+        directory.push(central, label);
+        offset += 30 + label.length + data.length;
+    }
+
+    const directoryBytes = Buffer.concat(directory);
+    const end = Buffer.alloc(22);
+
+    end.writeUInt32LE(0x06_05_4B_50, 0);
+    end.writeUInt16LE(Object.keys(entries).length, 8);
+    end.writeUInt16LE(Object.keys(entries).length, 10);
+    end.writeUInt32LE(directoryBytes.length, 12);
+    end.writeUInt32LE(offset, 16);
+
+    return Buffer.concat([...locals, directoryBytes, end]);
+};
+
+export interface Tls {
+    /** The certificate authority, as `NODE_EXTRA_CA_CERTS` names it. */
+    cert: string;
+    /** The certificate the server presents, signed by `cert`. */
+    chain: string;
+    key: string;
+}
+
+let sharedTls: Tls | undefined;
+
+/** The directories of the certificates made, removed when the process ends (they hold private keys). */
+const tlsDirectories: string[] = [];
+
+/** A new certificate authority and a leaf for `127.0.0.1` and `localhost` signed by it, with the `openssl` tool (`undefined` without one). */
+export const freshTls = (): Tls | undefined => {
+    const directory = mkdtempSync(join(tmpdir(), "vis-advisories-tls-"));
+    const key = join(directory, "key.pem");
+    const cert = join(directory, "cert.pem");
+    const run = (args: string[]): boolean => spawnSync("openssl", args, { cwd: directory, encoding: "utf8" }).status === 0;
+    const extensions = join(directory, "leaf.ext");
+
+    tlsDirectories.push(directory);
+
+    if (tlsDirectories.length === 1) {
+        process.once("exit", () => {
+            for (const made of tlsDirectories) {
+                rmSync(made, { force: true, recursive: true });
+            }
+        });
+    }
+
+    writeFileSync(extensions, "basicConstraints=CA:FALSE\nsubjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\n");
+
+    // A CA and a leaf signed by it: the verifier of the binary refuses a CA certificate as the server's own.
+    const made
+        = run(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca-key.pem", "-out", cert, "-days", "30", "-subj", "/CN=vis advisories test CA"])
+            && run(["req", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", "leaf.csr", "-subj", "/CN=localhost"])
+            && run(["x509", "-req", "-in", "leaf.csr", "-CA", cert, "-CAkey", "ca-key.pem", "-CAcreateserial", "-out", "leaf.pem", "-days", "30", "-extfile", extensions]);
+
+    return made ? { cert, chain: join(directory, "leaf.pem"), key } : undefined;
+};
+
+/** The certificate of the suite, made once per process. */
+export const testTls = (): Tls | undefined => {
+    sharedTls ??= freshTls();
+
+    return sharedTls;
+};
+
+export interface Answer {
+    body?: Buffer | string;
+    /** Closes the connection without an answer. */
+    hangUp?: boolean;
+    headers?: Record<string, string | string[]>;
+    status?: number;
+}
+
+export type Handler = (request: { method: string; path: string }) => Answer | undefined;
+
+export interface MirrorServer {
+    close: () => Promise<void>;
+    /** The headers of each request that identify the client (`accept*`, `sec-fetch-mode`, `user-agent`), in the order of `requests`. */
+    headers: Record<string, string>[];
+    host: string;
+    /** `METHOD path` of each request, in the order they arrived. */
+    requests: string[];
+    url: string;
+}
+
+/** An HTTPS server on a free port that answers each request with `handler` (404 for `undefined`). */
+export const startMirror = async (tls: Tls, handler: Handler): Promise<MirrorServer> => {
+    const requests: string[] = [];
+    const headers: Record<string, string>[] = [];
+    const server = createServer({ cert: readFileSync(tls.chain), key: readFileSync(tls.key) }, (request: IncomingMessage, response: ServerResponse) => {
+        const path = (request.url ?? "").split("?")[0] ?? "";
+        const method = request.method ?? "GET";
+
+        requests.push(`${method} ${path}`);
+        headers.push(Object.fromEntries(["accept", "accept-encoding", "accept-language", "sec-fetch-mode", "user-agent"].map((name) => [name, String(request.headers[name] ?? "")])));
+
+        const answer = handler({ method, path });
+
+        if (answer?.hangUp) {
+            request.socket.destroy();
+
+            return;
+        }
+
+        const body = answer?.body ?? "";
+
+        response.writeHead(answer?.status ?? (answer ? 200 : 404), { "content-length": String(Buffer.byteLength(body)), ...answer?.headers });
+        response.end(method === "HEAD" ? undefined : body);
+    });
+
+    await new Promise<void>((resolve) => {
+        server.listen(0, "127.0.0.1", resolve);
+    });
+
+    const { port } = server.address() as AddressInfo;
+
+    return {
+        close: async () => {
+            server.closeAllConnections();
+            await new Promise<void>((resolve) => {
+                server.close(() => { resolve(); });
+            });
+        },
+        headers,
+        host: `127.0.0.1:${port}`,
+        requests,
+        url: `https://127.0.0.1:${port}`,
+    };
 };
 
 /** A process that holds an exclusive lock on the database at `path` until `release` is called. */

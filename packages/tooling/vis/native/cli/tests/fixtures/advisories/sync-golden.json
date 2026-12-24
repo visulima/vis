@@ -1,0 +1,788 @@
+{
+  "$comment": "Captured from the built Node CLI (`vis advisories sync`) against a local TLS server that stands in for the OSV mirror, in a CI-like environment (CI=1, no colour, HOME, PATH and NODE_EXTRA_CA_CERTS only), on pnpm workspaces of the parity harness, with a vis.config.ts that allows the server. `requests` is the method and path of each request the server saw; `treeChanges` is what the run changed on disk (hash and size, the hash masked); `dump` is every row of the database, with the time of the sync masked. Masked: the workspace root `<ROOT>`, the server `<HOST>`, the clock of pail `HH:MM:SS`, times `<TS>`, durations `<N>ms`, `<N>s` and `\"durationMs\": <N>`, the frames of a stack trace `<FRAME>`. The text output (without `--format json`) animates a spinner whose frames depend on timing, so it is captured but compared by no test. The default source is never requested.",
+  "fresh-json": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 2,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — 2 advisories · <N>ms\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-2222\",\"summary\":\"summary of GHSA-2222\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n{\"advisory_id\":\"GHSA-2222\",\"alias\":\"CVE-GHSA-2222\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-2222\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "fresh-text": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>"
+    ],
+    "status": 0,
+    "stdout": "\u001b[?25l—  Sync npm advisories\n\u001b[2K\u001b[1A\u001b[2K\u001b[G✓  Sync npm advisories                                     — 2 advisories · <N>ms\n\u001b[?25h\u001b[?25h02:40:56 INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS SUCCESS ............................................................\n\nSynced 1 ecosystem.\n",
+    "stderr": "",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-2222\",\"summary\":\"summary of GHSA-2222\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n{\"advisory_id\":\"GHSA-2222\",\"alias\":\"CVE-GHSA-2222\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-2222\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "fresh-force": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--force"
+    ],
+    "status": 0,
+    "stdout": "\u001b[?25l—  Sync npm advisories\n\u001b[2K\u001b[1A\u001b[2K\u001b[G✓  Sync npm advisories                                     — 2 advisories · <N>ms\n\u001b[?25h\u001b[?25h02:40:56 INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS SUCCESS ............................................................\n\nSynced 1 ecosystem.\n",
+    "stderr": "",
+    "requests": [
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-2222\",\"summary\":\"summary of GHSA-2222\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n{\"advisory_id\":\"GHSA-2222\",\"alias\":\"CVE-GHSA-2222\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-2222\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "fresh-table": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "table"
+    ],
+    "status": 0,
+    "stdout": "\u001b[?25l—  Sync npm advisories\n\u001b[2K\u001b[1A\u001b[2K\u001b[G✓  Sync npm advisories                                     — 2 advisories · <N>ms\n\u001b[?25h\u001b[?25h02:40:56 INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS SUCCESS ............................................................\n\nSynced 1 ecosystem.\n",
+    "stderr": "",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-2222\",\"summary\":\"summary of GHSA-2222\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n{\"advisory_id\":\"GHSA-2222\",\"alias\":\"CVE-GHSA-2222\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-2222\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "fresh-noetag": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 1,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — 1 advisories · <N>ms\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"1\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "uptodate-json": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": true\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — up to date · <N>ms\n",
+    "requests": [
+      "HEAD /npm/all.zip"
+    ],
+    "treeChanges": [],
+    "dump": "# advisory\n# advisory_alias\n# affected\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"9\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (id TEXT PRIMARY KEY, summary TEXT NOT NULL, severity TEXT NOT NULL, cvss_score REAL, published TEXT NOT NULL, modified TEXT NOT NULL)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, alias TEXT NOT NULL, PRIMARY KEY (advisory_id, alias))\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, ecosystem TEXT NOT NULL, package TEXT NOT NULL, introduced TEXT NOT NULL, fixed TEXT, last_affected TEXT, range_index INTEGER NOT NULL, PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index))\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (ecosystem TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (ecosystem, key))\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null}]"
+  },
+  "uptodate-text": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>"
+    ],
+    "status": 0,
+    "stdout": "\u001b[?25l—  Sync npm advisories\n\u001b[2K\u001b[1A\u001b[2K\u001b[G✓  Sync npm advisories                                      — up to date · <N>ms\n\u001b[?25h\u001b[?25h02:40:57 INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS SUCCESS ............................................................\n\nSynced 1 ecosystem.\n",
+    "stderr": "",
+    "requests": [
+      "HEAD /npm/all.zip"
+    ],
+    "treeChanges": [],
+    "dump": "# advisory\n# advisory_alias\n# affected\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"9\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (id TEXT PRIMARY KEY, summary TEXT NOT NULL, severity TEXT NOT NULL, cvss_score REAL, published TEXT NOT NULL, modified TEXT NOT NULL)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, alias TEXT NOT NULL, PRIMARY KEY (advisory_id, alias))\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, ecosystem TEXT NOT NULL, package TEXT NOT NULL, introduced TEXT NOT NULL, fixed TEXT, last_affected TEXT, range_index INTEGER NOT NULL, PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index))\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (ecosystem TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (ecosystem, key))\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null}]"
+  },
+  "uptodate-force": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--force",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 2,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — 2 advisories · <N>ms\n",
+    "requests": [
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: H:45056 -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-2222\",\"summary\":\"summary of GHSA-2222\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n{\"advisory_id\":\"GHSA-2222\",\"alias\":\"CVE-GHSA-2222\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-2222\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (id TEXT PRIMARY KEY, summary TEXT NOT NULL, severity TEXT NOT NULL, cvss_score REAL, published TEXT NOT NULL, modified TEXT NOT NULL)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, alias TEXT NOT NULL, PRIMARY KEY (advisory_id, alias))\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, ecosystem TEXT NOT NULL, package TEXT NOT NULL, introduced TEXT NOT NULL, fixed TEXT, last_affected TEXT, range_index INTEGER NOT NULL, PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index))\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (ecosystem TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (ecosystem, key))\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "etag-changed": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 2,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — 2 advisories · <N>ms\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: H:45056 -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-2222\",\"summary\":\"summary of GHSA-2222\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n{\"advisory_id\":\"GHSA-2222\",\"alias\":\"CVE-GHSA-2222\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-2222\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (id TEXT PRIMARY KEY, summary TEXT NOT NULL, severity TEXT NOT NULL, cvss_score REAL, published TEXT NOT NULL, modified TEXT NOT NULL)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, alias TEXT NOT NULL, PRIMARY KEY (advisory_id, alias))\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, ecosystem TEXT NOT NULL, package TEXT NOT NULL, introduced TEXT NOT NULL, fixed TEXT, last_affected TEXT, range_index INTEGER NOT NULL, PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index))\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (ecosystem TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (ecosystem, key))\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "head-404": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 2,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — 2 advisories · <N>ms\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-2222\",\"summary\":\"summary of GHSA-2222\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n{\"advisory_id\":\"GHSA-2222\",\"alias\":\"CVE-GHSA-2222\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-2222\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "get-404": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": null,\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": \"Advisory sync failed for https://<HOST>/npm/all.zip: 404. Check connectivity, proxy env vars, or --source.\",\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✗ Sync npm advisories — Advisory sync failed for https://<HOST>/npm/all.zip: 404. Check connectivity, proxy env vars, or --source.\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [],
+    "dump": "ERR unable to open database file"
+  },
+  "get-404-text": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>"
+    ],
+    "status": 1,
+    "stdout": "\u001b[?25l—  Sync npm advisories\n\u001b[2K\u001b[1A\u001b[2K\u001b[G✖ Sync npm        — Advisory sync failed for\n  advisories      https://<HOST>/npm/all.zip: 404. Check connectivity,\n                  proxy env vars, or --source.\n\u001b[?25h\u001b[?25h",
+    "stderr": "HH:MM:SS ERROR ..............................................................\n\n1 ecosystem failed to sync.\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [],
+    "dump": "ERR unable to open database file"
+  },
+  "hangup": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": null,\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": \"Advisory sync failed for https://<HOST>/npm/all.zip: fetch failed. Check connectivity, proxy env vars, or --source.\",\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✗ Sync npm advisories — Advisory sync failed for https://<HOST>/npm/all.zip: fetch failed. Check connectivity, proxy env vars, or --source.\n",
+    "requests": [
+      "HEAD /npm/all.zip"
+    ],
+    "treeChanges": [],
+    "dump": "ERR unable to open database file"
+  },
+  "bad-zip": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": null,\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": \"zip error: invalid Zip archive: Could not find EOCD\",\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✗ Sync npm advisories — zip error: invalid Zip archive: Could not find EOCD\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:45056"
+    ],
+    "dump": "# advisory\n# advisory_alias\n# affected\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null}]"
+  },
+  "bad-json-entry": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": null,\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": \"advisory 'a.json' failed JSON parse: key must be a string at line 1 column 2\",\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✗ Sync npm advisories — advisory 'a.json' failed JSON parse: key must be a string at line 1 column 2\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:45056"
+    ],
+    "dump": "# advisory\n# advisory_alias\n# affected\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null}]"
+  },
+  "empty-zip": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — 0 advisories · <N>ms\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248"
+    ],
+    "dump": "# advisory\n# advisory_alias\n# affected\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"0\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "multi-eco-json": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--ecosystem",
+      "npm,PyPI",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 2,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": false\n    },\n    {\n      \"advisoriesIngested\": 1,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"PyPI\",\n      \"error\": null,\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — 2 advisories · <N>ms\n  ✓ Sync PyPI advisories — 1 advisories · <N>ms\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip",
+      "HEAD /PyPI/all.zip",
+      "GET /PyPI/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-2222\",\"summary\":\"summary of GHSA-2222\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-3333\",\"summary\":\"summary of GHSA-3333\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n{\"advisory_id\":\"GHSA-2222\",\"alias\":\"CVE-GHSA-2222\"}\n{\"advisory_id\":\"GHSA-3333\",\"alias\":\"CVE-GHSA-3333\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-2222\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-3333\",\"ecosystem\":\"PyPI\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"PyPI\",\"key\":\"advisory_count\",\"value\":\"1\"}\n{\"ecosystem\":\"PyPI\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"PyPI\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "multi-eco-text": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--ecosystem",
+      "npm,PyPI"
+    ],
+    "status": 0,
+    "stdout": "\u001b[?25l—  Sync npm advisories\n—  Sync PyPI advisories\n\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✓  Sync npm advisories                                     — 2 advisories · <N>ms\n—  Sync PyPI advisories\n\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G✓  Sync npm advisories                                     — 2 advisories · <N>ms\n✓  Sync PyPI advisories                                    — 1 advisories · <N>ms\n\u001b[?25h\u001b[?25h02:40:59 INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS SUCCESS ............................................................\n\nSynced 2 ecosystems.\n",
+    "stderr": "",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip",
+      "HEAD /PyPI/all.zip",
+      "GET /PyPI/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-2222\",\"summary\":\"summary of GHSA-2222\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-3333\",\"summary\":\"summary of GHSA-3333\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n{\"advisory_id\":\"GHSA-2222\",\"alias\":\"CVE-GHSA-2222\"}\n{\"advisory_id\":\"GHSA-3333\",\"alias\":\"CVE-GHSA-3333\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-2222\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-3333\",\"ecosystem\":\"PyPI\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"PyPI\",\"key\":\"advisory_count\",\"value\":\"1\"}\n{\"ecosystem\":\"PyPI\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"PyPI\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "multi-eco-one-fails": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--ecosystem",
+      "npm,PyPI",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 2,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": false\n    },\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": null,\n      \"durationMs\": <N>,\n      \"ecosystem\": \"PyPI\",\n      \"error\": \"Advisory sync failed for https://<HOST>/PyPI/all.zip: 500. Check connectivity, proxy env vars, or --source.\",\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — 2 advisories · <N>ms\n  ✗ Sync PyPI advisories — Advisory sync failed for https://<HOST>/PyPI/all.zip: 500. Check connectivity, proxy env vars, or --source.\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip",
+      "HEAD /PyPI/all.zip",
+      "GET /PyPI/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248",
+      "cache/db.sqlite-shm: - -> H:32768",
+      "cache/db.sqlite-wal: - -> H:0"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-2222\",\"summary\":\"summary of GHSA-2222\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n{\"advisory_id\":\"GHSA-2222\",\"alias\":\"CVE-GHSA-2222\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-2222\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "alias-pypi": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--ecosystem",
+      "pypi",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 1,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"PyPI\",\n      \"error\": null,\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync PyPI advisories — 1 advisories · <N>ms\n",
+    "requests": [
+      "HEAD /PyPI/all.zip",
+      "GET /PyPI/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-3333\",\"summary\":\"summary of GHSA-3333\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-3333\",\"alias\":\"CVE-GHSA-3333\"}\n# affected\n{\"advisory_id\":\"GHSA-3333\",\"ecosystem\":\"PyPI\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"PyPI\",\"key\":\"advisory_count\",\"value\":\"1\"}\n{\"ecosystem\":\"PyPI\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"PyPI\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "bad-ecosystem": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--ecosystem",
+      "../x",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": null,\n      \"durationMs\": <N>,\n      \"ecosystem\": \"../x\",\n      \"error\": \"Advisory ecosystem \\\"../x\\\" is not a valid OSV name.\",\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✗ Sync ../x advisories — Advisory ecosystem \"../x\" is not a valid OSV name.\n",
+    "requests": [],
+    "treeChanges": [],
+    "dump": "ERR unable to open database file"
+  },
+  "empty-ecosystem": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--ecosystem",
+      "",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 2,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — 2 advisories · <N>ms\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-2222\",\"summary\":\"summary of GHSA-2222\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n{\"advisory_id\":\"GHSA-2222\",\"alias\":\"CVE-GHSA-2222\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-2222\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "old-schema": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 2,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — 2 advisories · <N>ms\nadvisory database is schema v1; rebuilt to v2\n",
+    "requests": [
+      "GET /npm/all.zip",
+      "GET /PyPI/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: H:45056 -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-2222\",\"summary\":\"summary of GHSA-2222\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-3333\",\"summary\":\"summary of GHSA-3333\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n{\"advisory_id\":\"GHSA-2222\",\"alias\":\"CVE-GHSA-2222\"}\n{\"advisory_id\":\"GHSA-3333\",\"alias\":\"CVE-GHSA-3333\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-2222\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-3333\",\"ecosystem\":\"PyPI\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"PyPI\",\"key\":\"advisory_count\",\"value\":\"1\"}\n{\"ecosystem\":\"PyPI\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"PyPI\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "old-schema-text": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>"
+    ],
+    "status": 0,
+    "stdout": "\u001b[?25l—  Sync npm advisories\n\u001b[2K\u001b[1A\u001b[2K\u001b[G✓  Sync npm advisories                                     — 2 advisories · <N>ms\n\u001b[?25h\u001b[?25h02:41:00 INFO ...............................................................\n\nadvisory database is schema v1; rebuilt to v2\nHH:MM:SS INFO ...............................................................\n\nDB: \n<ROOT>/cache/db.sqlite\nHH:MM:SS SUCCESS ............................................................\n\nSynced 1 ecosystem.\n",
+    "stderr": "",
+    "requests": [
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: H:45056 -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-2222\",\"summary\":\"summary of GHSA-2222\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n{\"advisory_id\":\"GHSA-2222\",\"alias\":\"CVE-GHSA-2222\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-2222\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "old-schema-rebuild-fails": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": null,\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": \"Could not rebuild advisory DB at <ROOT>/cache/db.sqlite from schema v1 to v2: Advisory sync failed for https://<HOST>/npm/all.zip: 500. Check connectivity, proxy env vars, or --source.. The existing file was left unchanged.\",\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✗ Sync npm advisories — Could not rebuild advisory DB at <ROOT>/cache/db.sqlite from schema v1 to v2: Advisory sync failed for https://<HOST>/npm/all.zip: 500. Check connectivity, proxy env vars, or --source.. The existing file was left unchanged.\n",
+    "requests": [
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [],
+    "dump": "# advisory\n# advisory_alias\n# affected\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"1\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"9\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (id TEXT PRIMARY KEY, summary TEXT NOT NULL, severity TEXT NOT NULL, cvss_score REAL, published TEXT NOT NULL, modified TEXT NOT NULL)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, alias TEXT NOT NULL, PRIMARY KEY (advisory_id, alias))\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, ecosystem TEXT NOT NULL, package TEXT NOT NULL, introduced TEXT NOT NULL, fixed TEXT, last_affected TEXT, range_index INTEGER NOT NULL, PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index))\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (ecosystem TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (ecosystem, key))\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null}]"
+  },
+  "new-schema": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": null,\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": \"schema error: Advisory DB schema is v999, this build of vis only knows up to v2. Upgrade vis, or run 'vis advisories prune --force', then 'vis advisories sync'.\",\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✗ Sync npm advisories — schema error: Advisory DB schema is v999, this build of vis only knows up to v2. Upgrade vis, or run 'vis advisories prune --force', then 'vis advisories sync'.\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: H:45056 -> H:45056"
+    ],
+    "dump": "# advisory\n# advisory_alias\n# affected\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"999\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"9\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"old\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (id TEXT PRIMARY KEY, summary TEXT NOT NULL, severity TEXT NOT NULL, cvss_score REAL, published TEXT NOT NULL, modified TEXT NOT NULL)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, alias TEXT NOT NULL, PRIMARY KEY (advisory_id, alias))\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, ecosystem TEXT NOT NULL, package TEXT NOT NULL, introduced TEXT NOT NULL, fixed TEXT, last_affected TEXT, range_index INTEGER NOT NULL, PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index))\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (ecosystem TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (ecosystem, key))\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null}]"
+  },
+  "corrupt": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": null,\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": \"Advisory status read failed: file is not a database\",\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✗ Sync npm advisories — Advisory status read failed: file is not a database\n",
+    "requests": [],
+    "treeChanges": [],
+    "dump": "ERR file is not a database"
+  },
+  "empty-file": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": null,\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": \"Advisory status read failed: no such table: meta\",\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✗ Sync npm advisories — Advisory status read failed: no such table: meta\n",
+    "requests": [],
+    "treeChanges": [],
+    "dump": "# schema []"
+  },
+  "readonly-dir": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": null,\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": \"EACCES: permission denied, open '<ROOT>/cache/db.sqlite.npm.2975.bbe19829-7ac7-4152-999c-c342f8a29894.zip.tmp'\",\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✗ Sync npm advisories — EACCES: permission denied, open '<ROOT>/cache/db.sqlite.npm.2975.bbe19829-7ac7-4152-999c-c342f8a29894.zip.tmp'\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [],
+    "dump": "# advisory\n# advisory_alias\n# affected\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"9\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"old\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (id TEXT PRIMARY KEY, summary TEXT NOT NULL, severity TEXT NOT NULL, cvss_score REAL, published TEXT NOT NULL, modified TEXT NOT NULL)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, alias TEXT NOT NULL, PRIMARY KEY (advisory_id, alias))\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, ecosystem TEXT NOT NULL, package TEXT NOT NULL, introduced TEXT NOT NULL, fixed TEXT, last_affected TEXT, range_index INTEGER NOT NULL, PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index))\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (ecosystem TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (ecosystem, key))\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null}]"
+  },
+  "readonly-dir-missing-db": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": null,\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": \"EACCES: permission denied, open '<ROOT>/cache/db.sqlite.npm.3063.1ea59e42-f793-450d-a989-f1a3d09babcf.zip.tmp'\",\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✗ Sync npm advisories — EACCES: permission denied, open '<ROOT>/cache/db.sqlite.npm.3063.1ea59e42-f793-450d-a989-f1a3d09babcf.zip.tmp'\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [],
+    "dump": "ERR unable to open database file"
+  },
+  "locked": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": null,\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": \"Advisory status read failed: database is locked\",\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✗ Sync npm advisories — Advisory status read failed: database is locked\n",
+    "requests": [],
+    "treeChanges": [],
+    "dump": "ERR database is locked"
+  },
+  "wal-db": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 2,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — 2 advisories · <N>ms\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: H:45056 -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-2222\",\"summary\":\"summary of GHSA-2222\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n{\"advisory_id\":\"GHSA-2222\",\"alias\":\"CVE-GHSA-2222\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-2222\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (id TEXT PRIMARY KEY, summary TEXT NOT NULL, severity TEXT NOT NULL, cvss_score REAL, published TEXT NOT NULL, modified TEXT NOT NULL)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, alias TEXT NOT NULL, PRIMARY KEY (advisory_id, alias))\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE, ecosystem TEXT NOT NULL, package TEXT NOT NULL, introduced TEXT NOT NULL, fixed TEXT, last_affected TEXT, range_index INTEGER NOT NULL, PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index))\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (ecosystem TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (ecosystem, key))\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "source-not-allowed": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": null,\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": \"Advisory source host '<HOST>' is not in the built-in allowlist. Add it to `security.audit.advisories.allowedHosts` if intentional.\",\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✗ Sync npm advisories — Advisory source host '<HOST>' is not in the built-in allowlist. Add it to `security.audit.advisories.allowedHosts` if intentional.\n",
+    "requests": [],
+    "treeChanges": [],
+    "dump": "ERR unable to open database file"
+  },
+  "source-http": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "http://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 1,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 0,\n      \"dbPath\": null,\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": \"Advisory source host 'http://<HOST>' is not in the built-in allowlist. Add it to `security.audit.advisories.allowedHosts` if intentional.\",\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"http://<HOST>\"\n}\n",
+    "stderr": "  ✗ Sync npm advisories — Advisory source host 'http://<HOST>' is not in the built-in allowlist. Add it to `security.audit.advisories.allowedHosts` if intentional.\n",
+    "requests": [],
+    "treeChanges": [],
+    "dump": "ERR unable to open database file"
+  },
+  "source-config": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 2,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — 2 advisories · <N>ms\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-1111\",\"summary\":\"summary of GHSA-1111\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n{\"id\":\"GHSA-2222\",\"summary\":\"summary of GHSA-2222\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-1111\",\"alias\":\"CVE-GHSA-1111\"}\n{\"advisory_id\":\"GHSA-2222\",\"alias\":\"CVE-GHSA-2222\"}\n# affected\n{\"advisory_id\":\"GHSA-1111\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n{\"advisory_id\":\"GHSA-2222\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "source-with-path": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>/mirror/",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 1,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>/mirror/\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — 1 advisories · <N>ms\n",
+    "requests": [
+      "HEAD /mirror/npm/all.zip",
+      "GET /mirror/npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-9\",\"summary\":\"summary of GHSA-9\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-9\",\"alias\":\"CVE-GHSA-9\"}\n# affected\n{\"advisory_id\":\"GHSA-9\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"1\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "redirect": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 1,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — 1 advisories · <N>ms\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "HEAD /elsewhere.zip",
+      "GET /npm/all.zip",
+      "GET /elsewhere.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-5\",\"summary\":\"summary of GHSA-5\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-5\",\"alias\":\"CVE-GHSA-5\"}\n# affected\n{\"advisory_id\":\"GHSA-5\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"1\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "gzip-encoded": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--format",
+      "json"
+    ],
+    "status": 0,
+    "stdout": "{\n  \"ecosystems\": [\n    {\n      \"advisoriesIngested\": 1,\n      \"dbPath\": \"<ROOT>/cache/db.sqlite\",\n      \"durationMs\": <N>,\n      \"ecosystem\": \"npm\",\n      \"error\": null,\n      \"upToDate\": false\n    }\n  ],\n  \"source\": \"https://<HOST>\"\n}\n",
+    "stderr": "  ✓ Sync npm advisories — 1 advisories · <N>ms\n",
+    "requests": [
+      "HEAD /npm/all.zip",
+      "GET /npm/all.zip"
+    ],
+    "treeChanges": [
+      "cache/db.sqlite: - -> H:53248"
+    ],
+    "dump": "# advisory\n{\"id\":\"GHSA-6\",\"summary\":\"summary of GHSA-6\",\"severity\":\"UNKNOWN\",\"cvss_score\":null,\"published\":\"<TS>\",\"modified\":\"<TS>\"}\n# advisory_alias\n{\"advisory_id\":\"GHSA-6\",\"alias\":\"CVE-GHSA-6\"}\n# affected\n{\"advisory_id\":\"GHSA-6\",\"ecosystem\":\"npm\",\"package\":\"left-pad\",\"introduced\":\"0\",\"fixed\":\"1.0.1\",\"last_affected\":null,\"range_index\":0}\n# idx_affected_package\n# idx_alias_value\n# meta\n{\"ecosystem\":\"\",\"key\":\"schema_version\",\"value\":\"2\"}\n{\"ecosystem\":\"npm\",\"key\":\"advisory_count\",\"value\":\"1\"}\n{\"ecosystem\":\"npm\",\"key\":\"last_sync_iso\",\"value\":\"<TIMESTAMP>\"}\n{\"ecosystem\":\"npm\",\"key\":\"manifest_etag\",\"value\":\"\\\"etag-1\\\"\"}\n# schema [{\"type\":\"table\",\"name\":\"advisory\",\"sql\":\"CREATE TABLE advisory (\\n    id           TEXT PRIMARY KEY,\\n    summary      TEXT NOT NULL,\\n    severity     TEXT NOT NULL,\\n    cvss_score   REAL,\\n    published    TEXT NOT NULL,\\n    modified     TEXT NOT NULL\\n)\"},{\"type\":\"table\",\"name\":\"advisory_alias\",\"sql\":\"CREATE TABLE advisory_alias (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    alias       TEXT NOT NULL,\\n    PRIMARY KEY (advisory_id, alias)\\n)\"},{\"type\":\"table\",\"name\":\"affected\",\"sql\":\"CREATE TABLE affected (\\n    advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE CASCADE,\\n    ecosystem   TEXT NOT NULL,\\n    package     TEXT NOT NULL,\\n    introduced  TEXT NOT NULL,\\n    fixed       TEXT,\\n    last_affected TEXT,\\n    range_index INTEGER NOT NULL,\\n    PRIMARY KEY (advisory_id, ecosystem, package, introduced, range_index)\\n)\"},{\"type\":\"index\",\"name\":\"idx_affected_package\",\"sql\":\"CREATE INDEX idx_affected_package ON affected(ecosystem, package)\"},{\"type\":\"index\",\"name\":\"idx_alias_value\",\"sql\":\"CREATE INDEX idx_alias_value ON advisory_alias(alias)\"},{\"type\":\"table\",\"name\":\"meta\",\"sql\":\"CREATE TABLE meta (\\n    ecosystem TEXT NOT NULL,\\n    key       TEXT NOT NULL,\\n    value     TEXT NOT NULL,\\n    PRIMARY KEY (ecosystem, key)\\n)\"},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_advisory_alias_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_affected_1\",\"sql\":null},{\"type\":\"index\",\"name\":\"sqlite_autoindex_meta_1\",\"sql\":null},{\"type\":\"table\",\"name\":\"sqlite_stat1\",\"sql\":\"CREATE TABLE sqlite_stat1(tbl,idx,stat)\"},{\"type\":\"table\",\"name\":\"sqlite_stat4\",\"sql\":\"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)\"}]"
+  },
+  "unknown-flag": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "--bogus"
+    ],
+    "status": 1,
+    "stdout": "",
+    "stderr": "Found unknown option \"--bogus\"\n",
+    "requests": [],
+    "treeChanges": [],
+    "dump": "ERR unable to open database file"
+  },
+  "positional": {
+    "args": [
+      "--db",
+      "<ROOT>/cache/db.sqlite",
+      "--source",
+      "https://<HOST>",
+      "extra"
+    ],
+    "status": 1,
+    "stdout": "",
+    "stderr": "Found unknown argument \"extra\"\n",
+    "requests": [],
+    "treeChanges": [],
+    "dump": "ERR unable to open database file"
+  }
+}

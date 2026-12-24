@@ -17,7 +17,7 @@
 //! instead, which costs a process only on this path.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ureq::tls::{parse_pem, Certificate, PemItem, RootCerts, TlsConfig};
 
@@ -48,6 +48,40 @@ pub(super) fn tls_config(extra: &[PathBuf]) -> TlsConfig {
     }
 
     TlsConfig::builder().root_certs(RootCerts::new_with_certs(&certs)).build()
+}
+
+/// The TLS settings for a client that trusts the certificates of `files` and nothing else, neither the bundled roots nor
+/// the OS store: a server it accepts is one Node, which adds the same files to its own roots, accepts too.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(super) fn tls_config_only(files: &[PathBuf]) -> TlsConfig {
+    let certs: Vec<Certificate<'static>> =
+        files.iter().filter_map(|file| fs::read(file).ok()).flat_map(|pem| certificates(&pem)).collect();
+
+    TlsConfig::builder().root_certs(RootCerts::new_with_certs(&certs)).build()
+}
+
+/// Whether `file` is readable and holds at least one certificate and nothing but certificates, each a root OpenSSL would
+/// take as one (see [`super::x509::is_plain_root`]): the client trusts every certificate of the file as an anchor and checks
+/// nothing about it, so a file Node would refuse or warn about (an expired root, an intermediate, a certificate that may not
+/// sign) is left to Node.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(super) fn holds_only_certificates(file: &Path) -> bool {
+    let Ok(pem) = fs::read(file) else {
+        return false;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX));
+    let mut found = false;
+
+    for item in parse_pem(&pem) {
+        match item {
+            Ok(PemItem::Certificate(certificate)) if super::x509::is_plain_root(certificate.der(), now) => found = true,
+            _ => return false,
+        }
+    }
+
+    found
 }
 
 #[cfg(not(target_os = "macos"))]

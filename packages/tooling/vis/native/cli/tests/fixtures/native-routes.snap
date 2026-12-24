@@ -18,6 +18,7 @@
 ["--color","advisories","bloom","sync"] => surface
 ["--color","advisories","prune"] => surface
 ["--color","advisories","status"] => surface
+["--color","advisories","sync"] => surface
 ["--color","affected"] => surface
 ["--color","ai"] => surface
 ["--color","ai","heal"] => surface
@@ -210,6 +211,7 @@
 ["--no-color","advisories","bloom","sync"] => surface
 ["--no-color","advisories","prune"] => surface
 ["--no-color","advisories","status"] => surface
+["--no-color","advisories","sync"] => surface
 ["--no-color","affected"] => surface
 ["--no-color","ai"] => surface
 ["--no-color","ai","heal"] => surface
@@ -398,6 +400,7 @@
 ["--quiet","advisories","bloom","sync"] => surface
 ["--quiet","advisories","prune"] => surface
 ["--quiet","advisories","status"] => surface
+["--quiet","advisories","sync"] => surface
 ["--quiet","affected"] => surface
 ["--quiet","ai"] => surface
 ["--quiet","ai","heal"] => surface
@@ -885,6 +888,46 @@
 ["advisories","status","target"] => advisories status
 ["advisories","status","target","--help"] => surface
 ["advisories","status","target","other"] => advisories status
+["advisories","sync"] => advisories sync
+["advisories","sync","--"] => advisories sync
+["advisories","sync","--","--help"] => advisories sync
+["advisories","sync","--db","-x","--format","json"] => advisories sync
+["advisories","sync","--db","a b","--format","json"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","JSON"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json","--bogus"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json","--db","other"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json","--ecosystem",""] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json","--ecosystem","constructor"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json","--ecosystem","foo"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json","--ecosystem","npm"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json","--ecosystem","npm,PyPI"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json","--ecosystem=PyPI","--force"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json","--force","--force"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json","--force=false"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json","--help"] => surface
+["advisories","sync","--db","cache/db.sqlite","--format","json","--no-color"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json","--source",""] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json","--source","http://mirror.example.test"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json","--source","https://mirror.example.test"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","json","extra"] => advisories sync
+["advisories","sync","--db","cache/db.sqlite","--format","table"] => advisories sync
+["advisories","sync","--db","café","--format","json"] => advisories sync
+["advisories","sync","--format","json"] => advisories sync
+["advisories","sync","--format=json","--db=cache/db.sqlite","--force"] => advisories sync
+["advisories","sync","--help"] => surface
+["advisories","sync","--no-color","-h"] => surface
+["advisories","sync","--version"] => advisories sync
+["advisories","sync","--version","--help"] => surface
+["advisories","sync","-h"] => surface
+["advisories","sync","bloom","status"] => advisories sync
+["advisories","sync","bloom","status","--help"] => surface
+["advisories","sync","list"] => advisories sync
+["advisories","sync","status","--help"] => surface
+["advisories","sync","target"] => advisories sync
+["advisories","sync","target","--help"] => surface
+["advisories","sync","target","other"] => advisories sync
 ["advisories","target"] => surface
 ["advisories","target","--help"] => surface
 ["advisories","target","other"] => surface

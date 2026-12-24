@@ -50,9 +50,9 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
 }
 
 fn answer(args: &[String]) -> Result<Output, String> {
-    let flags = parse(args).ok_or("not `advisories status --db <path>` with only --format json|table")?;
+    let flags = parse(args, false).ok_or("not `advisories status --db <path>` with only --format json|table")?;
 
-    context().map_err(str::to_owned)?;
+    context(false).map_err(str::to_owned)?;
 
     // The JSON document is plain text; the table is a run of pail blocks, which needs a layout and no colour.
     let layout = if flags.json {
@@ -238,7 +238,7 @@ mod tests {
     }
 
     fn flags(db: &str, json: bool) -> Flags {
-        Flags { db: db.to_owned(), json }
+        Flags { db: db.to_owned(), json, ..Flags::default() }
     }
 
     /// What the golden run printed on `stream`, with the root of its workspace named `<ROOT>`.

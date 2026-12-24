@@ -35,6 +35,8 @@ mod advisories_db;
 mod advisories_prune;
 #[cfg(unix)]
 mod advisories_status;
+#[cfg(unix)]
+mod advisories_sync;
 mod affected;
 mod attest;
 mod audit;

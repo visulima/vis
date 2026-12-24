@@ -793,3 +793,200 @@ fn spawn_connect_proxy(target_port: u16) -> Stub {
 
     Stub { port, seen }
 }
+
+// `stream.rs`: the HEAD and the streamed GET of `vis advisories sync`.
+
+fn streaming() -> HttpClient {
+    HttpClient::new(HttpConfig { follow_redirects: false, user_agent: "node".to_owned(), ..HttpConfig::default() })
+}
+
+#[test]
+fn head_reports_the_status_and_every_etag() {
+    let stub = spawn(|request| {
+        if request.request_line.starts_with("HEAD /gone") {
+            reply("404 Not Found", &[], b"")
+        } else {
+            reply("200 OK", &[("etag", "\"a\""), ("etag", "\"b\"")], b"")
+        }
+    });
+    let found = streaming().head(&stub.url("/dump"), &[("accept", "*/*")]).unwrap();
+    let gone = streaming().head(&stub.url("/gone"), &[]).unwrap();
+
+    assert!(found.is_ok());
+    assert_eq!(found.etags, ["\"a\"", "\"b\""]);
+    assert!(!gone.is_ok() && gone.status == 404 && gone.etags.is_empty());
+    assert!(stub.requests()[0].request_line.starts_with("HEAD /dump"));
+    assert_eq!(stub.requests()[0].header("user-agent"), Some("node"));
+}
+
+#[test]
+fn head_and_download_do_not_follow_a_redirect() {
+    let stub = spawn(|_| reply("302 Found", &[("location", "/elsewhere")], b""));
+
+    assert!(matches!(streaming().head(&stub.url("/dump"), &[]), Err(HttpError::Redirect(302))));
+    assert!(matches!(streaming().download(&stub.url("/dump"), &[], &mut Vec::new()), Err(HttpError::Redirect(302))));
+    assert_eq!(stub.requests().len(), 2);
+}
+
+#[test]
+fn download_copies_the_body_and_sends_the_headers_it_is_given() {
+    let body = "x".repeat(300_000);
+    let served = body.clone();
+    let stub = spawn(move |_| reply("200 OK", &[("etag", "\"dump\"")], served.as_bytes()));
+    let mut sink = Vec::new();
+    let etags = streaming().download(&stub.url("/dump"), &[("accept-encoding", "gzip, deflate")], &mut sink).unwrap();
+
+    assert_eq!(etags, ["\"dump\""]);
+    assert_eq!(sink, body.as_bytes());
+    assert_eq!(stub.requests()[0].header("accept-encoding"), Some("gzip, deflate"));
+}
+
+#[test]
+fn download_has_no_cap_on_the_size_of_the_body() {
+    // The in-memory `get` stops at `max_body`; the streamed GET must not.
+    let stub = spawn(|_| reply("200 OK", &[], &[b'y'; 4096]));
+    let mut sink = Vec::new();
+    let client = HttpClient::new(HttpConfig { max_body: 16, follow_redirects: false, ..HttpConfig::default() });
+
+    client.download(&stub.url("/dump"), &[], &mut sink).unwrap();
+
+    assert_eq!(sink.len(), 4096);
+}
+
+#[test]
+fn download_accepts_only_a_200() {
+    for status in ["201 Created", "204 No Content", "404 Not Found", "500 Internal Server Error"] {
+        let stub = spawn(move |_| reply(status, &[], b"body"));
+        let code: u16 = status[..3].parse().unwrap();
+
+        assert!(
+            matches!(streaming().download(&stub.url("/"), &[], &mut Vec::new()), Err(HttpError::Status { code: found, .. }) if found == code),
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn download_decodes_gzip_and_refuses_every_other_encoding() {
+    let packed = gzip(b"zip bytes");
+    let stub = spawn(move |request| {
+        if request.request_line.contains("/gzip") {
+            reply("200 OK", &[("content-encoding", "gzip")], &packed)
+        } else {
+            reply(
+                "200 OK",
+                &[("content-encoding", if request.request_line.contains("/br") { "br" } else { "deflate" })],
+                b"data",
+            )
+        }
+    });
+    let mut sink = Vec::new();
+
+    streaming().download(&stub.url("/gzip"), &[], &mut sink).unwrap();
+    assert_eq!(sink, b"zip bytes");
+
+    for path in ["/br", "/deflate", "/x-gzip", "/GZIP"] {
+        assert!(
+            matches!(streaming().download(&stub.url(path), &[], &mut Vec::new()), Err(HttpError::Decode(_))),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_header_that_is_not_ascii_is_an_error() {
+    let stub = spawn(|_| {
+        let mut out = b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\netag: \"".to_vec();
+
+        out.extend_from_slice(&[0xe9]);
+        out.extend_from_slice(b"\"\r\n\r\n");
+        out
+    });
+
+    assert!(matches!(streaming().head(&stub.url("/"), &[]), Err(HttpError::Decode(_))));
+}
+
+#[test]
+fn trusting_only_the_extra_file_accepts_its_server_and_nothing_else() {
+    let stub = tls_stub::spawn_tls("secret");
+    let other = tls_stub::spawn_tls("other");
+    let only = |pem: &str, name: &str| {
+        let file = std::env::temp_dir().join(format!("vis-http-test-{}-only-{name}.pem", std::process::id()));
+
+        std::fs::write(&file, pem).unwrap();
+        HttpClient::new(HttpConfig {
+            extra_ca_files: vec![file],
+            extra_roots_only: true,
+            follow_redirects: false,
+            ..HttpConfig::default()
+        })
+    };
+
+    assert!(only(&stub.ca_pem, "own").head(&format!("https://127.0.0.1:{}/", stub.port), &[]).is_ok());
+    assert!(matches!(
+        only(&other.ca_pem, "other").head(&format!("https://127.0.0.1:{}/", stub.port), &[]),
+        Err(HttpError::Tls(_))
+    ));
+}
+
+#[test]
+fn a_ca_file_is_plain_when_it_holds_roots_openssl_takes_and_nothing_else() {
+    let root = |configure: &dyn Fn(&mut rcgen::CertificateParams)| {
+        let mut params = rcgen::CertificateParams::new(Vec::new()).unwrap();
+
+        params.distinguished_name.push(rcgen::DnType::CommonName, "test root");
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        params.not_before = rcgen::date_time_ymd(2020, 1, 1);
+        params.not_after = rcgen::date_time_ymd(2090, 1, 1);
+        configure(&mut params);
+
+        params.self_signed(&rcgen::KeyPair::generate().unwrap()).unwrap().pem()
+    };
+    let write = |name: &str, text: &str| {
+        let file = std::env::temp_dir().join(format!("vis-http-test-{}-plain-{name}.pem", std::process::id()));
+
+        std::fs::write(&file, text).unwrap();
+        file
+    };
+    let good = root(&|_| {});
+    let expired = root(&|params| params.not_after = rcgen::date_time_ymd(2021, 1, 1));
+    let no_ca = root(&|params| params.is_ca = rcgen::IsCa::ExplicitNoCa);
+
+    assert!(tls::holds_only_certificates(&write("one", &good)));
+    assert!(tls::holds_only_certificates(&write("two", &format!("{good}\n{}", root(&|_| {})))));
+    // One certificate Node would refuse or warn about leaves the whole file to Node.
+    assert!(!tls::holds_only_certificates(&write("expired", &expired)));
+    assert!(!tls::holds_only_certificates(&write("no-ca", &no_ca)));
+    assert!(!tls::holds_only_certificates(&write("mixed", &format!("{good}\n{expired}"))));
+    assert!(!tls::holds_only_certificates(&write("self-signed-leaf", &tls_stub::spawn_tls("x").ca_pem)));
+    assert!(!tls::holds_only_certificates(&write("empty", "")));
+    assert!(!tls::holds_only_certificates(&write("text", "not a certificate")));
+    assert!(!tls::holds_only_certificates(&write(
+        "key",
+        "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIA==\n-----END PRIVATE KEY-----\n"
+    )));
+    assert!(!tls::holds_only_certificates(&write(
+        "garbage-block",
+        "-----BEGIN CERTIFICATE-----\nMC4CAQAwBQYDK2VwBCIEIA==\n-----END CERTIFICATE-----\n"
+    )));
+    assert!(!tls::holds_only_certificates(&std::env::temp_dir().join("vis-http-test-no-such-file.pem")));
+}
+
+#[test]
+fn a_download_is_not_bound_by_the_global_timeout_of_the_client() {
+    let stub = spawn(|_| {
+        thread::sleep(Duration::from_millis(1500));
+        reply("200 OK", &[], b"late")
+    });
+    let client = HttpClient::new(HttpConfig {
+        global_timeout: Duration::from_millis(500),
+        follow_redirects: false,
+        ..HttpConfig::default()
+    });
+    let mut sink = Vec::new();
+
+    assert!(matches!(client.get(&stub.url("/"), &[]), Err(HttpError::Timeout(_))));
+    client.download(&stub.url("/"), &[], &mut sink).unwrap();
+    assert_eq!(sink, b"late");
+    assert!(client.head(&stub.url("/"), &[]).unwrap().is_ok());
+}
