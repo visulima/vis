@@ -5,9 +5,11 @@
 //! only where it can reproduce all of that, and hands everything else to Node before it prints or changes
 //! anything:
 //!
-//! - the argument shapes `implode`, `implode --yes` and `implode -y`. Without the flag Node needs a terminal
-//!   to ask on and otherwise fails with a stack trace, so it answers that run, except when there is nothing
-//!   to remove (`~/.vis` is not there), which prints one line either way;
+//! - the argument shapes `implode`, `implode --yes` and `implode -y`, read with the tree `manifest.json` describes
+//!   (see [`crate::clap_tree`]). Without the flag Node needs a terminal to ask on and otherwise fails with a stack
+//!   trace, so it answers that run, except when there is nothing to remove (`~/.vis` is not there), which prints
+//!   one line either way. `implode` takes no positional, so an option or word it does not declare is Node's
+//!   error, printed here in Node's words (stderr, exit 1) once the context below has been checked;
 //! - the quiet context of the cache commands (a pnpm workspace root, CI, no terminal on stdout or stderr, no
 //!   `vis.config`, no Deno file, default output settings), and a `HOME` that is a normalised absolute path,
 //!   because Node builds every path with `os.homedir()` and `@visulima/path`;
@@ -24,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::exit;
 
 use crate::cache::dirs::{is_plain_posix_path, resolve};
+use crate::cache::flags::{parse_aliased, Arguments};
 use crate::cache::quiet_workspace_root;
 use crate::error::WrapperError;
 use crate::node_context::{output_settings_are_default, quiet_context};
@@ -34,6 +37,9 @@ const PROFILES: [&str; 6] = [".zshrc", ".zshenv", ".bashrc", ".bash_profile", ".
 
 /// A profile line holding one of these is a vis line.
 const MARKERS: [&str; 3] = [".vis/bin", "VIS_HOME", "# vis "];
+
+/// The one-letter alias of the flag `implode` declares: `--yes` is also `-y`.
+const SHORTS: [(&str, char); 1] = [("yes", 'y')];
 
 /// A shell profile that exists, with the text to write back when it holds vis lines.
 struct Profile {
@@ -51,14 +57,31 @@ struct Plan {
     profiles: Option<Vec<Profile>>,
 }
 
+/// What a native run ends with, decided before anything is printed or changed.
+enum Reply {
+    /// The removal, or the report that there is nothing to remove.
+    Plan(Plan),
+    /// The lines Node prints on stderr for an option or word `implode` does not declare; the run exits 1.
+    Rejection(String),
+}
+
 /// Answer `vis implode` natively, or delegate to Node. Never returns.
 pub fn run(args: &[String], raw: &[OsString]) -> ! {
-    let Some(plan) = plan(args) else {
-        crate::process::delegate_because(
+    // The text of a rejection is printed as typed, which a word that is not UTF-8 would not survive.
+    let reply = if raw.iter().any(|argument| argument.to_str().is_none()) { None } else { reply(args) };
+
+    let plan = match reply {
+        Some(Reply::Plan(plan)) => plan,
+        Some(Reply::Rejection(text)) => {
+            write_streams("implode", "", &format!("{text}\n"));
+
+            exit(1);
+        }
+        None => crate::process::delegate_because(
             "an `implode` shape the binary does not answer",
             crate::process::Kind::Parity,
             raw,
-        );
+        ),
     };
 
     let Some(profiles) = &plan.profiles else {
@@ -106,13 +129,14 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
     exit(0)
 }
 
-/// The plan when the invocation is native, or `None` to delegate.
-fn plan(args: &[String]) -> Option<Plan> {
-    let yes = match args {
-        [command] if command == "implode" => false,
-        [command, flag] if command == "implode" && matches!(flag.as_str(), "--yes" | "-y") => true,
-        _ => return None,
-    };
+/// The reply when the invocation is native, or `None` to delegate.
+fn reply(args: &[String]) -> Option<Reply> {
+    if args.first().map(String::as_str) != Some("implode") {
+        return None;
+    }
+
+    let Arguments { parsed, rejection } = parse_aliased(&["implode"], &args[1..], &["yes"], &[], None, &SHORTS)?;
+    let yes = parsed.flag("yes");
 
     let cwd = env::current_dir().ok()?;
     let root = quiet_workspace_root(&cwd)?;
@@ -121,12 +145,18 @@ fn plan(args: &[String]) -> Option<Plan> {
         return None;
     }
 
+    // What was given before the unknown token counts as it does for a parse that succeeded; the context above is
+    // checked as for an answer, because it changes what Node prints around an error.
+    if let Some(text) = rejection {
+        return Some(Reply::Rejection(text));
+    }
+
     let home = home_directory()?;
     let vis_home = format!("{home}/.vis");
 
     // `isAccessibleSync(VIS_HOME)`: an inaccessible directory (including a dangling symlink) is "not installed".
     if fs::metadata(&vis_home).is_err() {
-        return Some(Plan { vis_home, profiles: None });
+        return Some(Reply::Plan(Plan { vis_home, profiles: None }));
     }
 
     // Without `--yes` Node asks on a terminal and fails with a stack trace without one.
@@ -136,7 +166,7 @@ fn plan(args: &[String]) -> Option<Plan> {
 
     let profiles = PROFILES.iter().map(|name| read_profile(&format!("{home}/{name}"))).collect::<Option<Vec<_>>>()?;
 
-    Some(Plan { vis_home, profiles: Some(profiles.into_iter().flatten().collect()) })
+    Some(Reply::Plan(Plan { vis_home, profiles: Some(profiles.into_iter().flatten().collect()) }))
 }
 
 /// `os.homedir()` as `HOME` gives it, when `join(homedir(), ...)` keeps it as written: an absolute path without
@@ -244,4 +274,62 @@ fn stage(profiles: &[Profile]) -> Option<Vec<(&Profile, PathBuf)>> {
     }
 
     Some(staged)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the tree makes of the arguments after `implode`: whether `--yes` was given, and the lines Node prints for
+    /// what `implode` does not declare. `None` is a hand-over.
+    fn shape(list: &[&str]) -> Option<(bool, Option<String>)> {
+        let tokens: Vec<String> = list.iter().map(|item| (*item).to_owned()).collect();
+        let Arguments { parsed, rejection } = parse_aliased(&["implode"], &tokens, &["yes"], &[], None, &SHORTS)?;
+
+        Some((parsed.flag("yes"), rejection))
+    }
+
+    #[test]
+    fn answers_the_plain_shapes() {
+        assert_eq!(shape(&[]), Some((false, None)));
+        assert_eq!(shape(&["--yes"]), Some((true, None)));
+        assert_eq!(shape(&["-y"]), Some((true, None)));
+    }
+
+    #[test]
+    fn rejects_what_it_does_not_declare_in_nodes_words() {
+        let rejected = |list: &[&str]| shape(list).and_then(|(_, rejection)| rejection);
+
+        assert_eq!(rejected(&["--frobnicate"]).as_deref(), Some("Found unknown option \"--frobnicate\""));
+        assert_eq!(rejected(&["--yes", "extra"]).as_deref(), Some("Found unknown argument \"extra\""));
+        assert_eq!(rejected(&["--ye"]).as_deref(), Some("Found unknown option \"--ye\", did you mean --yes?"));
+        // Every token from the first unknown one on is reported, the ones the command declares included.
+        assert_eq!(
+            rejected(&["--force", "--yes"]).as_deref(),
+            Some("Found unknown option \"--force\"\nFound unknown option \"--yes\", did you mean --yes?")
+        );
+        assert_eq!(rejected(&["--"]).as_deref(), Some("Found unknown option \"--\""));
+    }
+
+    #[test]
+    fn hands_over_the_shapes_node_reads_differently() {
+        for list in [
+            &["--yes", "--yes"][..],
+            &["-y", "--yes"],
+            &["-yy"],
+            &["--yes=true"],
+            &["--yes", "false"],
+            &["--cwd", "."],
+            &["--frobnicate", "--debug"],
+            &["--frobnicate", "--"],
+            &["--no-color"],
+            &["-y="],
+            &["-yx=y"],
+            &["--force", "-dry-run"],
+            &["--zz", "-a-b"],
+            &["--zz", "-x-"],
+        ] {
+            assert!(shape(list).is_none(), "{list:?}");
+        }
+    }
 }

@@ -295,6 +295,19 @@ fn a_bare_terminator_is_an_unknown_option_on_a_command_without_a_positional() {
 }
 
 #[test]
+fn a_short_cluster_with_an_equals_sign_goes_to_node() {
+    let list = list();
+
+    // Node reads each letter of the cluster as a flag and drops the rest; `clap` reads an unknown word.
+    for shape in [&["-q="][..], &["-qx=y"], &["-xq=y"], &["--json", "-qo=s"]] {
+        assert!(declines(&list, shape), "{shape:?}");
+    }
+
+    // A cluster with no flag the command knows is one unknown word.
+    assert_eq!(rejected(&list, &["-k=a"]), "Found unknown argument \"-k=a\"");
+}
+
+#[test]
 fn a_flag_with_a_value_node_drops_goes_to_node() {
     let probe = strict(&[
         option_json("force", "boolean", ""),

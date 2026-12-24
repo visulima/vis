@@ -264,6 +264,30 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         });
     });
 
+    // `implode` takes no positional, so a token it does not declare is Node's error, which the binary prints in Node's words.
+    describe("rejected natively, as Node does", () => {
+        it.each([[["--force"]], [["--yes", "extra"]], [["extra"]], [["--no-yes"]], [["-y", "--json"]], [["--ye"]], [["--frobnicate", "--yes"]], [["--"]], [["extra", "-a-b"]], [["extra", "--zz"]]])("with the arguments %j", (args: string[]) => {
+            expect.hasAssertions();
+
+            const result = expectParity(installed(), args);
+
+            expect(result.status).toBe(1);
+            expect(result.stdout).toBe("");
+            expect(result.stderr).toContain("Found unknown");
+        });
+
+        it("leaves ~/.vis alone", () => {
+            expect.hasAssertions();
+
+            const { native } = sides(installed());
+            const before = snapshot(native);
+            const result = harness.runNative(["--yes", "extra"], native.workspace, environmentOf(native));
+
+            expect(result.status).toBe(1);
+            expect(snapshot(native)).toStrictEqual(before);
+        });
+    });
+
     describe("handed to Node", () => {
         it("without --yes on a stdin that is not a terminal", () => {
             expect.hasAssertions();
@@ -274,7 +298,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(result.stderr).toContain("Non-interactive terminal. Use --yes to confirm.");
         });
 
-        it.each([[["--yes", "--yes"]], [["--yes", "-y"]], [["--yes=true"]], [["--force"]], [["--yes", "extra"]], [["extra"]], [["--no-yes"]], [["-y", "--json"]]])("with the arguments %j", (args: string[]) => {
+        it.each([[["--yes", "--yes"]], [["--yes", "-y"]], [["--yes=true"]], [["--yes", "false"]], [["--cwd", "."]], [["--force", "--debug"]], [["--yes", "--no-color"]], [["-y="]], [["-yx=y"]], [["--force", "-dry-run"]], [["--zz", "-a-b"]]])("with the arguments %j", (args: string[]) => {
             expect.hasAssertions();
 
             expectDelegation(installed(), args);

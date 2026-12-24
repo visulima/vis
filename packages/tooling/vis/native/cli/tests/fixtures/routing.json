@@ -361,8 +361,8 @@
         { "args": ["implode", "--yes"], "launcher": "node", "binary": "node", "env": { "CI": "1", "HOME": "/nonexistent-vis-home", "DEBUG": "1" } },
         { "args": ["implode", "--yes"], "launcher": "node", "binary": "node", "env": { "CI": "1", "HOME": "/nonexistent-vis-home", "PAIL_LOG_LEVEL": "error" } },
         { "args": ["implode", "--yes"], "launcher": "node", "binary": "node", "env": { "CI": "1", "HOME": "/nonexistent-vis-home", "CEREBRO_OUTPUT_LEVEL": "16" } },
-        { "args": ["implode", "--yes", "--force"], "launcher": "node", "binary": "node", "env": { "CI": "1", "HOME": "/nonexistent-vis-home" } },
-        { "args": ["implode", "--yes", "--yes"], "launcher": "node", "binary": "node", "env": { "CI": "1", "HOME": "/nonexistent-vis-home" } },
+        { "args": ["implode", "--yes", "--force"], "launcher": "native", "binary": "native", "env": { "CI": "1", "HOME": "/nonexistent-vis-home" }, "note": "an option the command does not declare is Node's error, printed by the binary" },
+        { "args": ["implode", "--yes", "--yes"], "launcher": "native", "binary": "node", "env": { "CI": "1", "HOME": "/nonexistent-vis-home" }, "note": "a flag given twice is an array in cerebro, so the binary hands it over" },
         { "args": ["implode", "--yes"], "launcher": "node", "binary": "node", "env": { "HOME": "/nonexistent-vis-home" } },
         { "args": ["implode", "--yes"], "launcher": "node", "env": { "CI": "1", "HOME": "/nonexistent-vis-home" }, "interactive": true },
         { "args": ["implode", "--help"], "launcher": "native", "binary": "native" },
@@ -3180,6 +3180,19 @@
         { "args": ["split", "a", "--output", "../out", "--remote"], "launcher": "node", "binary": "node", "env": { "CI": "1" }, "git": "inside" },
         { "args": ["split", "a", "--output", "../out"], "launcher": "node", "binary": "node", "env": { "CI": "1", "DEBUG": "1" }, "git": "inside" },
         { "args": ["split", "a", "--output", "../out"], "launcher": "node", "env": { "CI": "1" }, "platform": "win32" },
-        { "args": ["split", "a", "--output", "../out"], "launcher": "node", "env": { "CI": "1" }, "interactive": true }
+        { "args": ["split", "a", "--output", "../out"], "launcher": "node", "env": { "CI": "1" }, "interactive": true },
+        {"args": ["implode", "--frobnicate"], "launcher": "native", "binary": "native", "env": {"CI": "1", "HOME": "/nonexistent-vis-home"}},
+        {"args": ["implode", "--ye"], "launcher": "native", "binary": "native", "env": {"CI": "1", "HOME": "/nonexistent-vis-home"}, "note": "an option with a close match: Node suggests it"},
+        {"args": ["implode", "--yes", "extra"], "launcher": "native", "binary": "native", "env": {"CI": "1", "HOME": "/nonexistent-vis-home"}, "note": "an unknown word is the binary's error, in Node's words"},
+        {"args": ["implode", "--frobnicate", "--debug"], "launcher": "native", "binary": "node", "env": {"CI": "1", "HOME": "/nonexistent-vis-home"}, "note": "a global option after the unknown token still turns Node's tracing on"},
+        {"args": ["implode", "--cwd", "."], "launcher": "native", "binary": "node", "env": {"CI": "1", "HOME": "/nonexistent-vis-home"}, "note": "a global option changes the workspace Node uses"},
+        {"args": ["implode", "--yes", "false"], "launcher": "native", "binary": "node", "env": {"CI": "1", "HOME": "/nonexistent-vis-home"}, "note": "Node drops the value of a flag it knows out of the arguments"},
+        {"args": ["implode", "--yes=true"], "launcher": "native", "binary": "node", "env": {"CI": "1", "HOME": "/nonexistent-vis-home"}, "note": "clap rejects a value on a flag, Node accepts it"},
+        {"args": ["implode", "--frobnicate", "--no-color"], "launcher": "node", "binary": "node", "env": {"CI": "1", "HOME": "/nonexistent-vis-home"}, "note": "a colour flag is Node's: bin.ts turns it into NO_COLOR"},
+        {"args": ["implode", "--frobnicate"], "launcher": "node", "binary": "node", "env": {"CI": "1", "HOME": "/nonexistent-vis-home", "NODE_ENV": "test"}, "note": "the output settings change what Node logs around an error"},
+        {"args": ["implode", "--frobnicate"], "launcher": "node", "binary": "node", "env": {"CI": "1", "HOME": "/nonexistent-vis-home", "PAIL_LOG_LEVEL": "error"}},
+        {"args": ["implode", "--frobnicate"], "launcher": "node", "binary": "node", "env": {"CI": "1", "HOME": "/nonexistent-vis-home", "DEBUG": "1"}},
+        {"args": ["implode", "--frobnicate"], "launcher": "node", "binary": "node", "env": {"HOME": "/nonexistent-vis-home"}},
+        {"args": ["implode", "--frobnicate"], "launcher": "node", "env": {"CI": "1", "HOME": "/nonexistent-vis-home"}, "interactive": true}
     ]
 }

@@ -998,3 +998,70 @@ fn hook_list_uninstall_and_replay_leave_the_rejection_to_node_when_the_output_se
         }
     }
 }
+
+// ---- `vis implode` --------------------------------------------------------------------------
+
+/// What the Node CLI prints for `vis implode <shape>` when the shape holds a token `implode` does not declare (stderr, no
+/// stdout, exit 1). `__tests__/native/implode-parity.test.ts` runs both and compares.
+fn assert_implode_rejection(shape: &[&str], expected: &str) {
+    static CASES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    let scratch = pnpm_root(&format!("implode-reject-{}", CASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let args: Vec<&str> = std::iter::once("implode").chain(shape.iter().copied()).collect();
+    let output = scratch.run_without_node(&args, &[("CI", "1")]);
+
+    assert_eq!(stderr(&output), expected, "{args:?}");
+    assert_eq!(stdout(&output), "", "{args:?}");
+    assert_eq!(output.status.code(), Some(1), "{args:?}");
+}
+
+#[test]
+fn implode_rejects_what_it_does_not_declare_in_nodes_words() {
+    assert_implode_rejection(&["--frobnicate"], "Found unknown option \"--frobnicate\"\n");
+    assert_implode_rejection(&["--ye"], "Found unknown option \"--ye\", did you mean --yes?\n");
+    assert_implode_rejection(&["--yes", "extra"], "Found unknown argument \"extra\"\n");
+    assert_implode_rejection(
+        &["--frobnicate", "--yes"],
+        "Found unknown option \"--frobnicate\"\nFound unknown option \"--yes\", did you mean --yes?\n",
+    );
+}
+
+#[test]
+fn implode_hands_over_what_clap_rejects_and_node_accepts() {
+    let shapes: [&[&str]; 12] = [
+        &["--yes", "--yes"],
+        &["-y", "--yes"],
+        &["-y="],
+        &["-yx=y"],
+        &["--force", "-dry-run"],
+        &["--zz", "-a-b"],
+        &["--yes=true"],
+        &["--yes", "false"],
+        &["--cwd", "."],
+        &["--frobnicate", "--debug"],
+        &["--frobnicate", "--no-color"],
+        &["-yy"],
+    ];
+
+    for shape in shapes {
+        let scratch = pnpm_root("implode-value");
+        let args: Vec<&str> = std::iter::once("implode").chain(shape.iter().copied()).collect();
+        let output = scratch.run_with(&args, &[("CI", "1")]);
+
+        assert_delegated(&output, &args.join(" "));
+        assert_eq!(stderr(&output), "", "{args:?}");
+    }
+}
+
+#[test]
+fn implode_leaves_the_rejection_to_node_outside_the_context_it_answers_in() {
+    let scratch = pnpm_root("implode-context");
+    let args = ["implode", "--frobnicate"];
+    let invocation = args.join(" ");
+
+    assert_delegated(&scratch.run_with(&args, &[]), &invocation);
+
+    for setting in [("NODE_ENV", "test"), ("DEBUG", "1"), ("PAIL_LOG_LEVEL", "error"), ("CEREBRO_OUTPUT_LEVEL", "16")] {
+        assert_delegated(&scratch.run_with(&args, &[("CI", "1"), setting]), &invocation);
+    }
+}

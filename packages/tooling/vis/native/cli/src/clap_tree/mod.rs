@@ -236,6 +236,8 @@ fn first_unknown(tree: &Command, tokens: &[String]) -> Option<usize> {
 /// * a dash and a digit that is not a number (`-5abc`): Node reads any such word as a value, `clap` only a number;
 /// * a short cluster holding the short flag of an option that takes a value (`-fjson`): Node reads each letter as a
 ///   flag, `clap` reads the rest as the value;
+/// * a short cluster with an `=` in it and a flag the command knows before it (`-y=`, `-yx=y`): Node reads each letter
+///   as a flag and drops the rest, `clap` reads it as an unknown word (one with no known flag is reported whole);
 /// * a multiple option with its value inline (`--tag=a b`): Node goes on taking the words that follow, `clap` stops;
 /// * a flag the command declares that has a value inline (`--force=x`) or is followed by `true`, `false`, `0` or `1`
 ///   (`--force true`): before it looks for unknown tokens Node drops the value from the arguments, so it is neither
@@ -248,6 +250,9 @@ fn reads_differently(command: &manifest::Command, globals: &[OptionDef], tokens:
             definition.kind != "boolean" && definition.alias.as_deref() == Some(letter.to_string().as_str())
         })
     };
+
+    let is_alias =
+        |letter: char| options().any(|definition| definition.alias.as_deref() == Some(letter.to_string().as_str()));
 
     let has_number_option = options().any(|definition| definition.kind == "number");
 
@@ -267,7 +272,9 @@ fn reads_differently(command: &manifest::Command, globals: &[OptionDef], tokens:
 
         let negative = rest.starts_with(|first: char| first.is_ascii_digit());
 
-        (negative && token.parse::<f64>().is_err()) || (rest.chars().count() > 1 && rest.chars().any(takes_value))
+        (negative && token.parse::<f64>().is_err())
+            || rest.split_once('=').is_some_and(|(letters, _)| letters.chars().any(is_alias))
+            || (rest.chars().count() > 1 && rest.chars().any(takes_value))
     })
 }
 

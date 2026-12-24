@@ -48,6 +48,19 @@ pub(crate) fn parse_command(
     values: &[&str],
     positional: Option<&str>,
 ) -> Option<Arguments> {
+    parse_aliased(path, tokens, flags, values, positional, &[])
+}
+
+/// [`parse_command`] for a command whose options have a one-letter alias: `shorts` lists them as `(name, letter)`, so
+/// that `-y --yes`, and `-yy`, count as an option given twice.
+pub(crate) fn parse_aliased(
+    path: &[&str],
+    tokens: &[String],
+    flags: &[&str],
+    values: &[&str],
+    positional: Option<&str>,
+    shorts: &[(&str, char)],
+) -> Option<Arguments> {
     let (parsed, rejection) = match clap_tree::parse(path, tokens) {
         Outcome::Parsed(parsed) => (parsed, None),
         Outcome::Rejected(rejection) => (rejection.before, Some(rejection.text)),
@@ -59,17 +72,37 @@ pub(crate) fn parse_command(
         flags.contains(id) || values.contains(id) || positional.is_some_and(|name| *id == format!("positional:{name}"))
     };
     let plain = |value: &str| !value.is_empty() && !value.starts_with('-');
+    let occurrences = |name: &str| {
+        let letter = shorts.iter().find(|(long, _)| *long == name).map(|(_, letter)| *letter);
+
+        tokens.iter().map(|token| occurrences(token, name, letter)).sum::<usize>()
+    };
 
     if !parsed.passed().iter().all(declared)
         || (positional.is_some() && tokens.iter().any(|token| token == "--"))
         || !words.iter().all(|word| plain(word))
         || values.iter().any(|name| parsed.value(name).is_some_and(|value| !plain(value)))
-        || flags.iter().chain(values).any(|name| tokens.iter().filter(|token| names(token, name)).count() > 1)
+        || flags.iter().chain(values).any(|name| occurrences(name) > 1)
     {
         return None;
     }
 
     Some(Arguments { parsed, rejection })
+}
+
+/// How many times `token` names the option `name`: `--name` or `--name=value`, and the one-letter alias in a short
+/// cluster (`-D`, `-DP`).
+fn occurrences(token: &str, name: &str, letter: Option<char>) -> usize {
+    if names(token, name) {
+        return 1;
+    }
+
+    match (letter, token.strip_prefix('-')) {
+        (Some(letter), Some(cluster)) if !cluster.starts_with('-') => {
+            cluster.split('=').next().map_or(0, |letters| letters.chars().filter(|found| *found == letter).count())
+        }
+        _ => 0,
+    }
 }
 
 /// Whether `token` is `--name` or `--name=value`.

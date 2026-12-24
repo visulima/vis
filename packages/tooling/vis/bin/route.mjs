@@ -208,18 +208,14 @@ const cleanMayRunNatively = (platform, environment, args, interactive) => {
     return flags.every((flag) => known.has(flag)) && new Set(flags).size === flags.length;
 };
 
-// Whether `vis implode` can pass the binary's native gate (`plan` in `implode.rs`): no flag or one `--yes`/`-y`, in a
-// CI context off a terminal. The binary re-checks everything, including the workspace, the home directory and the
-// profiles it would edit, so this only skips the extra process for a call it would delegate anyway. Windows stays in Node.
-const implodeMayRunNatively = (platform, environment, args, interactive) => {
-    if (platform === "win32" || interactive || !inCi(environment) || nodeWarnsAboutColour(environment) || !outputSettingsAreDefault(environment)) {
-        return false;
-    }
-
-    const flags = args.slice(1);
-
-    return flags.length === 0 || (flags.length === 1 && (flags[0] === "--yes" || flags[0] === "-y"));
-};
+// Whether `vis implode` can pass the binary's native gate (`reply` in `implode.rs`): any argument list, in a CI context off a
+// terminal. The binary parses the arguments with the tree `manifest.json` describes (`native/cli/src/clap_tree`): `implode` takes
+// no positional, so an option or word it does not declare is Node's error, printed in Node's words, and `--yes`/`-y` is the
+// answer. It re-checks everything, including the workspace, the home directory and the profiles it would edit, and hands every
+// other shape back to Node before it does anything. It leaves out a colour flag among the arguments (`bin.ts` turns it into
+// `NO_COLOR`, which only Node reads). Windows stays in Node.
+const implodeMayRunNatively = (platform, environment, args, interactive) =>
+    platform !== "win32" && !interactive && inCi(environment) && !nodeWarnsAboutColour(environment) && outputSettingsAreDefault(environment) && !args.some((argument) => isColourFlag(argument));
 
 // Variables that send `vis run` to Node: the remote cache, the cache location, selection, concurrency,
 // logging. Same list as `NODE_ONLY_VARIABLES` in `native/cli/src/run.rs`; keep them in step. The CI providers'
