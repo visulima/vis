@@ -8,8 +8,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { SHORT_COLOUR_ENVIRONMENTS } from "./colour-environments";
 import type { Fixture, Side } from "./destructive-parity-harness";
 import { DestructiveSuite, normalized, snapshot } from "./destructive-parity-harness";
+import { hasPython, runWithTerminalStdin } from "./stdin-terminal";
 import type { Files, Result } from "./workspace-parity-harness";
-import { binary, nodeEntry } from "./workspace-parity-harness";
+import { binary, nodeEntry, withoutFirstRunWarning } from "./workspace-parity-harness";
 
 /**
  * `vis cache verify` exists twice: the Node handler (`src/commands/cache/verify.ts`, `handler.ts`, with the task runner's
@@ -154,6 +155,7 @@ const expectParity = (
     args: string[],
     extra: Record<string, string> = {},
     cwd = "",
+    ci = true,
 ): Result => {
     const { native, node } = suite.sides(built.fixture, cwd);
 
@@ -161,11 +163,13 @@ const expectParity = (
         built.prepare(side);
     }
 
-    const nodeResult = suite.harness.runNode(args, node.workspace, environmentOf(node, extra));
-    const nativeResult = suite.harness.runNative(args, native.workspace, environmentOf(native, extra));
+    const nodeResult = suite.harness.runNode(args, node.workspace, environmentOf(node, extra), ci);
+    const nativeResult = suite.harness.runNative(args, native.workspace, environmentOf(native, extra), ci);
+    // Outside CI Node also prints the first-run warning of a root with no config, which the binary leaves out.
+    const expected = normalized(nodeResult, node);
 
     expect(nativeResult.status, `native stderr: ${nativeResult.stderr}`).not.toBe(70);
-    expect(normalized(nativeResult, native)).toStrictEqual(normalized(nodeResult, node));
+    expect(normalized(nativeResult, native)).toStrictEqual(ci ? expected : withoutFirstRunWarning(expected));
     expect(settled(native)).toStrictEqual(settled(node));
 
     return nativeResult;
@@ -262,6 +266,49 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
     afterAll(() => {
         suite.teardown();
         rmSync(progress.scratch, { force: true, recursive: true });
+    });
+
+    // Outside CI, off a terminal, where Node would not stop at its first-run prompt, Node prints what it prints in CI plus, for a root with no
+    // config, one warning on stderr, which the binary leaves out (plan 025, decision 1b).
+    describe("answered natively outside CI", () => {
+        it("reports a faithful restore as a table and as JSON", () => {
+            expect.hasAssertions();
+
+            const built = workspace(entries["dist"], dist);
+
+            expect(expectParity(built, [TASK], {}, "", false).stdout).toContain("Cache restore is faithful");
+            expect(parsed(expectParity(built, JSON_ARGS, {}, "", false))).toMatchObject({ status: "ok", taskId: TASK });
+        });
+
+        it("reports drift with the exit status 1, and an unknown task", () => {
+            expect.hasAssertions();
+
+            const built = workspace(entries["dist"], { "packages/app/dist/a.js": file("export const a = 2;\n", { mtime: SECOND + 100 }) });
+
+            expect(expectParity(built, [TASK], {}, "", false).status).toBe(1);
+            expect(expectParity(built, JSON_ARGS, {}, "", false).status).toBe(1);
+
+            expectParity(none, [TASK], {}, "", false);
+        });
+
+        it.each([{ COLUMNS: "40" }, ...SHORT_COLOUR_ENVIRONMENTS])("prints the same table in %j", (environment) => {
+            expect.hasAssertions();
+
+            expectParity(workspace(entries["dist"], dist), [TASK], environment, "", false);
+        });
+
+        it.skipIf(!hasPython)("hands the run to Node when stdin is a terminal and the root has no config, and answers in CI", () => {
+            expect.hasAssertions();
+
+            const { native } = suite.sides(workspace(entries["dist"], dist).fixture);
+
+            workspace(entries["dist"], dist).prepare(native);
+
+            const environment = { HOME: native.home, PATH: process.env["PATH"] ?? "", VIS_NO_UPDATE_CHECK: "1", VIS_PARITY_DECLINE: "1" };
+
+            expect(runWithTerminalStdin([binary as string, "cache", "verify", ...JSON_ARGS], native.workspace, environment).status).toBe(70);
+            expect(runWithTerminalStdin([binary as string, "cache", "verify", ...JSON_ARGS], native.workspace, { ...environment, CI: "1" }).status).toBe(0);
+        });
     });
 
     describe("answered natively", () => {

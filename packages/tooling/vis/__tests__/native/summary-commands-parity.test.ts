@@ -403,10 +403,9 @@ describe.skipIf(process.platform === "win32" || !nodeAddonLoads())("vis cache wh
         expect(normalize(native.stderr, root)).toBe(normalize(node.stderr, root));
     });
 
-    // `replay` is also answered outside CI, off a terminal, where Node would not stop at its first-run prompt: Node then prints what it prints
-    // in CI plus, for a root with no config, one warning on stderr, which the binary leaves out (plan 025, decision 1b). `cache why` is not
-    // yet, so it stays out of this block.
-    it.each(cases.filter((entry) => entry.command === "replay" && !entry.delegates).map((entry) => [title(entry), entry] as const))("outside CI, prints what Node prints, but for its first-run warning: %s", (_title, entry: Case) => {
+    // `replay` and `cache why` are also answered outside CI, off a terminal, where Node would not stop at its first-run prompt: Node then prints
+    // what it prints in CI plus, for a root with no config, one warning on stderr, which the binary leaves out (plan 025, decision 1b).
+    it.each(cases.filter((entry) => !entry.delegates).map((entry) => [title(entry), entry] as const))("outside CI, prints what Node prints, but for its first-run warning: %s", (_title, entry: Case) => {
         expect.assertions(3);
 
         const root = workspaceFor(entry.workspace);

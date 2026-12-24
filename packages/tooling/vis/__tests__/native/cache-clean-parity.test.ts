@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { SHORT_COLOUR_ENVIRONMENTS } from "./colour-environments";
 import type { Fixture, Side } from "./destructive-parity-harness";
 import { DestructiveSuite } from "./destructive-parity-harness";
+import { hasPython, runWithTerminalStdin } from "./stdin-terminal";
 import { binary, nodeEntry } from "./workspace-parity-harness";
 
 /**
@@ -101,6 +102,35 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
     afterAll(() => {
         suite.teardown();
+    });
+
+    // Outside CI, off a terminal, where Node would not stop at its first-run prompt, Node prints what it prints in CI plus, for a root with no
+    // config, one warning on stderr, which the binary leaves out (plan 025, decision 1b).
+    describe("answered natively outside CI", () => {
+        it("clears the task cache and every store", () => {
+            expect.hasAssertions();
+
+            expect(suite.expectParity(full(), [], {}, { ci: false }).stdout).toContain("Cleared cache:");
+        });
+
+        it.each([["task"], ["ai"], ["socket"], ["deps-dev"], ["snyk"], ["all"]])("previews and clears only the %s store with --type", (type) => {
+            expect.hasAssertions();
+
+            suite.expectParity(full(), ["--dry-run", "--type", type], {}, { ci: false });
+            suite.expectParity(full(), ["--type", type], {}, { ci: false });
+        });
+
+        it.each([{ COLUMNS: "40" }, ...SHORT_COLOUR_ENVIRONMENTS])("prints the same in %j", (environment) => {
+            expect.hasAssertions();
+
+            suite.expectParity(full(), [], environment, { ci: false });
+        });
+
+        it("answers an option it does not declare in Node's words", () => {
+            expect.hasAssertions();
+
+            expect(suite.expectParity(full(), ["--frobnicate"], {}, { ci: false }).status).toBe(1);
+        });
     });
 
     describe("answered natively", () => {
@@ -393,10 +423,24 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             suite.expectDelegation(full(), args);
         });
 
-        it("outside CI", () => {
+        // Node loads a config through `.ts`, `.mts` and `.mjs` only: a `.cts` file, or a link that leads nowhere, fails to load, and then Node
+        // removes nothing and prints the failure, which only Node can word.
+        it.each([["vis.config.cts", "export default {};\n"], ["vis.config.ts", { link: "missing.ts" }]] as [string, string | { link: string }][])("a %s Node cannot load, in CI and outside it", (name, content) => {
             expect.hasAssertions();
 
-            suite.expectDelegation(full(), [], { VIS_CLI_TEST: "1" }, { ci: false });
+            for (const ci of [true, false]) {
+                suite.expectDelegation({ ...full(), workspace: { ...taskCache(), [name]: content } }, ["--type", "task"], {}, { ci });
+            }
+        });
+
+        it.skipIf(!hasPython)("outside CI when stdin is a terminal and the root has no config, where Node asks to create one", () => {
+            expect.hasAssertions();
+
+            const { native } = suite.sides(full());
+            const environment = { HOME: native.home, PATH: process.env["PATH"] ?? "", VIS_NO_UPDATE_CHECK: "1", VIS_PARITY_DECLINE: "1" };
+
+            expect(runWithTerminalStdin([binary as string, "cache", "clean", "--dry-run"], native.workspace, environment).status).toBe(70);
+            expect(runWithTerminalStdin([binary as string, "cache", "clean", "--dry-run"], native.workspace, { ...environment, CI: "1" }).status).toBe(0);
         });
 
         it("when pail would have a width below its header", () => {

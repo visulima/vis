@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
 import { COLOUR_ENVIRONMENTS, DELEGATED_COLOUR_ENVIRONMENTS } from "./colour-environments";
 import { PARITY_DECLINE } from "./parity-decline";
+import { FIRST_RUN_WARNING } from "./workspace-parity-harness";
 
 /**
  * `vis cache hash` exists twice: the Node handler (`src/commands/cache/hash.ts`) and the native
@@ -53,9 +54,9 @@ const workspaceFor = (name: string): string => {
 };
 
 /** Environment that keeps Node's notices off, in a CI context. */
-const environment = (extra: Record<string, string> = {}): Record<string, string> => {
+const environment = (extra: Record<string, string> = {}, ci = true): Record<string, string> => {
     return {
-        CI: "1",
+        ...(ci ? { CI: "1" } : {}),
         HOME: process.env["HOME"] ?? "",
         PATH: process.env["PATH"] ?? "",
         VIS_NO_UPDATE_CHECK: "1",
@@ -228,6 +229,22 @@ describe.skipIf(process.platform === "win32" || !nodeAddonLoads())("vis cache ha
         expect(native.status).toBe(node.status);
         expect(normalize(native.stdout, root)).toBe(normalize(node.stdout, root));
         expect(normalize(native.stderr, root)).toBe(normalize(node.stderr, root));
+    });
+
+    // Outside CI, off a terminal, where Node would not stop at its first-run prompt, Node prints what it prints in CI plus, for a root with no
+    // config, one warning on stderr, which the binary leaves out (plan 025, decision 1b).
+    it.each(cases.filter((entry) => !entry.delegates))("outside CI, prints what Node prints, but for its first-run warning: `cache hash $args` ($workspace, $env)", ({ args, env, workspace }: Case) => {
+        expect.assertions(3);
+
+        const root = workspaceFor(workspace);
+        const extra = env ?? {};
+        const argv = ["cache", "hash", ...args];
+        const node = spawnSync(process.execPath, [nodeEntry, ...argv], { cwd: root, encoding: "utf8", env: environment(extra, false) });
+        const native = spawnSync(nativeBinary, argv, { cwd: root, encoding: "utf8", env: environment(extra, false) });
+
+        expect(native.status).toBe(node.status);
+        expect(normalize(native.stdout, root)).toBe(normalize(node.stdout, root));
+        expect(normalize(native.stderr, root)).toBe(normalize(node.stderr, root).replace(FIRST_RUN_WARNING, ""));
     });
 
     it.each(cases.filter((entry) => entry.delegates))("hands the call to Node, which prints it: `cache hash $args` ($workspace, $env)", ({ args, env, workspace }: Case) => {

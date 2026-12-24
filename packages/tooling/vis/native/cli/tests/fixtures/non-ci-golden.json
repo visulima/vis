@@ -251,6 +251,183 @@
     },
     {
       "args": [
+        "cache",
+        "list"
+      ],
+      "files": {},
+      "name": "cache list: no cache directory (a pail block the binary leaves to Node)",
+      "native": false,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "",
+        "stdout": ""
+      }
+    },
+    {
+      "args": [
+        "cache",
+        "list",
+        "--format",
+        "json"
+      ],
+      "files": {},
+      "name": "cache list: no cache directory, as JSON",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "{\n  \"directory\": \"<ROOT>/w/node_modules/.cache/vis\",\n  \"entries\": [],\n  \"totalBytes\": 0,\n  \"totalCount\": 0\n}\n"
+      }
+    },
+    {
+      "args": [
+        "cache",
+        "size"
+      ],
+      "files": {},
+      "name": "cache size: no cache directory (a pail block the binary leaves to Node)",
+      "native": false,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "",
+        "stdout": ""
+      }
+    },
+    {
+      "args": [
+        "cache",
+        "clean",
+        "--dry-run"
+      ],
+      "files": {},
+      "name": "cache clean: a preview with nothing to clean",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "<TIME> INFO .......................................................................................................................................................................................\n\nNo cache directory to clean at <ROOT>/w/node_modules/.cache/vis\n<TIME> INFO .......................................................................................................................................................................................\n\nWould clear 0 cached AI responses.\n<TIME> INFO .......................................................................................................................................................................................\n\nWould clear 0 cached Socket.dev reports.\n<TIME> INFO .......................................................................................................................................................................................\n\nWould clear 0 cached deps.dev records.\n<TIME> INFO .......................................................................................................................................................................................\n\nWould clear 0 cached Snyk records.\n"
+      }
+    },
+    {
+      "args": [
+        "cache",
+        "clean",
+        "--type",
+        "task"
+      ],
+      "files": {},
+      "name": "cache clean: no task cache",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "<TIME> INFO .......................................................................................................................................................................................\n\nNo cache directory to clean at <ROOT>/w/node_modules/.cache/vis\n"
+      }
+    },
+    {
+      "args": [
+        "cache",
+        "prune"
+      ],
+      "files": {},
+      "name": "cache prune: no cache directory",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "<TIME> INFO .......................................................................................................................................................................................\n\nNo cache directory to prune at <ROOT>/w/node_modules/.cache/vis\n"
+      }
+    },
+    {
+      "args": [
+        "cache",
+        "hash",
+        "app:build"
+      ],
+      "files": {},
+      "name": "cache hash: no run recorded",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 1,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n<TIME> ERROR ......................................................................................................................................................................................\n\nNo previous run summary found. Run a task first to populate `<ROOT>/w/.vis/last-summary.json`.\n",
+        "stdout": ""
+      }
+    },
+    {
+      "args": [
+        "cache",
+        "hash",
+        "app:build",
+        "--format",
+        "json"
+      ],
+      "files": {},
+      "name": "cache hash: no run recorded, as JSON",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 1,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "{\n  \"error\": \"no-summary\",\n  \"runId\": null,\n  \"taskId\": \"app:build\"\n}\n"
+      }
+    },
+    {
+      "args": [
+        "cache",
+        "why",
+        "app:build"
+      ],
+      "files": {},
+      "name": "cache why: no run recorded",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 1,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n<TIME> ERROR ......................................................................................................................................................................................\n\nNo previous run summary found. Run a task first to populate `<ROOT>/w/.vis/last-summary.json`.\n",
+        "stdout": ""
+      }
+    },
+    {
+      "args": [
+        "cache",
+        "verify",
+        "app:build"
+      ],
+      "files": {},
+      "name": "cache verify: no cached entry",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 1,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n<TIME> ERROR ......................................................................................................................................................................................\n\nNo cached entry found for task \"app:build\". Run it once before verifying.\n",
+        "stdout": ""
+      }
+    },
+    {
+      "args": [
+        "cache",
+        "clean",
+        "--frobnicate"
+      ],
+      "files": {},
+      "name": "cache clean: an option it does not declare",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 1,
+        "stderr": "Found unknown option \"--frobnicate\"\n",
+        "stdout": ""
+      }
+    },
+    {
+      "args": [
         "implode"
       ],
       "files": {},

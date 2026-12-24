@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 
 import type { Files, Result } from "./workspace-parity-harness";
-import { Harness, nodeEntry, workspaceFiles } from "./workspace-parity-harness";
+import { Harness, nodeEntry, withoutFirstRunWarning, workspaceFiles } from "./workspace-parity-harness";
 
 /**
  * The harness of the parity suites for commands that delete or rewrite files (`cache clean`, `cache prune`).
@@ -122,18 +122,21 @@ export class DestructiveSuite {
     }
 
     /** The native side must answer, and leave the same disk and output as Node. */
-    public expectParity(fixture: Fixture, args: Args, extra: Record<string, string> = {}, options: { cwd?: string; prepare?: (side: Side) => void } = {}): Result {
+    public expectParity(fixture: Fixture, args: Args, extra: Record<string, string> = {}, options: { ci?: boolean; cwd?: string; prepare?: (side: Side) => void } = {}): Result {
+        const ci = options.ci ?? true;
         const { native, node } = this.sides(fixture, options.cwd);
 
         for (const side of [native, node]) {
             options.prepare?.(side);
         }
 
-        const nodeResult = this.harness.runNode(argsFor(args, node), node.workspace, environmentOf(node, extra));
-        const nativeResult = this.harness.runNative(argsFor(args, native), native.workspace, environmentOf(native, extra));
+        const nodeResult = this.harness.runNode(argsFor(args, node), node.workspace, environmentOf(node, extra), ci);
+        const nativeResult = this.harness.runNative(argsFor(args, native), native.workspace, environmentOf(native, extra), ci);
+        // Outside CI Node also prints the first-run warning of a root with no config, which the binary leaves out.
+        const expected = normalized(nodeResult, node);
 
         expect(nativeResult.status, `native stderr: ${nativeResult.stderr}`).not.toBe(70);
-        expect(normalized(nativeResult, native)).toStrictEqual(normalized(nodeResult, node));
+        expect(normalized(nativeResult, native)).toStrictEqual(ci ? expected : withoutFirstRunWarning(expected));
         expect(snapshot(native)).toStrictEqual(snapshot(node));
 
         return nativeResult;

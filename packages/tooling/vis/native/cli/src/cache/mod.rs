@@ -277,7 +277,12 @@ fn size_output(options: &Options, directories: &[String]) -> Option<String> {
 pub(crate) fn quiet_workspace_root(cwd: &Path, first_run: FirstRun) -> Option<PathBuf> {
     let root = monorepo_root(cwd)?;
 
-    if !first_run.allows(&root) || io::stderr().is_terminal() || crate::term::node_warns_about_colour() {
+    // Node writes the terminal title to a terminal stdout outside CI (`setTerminalTitle`), which the binary does not.
+    if !first_run.allows(&root)
+        || io::stdout().is_terminal()
+        || io::stderr().is_terminal()
+        || crate::term::node_warns_about_colour()
+    {
         return None;
     }
 
@@ -311,7 +316,7 @@ enum Reply {
 fn answer(args: &[String]) -> Option<Reply> {
     let (options, rejection) = parse(args)?;
     let cwd = env::current_dir().ok()?;
-    let root = quiet_workspace_root(&cwd, FirstRun::CiOnly)?;
+    let root = quiet_workspace_root(&cwd, FirstRun::Checked)?;
 
     let settings = read_settings(&cwd, &root)?;
 

@@ -747,8 +747,11 @@ fn cache_clean_and_prune_leave_the_rejection_to_node_outside_the_context_they_an
         let args = ["cache", command, "--frobnicate"];
         let invocation = args.join(" ");
 
-        // Not in CI: Node prints tips and notices around the command.
-        assert_delegated(&scratch.run_with(&args, &[("COLUMNS", "80")]), &invocation);
+        // Outside CI, off a terminal, Node's error is printed in the same words: it comes before the first-run warning.
+        let outside_ci = scratch.run_without_node(&args, &[("COLUMNS", "80")]);
+
+        assert_eq!(stderr(&outside_ci), "Found unknown option \"--frobnicate\"\n", "{invocation}");
+        assert_eq!(outside_ci.status.code(), Some(1), "{invocation}");
 
         for setting in
             [("NODE_ENV", "test"), ("DEBUG", "1"), ("PAIL_LOG_LEVEL", "error"), ("CEREBRO_OUTPUT_LEVEL", "16")]
@@ -876,7 +879,11 @@ fn cache_list_and_size_leave_the_rejection_to_node_when_the_output_settings_are_
         let args = ["cache", command, "--frobnicate"];
         let invocation = args.join(" ");
 
-        assert_delegated(&scratch.run_with(&args, &[("COLUMNS", "80")]), &invocation);
+        // Outside CI, off a terminal, Node's error is printed in the same words: it comes before the first-run warning.
+        let outside_ci = scratch.run_without_node(&args, &[("COLUMNS", "80")]);
+
+        assert_eq!(stderr(&outside_ci), "Found unknown option \"--frobnicate\"\n", "{invocation}");
+        assert_eq!(outside_ci.status.code(), Some(1), "{invocation}");
 
         for setting in
             [("NODE_ENV", "test"), ("DEBUG", "1"), ("PAIL_LOG_LEVEL", "error"), ("CEREBRO_OUTPUT_LEVEL", "16")]

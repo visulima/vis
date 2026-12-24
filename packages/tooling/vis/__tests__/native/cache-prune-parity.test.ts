@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { SHORT_COLOUR_ENVIRONMENTS } from "./colour-environments";
 import type { Fixture, Side } from "./destructive-parity-harness";
 import { DestructiveSuite } from "./destructive-parity-harness";
+import { hasPython, runWithTerminalStdin } from "./stdin-terminal";
 import { binary, nodeEntry } from "./workspace-parity-harness";
 
 /**
@@ -108,6 +109,34 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
     afterAll(() => {
         suite.teardown();
+    });
+
+    // Outside CI, off a terminal, where Node would not stop at its first-run prompt, Node prints what it prints in CI plus, for a root with no
+    // config, one warning on stderr, which the binary leaves out (plan 025, decision 1b).
+    describe("answered natively outside CI", () => {
+        it("removes what the defaults select", () => {
+            expect.hasAssertions();
+
+            expect(suite.expectParity(withCache(), [], {}, { ci: false, prepare: prepared }).status).toBe(0);
+        });
+
+        it.each([[["--keep-last", "2"]], [["--max-age-days", "3"]], [["--max-size", "1KB"]], [["--scope", "all"]]] as string[][][])("with the arguments %j", (args: string[]) => {
+            expect.hasAssertions();
+
+            suite.expectParity(withCache(), args, {}, { ci: false, prepare: prepared });
+        });
+
+        it.each([{ COLUMNS: "40" }, ...SHORT_COLOUR_ENVIRONMENTS])("prints the same in %j", (environment) => {
+            expect.hasAssertions();
+
+            suite.expectParity(withCache(), [], environment, { ci: false, prepare: prepared });
+        });
+
+        it("answers an option it does not declare in Node's words", () => {
+            expect.hasAssertions();
+
+            expect(suite.expectParity(withCache(), ["--frobnicate"], {}, { ci: false, prepare: prepared }).status).toBe(1);
+        });
     });
 
     describe("answered natively", () => {
@@ -427,10 +456,16 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             suite.expectDelegation({ workspace: cache() }, [], { COLUMNS: "60" }, { prepare: aged({ a1a1a1a1: HOUR, b2b2b2b2: DAY, c3c3c3c3: DAY, d4d4d4d4: DAY, e5e5e5e5: HOUR, "plain-file": DAY }) });
         });
 
-        it("outside CI", () => {
+        it.skipIf(!hasPython)("outside CI when stdin is a terminal and the root has no config, where Node asks to create one", () => {
             expect.hasAssertions();
 
-            suite.expectDelegation(withCache(), [], { VIS_CLI_TEST: "1" }, { ci: false, prepare: prepared });
+            const { native } = suite.sides(withCache());
+            const environment = { HOME: native.home, PATH: process.env["PATH"] ?? "", VIS_NO_UPDATE_CHECK: "1", VIS_PARITY_DECLINE: "1" };
+
+            prepared(native);
+
+            expect(runWithTerminalStdin([binary as string, "cache", "prune"], native.workspace, environment).status).toBe(70);
+            expect(runWithTerminalStdin([binary as string, "cache", "prune"], native.workspace, { ...environment, CI: "1" }).status).not.toBe(70);
         });
 
         it.each([{ DEBUG: "1" }, { CEREBRO_OUTPUT_LEVEL: "64" }, { NODE_ENV: "test" }, { PAIL_LOG_LEVEL: "debug" }, { FORCE_COLOR: "1", NO_COLOR: "1" }])("with %j in the environment", (environment) => {

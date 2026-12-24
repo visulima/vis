@@ -30,6 +30,22 @@ pub(crate) fn read_settings(cwd: &Path, root: &Path) -> Option<Settings> {
         return None;
     }
 
+    // Node loads a config only through the extensions of `RUN_CONFIG_EXTENSIONS` (a `.cts` or `.cjs` file or a typeless `.js` one is a load error for
+    // `export default`), and only a file it can read: a dangling link is a failed load. Those are Node's to report, and Node removes nothing then.
+    let unloadable = vis_config::NAMES.iter().any(|name| {
+        let path = root.join(name);
+
+        path.symlink_metadata().is_ok()
+            && (!path.is_file()
+                || !path.extension().is_some_and(|extension| {
+                    vis_config::RUN_CONFIG_EXTENSIONS.iter().any(|allowed| extension == *allowed)
+                }))
+    });
+
+    if unloadable {
+        return None;
+    }
+
     // A config that has to be evaluated is Node's: evaluating it would cost the Node start this path avoids.
     let state = if vis_config::config_file_in(root).is_some() { vis_config::read(root) } else { ConfigState::Absent };
 

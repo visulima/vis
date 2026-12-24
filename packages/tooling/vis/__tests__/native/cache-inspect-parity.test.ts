@@ -8,6 +8,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
 import { DELEGATED_COLOUR_ENVIRONMENTS, SHORT_COLOUR_ENVIRONMENTS } from "./colour-environments";
+import { hasPython, runWithTerminalStdin, runWithTerminalStdout } from "./stdin-terminal";
+import { FIRST_RUN_WARNING } from "./workspace-parity-harness";
 
 /**
  * `vis cache list` and `vis cache size` exist twice: the Node handlers (`src/commands/cache/`) and the
@@ -151,18 +153,18 @@ interface Run {
     stdout: string;
 }
 
-const environment = (extra: Record<string, string>): Record<string, string> => {
-    return { CI: "1", HOME: home, PATH: process.env["PATH"] ?? "", VIS_NO_UPDATE_CHECK: "1", ...extra };
+const environment = (extra: Record<string, string>, ci = true): Record<string, string> => {
+    return { ...(ci ? { CI: "1" } : {}), HOME: home, PATH: process.env["PATH"] ?? "", VIS_NO_UPDATE_CHECK: "1", ...extra };
 };
 
-const runNode = (cwd: string, args: string[], extra: Record<string, string>): Run =>
-    spawnSync(process.execPath, [nodeEntry, ...args], { cwd, encoding: "utf8", env: environment(extra) });
+const runNode = (cwd: string, args: string[], extra: Record<string, string>, ci = true): Run =>
+    spawnSync(process.execPath, [nodeEntry, ...args], { cwd, encoding: "utf8", env: environment(extra, ci) });
 
-const runNative = (cwd: string, args: string[], extra: Record<string, string>, delegateTo: string): Run =>
+const runNative = (cwd: string, args: string[], extra: Record<string, string>, delegateTo: string, ci = true): Run =>
     spawnSync(nativeBinary, args, {
         cwd,
         encoding: "utf8",
-        env: environment({ VIS_FALLBACK_ENTRY: delegateTo, VIS_NODE: process.execPath, ...extra }),
+        env: environment({ VIS_FALLBACK_ENTRY: delegateTo, VIS_NODE: process.execPath, ...extra }, ci),
     });
 
 /** Replaces the scratch directory and the clock pail prints, and masks `ageMs`, which depends on the run. */
@@ -449,6 +451,69 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
     afterAll(() => {
         rmSync(scratch, { force: true, recursive: true });
+    });
+
+    // Outside CI, off a terminal, where Node would not stop at its first-run prompt, Node prints what it prints in CI plus, for a root with no
+    // config, one warning on stderr, which the binary leaves out (plan 025, decision 1b). The stub entry exits 99, so a declined shape shows.
+    it("answers every native shape outside CI the way Node does, but for the first-run warning", () => {
+        expect.assertions(1);
+
+        const failures: string[] = [];
+
+        for (const { args, cwd, env = {}, name } of cases.filter((entry) => entry.route === "native")) {
+            const directory = join(scratch, cwd);
+
+            reageMinuteEntry(directory);
+
+            const node = runNode(directory, args, env, false);
+            const via = runNative(directory, args, env, stubEntry, false);
+
+            if (via.status === 99) {
+                failures.push(`${name}: expected a native answer outside CI, the binary delegated`);
+
+                continue;
+            }
+
+            if (via.status !== node.status) {
+                failures.push(`${name}: status ${String(via.status)} vs Node ${String(node.status)}`);
+            }
+
+            if (normalize(via.stdout) !== normalize(node.stdout)) {
+                failures.push(`${name}: stdout differs\n--- native\n${normalize(via.stdout)}\n--- node\n${normalize(node.stdout)}`);
+            }
+
+            if (normalize(via.stderr) !== normalize(node.stderr).replace(FIRST_RUN_WARNING, "")) {
+                failures.push(`${name}: stderr differs\n--- native\n${normalize(via.stderr)}\n--- node\n${normalize(node.stderr)}`);
+            }
+        }
+
+        expect(failures).toStrictEqual([]);
+    }, 600_000);
+
+    it.skipIf(!hasPython)("hands the run to Node outside CI when stdin is a terminal and the root has no config, and answers in CI", () => {
+        expect.assertions(3);
+
+        const directory = join(scratch, "plain");
+        const environmentOf = (ci: boolean): Record<string, string> => environment({ VIS_PARITY_DECLINE: "1" }, ci);
+        const outside = runWithTerminalStdin([nativeBinary, "cache", "list", "--format", "json"], directory, environmentOf(false));
+        const inCi = runWithTerminalStdin([nativeBinary, "cache", "list", "--format", "json"], directory, environmentOf(true));
+
+        expect(outside.status).toBe(70);
+        expect(outside.stdout).toBe("");
+        expect(inCi.status).toBe(0);
+    });
+
+    // Outside CI Node writes the terminal title to a terminal stdout, which the binary does not: it hands the run over, in CI as well.
+    it.skipIf(!hasPython)("hands `cache size` and `cache list` to Node when stdout is a terminal", () => {
+        expect.assertions(4);
+
+        const directory = join(scratch, "config-shared-off");
+
+        for (const ci of [true, false]) {
+            for (const args of [["cache", "size", "--type", "task"], ["cache", "list", "--format", "json"]]) {
+                expect(runWithTerminalStdout([nativeBinary, ...args], directory, environment({ VIS_PARITY_DECLINE: "1" }, ci)).status).toBe(70);
+            }
+        }
     });
 
     it("answers every shape the way Node does", () => {

@@ -250,7 +250,7 @@ pub(crate) enum RunConfig {
 /// TypeScript transpiler reads `.ts` and `.mts`, and `.mjs` is a module by its name. A `.cts` or `.cjs` file is
 /// CommonJS, where `export default` is a load error; `.js` is a module or CommonJS by the package (and Node prints a
 /// warning with its process id on stderr for a typeless one); `.json` is not loaded at all.
-const RUN_CONFIG_EXTENSIONS: [&str; 3] = ["ts", "mts", "mjs"];
+pub(crate) const RUN_CONFIG_EXTENSIONS: [&str; 3] = ["ts", "mts", "mjs"];
 
 /// The config a cached `vis run` at `root` has to deal with. Only a config in the root itself counts, and only one with
 /// an extension in [`RUN_CONFIG_EXTENSIONS`]: Node loads that one and no other, so a config above the root, a file of

@@ -332,15 +332,15 @@ const listMayRunNatively = (platform, environment, args, interactive) =>
     !interactive && inCi(environment) && !nodeWarnsAboutColour(environment) && outputSettingsAreDefault(environment) && colourIsDecidable(environment, args);
 
 // Whether `vis cache hash` and `vis cache why` can pass the binary's native gate (`native` in `cache_hash.rs` and `cache_why.rs`):
-// any argument list, in a CI context off a terminal. The binary parses the arguments with the tree `manifest.json` describes
+// any argument list, in CI or outside it where Node would not stop at its first-run prompt (`firstRunIsQuiet`), off a terminal. The binary parses the arguments with the tree `manifest.json` describes
 // (`native/cli/src/clap_tree`) and answers one task id with `--format json|table` and `--run <id>`. Both commands take a
 // positional, so a token they do not declare is their handler's: the binary hands every other shape back to Node, before it
 // does anything. It leaves out a table in a colour context it cannot decide (the JSON is written raw, so colour does not matter
 // there), and stays in Node on Windows (pail's clock is unix-only there).
 const cacheHashAsksForJson = (flags) => flags.includes("--format=json") || flags.some((flag, index) => flag === "--format" && flags[index + 1] === "json");
 
-const cacheHashMayRunNatively = (platform, environment, args, interactive) => {
-    if (platform === "win32" || interactive || !inCi(environment) || !outputSettingsAreDefault(environment)) {
+const cacheHashMayRunNatively = (platform, environment, args, cwd, interactive, stdinIsTerminal) => {
+    if (platform === "win32" || interactive || !firstRunIsQuiet(environment, cwd, stdinIsTerminal) || !outputSettingsAreDefault(environment)) {
         return false;
     }
 
@@ -348,8 +348,8 @@ const cacheHashMayRunNatively = (platform, environment, args, interactive) => {
     return !args.some((argument) => isColourFlag(argument)) && (cacheHashAsksForJson(args.slice(2)) || pailOutputIsDecidable(environment, args));
 };
 
-// Whether `vis replay` can pass the binary's native gate (`parse` and `native` in `replay.rs`): any argument list, in a CI context
-// off a terminal. The binary parses the arguments with the tree `manifest.json` describes (`native/cli/src/clap_tree`), answers
+// Whether `vis replay` can pass the binary's native gate (`parse` and `native` in `replay.rs`): any argument list, in CI or outside it
+// (`firstRunIsQuiet`), off a terminal. The binary parses the arguments with the tree `manifest.json` describes (`native/cli/src/clap_tree`), answers
 // `--format`, `--run` and `--task` with a value, `--failed` and `--list`, prints Node's error for an option or word the command
 // does not declare, and hands every other shape back to Node before it does anything (a global option, an odd value). It leaves
 // out what the binary cannot decide: a colour flag among the arguments (`bin.ts` turns it into `NO_COLOR`), and a table in a
@@ -405,13 +405,13 @@ const selfUpdateMayRunNatively = (platform, environment, args, interactive) => {
 
 const CACHE_NATIVE_SUBCOMMANDS = new Set(["clean", "hash", "list", "prune", "size", "verify", "why"]);
 
-// Whether `vis cache clean` can pass the binary's native gate (`plan` in `cache_clean.rs`): any argument list, in a CI context
-// off a terminal where pail's layout is decidable (every message is a pail block). The binary parses the arguments with the tree
+// Whether `vis cache clean` can pass the binary's native gate (`plan` in `cache_clean.rs`): any argument list, in CI or outside it
+// (`firstRunIsQuiet`), off a terminal where pail's layout is decidable (every message is a pail block). The binary parses the arguments with the tree
 // `manifest.json` describes (`native/cli/src/clap_tree`): it answers `--cache-dir <dir>`, `--type <store>`, `--dry-run` and
 // `--force`, prints Node's error for an option or word the command does not declare, and hands every other shape back to Node
 // before it does anything. It also re-checks the context and the directory it would delete.
-const cacheCleanMayRunNatively = (platform, environment, args, interactive) =>
-    platform !== "win32" && !interactive && inCi(environment) && pailOutputIsDecidable(environment, args) && outputSettingsAreDefault(environment);
+const cacheCleanMayRunNatively = (platform, environment, args, cwd, interactive, stdinIsTerminal) =>
+    platform !== "win32" && !interactive && firstRunIsQuiet(environment, cwd, stdinIsTerminal) && pailOutputIsDecidable(environment, args) && outputSettingsAreDefault(environment);
 
 // Whether `vis cache prune` can pass the binary's native gate (`plan` in `cache_prune.rs`): any argument list, in the context of
 // `cache clean` above. The binary answers `--cache-dir`, `--scope`, `--keep-last`, `--max-age-days` and `--max-size`, each with a
@@ -426,28 +426,28 @@ const cacheVerifyMayRunNatively = cacheHashMayRunNatively;
 
 // Whether `vis cache list|size` can pass the binary's native gate (`answer` in `cache.rs`). The binary
 // re-checks everything, including the flags, the root and the config; this only skips the extra process
-// when it would delegate anyway: not on Windows, not in a terminal, and only in a CI context. Any argument
+// when it would delegate anyway: not on Windows, not in a terminal, and only where Node would not stop at its first-run prompt (`firstRunIsQuiet`). Any argument
 // list may pass: the binary prints Node's error for an option or word the commands do not declare, once it has
 // checked the output settings too (`NODE_ENV` and `PAIL_LOG_LEVEL` change what Node logs around an error, so such a
 // run goes on to Node). `hash`, `why` and `verify` have their own, stricter gate above.
-const cacheMayRunNatively = (subcommand, platform, environment, args, interactive) => {
+const cacheMayRunNatively = (subcommand, platform, environment, args, cwd, interactive, stdinIsTerminal) => {
     if (subcommand === "hash" || subcommand === "why") {
-        return cacheHashMayRunNatively(platform, environment, args, interactive);
+        return cacheHashMayRunNatively(platform, environment, args, cwd, interactive, stdinIsTerminal);
     }
 
     if (subcommand === "clean") {
-        return cacheCleanMayRunNatively(platform, environment, args, interactive);
+        return cacheCleanMayRunNatively(platform, environment, args, cwd, interactive, stdinIsTerminal);
     }
 
     if (subcommand === "prune") {
-        return cachePruneMayRunNatively(platform, environment, args, interactive);
+        return cachePruneMayRunNatively(platform, environment, args, cwd, interactive, stdinIsTerminal);
     }
 
     if (subcommand === "verify") {
-        return cacheVerifyMayRunNatively(platform, environment, args, interactive);
+        return cacheVerifyMayRunNatively(platform, environment, args, cwd, interactive, stdinIsTerminal);
     }
 
-    return platform !== "win32" && !interactive && inCi(environment) && !nodeWarnsAboutColour(environment) && debugOutputIsDefault(environment);
+    return platform !== "win32" && !interactive && firstRunIsQuiet(environment, cwd, stdinIsTerminal) && !nodeWarnsAboutColour(environment) && debugOutputIsDefault(environment);
 };
 
 // Whether `vis affected` can pass the binary's native gate (`answer` in `affected.rs`). Only the
@@ -2680,12 +2680,12 @@ const NATIVE_SHAPE_GATES = new Map([
     // `cache list`, `cache size` (`cache.rs`), `cache clean` (`cache_clean.rs`), `cache prune` (`cache_prune.rs`), `cache hash` (`cache_hash.rs`), `cache why` (`cache_why.rs`) and `cache verify` (`cache_verify.rs`); the binary hands every other shape to Node itself.
     [
         "cache",
-        ({ args, environment, interactive, platform, subcommand }) => {
+        ({ args, cwd, environment, interactive, platform, stdinIsTerminal, subcommand }) => {
             if (!CACHE_NATIVE_SUBCOMMANDS.has(subcommand)) {
                 return undefined;
             }
 
-            return helpOrNative(args, () => cacheMayRunNatively(subcommand, platform, environment, args, interactive));
+            return helpOrNative(args, () => cacheMayRunNatively(subcommand, platform, environment, args, cwd, interactive, stdinIsTerminal));
         },
     ],
     // The outdated check, typed `check`, `c` or `outdated`: the table, JSON and minimal formats of a workspace of plain version ranges; `--ai`, `--security-config` and the rest stay in Node.

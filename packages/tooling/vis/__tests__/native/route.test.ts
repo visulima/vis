@@ -1097,6 +1097,35 @@ describe("launcher routing (bin/route.mjs)", () => {
         expect(routesToNative(args, "linux")).toBe(expected);
     });
 
+    // The cache commands are also answered outside CI, off a terminal, where Node would not stop at its first-run prompt: Node then prints what
+    // it prints in CI plus, for a root with no config, one warning on stderr, which the binary leaves out. With a terminal on stdin and no
+    // config Node asks to create one, which only Node can do.
+    describe("the cache commands outside CI (firstRunIsQuiet)", () => {
+        it.each([
+            [["cache", "list"]],
+            [["cache", "size", "--format", "json"]],
+            [["cache", "clean", "--dry-run"]],
+            [["cache", "prune"]],
+            [["cache", "hash", "app:build"]],
+            [["cache", "why", "app:build", "--format", "json"]],
+            [["cache", "verify", "app:build"]],
+        ])("routes `vis %j` when stdin is not a terminal, and delegates it when stdin is one", (args: string[]) => {
+            expect.assertions(4);
+
+            expect(routesToNative(args, "linux", {}, "/work/app", false, undefined, undefined, false)).toBe(true);
+            expect(routesToNative(args, "linux", { CI: "0" }, "/work/app", false, undefined, undefined, false)).toBe(true);
+            expect(routesToNative(args, "linux", {}, "/work/app", false, undefined, undefined, true)).toBe(false);
+            expect(routesToNative(args, "linux", { CI: "1" }, "/work/app", false, undefined, undefined, true)).toBe(true);
+        });
+
+        it("keeps them in Node on a terminal and on Windows, as in CI", () => {
+            expect.assertions(2);
+
+            expect(routesToNative(["cache", "list"], "linux", {}, "/work/app", true, undefined, undefined, false)).toBe(false);
+            expect(routesToNative(["cache", "list"], "win32", {}, "/work/app", false, undefined, undefined, false)).toBe(false);
+        });
+    });
+
     describe("`vis cache list|size` gate (cacheMayRunNatively)", () => {
         const ci = { CI: "1" };
 
@@ -1110,7 +1139,6 @@ describe("launcher routing (bin/route.mjs)", () => {
         );
 
         it.each([
-            ["outside CI", "linux", {}, false],
             ["on a terminal", "linux", ci, true],
             ["on Windows", "win32", ci, false],
         ])("keeps `vis cache list` in Node %s", (_label: string, platform: string, environment: Record<string, string>, interactive: boolean) => {
@@ -1154,7 +1182,6 @@ describe("launcher routing (bin/route.mjs)", () => {
         });
 
         it.each([
-            ["outside CI", "linux", {}, false],
             ["on a terminal", "linux", ci, true],
             ["on Windows", "win32", ci, false],
         ])("keeps `vis cache clean` in Node %s", (_label: string, platform: string, environment: Record<string, string>, interactive: boolean) => {
@@ -1190,7 +1217,6 @@ describe("launcher routing (bin/route.mjs)", () => {
         });
 
         it.each([
-            ["outside CI", "linux", {}, false],
             ["on a terminal", "linux", ci, true],
             ["on Windows", "win32", ci, false],
         ])("keeps `vis cache prune` in Node %s", (_label: string, platform: string, environment: Record<string, string>, interactive: boolean) => {
@@ -1231,7 +1257,6 @@ describe("launcher routing (bin/route.mjs)", () => {
         );
 
         it.each([
-            ["outside CI", "linux", {}, false],
             ["on a terminal", "linux", ci, true],
             ["on Windows", "win32", ci, false],
             ["with NODE_ENV=test", "linux", { ...ci, NODE_ENV: "test" }, false],

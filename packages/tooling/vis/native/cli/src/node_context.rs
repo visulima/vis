@@ -120,7 +120,12 @@ fn printed_windows_path(text: &str) -> Option<String> {
 /// pnpm workspace and no inherited root for another directory. What a command still has to check for itself is its
 /// config and Deno files, which differ between commands.
 pub(crate) fn ci_root_context(cwd: &Path) -> bool {
-    ci_context(cwd) && monorepo_root(cwd).as_deref() == Some(cwd)
+    ci_root_context_with(cwd, FirstRun::CiOnly)
+}
+
+/// [`ci_root_context`] for a command that is also answered outside CI (see [`FirstRun`]).
+pub(crate) fn ci_root_context_with(cwd: &Path, first_run: FirstRun) -> bool {
+    ci_context_with(cwd, first_run) && monorepo_root(cwd).as_deref() == Some(cwd)
 }
 
 /// [`ci_root_context`] for a command whose workspace has a `turbo.json` (see [`monorepo_root_allowing_turbo`]).
@@ -133,8 +138,13 @@ pub(crate) fn ci_root_context_allowing_turbo(cwd: &Path) -> bool {
 /// directory: a unix CI run with no terminal on either stream, none of the settings that change what Node prints, and no
 /// inherited root for a directory other than `root`.
 pub(crate) fn ci_context(root: &Path) -> bool {
+    ci_context_with(root, FirstRun::CiOnly)
+}
+
+/// [`ci_context`] for a command that is also answered outside CI (see [`FirstRun`]).
+pub(crate) fn ci_context_with(root: &Path, first_run: FirstRun) -> bool {
     cfg!(unix)
-        && in_ci()
+        && first_run.allows(root)
         && !io::stdout().is_terminal()
         && !io::stderr().is_terminal()
         && !crate::term::node_warns_about_colour()

@@ -9,8 +9,9 @@ const SCRIPT = [
     "import json, os, pty, subprocess, sys",
     "options = json.loads(sys.argv[1])",
     "master, slave = pty.openpty()",
-    "done = subprocess.run(options['command'], cwd=options['cwd'], env=options['env'], stdin=slave, capture_output=True, timeout=60)",
-    "print(json.dumps({'status': done.returncode, 'stdout': done.stdout.decode(), 'stderr': done.stderr.decode()}))",
+    "streams = {'stdin': slave if options['terminal'] == 'stdin' else subprocess.DEVNULL, 'stdout': slave if options['terminal'] == 'stdout' else subprocess.PIPE, 'stderr': subprocess.PIPE}",
+    "done = subprocess.run(options['command'], cwd=options['cwd'], env=options['env'], timeout=60, **streams)",
+    "print(json.dumps({'status': done.returncode, 'stdout': (done.stdout or b'').decode(), 'stderr': (done.stderr or b'').decode()}))",
 ].join("\n");
 
 export const hasPython = spawnSync("python3", ["-c", "import pty"]).status === 0;
@@ -21,8 +22,14 @@ export interface TerminalStdinResult {
     stdout: string;
 }
 
-export const runWithTerminalStdin = (command: string[], cwd: string, env: Record<string, string>): TerminalStdinResult => {
-    const result = spawnSync("python3", ["-I", "-c", SCRIPT, JSON.stringify({ command, cwd, env })], { encoding: "utf8" });
+const run = (terminal: "stdin" | "stdout", command: string[], cwd: string, env: Record<string, string>): TerminalStdinResult => {
+    const result = spawnSync("python3", ["-I", "-c", SCRIPT, JSON.stringify({ command, cwd, env, terminal })], { encoding: "utf8" });
 
     return JSON.parse(result.stdout) as TerminalStdinResult;
 };
+
+/** `command` with a pseudo-terminal as stdin; stdout and stderr are pipes. */
+export const runWithTerminalStdin = (command: string[], cwd: string, env: Record<string, string>): TerminalStdinResult => run("stdin", command, cwd, env);
+
+/** `command` with a pseudo-terminal as stdout (what `vis cache size | cat` is not); stdin is closed and stderr is a pipe. */
+export const runWithTerminalStdout = (command: string[], cwd: string, env: Record<string, string>): TerminalStdinResult => run("stdout", command, cwd, env);

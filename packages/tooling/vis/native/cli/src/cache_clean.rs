@@ -151,7 +151,7 @@ enum Reply {
 fn plan(args: &[String]) -> Option<Reply> {
     let (request, rejection) = parse(args)?;
     let cwd = env::current_dir().ok()?;
-    let root = quiet_workspace_root(&cwd, FirstRun::CiOnly)?;
+    let root = quiet_workspace_root(&cwd, FirstRun::Checked)?;
 
     if io::stdout().is_terminal() || !output_settings_are_default() {
         return None;
