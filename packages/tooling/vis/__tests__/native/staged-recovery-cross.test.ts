@@ -119,7 +119,7 @@ const endGroup = async (group: number): Promise<void> => {
         return;
     }
 
-    for (let waited = 0; waited < 5000; waited += 25) {
+    for (let waited = 0; waited < 15_000; waited += 25) {
         try {
             process.kill(-group, 0);
         } catch (error) {
@@ -461,6 +461,8 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
     interface KillPoint {
         readonly kill?: { readonly after: boolean; readonly needsState?: boolean; readonly subcommand: string };
         readonly options?: string[];
+        /** True when `a.txt` is staged in part, so that the run hides a hunk. */
+        readonly partial?: boolean;
         readonly task: string;
         readonly title: string;
     }
@@ -472,7 +474,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
      */
     const killedBinary = async (point: KillPoint): Promise<string> => {
         const marker = join(harness.materialize("node", { keep: "" }), "task-pid");
-        const root = repository(false, point.task === "HANG" ? hanging(marker) : point.task, true);
+        const root = repository(point.partial === true, point.task === "HANG" ? hanging(marker) : point.task, true);
         let shimmed: Record<string, string> = {};
 
         if (point.kill !== undefined) {
@@ -552,6 +554,39 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         expect(second.refs).toBe("");
         expect(second.states).toStrictEqual({});
         expect(both(root, nativeRoot, ARGS).stderr).not.toContain("did not finish");
+    });
+
+    it("a run of the binary killed in a task, with a hunk hidden, goes to Node while the file is staged, and is recovered by both alike once the staged part is committed", { timeout: 60_000 }, async () => {
+        expect.hasAssertions();
+
+        const root = await killedBinary({ partial: true, task: "HANG", title: "" });
+
+        expect(parseRecoveryState(readFileSync(join(root, ".git", stateNames(root)[0] ?? ""), "utf8"))).toStrictEqual({
+            state: expect.objectContaining({ hiddenPaths: ["a.txt"], taskGroups: [expect.any(Number)], unstagedPaths: ["b.txt"] }),
+        });
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("a\nb\n");
+
+        // The file is staged: putting the hunk back makes it partially staged again, which is Node's.
+        const before = view(root, { status: null, stderr: "", stdout: "" });
+        const declined = harness.runNative(["--quiet"], root, PINNED);
+
+        expect(declined.status, `stdout: ${declined.stdout}`).toBe(70);
+        expect(view(root, { status: null, stderr: "", stdout: "" })).toStrictEqual(before);
+
+        // Committed without the hook: nothing is staged in part any more, and either side puts the hunk back.
+        git(root, "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "staged part");
+
+        const nativeRoot = copyOf(root);
+        const first = both(root, nativeRoot, ["--quiet"]);
+
+        expect(first.stderr).toBe("");
+        expect(readFileSync(join(nativeRoot, "a.txt"), "utf8")).toBe("a\nb\nc\n");
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("a\nb\nc\n");
+
+        const second = both(root, nativeRoot, ARGS);
+
+        expect(second.stderr).toContain("Clean look 2 of 2");
+        expect(second.refs).toBe("");
     });
 
     it("a run of the binary killed in the rollback, after the files came back and before the index did, is reported as it is by both: not clean, nothing deleted", { timeout: 60_000 }, async () => {

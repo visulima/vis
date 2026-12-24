@@ -21,9 +21,14 @@
 //! - one effective worker: one matching pattern, or `--concurrent false` / `1`. Node prints the patterns of a run with
 //!   several workers in the order the config declares them, which is the order this path runs them in, but starting
 //!   them side by side needs a way to end the others when one fails, which this path does not have yet;
-//! - files that are valid UTF-8, none of them partially staged (Node would hide the unstaged part with a patch,
-//!   `git checkout` and `git apply`), no intent-to-add entry, no conflict, no operation in progress (a merge, a
-//!   cherry-pick, a revert or a rebase) and a repository with a commit.
+//! - files that are valid UTF-8, no intent-to-add entry, no conflict, no operation in progress (a merge, a
+//!   cherry-pick, a revert or a rebase) and a repository with a commit;
+//! - files staged in part, when each is a text file that is staged as a change or an addition and edited again ([`git::hidable`]):
+//!   Node takes the unstaged hunks out of the file with a patch and `git checkout` before the tasks run and applies the
+//!   patch again afterwards (a three-way apply when the plain one fails), on every way out of the run, and so does
+//!   this path. A binary file, a file with Windows line endings or in another encoding, a mode change, a rename, a
+//!   path with a pattern character or a letter outside ASCII, a line-ending setting or attribute, and a run on a range
+//!   or without a backup next to such a file are Node's.
 //!
 //! The run holds the exclusive lock on `<git-dir>/vis-staged.lock` ([`vis_core::run_lock`]) from before it reads the
 //! state of the repository until it ends, as Node does, so two runs in one worktree take turns (the second waits half
@@ -34,10 +39,10 @@
 //! anything, and removes it together with the backup ref. A run that was killed leaves it behind, and the next run that
 //! holds the lock recovers it ([`recover`]) and reports it with the text Node prints: the unstaged changes the dead run
 //! took out of a file are put back when the file still holds exactly what the run left, a file that differs is only
-//! reported, and the backup is deleted after two clean looks in two runs. The binary hides no unstaged hunk, so what it
-//! records as hidden is always empty; a leftover of Node's whose hunks would have to be put back into a file this run
-//! stages (or, for a run on a range, into any file) goes to Node untouched, as the binary reads the repository before it
-//! recovers anything, and the hunks would leave a partially staged file it does not answer.
+//! reported, and the backup is deleted after two clean looks in two runs. What the run hid is recorded as hidden. A
+//! leftover whose hunks would have to be put back into a file this run stages (or, for a run on a range, into any file)
+//! goes to Node untouched, as the binary reads the repository before it recovers anything, and the hunks would leave
+//! a partially staged file whose shape it has not looked at.
 //!
 //! A SIGINT, SIGTERM or SIGHUP cancels the run as it does in Node ([`cancel`]): the warning line, the signal sent to the
 //! whole process group of every task, then the usual failure path (the rollback of `--revert`, the cleanup and the
@@ -112,6 +117,8 @@ struct Plan {
     git_directory: PathBuf,
     /// The paths of the run, relative to the working tree.
     staged: Vec<String>,
+    /// The staged files that are staged in part: their unstaged hunks are taken out of the working tree for the run.
+    hidden: Vec<String>,
     patterns: Vec<Pattern>,
     colour: bool,
     /// The run lock of the worktree, held until the process ends. Nothing reads it: dropping it is what lets go.
@@ -293,7 +300,7 @@ fn prepare(args: &[String], why: &mut Handover) -> Option<Plan> {
         .into_iter()
         .map(|path| String::from_utf8(path).ok())
         .collect::<Option<_>>()?;
-    let partial = if staged.is_empty() { Vec::new() } else { git::partially_staged(&git)? };
+    let partial: Vec<(String, char, char)> = if staged.is_empty() { Vec::new() } else { git::partially_staged(&git)? };
 
     if git::MID_OPERATION_FILES.iter().any(|name| git_directory.join(name).exists())
         || git::has_unmerged(&git)?
@@ -302,9 +309,9 @@ fn prepare(args: &[String], why: &mut Handover) -> Option<Plan> {
         return None;
     }
 
-    // Recovering a leftover that hid a staged file's unstaged hunks would make the file partially staged again, which
-    // this path declines, and a range is read from the working tree that the recovery changes: Node recovers such a
-    // leftover before it reads anything, and the binary has written nothing yet.
+    // Recovering a leftover that hid a staged file's unstaged hunks would make the file partially staged again, after the
+    // shape of the files was looked at, and a range is read from the working tree that the recovery changes: Node recovers
+    // such a leftover before it reads anything, and the binary has written nothing yet.
     let scope = options.diff.is_none().then_some(staged.as_slice());
 
     if lock.is_some() && recover::restores_before_reading(&git, &git_directory, scope) {
@@ -312,12 +319,17 @@ fn prepare(args: &[String], why: &mut Handover) -> Option<Plan> {
     }
 
     // Node hides the unstaged part of a partially staged file before the tasks run, and warns when it makes no backup
-    // (`--no-stash`, or a `--diff` run) next to one.
+    // (`--no-stash`, or a `--diff` run) next to one: those runs are Node's. So is any file of a shape the binary does not
+    // put back as Node does (`git::hidable`).
     let makes_backup = !options.no_stash && options.diff.is_none();
 
-    if staged.iter().any(|path| partial.contains(path)) || (!makes_backup && !partial.is_empty()) {
+    if !makes_backup && !partial.is_empty() {
         return None;
     }
+
+    let candidates: Vec<(String, char, char)> =
+        partial.into_iter().filter(|(path, ..)| staged.contains(path)).collect();
+    let hidden = git::hidable(&git, &candidates)?;
 
     let fold_case = !is_case_sensitive(&cwd)?;
 
@@ -383,7 +395,7 @@ fn prepare(args: &[String], why: &mut Handover) -> Option<Plan> {
         return None;
     }
 
-    Some(Plan { options, cwd, search, git_directory, staged, patterns, colour, _lock: lock, lock_warning })
+    Some(Plan { options, cwd, search, git_directory, staged, hidden, patterns, colour, _lock: lock, lock_warning })
 }
 
 /// The state of a run.
@@ -397,6 +409,14 @@ struct Run<'a> {
     recorded: RefCell<Option<(PathBuf, State)>>,
     /// Whether the warning about a task process group that could not be recorded was given.
     group_warning: Cell<bool>,
+    /// The unstaged hunks of the hidden files, until they are put back.
+    patch: Option<Vec<u8>>,
+    /// True once the hidden hunks were put back.
+    patch_applied: bool,
+    /// True once the index was refreshed after the tasks: from then on the tree differs from the backup on purpose.
+    modifications_applied: bool,
+    /// True once a rollback has begun writing: it may already have put the hidden hunks back with the rest.
+    rollback_started: Cell<bool>,
     revert_applied: bool,
     /// Whether the warning about a signal has been printed.
     warned: Cell<bool>,
@@ -423,7 +443,7 @@ impl Run<'_> {
     fn revert(&mut self) -> Result<(), Failure> {
         let Some(backup) = self.backup.clone() else { return Ok(()) };
 
-        git::apply_backup(&self.git, &backup).map_err(|_| Failure {
+        git::apply_backup(&self.git, &backup, &|| self.rollback_started.set(true)).map_err(|_| Failure {
             message: format!("Revert failed while restoring the backup. {}", git::describe_backup(&backup)),
         })?;
         self.drop_backup(&backup)?;
@@ -432,9 +452,85 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// `hideUnstagedChanges`: the unstaged hunks of the partially staged files are captured as a patch and taken out of
+    /// the working tree (`git checkout` from the index). Nothing is changed when there is no hunk.
+    fn hide(&mut self) -> Result<(), Failure> {
+        if self.plan.hidden.is_empty() {
+            return Ok(());
+        }
+
+        self.patch = git::capture_patch(&self.git, &self.plan.hidden)?;
+
+        if self.patch.is_some() {
+            git::checkout_paths(&self.git, &self.plan.hidden)?;
+        }
+
+        Ok(())
+    }
+
+    /// `restoreUnstagedChanges`: puts the hidden hunks back, with a three-way apply when the plain one fails. Nothing
+    /// to do once a rollback has restored the tree from the backup, which holds them.
+    fn restore_unstaged(&mut self) -> Result<(), Failure> {
+        let Some(patch) = self.patch.clone().filter(|_| !self.revert_applied) else { return Ok(()) };
+
+        self.patch_applied = true;
+
+        // A rollback that was cut off may already have put the hidden hunks back with the rest of the working tree, and
+        // applying them again would duplicate them. They are there when the patch can be taken out again.
+        if self.rollback_started.get() {
+            let mut check = git::APPLY.to_vec();
+
+            check.extend(["--reverse", "--check"]);
+
+            if self.git.run(&check, Some(&patch)).is_some_and(|output| output.code == 0) {
+                self.patch = None;
+
+                return Ok(());
+            }
+        }
+
+        let first = self.git.run(&git::APPLY, Some(&patch));
+
+        if first.as_ref().is_some_and(|output| output.code == 0) {
+            self.patch = None;
+
+            return Ok(());
+        }
+
+        let first_error = first.map(|output| String::from_utf8_lossy(&output.stderr).into_owned()).unwrap_or_default();
+        let mut three_way = git::APPLY.to_vec();
+
+        three_way.push("--3way");
+
+        let second = self.git.run(&three_way, Some(&patch));
+
+        if second.as_ref().is_some_and(|output| output.code == 0) {
+            self.patch = None;
+
+            return Ok(());
+        }
+
+        let stderr =
+            second.as_ref().map(|output| String::from_utf8_lossy(&output.stderr).into_owned()).unwrap_or_default();
+        let detail = if stderr.is_empty() {
+            let code = second.as_ref().map_or(1, |output| output.code);
+
+            format!("GitError: git {} failed with exit code {code}: ", three_way.join(" "))
+        } else {
+            stderr
+        };
+        let described = self.backup.as_ref().map(git::describe_backup).unwrap_or_default();
+
+        Err(Failure {
+            message: format!(
+                "Failed to re-apply unstaged changes after running tasks. Original changes remain in the backup. {described}\nFirst attempt: {first_error}\nSecond attempt: {detail}"
+            ),
+        })
+    }
+
     /// Writes the record of this run next to the backup, before anything is changed. It fails open: when the record
     /// cannot be written the run goes on with one warning and without it, because the backup ref protects the user's
-    /// changes either way and a commit is never refused for this. This path hides no hunk, so none is listed as hidden.
+    /// changes either way and a commit is never refused for this.
     fn record_state(&mut self, backup: &Backup) {
         let attempt = (|| -> Result<(PathBuf, State), String> {
             let unstaged = self
@@ -446,6 +542,7 @@ impl Run<'_> {
                 .split(|byte| *byte == 0)
                 .filter(|path| !path.is_empty())
                 .map(|path| String::from_utf8_lossy(path).into_owned())
+                .filter(|path| !self.plan.hidden.contains(path))
                 .collect();
             let started_at = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -457,7 +554,7 @@ impl Run<'_> {
                 clean_looks: 0,
                 foreign_index: backup.foreign_index,
                 hide_all: false,
-                hidden_paths: Vec::new(),
+                hidden_paths: self.plan.hidden.clone(),
                 index_tree: backup.index_tree.clone(),
                 pid: i64::from(std::process::id()),
                 restored_paths: Vec::new(),
@@ -621,6 +718,7 @@ impl Run<'_> {
             return Ok(true);
         }
 
+        self.modifications_applied = true;
         git::update_index_again(&self.git, &self.plan.staged)?;
 
         let post_tree = self.git.out(&["write-tree"])?;
@@ -644,13 +742,21 @@ impl Run<'_> {
     fn cleanup(&mut self, success: bool) -> Result<(), Failure> {
         git::remove_mid_operation_state(&self.plan.git_directory);
 
+        // A run that threw, or that ended before its tasks (nothing matched), never reached the restore at the end of its
+        // body, so the hidden hunks are still held: they are put back on every way out, and a failure to do so is raised
+        // once the rest is done.
+        self.restore_unstaged()?;
+
         if self.revert_applied {
             return Ok(());
         }
 
         let Some(backup) = self.backup.clone() else { return Ok(()) };
+        // Hunks put back by a run whose tasks never changed anything (nothing matched) come from a patch with nothing in
+        // between, so the tree must equal the backup, or the backup stays.
+        let verify = !success || (self.patch_applied && !self.modifications_applied);
 
-        if success || git::backup_is_restored(&self.git, &self.plan.git_directory, &backup)? {
+        if !verify || git::backup_is_restored(&self.git, &self.plan.git_directory, &backup)? {
             self.drop_backup(&backup)?;
         } else {
             self.finish_record();
@@ -660,13 +766,20 @@ impl Run<'_> {
     }
 
     /// A run that ends normally and keeps its backup leaves a record that tells the truth about the run: its tasks are
-    /// gone (their group ids may be reused). The hunks it hid, if it hid any, are back, so the next run does not take
-    /// them for a killed run's. Fails open, with a warning.
+    /// gone (their group ids may be reused), and the hunks it hid are back, so the next run does not take them for a
+    /// killed run's. Fails open, with a warning.
     fn finish_record(&self) {
         let mut recorded = self.recorded.borrow_mut();
         let Some((path, state)) = recorded.as_mut() else { return };
 
         state.task_groups.clear();
+
+        if self.patch.is_none() {
+            let mut settled = state.restored_paths.clone();
+
+            settled.extend(state.hidden_paths.iter().filter(|path| !state.restored_paths.contains(path)).cloned());
+            state.restored_paths = settled;
+        }
 
         if let Err(error) = state::write_to(path, state) {
             self.renderer.warn(&format!(
@@ -688,6 +801,10 @@ fn execute(plan: &Plan) -> i32 {
         backup: None,
         recorded: RefCell::new(None),
         group_warning: Cell::new(false),
+        patch: None,
+        patch_applied: false,
+        modifications_applied: false,
+        rollback_started: Cell::new(false),
         revert_applied: false,
         warned: Cell::new(false),
     };
@@ -762,16 +879,24 @@ fn execute(plan: &Plan) -> i32 {
             }
         }
 
+        // The unstaged hunks of partially staged files leave the working tree once the backup holds them.
+        run.hide()?;
+
         let head = run.git.run(&["rev-parse", "HEAD^{tree}"], None);
 
         Ok(head.filter(|output| output.code == 0).map(|output| output.text()).unwrap_or_default())
     })();
 
-    // A run whose preparation failed has nothing to clean up, as in Node, where the failure ends it.
+    // A run whose preparation failed has nothing to clean up, as in Node, where the failure ends it: the backup and its
+    // record stay, and the hint says where the backup is.
     let head_tree = match started {
         Ok(tree) => tree,
         Err(failure) => {
             run.renderer.error(&failure.message);
+
+            if let Some(backup) = &run.backup {
+                run.renderer.warn(&git::describe_backup(backup));
+            }
 
             return 1;
         }
@@ -788,6 +913,8 @@ fn execute(plan: &Plan) -> i32 {
 
         if plan.patterns.is_empty() {
             run.renderer.info("No staged files matched any pattern.");
+            // What the run hid is put back now, so that a failure to do so fails the run.
+            run.restore_unstaged()?;
 
             return Ok(true);
         }
@@ -799,7 +926,11 @@ fn execute(plan: &Plan) -> i32 {
             cancel::stop_groups(libc::SIGTERM);
         }
 
-        run.finish_tasks(ran_ok, &head_tree)
+        let success = run.finish_tasks(ran_ok, &head_tree)?;
+
+        run.restore_unstaged()?;
+
+        Ok(success)
     })();
     let success = match &body {
         Ok(success) => *success,
@@ -827,10 +958,9 @@ fn execute(plan: &Plan) -> i32 {
         run.renderer.error("Cleanup failed.");
     }
 
-    if !success {
-        if let Some(backup) = &run.backup {
-            run.renderer.warn(&git::describe_backup(backup));
-        }
+    // Only a backup that is still there after the cleanup needs pointing out.
+    if let Some(backup) = &run.backup {
+        run.renderer.warn(&git::describe_backup(backup));
     }
 
     i32::from(!success)

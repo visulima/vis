@@ -246,7 +246,7 @@ fn find_backup(git: &Git, state: &State) -> Result<Option<Trees>, Failure> {
 
 /// Whether recovering a leftover would put unstaged hunks back into a file this run reads the state of before it
 /// recovers anything: for a run on the index the files it stages (`staged`, worktree-relative: the file would be
-/// partially staged again, which the binary hands to Node), for a run on a range (`staged` is `None`) any file, because
+/// partially staged again after its shape was looked at, which the binary hands to Node), for a run on a range (`staged` is `None`) any file, because
 /// the range is read from the working tree. Node must recover such a leftover before it reads anything, so the binary
 /// declines before it has written anything. Reads only (but for the half-written temporary files of dead runs, which
 /// finding the leftovers sweeps).

@@ -7,6 +7,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -165,9 +166,9 @@ pub(super) fn has_unmerged(git: &Git) -> Option<bool> {
     (output.code == 0).then_some(!output.stdout.is_empty())
 }
 
-/// `getPartiallyStagedFiles`: the worktree-relative paths with both a staged and an unstaged change. Renames and
-/// copies use two records, whose second one holds the old path.
-pub(super) fn partially_staged(git: &Git) -> Option<Vec<String>> {
+/// `getPartiallyStagedFiles`: the worktree-relative paths with both a staged and an unstaged change, with the two status
+/// letters (staged, unstaged). Renames and copies use two records, whose second one holds the old path.
+pub(super) fn partially_staged(git: &Git) -> Option<Vec<(String, char, char)>> {
     let output = git.run(&["status", "--porcelain=v1", "-z"], None)?;
 
     if output.code != 0 {
@@ -189,7 +190,7 @@ pub(super) fn partially_staged(git: &Git) -> Option<Vec<String>> {
             let consumes_next = matches!(staged, 'R' | 'C') || matches!(worktree, 'R' | 'C');
 
             if !matches!(staged, ' ' | '?') && !matches!(worktree, ' ' | '?') {
-                partial.push(path);
+                partial.push((path, staged, worktree));
             }
 
             if consumes_next {
@@ -201,6 +202,112 @@ pub(super) fn partially_staged(git: &Git) -> Option<Vec<String>> {
     }
 
     Some(partial)
+}
+
+/// Characters of a path the binary hides the unstaged part of: git reads the paths of the capture as patterns, and a path
+/// with a pattern character, a quote or a non-ASCII letter would be read (and quoted in the patch) in ways this does not
+/// reproduce.
+fn plain_path(path: &str) -> bool {
+    !path.is_empty() && path.bytes().all(|byte| byte.is_ascii_alphanumeric() || b" ._/-+@=,~%".contains(&byte))
+}
+
+/// Text that survives the trip through the patch unchanged: valid UTF-8 without a NUL (a binary file) or a carriage
+/// return (a line-ending conversion), and of a size a patch handles quickly.
+fn plain_text(bytes: &[u8]) -> bool {
+    bytes.len() <= 1 << 20 && std::str::from_utf8(bytes).is_ok() && !bytes.contains(&0) && !bytes.contains(&b'\r')
+}
+
+/// The files of `candidates` (the partially staged files of the run, with their two status letters) whose unstaged
+/// part the binary hides and puts back as Node does, or `None` when one of them is a shape the binary does not answer:
+/// anything but a text file that is staged as a change or an addition and edited again, a mode change, a binary file, a
+/// line-ending or filter setting, a sparse checkout, a submodule, a rename. Reads only.
+pub(super) fn hidable(git: &Git, candidates: &[(String, char, char)]) -> Option<Vec<String>> {
+    if candidates.is_empty() {
+        return Some(Vec::new());
+    }
+
+    // Settings that make the working tree and the index hold different bytes for one content, or part of it absent.
+    let settings =
+        git.run(&["config", "--get-regexp", r"^core\.(autocrlf|eol|safecrlf|sparsecheckout|attributesfile)$"], None)?;
+
+    if !settings.stdout.is_empty() {
+        return None;
+    }
+
+    let file_mode = git.run(&["config", "--get", "core.filemode"], None)?;
+
+    if file_mode.text().eq_ignore_ascii_case("false") {
+        return None;
+    }
+
+    let mut paths = Vec::new();
+
+    for (path, staged, worktree) in candidates {
+        if !matches!(staged, 'M' | 'A') || *worktree != 'M' || !plain_path(path) {
+            return None;
+        }
+
+        let entries = git.run(&["ls-files", "-s", "-z", "--", path], None)?;
+        let entry = String::from_utf8_lossy(&entries.stdout).into_owned();
+        let records: Vec<&str> = entry.split('\0').filter(|record| !record.is_empty()).collect();
+        let [record] = records.as_slice() else { return None };
+        let (head, name) = record.split_once('\t')?;
+        let fields: Vec<&str> = head.split(' ').collect();
+
+        if name != path || fields.len() != 3 || fields[2] != "0" || !matches!(fields[0], "100644" | "100755") {
+            return None;
+        }
+
+        // Not skipped, not assumed unchanged.
+        let flags = git.run(&["ls-files", "-v", "-z", "--", path], None)?;
+
+        if !flags.stdout.starts_with(b"H ") {
+            return None;
+        }
+
+        let on_disk = git.cwd().join(path);
+        let metadata = std::fs::symlink_metadata(&on_disk).ok()?;
+
+        if !metadata.is_file() || (metadata.permissions().mode() & 0o111 != 0) != (fields[0] == "100755") {
+            return None;
+        }
+
+        let indexed = git.run(&["cat-file", "blob", fields[1]], None)?;
+
+        if indexed.code != 0 || !plain_text(&indexed.stdout) || !plain_text(&std::fs::read(&on_disk).ok()?) {
+            return None;
+        }
+
+        // Nothing that rewrites the content on its way in or out, or tells git to treat the file as something else.
+        let attributes = git.run(
+            &[
+                "check-attr",
+                "-z",
+                "text",
+                "eol",
+                "filter",
+                "ident",
+                "working-tree-encoding",
+                "diff",
+                "merge",
+                "--",
+                path,
+            ],
+            None,
+        )?;
+        let tokens: Vec<&[u8]> = attributes.stdout.split(|byte| *byte == 0).filter(|token| !token.is_empty()).collect();
+
+        if attributes.code != 0
+            || !tokens.len().is_multiple_of(3)
+            || tokens.chunks(3).any(|triple| triple[2] != b"unspecified")
+        {
+            return None;
+        }
+
+        paths.push(path.clone());
+    }
+
+    Some(paths)
 }
 
 /// `getIntentToAddPaths`: the paths marked with `git add -N`, which `git diff-files --raw` lists as an addition whose
@@ -581,7 +688,7 @@ fn parse_tree_changes(output: &[u8]) -> Vec<TreeChange> {
 ///
 /// An interrupted rollback leaves the backup ref in place, and nothing runs before the files are back: after step 2
 /// everything the user had is on disk, and only the index is not yet what it was.
-pub(super) fn apply_backup(git: &Git, backup: &Backup) -> Result<(), Failure> {
+pub(super) fn apply_backup(git: &Git, backup: &Backup, before_first_change: &dyn Fn()) -> Result<(), Failure> {
     let reachable = git
         .run(&["rev-parse", "--verify", "--quiet", &format!("{}^{{commit}}", backup.sha)], None)
         .is_some_and(|output| output.code == 0);
@@ -597,6 +704,8 @@ pub(super) fn apply_backup(git: &Git, backup: &Backup) -> Result<(), Failure> {
         &["diff-index", "--cached", "--name-only", "--diff-filter=A", "-z", "--no-renames", &trees.worktree, "--"],
         None,
     )?;
+
+    before_first_change();
 
     if !added.stdout.is_empty() {
         git.checked(&["update-index", "--force-remove", "-z", "--stdin"], Some(&added.stdout))?;
@@ -652,6 +761,59 @@ pub(super) fn backup_is_restored(git: &Git, git_directory: &Path, backup: &Backu
 
     Ok(now.worktree == backed_up.worktree && now.index == backed_up.index)
 }
+
+/// How many paths one `git diff` of the patch capture gets, to stay under the limit of a command line.
+const PATCH_BATCH: usize = 500;
+
+/// `capturePatch`: the unstaged delta of `paths` as one patch (`git apply` takes it back), or `None` when there is none.
+/// A newline ends it: `git apply` rejects a patch without one as corrupt.
+pub(super) fn capture_patch(git: &Git, paths: &[String]) -> Result<Option<Vec<u8>>, Failure> {
+    let mut patch = Vec::new();
+
+    for batch in paths.chunks(PATCH_BATCH) {
+        let mut args = vec![
+            "diff",
+            "--binary",
+            "--unified=0",
+            "--no-color",
+            "--no-ext-diff",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--patch",
+            "--submodule=short",
+            "--",
+        ];
+
+        args.extend(batch.iter().map(String::as_str));
+        patch.extend(git.checked(&args, None)?.stdout);
+    }
+
+    if patch.is_empty() {
+        return Ok(None);
+    }
+
+    if patch.last() != Some(&b'\n') {
+        patch.push(b'\n');
+    }
+
+    Ok(Some(patch))
+}
+
+/// `checkoutPaths`: the working tree content of `paths` from the index.
+pub(super) fn checkout_paths(git: &Git, paths: &[String]) -> Result<(), Failure> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+
+    git.checked(
+        &["checkout", "--force", "--pathspec-from-file=-", "--pathspec-file-nul", "--"],
+        Some(nul_terminated(paths).as_bytes()),
+    )
+    .map(|_| ())
+}
+
+/// The arguments every `git apply` of the hidden patch takes.
+pub(super) const APPLY: [&str; 4] = ["apply", "--whitespace=nowarn", "--recount", "--unidiff-zero"];
 
 /// `updateIndexAgain`: `update-index --again` (a failure is fine: a deleted path falls through to `add -u`), then
 /// `add -u` over the staged paths.
@@ -850,7 +1012,7 @@ mod tests {
 
         assert!(!backup_is_restored(&git, &repository.git_directory(), &backup).unwrap());
 
-        apply_backup(&git, &backup).unwrap();
+        apply_backup(&git, &backup, &|| {}).unwrap();
 
         // The staged file of the task stays on disk, untracked: nothing that is not the backup's is deleted.
         assert_eq!(repository.read("stray.txt"), "stray\n");
@@ -908,7 +1070,7 @@ mod tests {
         assert_eq!(repository.git(&["show", &format!("{}:a.txt", backup.sha)]), "staged\nunstaged");
 
         repository.write("a.txt", "task\n");
-        apply_backup(&git, &backup).unwrap();
+        apply_backup(&git, &backup, &|| {}).unwrap();
 
         assert_eq!(repository.state(), before);
     }
@@ -1037,5 +1199,42 @@ mod tests {
         );
         assert_eq!((changes[1].status, changes[1].dst_sha.as_slice()), (b'A', &b"cccc"[..]));
         assert_eq!((changes[2].status, changes[2].dst_mode.as_slice()), (b'D', &b"000000"[..]));
+    }
+
+    #[test]
+    fn only_plain_paths_and_plain_text_are_hidden() {
+        assert!(plain_path("src/a b-c_d.txt"));
+        assert!(!plain_path("a[1].txt"));
+        assert!(!plain_path("\u{e4}.txt"));
+        assert!(!plain_path("a\"b.txt"));
+        assert!(!plain_path(""));
+        assert!(plain_text(b"a\nb\n"));
+        assert!(!plain_text(b"a\0b\n"));
+        assert!(!plain_text(b"a\r\nb\r\n"));
+        assert!(!plain_text(&[0xfc, b'\n']));
+    }
+
+    #[test]
+    fn the_unstaged_patch_of_a_file_is_captured_and_ends_with_a_newline() {
+        let repository = Repository::new();
+
+        repository.write("a.txt", "a\n");
+        repository.commit_all();
+        repository.write("a.txt", "a\nb\n");
+        repository.git(&["add", "a.txt"]);
+        repository.write("a.txt", "a\nb\nc\n");
+
+        let git = repository.run();
+        let patch = capture_patch(&git, &["a.txt".to_owned()]).unwrap().unwrap();
+
+        assert!(patch.starts_with(b"diff --git a/a.txt b/a.txt"));
+        assert_eq!(patch.last(), Some(&b'\n'));
+        assert!(capture_patch(&git, &[]).unwrap().is_none());
+
+        checkout_paths(&git, &["a.txt".to_owned()]).unwrap();
+
+        assert_eq!(repository.read("a.txt"), "a\nb\n");
+        assert!(git.run(&APPLY, Some(&patch)).is_some_and(|output| output.code == 0));
+        assert_eq!(repository.read("a.txt"), "a\nb\nc\n");
     }
 }

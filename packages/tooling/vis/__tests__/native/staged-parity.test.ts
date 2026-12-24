@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { acquireRunLock, busyMessage, runLockPath } from "../../src/staged/run-lock";
-import { backupsOf } from "./backup-refs";
+import { BACKUP_COMMIT, backupsOf } from "./backup-refs";
 import { SHORT_COLOUR_ENVIRONMENTS } from "./colour-environments";
 import { tree } from "./destructive-parity-harness";
 import { ISOLATED_GIT, NODE_FALLBACK } from "./hook-git-harness";
@@ -151,7 +151,12 @@ const outcome = (result: { status: number | null; stderr: string; stdout: string
         states: statesOf(root),
         status: result.status,
         // The frames of a stack trace name the async call chain, whose depth differs from one run of Node to the next.
-        stderr: Harness.normalize(result.stderr, root).replaceAll(/\(\d+ms\)/g, "(Nms)").replaceAll(/^ {4}at .*\n/gm, ""),
+        // An error that names the backup (the hunks could not be put back) holds its ref, which carries a pid and a time, and its commit.
+        stderr: Harness.normalize(result.stderr, root)
+            .replaceAll(/\(\d+ms\)/g, "(Nms)")
+            .replaceAll(/^ {4}at .*\n/gm, "")
+            .replaceAll(RUN_ID, "<BACKUP>")
+            .replaceAll(BACKUP_COMMIT, "<COMMIT>"),
         stdout: Harness.normalize(result.stdout, root),
         tree: tree(root),
     };
@@ -711,13 +716,13 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             delegation({ config: "", configSource: `export default {};\n` });
         });
 
-        it("does not answer a file that is partly staged", () => {
+        it("does not answer a partly staged file on a range or without a backup", () => {
             expect.hasAssertions();
 
             const c: Case = { ...plain, args: QUIET, unstaged: { "a.txt": "a\nb\nc\n" } };
 
-            delegation(c);
-            delegation({ ...c, args: [...RANGE, "--no-stash"] });
+            delegation({ ...c, args: [...RANGE] });
+            delegation({ ...c, args: [...QUIET, "--no-stash"] });
         });
 
         it("does not answer a run without a backup next to a partly staged file that no pattern reads", () => {
@@ -868,6 +873,186 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             delegation(plain, {}, { launcher: false });
         });
     });
+    describe("a file that is staged in part", () => {
+        const sh = (script: string): string => `sh -c '${script}' sh`;
+        const contentOf = (result: { tree: Record<string, string> }, name: string): string => Buffer.from(result.tree[name]?.split(" ")[2] ?? "", "hex").toString();
+        const partly: Case = { args: QUIET, config: `{ "*.txt": "true" }`, unstaged: { "a.txt": "a\nb\nc\n" } };
+
+        it("hides the unstaged hunks for the run and puts them back, as Node does", () => {
+            expect.hasAssertions();
+
+            const native = parity(partly);
+
+            expect(native.status).toBe(0);
+            expect(contentOf(native, "a.txt")).toBe("a\nb\nc\n");
+            expect(native.porcelain).toBe("MM a.txt\n");
+            expect(native.refs).toBe("");
+        });
+
+        it("sees the staged content only: the task reads what will be committed", () => {
+            expect.hasAssertions();
+
+            // The task writes the file it is given into another one, which the run leaves for the user to see.
+            const native = parity({ ...partly, config: `{ "*.txt": "${sh(String.raw`cp \"$1\" seen.copy`)}" }` });
+
+            expect(contentOf(native, "seen.copy")).toBe("a\nb\n");
+        });
+
+        it("re-stages what a task changed and puts the hunks back on top of it", () => {
+            expect.hasAssertions();
+
+            const native = parity({ ...partly, config: append });
+
+            expect(native.status).toBe(0);
+            // The task's line is in the commit, the unstaged line is back in the file only.
+            expect(contentOf(native, "a.txt")).toContain("X");
+            expect(contentOf(native, "a.txt")).toContain("c\n");
+            expect(native.porcelain).toBe("MM a.txt\n");
+        });
+
+        it("puts the hunks back when a task fails, and keeps the backup the same way", () => {
+            expect.hasAssertions();
+
+            const native = parity({ ...partly, config: `{ "*.txt": "${sh(String.raw`printf X >> \"$1\"; exit 1`)}" }` });
+
+            expect(native.status).toBe(1);
+        });
+
+        it("puts the hunks back when a failed run reverts", () => {
+            expect.hasAssertions();
+
+            const native = parity({ ...partly, args: [...QUIET, "--revert"], config: `{ "*.txt": "false" }` });
+
+            expect(native.status).toBe(1);
+            expect(contentOf(native, "a.txt")).toBe("a\nb\nc\n");
+        });
+
+        it("puts the hunks back when no pattern matches a staged file, and keeps nothing", () => {
+            expect.hasAssertions();
+
+            const native = parity({ ...partly, config: `{ "*.md": "true" }` });
+
+            expect(native.status).toBe(0);
+            expect(contentOf(native, "a.txt")).toBe("a\nb\nc\n");
+            expect(native.refs).toBe("");
+        });
+
+        it("fails the run when the hunks cannot be put back, and keeps the backup and its record, as Node does", () => {
+            expect.hasAssertions();
+
+            // The task rewrites the line the hunk changes, so neither the plain nor the three-way apply takes the hunk.
+            const native = parity({
+                args: QUIET,
+                config: `{ "*.txt": "${sh(String.raw`printf \"a\\nZ\\n\" > \"$1\"`)}" }`,
+                staged: { "a.txt": "a\nb\n" },
+                unstaged: { "a.txt": "a\nB\n" },
+            });
+
+            expect(native.status).toBe(1);
+            expect(native.refs).not.toBe("");
+            expect(Object.keys(native.states)).toHaveLength(1);
+        });
+
+        it("hides the files of a staged addition and of several files at once, and leaves the ones that are not staged in part", () => {
+            expect.hasAssertions();
+
+            const native = parity({
+                args: QUIET,
+                committed: { "a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n" },
+                config: `{ "*.txt": "true" }`,
+                staged: { "a.txt": "a\nb\n", "b.txt": "b\nb\n", "n.txt": "n\n" },
+                unstaged: { "a.txt": "a\nb\nc\n", "c.txt": "c\nc\n", "n.txt": "n\nm\n" },
+            });
+
+            expect(native.status).toBe(0);
+            expect(native.porcelain).toBe("MM a.txt\nM  b.txt\n M c.txt\nAM n.txt\n");
+        });
+
+        it("puts the hunks back when the tasks emptied the commit", () => {
+            expect.hasAssertions();
+
+            const native = parity({ ...partly, config: `{ "*.txt": "${sh(String.raw`git checkout -q HEAD -- \"$1\"`)}" }` });
+
+            expect(native.status).toBe(1);
+            expect(contentOf(native, "a.txt")).toBe("a\nb\nc\n");
+        });
+
+        it("records the hidden paths in the state of the run it leaves behind", () => {
+            expect.hasAssertions();
+
+            const native = parity({ ...partly, config: `{ "*.txt": "${sh(String.raw`printf X >> \"$1\"; exit 1`)}" }` });
+            const [state] = Object.values(native.states);
+
+            expect(native.status).toBe(1);
+            expect(state ?? "").toContain('"hiddenPaths": [\n    "a.txt"\n  ]');
+        });
+
+        /** A `git` in front of the real one that fails for one subcommand, as a broken repository would, with the same words for both sides. */
+        const failing = (subcommand: string): Record<string, string> => {
+            const bin = join(harness.materialize("node", { keep: "" }), "bin");
+
+            mkdirSync(bin, { recursive: true });
+            writeFileSync(
+                join(bin, "git"),
+                `#!/bin/sh\nskip=0; for a in "$@"; do if [ $skip = 1 ]; then skip=0; continue; fi; if [ "$a" = "${subcommand}" ]; then echo "fatal: ${subcommand} is broken" >&2; exit 1; fi; case "$a" in -c) skip=1;; -*) ;; *) break;; esac; done\nexec "${execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim()}" "$@"\n`,
+            );
+            chmodSync(join(bin, "git"), 0o755);
+
+            return { PATH: `${bin}:${process.env["PATH"] ?? ""}` };
+        };
+
+        it("ends the run, as Node does, when the hunks cannot be taken out: the backup and the record stay, and nothing was changed", () => {
+            expect.hasAssertions();
+
+            const native = parity(partly, failing("checkout"));
+
+            expect(native.status).toBe(1);
+            expect(native.refs).not.toBe("");
+            expect(contentOf(native, "a.txt")).toBe("a\nb\nc\n");
+        });
+
+        it("puts the hunks back when the rollback of a failed run cannot be done, as Node does", () => {
+            expect.hasAssertions();
+
+            const native = parity({ ...partly, args: [...QUIET, "--revert"], config: `{ "*.txt": "false" }` }, failing("read-tree"));
+
+            expect(native.status).toBe(1);
+            expect(native.stderr).toContain("Revert failed while restoring the backup.");
+            expect(contentOf(native, "a.txt")).toBe("a\nb\nc\n");
+        });
+
+        it.each([
+            ["a binary file", { committed: { "a.txt": Buffer.from([97, 0, 10]) }, staged: { "a.txt": Buffer.from([97, 0, 98, 10]) }, unstaged: { "a.txt": Buffer.from([97, 0, 98, 99, 10]) } }],
+            ["a file with Windows line endings", { staged: { "a.txt": "a\r\nb\r\n" }, unstaged: { "a.txt": "a\r\nb\r\nc\r\n" } }],
+            ["a file in another encoding", { staged: { "a.txt": Buffer.from("a\nb \u00FC\n", "latin1") }, unstaged: { "a.txt": Buffer.from("a\nb \u00FC\nc\n", "latin1") } }],
+            ["a path with a pattern character", { committed: { "a[1].txt": "a\n" }, staged: { "a[1].txt": "a\nb\n" }, unstaged: { "a[1].txt": "a\nb\nc\n" } }],
+            ["a path with a letter outside ASCII", { committed: { "\u00E4.txt": "a\n" }, staged: { "\u00E4.txt": "a\nb\n" }, unstaged: { "\u00E4.txt": "a\nb\nc\n" } }],
+            ["a file with a mode change", { prepare: (root: string) => { chmodSync(join(root, "a.txt"), 0o755); } }],
+            ["a file with line-ending attributes", { committed: { ".gitattributes": "*.txt text eol=lf\n", "a.txt": "a\n" } }],
+            ["a repository with a line-ending setting", { prepare: (root: string) => git(root, "config", "core.autocrlf", "input") }],
+            ["a repository with `core.eol`", { prepare: (root: string) => git(root, "config", "core.eol", "lf") }],
+            ["a repository with `core.safecrlf`", { prepare: (root: string) => git(root, "config", "core.safecrlf", "false") }],
+            ["a repository that ignores the mode", { prepare: (root: string) => git(root, "config", "core.fileMode", "false") }],
+            ["a sparse checkout", { prepare: (root: string) => git(root, "config", "core.sparseCheckout", "true") }],
+            ["a file with a filter attribute", { committed: { ".gitattributes": "*.txt filter=lfs\n", "a.txt": "a\n" } }],
+            ["a file over the size a patch is taken of", { staged: { "a.txt": `${"a\n".repeat(600_000)}b\n` }, unstaged: { "a.txt": `${"a\n".repeat(600_000)}b\nc\n` } }],
+            [
+                "a renamed file that was edited",
+                {
+                    prepare: (root: string) => {
+                        git(root, "mv", "a.txt", "b.txt");
+                        writeFileSync(join(root, "b.txt"), "a\nb\nc\n");
+                    },
+                    unstaged: {},
+                },
+            ],
+        ])("does not answer %s", (_name, overrides) => {
+            expect.hasAssertions();
+
+            delegation({ ...partly, ...overrides });
+        });
+    });
+
     describe("a leftover recovery state of a run that did not finish", () => {
         /** A state file as a run writes it, for a backup that does not need to exist: a run on a range never reads it. */
         const stateFile = (id: string, overrides: Record<string, unknown> = {}): string =>
@@ -971,13 +1156,13 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("lets go of the lock when it hands a run to Node, which takes it again", () => {
             expect.hasAssertions();
 
-            // A partially staged file is Node's: the binary has taken the lock by then, and the `exec` must not keep it.
+            // A partially staged binary file is Node's: the binary has taken the lock by then, and the `exec` must not keep it.
             const outcomeOfRun = delegation({
                 args: [...QUIET],
-                committed: { "a.txt": "a\n", "o.md": "o\n" },
+                committed: { "a.txt": "a\n", "o.md": Buffer.from([111, 0, 10]) },
                 config: `{ "*.md": "true" }`,
-                staged: { "a.txt": "a\nb\n", "o.md": "o\nb\n" },
-                unstaged: { "o.md": "o\nb\nc\n" },
+                staged: { "a.txt": "a\nb\n", "o.md": Buffer.from([111, 0, 98, 10]) },
+                unstaged: { "o.md": Buffer.from([111, 0, 98, 99, 10]) },
             });
 
             expect(outcomeOfRun.status).toBe(0);
