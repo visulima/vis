@@ -2615,7 +2615,7 @@
         { "args": ["toolchain", "detect", "extra"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
         { "args": ["toolchain", "detect", "--json"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
         { "args": ["toolchain", "status"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "note": "no manager and no pin: the report says so" },
-        { "args": ["toolchain", "install"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "note": "install runs the managers" },
+        { "args": ["toolchain", "install"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "note": "no pin: nothing to install" },
         { "args": ["toolchain", "use", "node@22.13.0"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "note": "no manager on PATH: the pail error, exit 1" },
         { "args": ["toolchain", "detect", "--help"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
         { "args": ["toolchain", "which", "--help"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
@@ -3042,6 +3042,16 @@
         { "args": ["cache", "verify", "app:build", "--format=json", "--no-color"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "note": "a colour flag is Node's whatever the format" },
         { "args": ["cache", "verify", "app:build", "--frobnicate"], "launcher": "node", "binary": "node", "env": { "COLUMNS": "80" } },
         { "args": ["cache", "verify", "app:build", "--frobnicate"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80", "NODE_ENV": "test" } },
-        { "args": ["cache", "verify", "app:build", "--frobnicate"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "interactive": true }
+        { "args": ["cache", "verify", "app:build", "--frobnicate"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "interactive": true },
+        { "args": ["toolchain", "install", "--dry-run"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "install", "--dry-run"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" }, "directory": "packages/a" },
+        { "args": ["toolchain", "install"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "files": {".nvmrc": "22\n"}, "note": "a node pin and no node on PATH: Node reports the version of its own process" },
+        { "args": ["toolchain", "install"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "files": {".prototools": "node = \"22\"\n"}, "note": "a pin file the binary does not read" },
+        { "args": ["toolchain", "install", "--dry-run", "--dry-run"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "install", "--json"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "install", "extra"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["toolchain", "install"], "launcher": "node", "binary": "node" },
+        { "args": ["toolchain", "install"], "launcher": "node", "env": { "CI": "1" }, "platform": "win32" },
+        { "args": ["toolchain", "install", "--help"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } }
     ]
 }

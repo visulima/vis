@@ -4,9 +4,9 @@
 //! version managers (`src/commands/toolchain/handler.ts`, `findInstalledManagers` and `pickPrimaryManager` in
 //! `src/runtime/toolchain.ts`). `detect` prints the name of the primary manager. `which` resolves a tool with the manager
 //! that would install it: for proto, mise, asdf, volta and fnm it asks the manager (`<manager> which <alias>`), for any
-//! other answer it scans `PATH`, and a tool that is nowhere is a pail error with exit status 1. `status` and `use` are
-//! answered by [`crate::toolchain_status`] and [`crate::toolchain_use`], which share the managers, the context and the layout
-//! of this module; `install` (which runs managers) stays in Node.
+//! other answer it scans `PATH`, and a tool that is nowhere is a pail error with exit status 1. `status`, `install` and
+//! `use` are answered by [`crate::toolchain_status`], [`crate::toolchain_install`] and [`crate::toolchain_use`], which share
+//! the managers, the context and the layout of this module.
 //!
 //! `isOnPath` of Node and [`crate::toolchain::on_path`] agree: a `PATH` entry holds a binary when a file of that name
 //! exists, executable or not (`isAccessibleSync` is `accessSync(path, F_OK)`).

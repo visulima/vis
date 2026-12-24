@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { COLOUR_ENVIRONMENTS } from "./colour-environments";
 import type { Fixture, Side } from "./destructive-parity-harness";
 import { DestructiveSuite, snapshot } from "./destructive-parity-harness";
-import { config, onPath, pkg, PLAIN_COLOUR_ENVIRONMENTS, recording, StubDirectories, workspace } from "./toolchain-fixtures";
+import { config, expectMergedParity, onPath, pkg, PLAIN_COLOUR_ENVIRONMENTS, recording, StubDirectories, workspace } from "./toolchain-fixtures";
 import { binary, nodeEntry } from "./workspace-parity-harness";
 
 /**
@@ -131,6 +131,15 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             expect(result.stdout).toContain("out line");
             expect(result.stderr).toBe("err line\n");
+        });
+
+        it("writes its lines and the manager's in one order when both streams end in one place", () => {
+            expect.hasAssertions();
+
+            const noisy = manager(0, 'echo "out line"\necho "err line" >&2\necho "out again"\n');
+
+            expectMergedParity(suite, workspace({ "package.json": pkg({ engines: { node: ">=18" } }) }), ["use", "node@22.13.0"], onPath(stubs.directory({ proto: noisy })));
+            expectMergedParity(suite, workspace(), ["use", "node@22.13.0"], onPath(stubs.directory()));
         });
 
         it("brings engines.<tool> to the version when the field is there", () => {

@@ -2026,13 +2026,13 @@ const hookAddMayRunNatively = (platform, environment, args, interactive) => {
     return hookAddShapeIsNative(args.slice(2));
 };
 
-// Whether `vis toolchain <detect|which|status|use>` can pass the binary's native gate (`toolchain_cmd.rs`, `toolchain_status.rs`,
-// `toolchain_use.rs`): a unix CI run off a terminal with none of the output settings and no colour warning from the Node runtime. `detect` takes
-// no argument; `which` takes one tool of `TOOLCHAIN_TOOLS`, typed in letters only (a missing or unknown tool is a plain `Error` in Node, so the
-// binary hands it over); `status` takes `--json` and `--exit-code` once each; `use` takes one `<tool>@<version>` (a known tool and a version of
-// letters, digits and `._+-`) with `--dry-run` and `--no-engines` once each. The binary re-checks everything, including the workspace root, the
-// config, `PATH`, the pins and the managers, so this only skips the extra process for a call it would delegate anyway. `install` runs managers
-// and stays in Node, and so does Windows.
+// Whether `vis toolchain <detect|which|status|use|install>` can pass the binary's native gate (`toolchain_cmd.rs`, `toolchain_status.rs`,
+// `toolchain_use.rs`, `toolchain_install.rs`): a unix CI run off a terminal with none of the output settings and no colour warning from the
+// Node runtime. `detect` takes no argument; `which` takes one tool of `TOOLCHAIN_TOOLS`, typed in letters only (a missing or unknown tool is
+// a plain `Error` in Node, so the binary hands it over); `status` takes `--json` and `--exit-code` once each; `use` takes one `<tool>@<version>`
+// (a known tool and a version of letters, digits and `._+-`) with `--dry-run` and `--no-engines` once each; `install` takes `--dry-run` once.
+// The binary re-checks everything, including the workspace root, the config, `PATH`, the pins and the managers, so this only skips the extra
+// process for a call it would delegate anyway. Windows stays in Node.
 const TOOLCHAIN_TOOLS = new Set(["aube", "bun", "go", "node", "npm", "pnpm", "python", "ruby", "rust", "yarn"]);
 // `normalizeToolName` in `src/runtime/toolchain.ts`, for the names `use` reads.
 const TOOLCHAIN_TOOL_ALIASES = new Set([...TOOLCHAIN_TOOLS, "golang", "nodejs", "python3", "rustc"]);
@@ -2072,6 +2072,9 @@ const toolchainShapeIsNative = (subcommand, args) => {
     switch (subcommand) {
         case "detect": {
             return args.length === 2;
+        }
+        case "install": {
+            return toolchainFlagsAreNative(words, ["--dry-run"]);
         }
         case "status": {
             return toolchainFlagsAreNative(words, ["--json", "--exit-code"]);
@@ -3039,11 +3042,11 @@ const NATIVE_SHAPE_GATES = new Map([
     ],
     // A task of a script-only workspace, answered when it exists; every error stays in Node.
     ["task-why", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => taskWhyMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
-    // `toolchain detect`, `which`, `status` and `use` (`toolchain_cmd.rs`, `toolchain_status.rs`, `toolchain_use.rs`); `install` is Node's.
+    // `toolchain detect`, `which`, `status`, `use` and `install` (`toolchain_cmd.rs`, `toolchain_status.rs`, `toolchain_use.rs`, `toolchain_install.rs`).
     [
         "toolchain",
         ({ args, environment, interactive, platform, subcommand }) => {
-            if (!["detect", "status", "use", "which"].includes(subcommand)) {
+            if (!["detect", "install", "status", "use", "which"].includes(subcommand)) {
                 return undefined;
             }
 

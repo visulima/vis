@@ -1,13 +1,18 @@
+import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { Fixture } from "./destructive-parity-harness";
+import { expect } from "vitest";
+
+import type { DestructiveSuite, Fixture } from "./destructive-parity-harness";
+import { normalized, snapshot } from "./destructive-parity-harness";
+import { binary, Harness, nodeEntry } from "./workspace-parity-harness";
 
 /**
- * The stubs and workspaces the `vis toolchain` parity suites (`toolchain-status-parity.test.ts`, `toolchain-use-parity.test.ts`) run both
- * sides on. `PATH` is never the machine's: every case gets stub directories, so the tools and managers that are found, and the paths that
- * are printed, do not depend on what is installed.
+ * The stubs and workspaces the `vis toolchain` parity suites (`toolchain-status-parity.test.ts`, `toolchain-use-parity.test.ts`,
+ * `toolchain-install-parity.test.ts`) run both sides on. `PATH` is never the machine's: every case gets stub directories, so the tools
+ * and managers that are found, and the paths that are printed, do not depend on what is installed.
  *
  * A stub manager answers `--version` the way the real ones do and records every other call (its arguments, one line each)
  * in `.calls` of the directory it is run from, which is the workspace root: the log is part of the tree both sides compare,
@@ -96,3 +101,25 @@ export const PLAIN_COLOUR_ENVIRONMENTS = new Set([
     '{"TERM":"xterm-256color"}',
     '{"TERM_PROGRAM":"vscode"}',
 ]);
+
+/**
+ * Both sides run through `sh -c '&lt;prelude> "$@" 2>&amp;1'`, so stdout and stderr end in one pipe, in the order the process wrote them, and
+ * a signal the prelude ignores (`trap '' INT`) is ignored by the process it starts. The merged output, the exit status and the tree
+ * must be the same; the native side must have answered.
+ */
+export const expectMergedParity = (suite: DestructiveSuite, fixture: Fixture, words: string[], extra: Record<string, string> = {}, prelude = ""): { output: string; status: number | null } => {
+    const { native, node } = suite.sides(fixture);
+    const run = (side: typeof node, command: string[]): { output: string; status: number | null } => {
+        const result = spawnSync("/bin/sh", ["-c", `${prelude}\n"$@" 2>&1`, "sh", ...command], { cwd: side.workspace, encoding: "utf8", env: { ...Harness.environment(extra), HOME: side.home } });
+
+        return { output: normalized({ status: result.status, stderr: "", stdout: result.stdout }, side).stdout, status: result.status };
+    };
+    const nodeResult = run(node, [process.execPath, nodeEntry, "toolchain", ...words]);
+    const nativeResult = run(native, [binary as string, "toolchain", ...words]);
+
+    expect(nativeResult.status, nativeResult.output).not.toBe(70);
+    expect(nativeResult).toStrictEqual(nodeResult);
+    expect(snapshot(native)).toStrictEqual(snapshot(node));
+
+    return nativeResult;
+};

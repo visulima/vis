@@ -14,7 +14,7 @@ import { binary, nodeEntry } from "./workspace-parity-harness";
  * with `src/runtime/toolchain.ts`) and the native path (`native/cli/src/toolchain_cmd.rs`). Both read the environment only: `PATH`,
  * `NVM_DIR`, `package.json` and the config files of the version managers. So every case runs both sides on identical throwaway
  * workspaces, with a `PATH` that holds only the stub tools of the case, and compares stdout, stderr, the exit status AND the whole
- * state left on disk (see `destructive-parity-harness.ts`). A shape the binary hands to Node (`install`, a `status` or `use` it does not answer, a
+ * state left on disk (see `destructive-parity-harness.ts`). A shape the binary hands to Node (a `status`, `install` or `use` it does not answer, a
  * missing or unknown tool, a config it cannot read as data, a manager whose answer it cannot reproduce) must decline before it prints
  * anything, and the delegated run must match Node.
  *
@@ -424,8 +424,8 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             // `status` and `use` are answered by `toolchain_status.rs` and `toolchain_use.rs` (see their parity suites): what they do not read stays Node's.
             decline(workspace(), ["status", "extra"], empty());
             decline(workspace(), ["status", "--bogus"], empty());
-            decline(workspace(), ["install"], empty());
-            decline(workspace(), ["install", "--dry-run"], empty());
+            decline(workspace(), ["install", "--json"], empty());
+            decline(workspace(), ["install", "extra"], empty());
             decline(workspace(), ["use"], empty());
             decline(workspace(), ["use", "node@22.13.0", "--engines"], empty());
             decline(workspace({ "package.json": pkg() }), ["use", "pnpm@10.32.1", "--dry-run", "--dry-run"], onPath(stubDirectory({ pnpm: tool("10.0.0") })));

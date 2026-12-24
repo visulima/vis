@@ -1,5 +1,5 @@
 {
-    "$comment": "What the Node CLI does for `vis toolchain status|use` in a workspace of stubs; captured by scripts/capture-toolchain-golden.mjs, checked against the native binary by native/cli/tests/toolchain_golden.rs. `tools` maps a stub tool to what `--version` prints, `managers` a stub manager to its exit status for any call but `--version`, `files_after` names the files whose content is compared, and `expected` is the capture (status, masked stdout and stderr, files).",
+    "$comment": "What the Node CLI does for `vis toolchain status|install|use` in a workspace of stubs; captured by scripts/capture-toolchain-golden.mjs, checked against the native binary by native/cli/tests/toolchain_golden.rs. `tools` maps a stub tool to what `--version` prints, `managers` a stub manager to its exit status for any call but `--version`, `files_after` names the files whose content is compared, and `expected` is the capture (status, masked stdout and stderr, files).",
     "cases": [
         {
             "name": "status: nothing found",
@@ -327,6 +327,145 @@
                 "status": 0,
                 "stderr": "",
                 "stdout": "HH:MM:SS INFO ...............................................................\n\n$ mise use -- node@22.13.0\nHH:MM:SS NOTICE .............................................................\n\n  Will update .mise.toml — Pins node 22.13.0\nHH:MM:SS SUCCESS ............................................................\n\nPinned node to 22.13.0.\n"
+            }
+        },
+        {
+            "name": "install --dry-run",
+            "args": [
+                "install",
+                "--dry-run"
+            ],
+            "files": {
+                ".nvmrc": "22\n",
+                "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"npm\": \"10\",\n    \"pnpm\": \"10\"\n  }\n}\n"
+            },
+            "tools": {
+                "node": "v18.0.0"
+            },
+            "managers": {
+                "fnm": 0,
+                "volta": 0
+            },
+            "files_after": [
+                ".calls"
+            ],
+            "expected": {
+                "files": {
+                    ".calls": null
+                },
+                "status": 0,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ...............................................................\n\n$ volta install npm@10\nHH:MM:SS INFO ...............................................................\n\n$ volta install pnpm@10\nHH:MM:SS INFO ...............................................................\n\n$ fnm install 22\nHH:MM:SS SUCCESS ............................................................\n\nToolchain installed.\n"
+            }
+        },
+        {
+            "name": "install: starts the managers",
+            "args": [
+                "install"
+            ],
+            "files": {
+                ".nvmrc": "22\n",
+                "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"npm\": \"10\",\n    \"pnpm\": \"10\"\n  }\n}\n"
+            },
+            "tools": {
+                "node": "v18.0.0"
+            },
+            "managers": {
+                "fnm": 0,
+                "volta": 0
+            },
+            "files_after": [
+                ".calls"
+            ],
+            "expected": {
+                "files": {
+                    ".calls": "install npm@10\ninstall pnpm@10\ninstall 22\n"
+                },
+                "status": 0,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ...............................................................\n\n$ volta install npm@10\nHH:MM:SS INFO ...............................................................\n\n$ volta install pnpm@10\nHH:MM:SS INFO ...............................................................\n\n$ fnm install 22\nHH:MM:SS SUCCESS ............................................................\n\nToolchain installed.\n"
+            }
+        },
+        {
+            "name": "install: a manager that fails",
+            "args": [
+                "install"
+            ],
+            "files": {
+                ".nvmrc": "22\n",
+                "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"npm\": \"10\",\n    \"pnpm\": \"10\"\n  }\n}\n"
+            },
+            "tools": {
+                "node": "v18.0.0"
+            },
+            "managers": {
+                "fnm": 4,
+                "volta": 3
+            },
+            "files_after": [
+                ".calls"
+            ],
+            "expected": {
+                "files": {
+                    ".calls": "install npm@10\ninstall 22\n"
+                },
+                "status": 4,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ...............................................................\n\n$ volta install npm@10\nHH:MM:SS INFO ...............................................................\n\n$ fnm install 22\n"
+            }
+        },
+        {
+            "name": "install: every pin is met",
+            "args": [
+                "install"
+            ],
+            "files": {
+                ".nvmrc": "22\n"
+            },
+            "tools": {
+                "node": "v22.1.0"
+            },
+            "expected": {
+                "files": {},
+                "status": 0,
+                "stderr": "",
+                "stdout": "HH:MM:SS SUCCESS ............................................................\n\nEverything already matches — nothing to install.\n"
+            }
+        },
+        {
+            "name": "install: a pin and no manager",
+            "args": [
+                "install"
+            ],
+            "files": {
+                "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"engines\": {\n    \"go\": \"1.22\"\n  }\n}\n"
+            },
+            "tools": {
+                "node": "v22.1.0"
+            },
+            "expected": {
+                "files": {},
+                "status": 1,
+                "stderr": "HH:MM:SS ERROR ..............................................................\n\nNo version manager detected. Install one of: proto, mise, fnm, volta, asdf, \nnvm, corepack.\n",
+                "stdout": ""
+            }
+        },
+        {
+            "name": "install: pnpm activates itself",
+            "args": [
+                "install"
+            ],
+            "files": {
+                "package.json": "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"packageManager\": \"pnpm@10.0.0\"\n}\n"
+            },
+            "tools": {
+                "pnpm": "9.9.9"
+            },
+            "expected": {
+                "files": {},
+                "status": 0,
+                "stderr": "",
+                "stdout": "HH:MM:SS INFO ...............................................................\n\n$ (pnpm will self-activate from the package.json pin on next invocation)\nHH:MM:SS NOTICE .............................................................\n\n  pnpm 10.0.0 — no install needed\n"
             }
         }
     ]

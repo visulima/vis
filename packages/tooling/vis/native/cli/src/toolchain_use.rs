@@ -305,7 +305,7 @@ fn plan(args: &[String]) -> Option<(Layout, PathBuf, Plan)> {
     }
 
     // Node asks every manager it finds for its version before it does anything else; here it is the last check, so that a run
-    // that goes to Node has asked nothing.
+    // that goes to Node has started nothing but read-only queries.
     probe_managers(&detected)?;
 
     Some((layout, root, plan))

@@ -146,6 +146,8 @@ mod toolchain;
 #[cfg(unix)]
 mod toolchain_cmd;
 #[cfg(unix)]
+mod toolchain_install;
+#[cfg(unix)]
 mod toolchain_run;
 #[cfg(unix)]
 mod toolchain_status;
