@@ -86,6 +86,12 @@ export class GitWorkflow {
     /** The state file this run wrote, until it is removed together with the backup. */
     private statePath: string | null = null;
 
+    /** True once `restoreUnstagedChanges()` has put the hidden hunks back. */
+    private patchApplied = false;
+
+    /** True once `applyModifications()` has refreshed the index after the tasks: from then on the tree differs from the backup on purpose. */
+    private modificationsApplied = false;
+
     /** True once a `revert()` has begun writing. A cut-off rollback may already have put the unstaged deltas back. */
     private rollbackStarted = false;
 
@@ -211,6 +217,8 @@ export class GitWorkflow {
             return;
         }
 
+        this.modificationsApplied = true;
+
         const worktreeRelative = this.stagedFiles.map((path) => relativePath(this.workTree, path));
 
         await updateIndexAgain(worktreeRelative, { cwd: this.workTree });
@@ -259,6 +267,8 @@ export class GitWorkflow {
         }
 
         const { patch } = this;
+
+        this.patchApplied = true;
 
         const applyArguments: ReadonlyArray<string> = ["apply", "--whitespace=nowarn", "--recount", "--unidiff-zero"];
 
@@ -361,17 +371,25 @@ export class GitWorkflow {
     }
 
     /**
-     * On success, drops the backup and pops the hide-all stash (if any).
-     * On failure, puts back any hidden unstaged changes, then drops the backup
+     * Puts back any hidden unstaged changes that are still hidden (on every way out, success included), pops the
+     * hide-all stash (if any), then on success drops the backup; on failure it drops it
      * only if the repo is back at the state it holds. Otherwise the backup stays
      * so the user can recover manually.
      */
     public async cleanup(success: boolean): Promise<void> {
         this.restoreMergeState();
 
-        // A run that threw never reached the restore at the end of the try body, so the hidden hunks are still in memory.
-        if (!success && !this.revertApplied) {
-            await this.restoreUnstagedChanges();
+        // A run that threw, or that ended before its tasks (nothing matched, everything ignored), never reached the restore at
+        // the end of the try body, so the hidden hunks are still in memory; one that did has nothing left (`patch` is null).
+        let restoreError: unknown;
+
+        if (!this.revertApplied) {
+            try {
+                await this.restoreUnstagedChanges();
+            } catch (error) {
+                // The rest of the cleanup still has to run; the failure is raised once it has, and the backup stays.
+                restoreError = error;
+            }
         }
 
         // Always try to restore the hide-all stash, even on failure — the untracked files belong to the user, not to us.
@@ -387,13 +405,20 @@ export class GitWorkflow {
         // A run that ended before `applyModifications`, or while `--hide-all` kept the files away, has not marked them yet.
         await this.restoreIntentToAdd();
 
+        if (restoreError !== undefined) {
+            throw restoreError as Error;
+        }
+
         // revert() already dropped the backup, so there is nothing left to decide.
         if (this.revertApplied) {
             return;
         }
 
         if (success) {
-            await this.dropBackup();
+            // Hunks put back by a run whose tasks never changed anything (nothing matched, everything ignored) come from a
+            // patch with nothing in between, so the tree must equal the backup: when it does not (the patch is text that
+            // git decoded, and a file in another encoding or a textconv driver changes its bytes), the backup stays.
+            await (this.patchApplied && !this.modificationsApplied ? this.releaseBackupIfRestored() : this.dropBackup());
 
             return;
         }

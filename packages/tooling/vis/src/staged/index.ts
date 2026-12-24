@@ -190,6 +190,8 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
 
         if (candidateFiles.length === 0 && workflow.stagedFiles.length > 0) {
             renderer.info({ message: "Every staged file was excluded by the `ignore` list." });
+            // What `prepare()` hid is put back now, so that a failure to do so fails the run.
+            await workflow.restoreUnstagedChanges();
             finalSuccess = true;
 
             return { failedCommands: [], ranTasks: false, success: true };
@@ -215,6 +217,7 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
 
         if (patterns.length === 0) {
             renderer.info({ message: "No staged files matched any pattern." });
+            await workflow.restoreUnstagedChanges();
             finalSuccess = true;
 
             return { failedCommands: [], ranTasks: false, success: true };
@@ -301,8 +304,8 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
                 renderer.warn({ message: workflow.cleanupWarning });
             }
 
-            // Only a backup that is still there after cleanup needs pointing out.
-            const hint = finalSuccess ? null : workflow.recoveryHint();
+            // Only a backup that is still there after cleanup needs pointing out: a failed run keeps it, and so does a successful one that could not prove the tree equals it.
+            const hint = workflow.recoveryHint();
 
             if (hint) {
                 renderer.warn({ message: hint });

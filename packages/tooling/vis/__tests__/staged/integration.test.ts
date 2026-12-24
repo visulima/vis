@@ -1599,4 +1599,52 @@ describe("runStaged — integration", () => {
 
         rmSync(submoduleSource, { force: true, recursive: true });
     });
+    // The unstaged edit of a partially staged file is taken out of the file before the tasks run. A run that ends
+    // before the tasks (nothing matched, everything ignored) must put it back like every other run does.
+    it.each([
+        ["a pattern matches", { "*.txt": { task: () => {}, title: "noop" } }, undefined],
+        ["no pattern matches the staged file", { "*.nomatch": { task: () => {}, title: "noop" } }, undefined],
+        ["every staged file is ignored", { "*.txt": { task: () => {}, title: "noop" } }, ["a.txt"]],
+    ])("keeps the unstaged edit of a partially staged file when %s", async (_name, config, ignore) => {
+        expect.assertions(5);
+
+        writeFileSync(join(root, "a.txt"), "base\n");
+        sh(["add", "a.txt"], root);
+        sh(["commit", "-q", "-m", "chore: init"], root);
+
+        writeFileSync(join(root, "a.txt"), "staged\n");
+        sh(["add", "a.txt"], root);
+        writeFileSync(join(root, "a.txt"), "staged\nunstaged edit\n");
+
+        const result = await runStaged({ config, cwd: root, ignore, stash: true });
+
+        expect(result.success).toBe(true);
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\nunstaged edit\n");
+        expect(sh(["show", ":a.txt"], root)).toBe("staged");
+        expect(sh(["status", "--porcelain=v1"], root)).toBe("MM a.txt");
+        expect(backupRefs(root)).toBe("");
+    });
+    it("fails the run and keeps the backup when the hidden edit cannot be put back after an early return", async () => {
+        expect.assertions(4);
+
+        // A file in another encoding: git hands the patch over as text, and the bytes of the edit do not survive the trip.
+        const edit = Buffer.from("edit \u00FC\n", "latin1");
+
+        writeFileSync(join(root, "a.txt"), Buffer.from("base \u00FC\n", "latin1"));
+        sh(["add", "a.txt"], root);
+        sh(["commit", "-q", "-m", "chore: init"], root);
+        writeFileSync(join(root, "a.txt"), Buffer.from("staged \u00FC\n", "latin1"));
+        sh(["add", "a.txt"], root);
+        writeFileSync(join(root, "a.txt"), edit);
+
+        const result = await runStaged({ config: { "*.nomatch": { task: () => {}, title: "noop" } }, cwd: root, stash: true });
+        const [reference] = backupRefs(root).split("\n");
+        const backedUp = execFileSync("git", ["cat-file", "blob", `${reference ?? ""}:a.txt`], { cwd: root });
+
+        expect(result.success).toBe(false);
+        expect(reference).toMatch(/^refs\/worktree\/vis-staged\//);
+        // The edit is in the backup, byte for byte, and the run did not drop it.
+        expect(backedUp.equals(edit)).toBe(true);
+        expect(readFileSync(join(root, "a.txt")).equals(edit)).toBe(false);
+    });
 });
