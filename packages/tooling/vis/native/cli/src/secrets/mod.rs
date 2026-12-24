@@ -10,7 +10,9 @@
 //! The native path is narrow on purpose. It answers `vis secrets` with any of `--format
 //! json|sarif|text`, `--quiet` and `--baseline <file>`, each at most once, and the text view only
 //! with `--quiet` (the progress lines of the default text view carry a frame count that depends
-//! on timing). Everything else goes to Node: every other flag, a path argument, `--validate`,
+//! on timing). The arguments are read with the tree `manifest.json` describes (see [`crate::clap_tree`]); `secrets`
+//! takes paths as its positional, so a token it does not declare is its handler's and never an error here.
+//! Everything else goes to Node: every other flag, a path argument, `--validate`,
 //! `--no-redact`, the other report formats, git modes, and every config or ignore file this module
 //! does not read (`vis.config.*`, `.gitleaksignore`, `.secretlintignore`).
 //!
@@ -33,6 +35,7 @@ use std::process::exit;
 use secret_scanner_core::{list_rules, scan_dirs, ScanOptions, SkippedFile};
 use serde_json::Value;
 
+use crate::cache::flags::{parse_command, Arguments};
 use crate::js::is_truthy;
 use crate::node_context::{ci_root_context, quiet_context};
 use crate::output::write_streams;
@@ -62,62 +65,35 @@ struct Plan {
     baseline: Option<String>,
 }
 
-/// The value of an option: the next argument, or the `=` part. A value that looks like a flag, or
-/// an empty one, is left to Node.
-fn value_of<'a>(argument: &'a str, name: &str, rest: &mut impl Iterator<Item = &'a String>) -> Option<Option<&'a str>> {
-    let value = if argument == name {
-        rest.next()?.as_str()
-    } else if let Some(value) = argument.strip_prefix(name).and_then(|tail| tail.strip_prefix('=')) {
-        value
-    } else {
-        return Some(None);
+/// Reads the arguments after `secrets` with the tree `manifest.json` describes (see [`crate::clap_tree`]). `args[0]` is
+/// `secrets`. Returns `None` for any shape this module does not answer: every option but the three below, a path (the
+/// command takes one, so a token it does not declare is its handler's, and Node answers the run), and a value that is
+/// empty, dash-led or given twice.
+fn parse(args: &[String]) -> Option<Plan> {
+    let Arguments { parsed, rejection: None } =
+        parse_command(&["secrets"], args.get(1..)?, &["quiet"], &["format", "baseline"], Some("paths"))?
+    else {
+        return None;
     };
 
-    (!value.is_empty() && !value.starts_with('-')).then_some(Some(value))
-}
-
-/// Parses the arguments after `secrets` the way cerebro does for this command. `args[0]` is
-/// `secrets`. Returns `None` for any shape this module does not answer.
-fn parse(args: &[String]) -> Option<Plan> {
-    let (mut format, mut quiet, mut baseline) = (None, false, None);
-    let mut rest = args.iter().skip(1);
-
-    while let Some(argument) = rest.next() {
-        if argument == "--quiet" {
-            if quiet {
-                return None;
-            }
-
-            quiet = true;
-
-            continue;
-        }
-
-        if let Some(value) = value_of(argument, "--format", &mut rest)? {
-            if format.is_some() {
-                return None;
-            }
-
-            format = Some(match value {
-                "text" => Format::Text,
-                "json" => Format::Json,
-                "sarif" => Format::Sarif,
-                _ => return None,
-            });
-
-            continue;
-        }
-
-        match value_of(argument, "--baseline", &mut rest)? {
-            Some(value) if baseline.is_none() => baseline = Some(value.to_owned()),
-            _ => return None,
-        }
+    if !parsed.positionals("paths").is_empty() {
+        return None;
     }
 
-    let format = format.unwrap_or(Format::Text);
+    let quiet = parsed.flag("quiet");
+    let format = match parsed.value("format") {
+        None | Some("text") => Format::Text,
+        Some("json") => Format::Json,
+        Some("sarif") => Format::Sarif,
+        Some(_) => return None,
+    };
 
     // The default text view prints progress frames whose count depends on timing.
-    (format != Format::Text || quiet).then_some(Plan { format, quiet, baseline })
+    (format != Format::Text || quiet).then_some(Plan {
+        format,
+        quiet,
+        baseline: parsed.value("baseline").map(str::to_owned),
+    })
 }
 
 /// Everything the scan needs from the machine, once the context is proven.
@@ -383,6 +359,16 @@ mod tests {
             &["secrets", "src"],
             &["secrets", "--format=json", "src"],
             &["secrets", "--staged"],
+            &["secrets", "--quiet", "--"],
+            &["secrets", "--quiet", "--", "src"],
+            &["secrets", "--quiet", "--frobnicate"],
+            &["secrets", "--quiet", "-q"],
+            &["secrets", "--quiet=true"],
+            &["secrets", "--quiet", "true"],
+            &["secrets", "--format", "-x"],
+            &["secrets", "--format=json", "--baseline", "-x"],
+            &["secrets", "--format=json", "--cwd", "."],
+            &["secrets", "--format=json", "--no-color"],
         ] {
             assert_eq!(parse(&argv(shape)), None, "{shape:?}");
         }

@@ -173,6 +173,20 @@ const DELEGATED: [fixture: string, args: string[]][] = [
     ["secretlintIgnored", ["--format", "json"]],
     ["configured", ["--format", "json"]],
     ["checksummed", ["--format", "json"]],
+    // What the tree reads differently from Node, or does not declare: `secrets` takes paths, so a token it does not know is its handler's.
+    ["clean", ["--quiet", "--"]],
+    ["clean", ["--quiet", "--", "src"]],
+    ["clean", ["--quiet", "--quiet"]],
+    ["clean", ["--quiet", "-q"]],
+    ["clean", ["--quiet=true"]],
+    ["clean", ["--quiet", "true"]],
+    ["clean", ["--quiet", "--frobnicate"]],
+    ["clean", ["--format", "json", "--formt", "sarif"]],
+    ["clean", ["--format", "-x"]],
+    ["clean", ["--format", "json", "--baseline", "-x"]],
+    ["clean", ["--format=json", "--format", "json"]],
+    ["clean", ["--format", "json", "--cwd", "."]],
+    ["clean", ["--format", "json", "-y="]],
 ];
 
 /**
@@ -184,6 +198,12 @@ const DELEGATED_AND_COMPARED: [fixture: string, args: string[]][] = [
     ["malformedBaseline", ["--format", "json", "--baseline", ".secrets-baseline.json"]],
     ["gitleaksIgnored", ["--format", "json"]],
     ["checksummed", ["--format", "json"]],
+    // An unknown option, one with a close match and an extra path: Node's own run, whatever it prints.
+    ["clean", ["--format", "json", "--frobnicate"]],
+    ["clean", ["--format", "json", "--formt", "sarif"]],
+    ["clean", ["--quiet", "extra"]],
+    ["clean", ["--quiet", "--", "src"]],
+    ["clean", ["--quiet", "--frobnicate", "-dry-run"]],
 ];
 
 // What changes Node's output apart from the arguments: the CI marker, colour, and test mode.

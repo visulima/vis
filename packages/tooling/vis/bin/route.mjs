@@ -467,63 +467,20 @@ const optionValue = (args, index, name) => {
     return undefined;
 };
 
-// Whether `vis secrets` can pass the binary's native gate (`parse` and `context` in `secrets.rs`): the
-// working-tree scan with `--format json|sarif|text`, `--quiet` and `--baseline <file>`, each at most once,
-// and the text view only with `--quiet`. The binary re-checks everything, including the workspace root
-// and the ignore and config files; this only skips the extra process when it would delegate anyway. Like
-// `ignore`, it stays in Node when the working directory is not the workspace root. Like `clean`, it never
-// answers on Windows or on a terminal, and not where `NODE_ENV`, `DEBUG`, `PAIL_LOG_LEVEL`
-// or `CEREBRO_*` output settings could change what the status lines look like.
+// Whether `vis secrets` can pass the binary's native gate (`parse` and `context` in `secrets/mod.rs`): any argument list, in a CI
+// context off a terminal. The binary parses the arguments with the tree `manifest.json` describes (`native/cli/src/clap_tree`) and
+// answers the working-tree scan with `--format json|sarif|text`, `--quiet` and `--baseline <file>`, each at most once, and the text
+// view only with `--quiet`. `secrets` takes paths as its positional, so a token it does not declare is its handler's: the binary
+// hands every other shape back to Node, before it scans anything. It re-checks everything, including the workspace root and the
+// ignore and config files, and leaves out what only Node can decide. Like `ignore`, it stays in Node when the working directory is
+// not the workspace root. Like `clean`, it never answers on Windows or on a terminal, and not where `NODE_ENV`, `DEBUG`,
+// `PAIL_LOG_LEVEL` or `CEREBRO_*` output settings could change what the status lines look like.
 const secretsMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) => {
     if (platform === "win32" || interactive || !inCi(environment) || !cwdIsRoot(environment, cwd, holdsMarker) || !pailOutputIsDecidable(environment, args)) {
         return false;
     }
 
-    if (
-        ["debug", "test"].includes(environment.NODE_ENV)
-        || environment.DEBUG !== undefined
-        || environment.PAIL_LOG_LEVEL !== undefined
-        || Object.keys(environment).some((key) => key.startsWith("CEREBRO_"))
-    ) {
-        return false;
-    }
-
-    let format;
-    let quiet = false;
-    let baseline = false;
-    let index = 1;
-
-    while (index < args.length) {
-        if (args[index] === "--quiet" && !quiet) {
-            quiet = true;
-            index += 1;
-
-            continue;
-        }
-
-        const given = optionValue(args, index, "--format");
-
-        if (given === false || (given !== undefined && (format !== undefined || !["json", "sarif", "text"].includes(given[0])))) {
-            return false;
-        }
-
-        if (given !== undefined) {
-            [format, index] = given;
-
-            continue;
-        }
-
-        const base = optionValue(args, index, "--baseline");
-
-        if (!Array.isArray(base) || baseline) {
-            return false;
-        }
-
-        baseline = true;
-        [, index] = base;
-    }
-
-    return (format ?? "text") !== "text" || quiet;
+    return !["debug", "test"].includes(environment.NODE_ENV) && environment.DEBUG === undefined && environment.PAIL_LOG_LEVEL === undefined && !Object.keys(environment).some((key) => key.startsWith("CEREBRO_"));
 };
 
 // The flags `vis install` takes natively (`parse` in `install.rs`): each at most once, none of them with a value

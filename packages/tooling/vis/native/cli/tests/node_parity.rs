@@ -1258,3 +1258,56 @@ fn run_hands_over_what_the_handler_reads_before_it_starts_anything() {
         assert_handed_over_before_anything_ran(&output, &shape.join(" "));
     }
 }
+
+// ---- `vis secrets` --------------------------------------------------------------------------
+
+/// `secrets` takes paths as its positional, so a token it does not declare is its handler's: the run is Node's, whole, and
+/// the binary prints no error of its own. `__tests__/native/secrets-parity.test.ts` runs both and compares.
+#[test]
+fn secrets_hands_a_token_it_does_not_declare_to_node() {
+    let shapes: [&[&str]; 12] = [
+        &["--quiet", "--frobnicate"],
+        &["--format", "json", "--quite"],
+        &["--quiet", "extra"],
+        &["--quiet", "--"],
+        &["--quiet", "--quiet"],
+        &["--format"],
+        &["--quiet=true"],
+        &["--quiet", "-q"],
+        &["--format", "json", "--cwd", "."],
+        &["--format", "json", "--baseline="],
+        &["--quiet", "--frobnicate", "-dry-run"],
+        &["--format", "csv", "--frobnicate"],
+    ];
+
+    for shape in shapes {
+        let scratch = secrets_root("secrets-tolerant");
+        let args: Vec<&str> = std::iter::once("secrets").chain(shape.iter().copied()).collect();
+        let output = scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80")]);
+
+        assert_delegated(&output, &args.join(" "));
+        assert_eq!(stderr(&output), "", "{args:?}");
+    }
+
+    // The same root answers the shapes the binary reproduces, so the hand-overs above are the tree's decision.
+    for shape in [&["--quiet"][..], &["--format", "json"], &["--format=sarif", "--quiet"]] {
+        let scratch = secrets_root("secrets-answered");
+        let args: Vec<&str> = std::iter::once("secrets").chain(shape.iter().copied()).collect();
+        let output = scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80")]);
+
+        assert!(!stdout(&output).contains("NODE:"), "{args:?} was delegated: {}", stdout(&output));
+    }
+}
+
+/// A pnpm root whose Node entry has the scanner's ruleset above it, which the native `secrets` needs to answer.
+fn secrets_root(tag: &str) -> Scratch {
+    let scratch = pnpm_root(tag);
+    let package = scratch.base.join("node_modules").join("@visulima").join("secret-scanner").join("data");
+
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("ruleset.json"), "{\"rules\":[]}").unwrap();
+    std::fs::create_dir_all(scratch.base.join("dist")).unwrap();
+    std::fs::write(scratch.base.join("dist").join("bin.js"), "").unwrap();
+
+    scratch
+}

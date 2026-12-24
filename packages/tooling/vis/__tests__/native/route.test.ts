@@ -802,7 +802,7 @@ describe("launcher routing (bin/route.mjs)", () => {
         });
     });
 
-    describe("`vis secrets` flag shapes (parse in secrets.rs)", () => {
+    describe("`vis secrets` flag shapes (parse in secrets/mod.rs)", () => {
         const ci = { CI: "1" };
         const root = "/work/app";
         // `root` holds the only root marker, so a working directory below it is not the workspace root.
@@ -818,20 +818,18 @@ describe("launcher routing (bin/route.mjs)", () => {
             },
         );
 
-        it.each([
-            [[]],
-            [["--format", "text"]],
-            [["--format", "csv"]],
-            [["--format"]],
-            [["--format", "--quiet"]],
-            [["--format", "json", "--format", "json"]],
-            [["--quiet", "--quiet"]],
-            [["--baseline"]],
-            [["--format", "json", "--baseline="]],
-            [["--format", "json", "--no-redact"]],
-            [["--format", "json", "src"]],
-            [["--staged"]],
-        ])("delegates `vis secrets %j`", (args: string[]) => {
+        // Any argument list goes to the binary in this context: it parses them with the tree `manifest.json` describes and hands
+        // every shape it does not answer back to Node before it scans anything.
+        it.each([[[]], [["--format", "text"]], [["--format", "csv"]], [["--format"]], [["--format", "--quiet"]], [["--format", "json", "--format", "json"]], [["--quiet", "--quiet"]], [["--baseline"]], [["--format", "json", "--baseline="]], [["--format", "json", "--no-redact"]], [["--format", "json", "src"]], [["--staged"]], [["--quiet", "--frobnicate"]]])(
+            "routes `vis secrets %j` to the binary, which decides",
+            (args: string[]) => {
+                expect.assertions(1);
+
+                expect(route(args)).toBe(true);
+            },
+        );
+
+        it.each([[["--quiet", "--no-color"]], [["--format", "json", "--color"]]])("delegates `vis secrets %j`, whose colour flag only Node reads", (args: string[]) => {
             expect.assertions(1);
 
             expect(route(args)).toBe(false);
