@@ -669,3 +669,101 @@ fn rejecting_an_unknown_command_with_an_unreadable_stderr_does_not_panic() {
 fn a_missing_help_target_with_an_unreadable_stderr_does_not_panic() {
     assert_eq!(exit_code_with_unreadable_stderr("help frobnicate"), 0);
 }
+
+// ---- `vis cache clean` and `vis cache prune` ------------------------------------------------
+
+/// What the Node CLI prints for these arguments (stderr, no stdout, exit 1). The environment is the one the native
+/// cache commands answer in: CI, no terminal, a width pail can be given.
+/// `__tests__/native/cache-clean-parity.test.ts` and `cache-prune-parity.test.ts` run both and compare.
+fn assert_cache_rejection(args: &[&str], expected: &str) {
+    static CASES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    let scratch = pnpm_root(&format!("cache-reject-{}", CASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let output = scratch.run_without_node(args, &[("CI", "1"), ("COLUMNS", "80")]);
+
+    assert_eq!(stderr(&output), expected, "{args:?}");
+    assert_eq!(stdout(&output), "", "{args:?}");
+    assert_eq!(output.status.code(), Some(1), "{args:?}");
+}
+
+#[test]
+fn cache_clean_and_prune_reject_what_they_do_not_declare_in_nodes_words() {
+    for command in ["clean", "prune"] {
+        assert_cache_rejection(&["cache", command, "--frobnicate"], "Found unknown option \"--frobnicate\"\n");
+        assert_cache_rejection(
+            &["cache", command, "--cache-dr", "x"],
+            "Found unknown option \"--cache-dr\", did you mean --cache-dir?\nFound unknown argument \"x\"\n",
+        );
+        assert_cache_rejection(&["cache", command, "extra"], "Found unknown argument \"extra\"\n");
+        assert_cache_rejection(
+            &["cache", command, "--cache-dir", "x", "--frobnicate", "y"],
+            "Found unknown option \"--frobnicate\"\nFound unknown argument \"y\"\n",
+        );
+    }
+
+    assert_cache_rejection(
+        &["cache", "clean", "--scope", "all"],
+        "Found unknown option \"--scope\"\nFound unknown argument \"all\"\n",
+    );
+    assert_cache_rejection(&["cache", "prune", "--dry-run"], "Found unknown option \"--dry-run\"\n");
+}
+
+#[test]
+fn cache_clean_and_prune_hand_over_what_clap_rejects_and_node_accepts() {
+    let shapes: [&[&str]; 17] = [
+        &["clean", "--force", "true"],
+        &["clean", "extra", "--force", "1"],
+        &["clean", "--frobnicate", "--force=1"],
+        &["clean", "--frobnicate", "--"],
+        &["prune", "--5"],
+        &["prune", "--keep-last", "1", "--5"],
+        &["clean", "--dry-run=1"],
+        &["clean", "--type"],
+        &["clean", "--cache-dir="],
+        &["clean", "--cache-dir", "-x"],
+        &["clean", "--dry-run", "--dry-run"],
+        &["clean", "--type", "ai", "--type", "snyk"],
+        &["clean", "--cwd", "."],
+        &["prune", "--keep-last"],
+        &["prune", "--keep-last", "-1"],
+        &["prune", "--frobnicate", "--debug"],
+        &["prune", "--cache-dir=-x"],
+    ];
+
+    for shape in shapes {
+        let scratch = pnpm_root("cache-value");
+        let args: Vec<&str> = std::iter::once("cache").chain(shape.iter().copied()).collect();
+        let output = scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80")]);
+
+        assert_delegated(&output, &args.join(" "));
+        assert_eq!(stderr(&output), "", "{args:?}");
+    }
+}
+
+#[test]
+fn cache_clean_and_prune_leave_the_rejection_to_node_outside_the_context_they_answer_in() {
+    for command in ["clean", "prune"] {
+        let scratch = pnpm_root("cache-context");
+        let args = ["cache", command, "--frobnicate"];
+        let invocation = args.join(" ");
+
+        // Not in CI: Node prints tips and notices around the command.
+        assert_delegated(&scratch.run_with(&args, &[("COLUMNS", "80")]), &invocation);
+
+        for setting in
+            [("NODE_ENV", "test"), ("DEBUG", "1"), ("PAIL_LOG_LEVEL", "error"), ("CEREBRO_OUTPUT_LEVEL", "16")]
+        {
+            assert_delegated(&scratch.run_with(&args, &[("CI", "1"), ("COLUMNS", "80"), setting]), &invocation);
+        }
+
+        // The runtime warns about the colour variables on stderr, with its process id.
+        let both = [("CI", "1"), ("COLUMNS", "80"), ("FORCE_COLOR", "1"), ("NO_COLOR", "1")];
+
+        assert_delegated(&scratch.run_with(&args, &both), &invocation);
+
+        // A colour flag is Node's: `bin.ts` turns it into `NO_COLOR`.
+        let flagged = ["cache", command, "--frobnicate", "--no-color"];
+
+        assert_delegated(&scratch.run_with(&flagged, &[("CI", "1"), ("COLUMNS", "80")]), &flagged.join(" "));
+    }
+}

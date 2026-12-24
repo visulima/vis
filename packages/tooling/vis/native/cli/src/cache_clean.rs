@@ -31,7 +31,7 @@ use crate::cache::dirs::{
     DEFAULT_CACHE_DIRECTORY,
 };
 use crate::cache::entries::{add_safe, collect_entries, has_backslash, store_stats};
-use crate::cache::flags;
+use crate::cache::flags::{self, Arguments};
 use crate::cache::format::format_bytes;
 use crate::cache::quiet_workspace_root;
 use crate::cache::settings::read_settings;
@@ -73,12 +73,21 @@ const STORES: [(Target, &str); 4] = [
 
 /// Answer `vis cache clean` natively, or delegate to Node. Never returns.
 pub fn run(args: &[String], raw: &[OsString]) -> ! {
-    let Some(plan) = plan(args) else {
-        crate::process::delegate_because(
+    // The text is printed as typed, which a word that is not UTF-8 would not survive.
+    let reply = if raw.iter().any(|argument| argument.to_str().is_none()) { None } else { plan(args) };
+
+    let plan = match reply {
+        Some(Reply::Plan(plan)) => plan,
+        Some(Reply::Rejection(text)) => {
+            crate::output::write_streams("cache clean", "", &format!("{text}\n"));
+
+            std::process::exit(1);
+        }
+        None => crate::process::delegate_because(
             "a `cache clean` shape the binary does not answer",
             crate::process::Kind::Parity,
             raw,
-        );
+        ),
     };
 
     // A failure that Node reports (an error or a warning with its own wording) is Node's to report: the run goes
@@ -116,44 +125,30 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
     plan.output.emit("cache clean")
 }
 
-/// Parses the arguments after `cache clean`, or `None` for a shape that is Node's.
-fn parse(args: &[String]) -> Option<Request> {
-    if args.get(1).map(String::as_str) != Some("clean") {
-        return None;
-    }
+/// Parses the arguments after `cache clean` with the tree `manifest.json` describes: the request, and the lines Node
+/// prints for a token the command does not declare. `None` for a shape that is Node's.
+fn parse(args: &[String]) -> Option<(Request, Option<String>)> {
+    let Arguments { parsed, rejection } = flags::parse("clean", args, &["dry-run", "force"], &["cache-dir", "type"])?;
+    let request = Request {
+        cache_dir: parsed.value("cache-dir").map(str::to_owned),
+        target: Target::from_flag(parsed.value("type"))?,
+        dry_run: parsed.flag("dry-run"),
+        force: parsed.flag("force"),
+    };
 
-    let (mut cache_dir, mut target): (Option<&str>, Option<&str>) = (None, None);
-    let (mut dry_run, mut force) = (false, false);
-    let mut tokens = args.iter().skip(2);
-
-    while let Some(token) = tokens.next() {
-        let (name, inline) = flags::split(token);
-
-        let slot = match (name, inline) {
-            ("--dry-run", None) if !dry_run => {
-                dry_run = true;
-
-                continue;
-            }
-            ("--force", None) if !force => {
-                force = true;
-
-                continue;
-            }
-            ("--cache-dir", _) => &mut cache_dir,
-            ("--type", _) => &mut target,
-            _ => return None,
-        };
-
-        flags::take_value(slot, inline, &mut tokens)?;
-    }
-
-    Some(Request { cache_dir: cache_dir.map(str::to_owned), target: Target::from_flag(target)?, dry_run, force })
+    Some((request, rejection))
 }
 
-/// The plan when the invocation is native, or `None` to delegate.
-fn plan(args: &[String]) -> Option<Plan> {
-    let request = parse(args)?;
+/// What a native run ends with.
+enum Reply {
+    Plan(Plan),
+    /// The lines Node prints on stderr for a token `cache clean` does not declare; the run exits 1.
+    Rejection(String),
+}
+
+/// The reply when the invocation is native, or `None` to delegate.
+fn plan(args: &[String]) -> Option<Reply> {
+    let (request, rejection) = parse(args)?;
     let cwd = env::current_dir().ok()?;
     let root = quiet_workspace_root(&cwd)?;
 
@@ -166,6 +161,11 @@ fn plan(args: &[String]) -> Option<Plan> {
 
     // Read for every target: a config that has to be evaluated is Node's whichever store is cleared.
     let settings = read_settings(&cwd, &root)?;
+
+    // The context is checked as for an answer, so a run Node would print its own notices around is Node's.
+    if let Some(text) = rejection {
+        return Some(Reply::Rejection(text));
+    }
 
     if request.target.includes(Target::Task) {
         let directory = resolve_cache_directory(
@@ -188,7 +188,7 @@ fn plan(args: &[String]) -> Option<Plan> {
         }
     }
 
-    Some(plan)
+    Some(Reply::Plan(plan))
 }
 
 /// `isCacheDirectoryInsideWorkspace`: a proper descendant of the root, both normalised the way `@visulima/path` does.
@@ -391,13 +391,30 @@ mod tests {
 
     #[test]
     fn parses_the_flags_it_answers() {
-        let request =
+        let (request, rejection) =
             parse(&argv(&["cache", "clean", "--dry-run", "--type=task", "--cache-dir", "x", "--force"])).unwrap();
 
         assert!(request.dry_run && request.force);
         assert!(request.target == Target::Task);
         assert_eq!(request.cache_dir.as_deref(), Some("x"));
-        assert!(parse(&argv(&["cache", "clean"])).unwrap().target == Target::All);
+        assert_eq!(rejection, None);
+        assert!(parse(&argv(&["cache", "clean"])).unwrap().0.target == Target::All);
+    }
+
+    #[test]
+    fn rejects_what_it_does_not_declare_in_nodes_words() {
+        let rejected = |shape: &[&str]| {
+            let mut args = vec!["cache", "clean"];
+
+            args.extend(shape);
+
+            parse(&argv(&args)).unwrap().1.unwrap()
+        };
+
+        assert_eq!(rejected(&["--frobnicate"]), "Found unknown option \"--frobnicate\"");
+        assert_eq!(rejected(&["--dry-ru"]), "Found unknown option \"--dry-ru\", did you mean --dry-run?");
+        assert_eq!(rejected(&["--scope", "all"]), "Found unknown option \"--scope\"\nFound unknown argument \"all\"");
+        assert_eq!(rejected(&["--force", "extra"]), "Found unknown argument \"extra\"");
     }
 
     #[test]
@@ -408,10 +425,17 @@ mod tests {
             &["cache", "clean", "--type", "bogus"],
             &["cache", "clean", "--type"],
             &["cache", "clean", "--type", "ai", "--type", "snyk"],
-            &["cache", "clean", "--scope", "all"],
-            &["cache", "clean", "extra"],
+            &["cache", "clean", "--type=ai", "--type", "snyk"],
             &["cache", "clean", "--cache-dir", ""],
+            &["cache", "clean", "--cache-dir="],
             &["cache", "clean", "--cache-dir", "--force"],
+            &["cache", "clean", "--cache-dir=-x"],
+            &["cache", "clean", "--cache-dir", "-5"],
+            &["cache", "clean", "--cwd", "."],
+            &["cache", "clean", "--verbose"],
+            &["cache", "clean", "--frobnicate", "--debug"],
+            &["cache", "clean", "--type", "bogus", "--frobnicate"],
+            &["cache", "clean", "--dry-run", "--dry-run", "--frobnicate"],
         ] {
             assert!(parse(&argv(shape)).is_none(), "{shape:?}");
         }

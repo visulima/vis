@@ -1091,18 +1091,20 @@ describe("launcher routing (bin/route.mjs)", () => {
             [["cache", "clean", "--dry-run"]],
             [["cache", "clean", "--force", "--type", "task"]],
             [["cache", "clean", "--type=ai", "--cache-dir", "x"]],
+            // The binary parses every argument list itself (native/cli/src/clap_tree): it prints Node's error for what the command does not declare and hands the rest back.
+            [["cache", "clean", "--scope", "all"]],
+            [["cache", "clean", "--frobnicate"]],
+            [["cache", "clean", "extra"]],
+            [["cache", "clean", "--dry-run=true"]],
+            [["cache", "clean", "--type"]],
         ])("routes `vis %j` in a non-interactive CI context", (args: string[]) => {
             expect.assertions(1);
 
             expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(true);
         });
 
-        it.each([
-            [["cache", "clean", "--scope", "all"]],
-            [["cache", "clean", "extra"]],
-            [["cache", "clean", "--no-color"]],
-            [["cache", "clean", "--dry-run=true"]],
-        ])("keeps `vis %j` in Node", (args: string[]) => {
+        // `bin.ts` turns a colour flag into `NO_COLOR`, which only Node reads.
+        it.each([[["cache", "clean", "--no-color"]], [["cache", "clean", "--frobnicate", "--no-color"]], [["cache", "clean", "--color"]]])("keeps `vis %j` in Node", (args: string[]) => {
             expect.assertions(1);
 
             expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(false);
@@ -1127,20 +1129,22 @@ describe("launcher routing (bin/route.mjs)", () => {
             [["cache", "prune", "--keep-last", "30"]],
             [["cache", "prune", "--max-age-days=3", "--max-size", "500MB"]],
             [["cache", "prune", "--scope", "all", "--cache-dir", "x"]],
+            [["cache", "prune", "--dry-run"]],
+            [["cache", "prune", "--frobnicate"]],
+            [["cache", "prune", "extra"]],
+            [["cache", "prune", "--keep-last", "-1"]],
+            [["cache", "prune", "--keep-last"]],
         ])("routes `vis %j` in a non-interactive CI context", (args: string[]) => {
             expect.assertions(1);
 
             expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(true);
         });
 
-        it.each([[["cache", "prune", "--dry-run"]], [["cache", "prune", "extra"]], [["cache", "prune", "--no-color"]], [["cache", "prune", "--keep-last", "-1"]]])(
-            "keeps `vis %j` in Node",
-            (args: string[]) => {
-                expect.assertions(1);
+        it.each([[["cache", "prune", "--no-color"]], [["cache", "prune", "--frobnicate", "--no-color"]], [["cache", "prune", "--color"]]])("keeps `vis %j` in Node", (args: string[]) => {
+            expect.assertions(1);
 
-                expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(false);
-            },
-        );
+            expect(routesToNative(args, "linux", ci, "/work/app", false)).toBe(false);
+        });
 
         it.each([
             ["outside CI", "linux", {}, false],

@@ -277,10 +277,48 @@ fn a_bare_terminator_is_an_unknown_option_on_a_command_without_a_positional() {
         rejected(&list, &["--json", "--", "--frobnicate", "x"]),
         "Found unknown option \"--\"\nFound unknown option \"--frobnicate\"\nFound unknown argument \"x\""
     );
-    assert_eq!(
-        rejected(&list, &["--jsn", "--"]),
-        "Found unknown option \"--jsn\", did you mean --json?\nFound unknown option \"--\""
-    );
+    // A `--` after an unknown option replaces what Node has collected, which is not the tail of the arguments.
+    assert!(declines(&list, &["--jsn", "--"]));
+    assert!(declines(&list, &["--jsn", "x", "--", "y"]));
+    assert_eq!(rejected(&list, &["extra", "--"]), "Found unknown argument \"extra\"\nFound unknown option \"--\"");
+}
+
+#[test]
+fn a_flag_with_a_value_node_drops_goes_to_node() {
+    let probe = strict(&[
+        option_json("force", "boolean", ""),
+        option_json("dry-run", "boolean", ""),
+        option_json("count", "number", ""),
+        option_json("name", "string", ""),
+    ]);
+
+    // Node takes `true`, `false`, `0` and `1` after a flag, and any inline value, out of the arguments, wherever the
+    // flag stands; a name with a dash in it is not read that way.
+    for shape in [
+        &["--force", "true"][..],
+        &["--force", "false", "--dry-run"],
+        &["--force", "0"],
+        &["--force", "1", "extra"],
+        &["extra", "--force", "1"],
+        &["--zz", "--force", "1"],
+        &["-force", "true"],
+        &["--force=x"],
+        &["--zz", "--force=1"],
+        &["--count", "1", "--5"],
+        &["--5"],
+    ] {
+        assert!(declines(&probe, shape), "{shape:?}");
+    }
+
+    assert_eq!(rejected(&probe, &["--dry-run", "true"]), "Found unknown argument \"true\"");
+    assert_eq!(rejected(&probe, &["--force", "yes"]), "Found unknown argument \"yes\"");
+    assert_eq!(rejected(&probe, &["--name", "1", "--zz"]), "Found unknown option \"--zz\"");
+    assert_eq!(rejected(&probe, &["-5"]), "Found unknown argument \"-5\"");
+
+    // Without a number option `--5` is just an unknown option.
+    let flags = strict(&[option_json("force", "boolean", "")]);
+
+    assert_eq!(rejected(&flags, &["--5"]), "Found unknown option \"--5\"");
 }
 
 #[test]

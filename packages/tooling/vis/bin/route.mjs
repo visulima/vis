@@ -395,39 +395,19 @@ const selfUpdateMayRunNatively = (platform, environment, args, interactive) => {
 
 const CACHE_NATIVE_SUBCOMMANDS = new Set(["clean", "hash", "list", "prune", "size", "verify", "why"]);
 
-// Whether `vis cache clean` can pass the binary's native gate (`plan` in `cache_clean.rs`): `--cache-dir <dir>`, `--type <store>`,
-// `--dry-run` and `--force`, in a CI context off a terminal where pail's layout is decidable (every message is a pail block).
-// The binary re-checks everything, including the directory it would delete, so this only skips the extra process for a
-// call it would delegate anyway.
-const CACHE_CLEAN_VALUE_FLAG = /^--(?:cache-dir|type)$/;
-const CACHE_CLEAN_FLAG = /^--(?:cache-dir|type)=.+$|^--(?:dry-run|force)$/;
+// Whether `vis cache clean` can pass the binary's native gate (`plan` in `cache_clean.rs`): any argument list, in a CI context
+// off a terminal where pail's layout is decidable (every message is a pail block). The binary parses the arguments with the tree
+// `manifest.json` describes (`native/cli/src/clap_tree`): it answers `--cache-dir <dir>`, `--type <store>`, `--dry-run` and
+// `--force`, prints Node's error for an option or word the command does not declare, and hands every other shape back to Node
+// before it does anything. It also re-checks the context and the directory it would delete.
+const cacheCleanMayRunNatively = (platform, environment, args, interactive) =>
+    platform !== "win32" && !interactive && inCi(environment) && pailOutputIsDecidable(environment, args) && outputSettingsAreDefault(environment);
 
-const cacheCleanMayRunNatively = (platform, environment, args, interactive) => {
-    if (platform === "win32" || interactive || !inCi(environment) || !pailOutputIsDecidable(environment, args) || !outputSettingsAreDefault(environment)) {
-        return false;
-    }
-
-    const flags = args.slice(2);
-
-    return flags.every((token, index) => CACHE_CLEAN_FLAG.test(token) || CACHE_CLEAN_VALUE_FLAG.test(token) || (!token.startsWith("-") && CACHE_CLEAN_VALUE_FLAG.test(flags[index - 1] ?? "")));
-};
-
-// Whether `vis cache prune` can pass the binary's native gate (`plan` in `cache_prune.rs`): `--cache-dir`, `--scope`, `--keep-last`,
-// `--max-age-days` and `--max-size`, each with a value, in a CI context off a terminal where pail's layout is decidable (every
-// message is a pail block). The binary re-checks everything, including the number and size shapes and the entries it would
-// remove, so this only skips the extra process for a call it would delegate anyway.
-const CACHE_PRUNE_VALUE_FLAG = /^--(?:cache-dir|scope|keep-last|max-age-days|max-size)$/;
-const CACHE_PRUNE_INLINE_FLAG = /^--(?:cache-dir|scope|keep-last|max-age-days|max-size)=.+$/;
-
-const cachePruneMayRunNatively = (platform, environment, args, interactive) => {
-    if (platform === "win32" || interactive || !inCi(environment) || !pailOutputIsDecidable(environment, args) || !outputSettingsAreDefault(environment)) {
-        return false;
-    }
-
-    const flags = args.slice(2);
-
-    return flags.every((token, index) => CACHE_PRUNE_INLINE_FLAG.test(token) || CACHE_PRUNE_VALUE_FLAG.test(token) || (!token.startsWith("-") && CACHE_PRUNE_VALUE_FLAG.test(flags[index - 1] ?? "")));
-};
+// Whether `vis cache prune` can pass the binary's native gate (`plan` in `cache_prune.rs`): any argument list, in the context of
+// `cache clean` above. The binary answers `--cache-dir`, `--scope`, `--keep-last`, `--max-age-days` and `--max-size`, each with a
+// plain value, prints Node's error for an option or word the command does not declare, and hands every other shape (a number or
+// size Node reads differently, the entries it would remove) back to Node before it does anything.
+const cachePruneMayRunNatively = cacheCleanMayRunNatively;
 
 // Whether `vis cache verify` can pass the binary's native gate (`parse` and `answer` in `cache_verify.rs`): one task id and
 // `--cache-dir`, `--scope` and `--format`, each with a value, in a CI context off a terminal. The binary re-checks everything,

@@ -35,7 +35,7 @@ use crate::cache::entries::{
     add_safe, collect_entries, has_backslash, is_sweep_candidate, mtime_ms, now_ms, sorted_entries, sum_directory_size,
     DEFAULT_MAX_CACHE_AGE,
 };
-use crate::cache::flags;
+use crate::cache::flags::{self, Arguments};
 use crate::cache::format::format_bytes;
 use crate::cache::quiet_workspace_root;
 use crate::cache::settings::read_settings;
@@ -91,12 +91,21 @@ struct Plan {
 
 /// Answer `vis cache prune` natively, or delegate to Node. Never returns.
 pub fn run(args: &[String], raw: &[OsString]) -> ! {
-    let Some(plan) = plan(args) else {
-        crate::process::delegate_because(
+    // The text is printed as typed, which a word that is not UTF-8 would not survive.
+    let reply = if raw.iter().any(|argument| argument.to_str().is_none()) { None } else { plan(args) };
+
+    let plan = match reply {
+        Some(Reply::Plan(plan)) => plan,
+        Some(Reply::Rejection(text)) => {
+            write_streams("cache prune", "", &format!("{text}\n"));
+
+            exit(1);
+        }
+        None => crate::process::delegate_because(
             "a `cache prune` shape the binary does not answer",
             crate::process::Kind::Parity,
             raw,
-        );
+        ),
     };
 
     let (mut failed, mut keep_last_failed) = (false, false);
@@ -223,52 +232,42 @@ fn size(value: &str) -> Option<f64> {
     Some(count as f64 * 1024f64.powi(level))
 }
 
-/// Parses the arguments after `cache prune`, or `None` for a shape that is Node's.
-fn parse(args: &[String]) -> Option<Request> {
-    if args.get(1).map(String::as_str) != Some("prune") {
-        return None;
-    }
-
-    let (mut cache_dir, mut scope, mut keep_last, mut max_age, mut max_size) = (None, None, None, None, None);
-    let mut tokens = args.iter().skip(2);
-
-    while let Some(token) = tokens.next() {
-        let (name, inline) = flags::split(token);
-
-        let slot = match name {
-            "--cache-dir" => &mut cache_dir,
-            "--scope" => &mut scope,
-            "--keep-last" => &mut keep_last,
-            "--max-age-days" => &mut max_age,
-            "--max-size" => &mut max_size,
-            _ => return None,
-        };
-
-        flags::take_value(slot, inline, &mut tokens)?;
-    }
-
-    Some(Request {
-        cache_dir: cache_dir.map(str::to_owned),
-        scope: Scope::from_flag(scope)?,
-        keep_last: match keep_last {
+/// Parses the arguments after `cache prune` with the tree `manifest.json` describes: the request, and the lines Node
+/// prints for a token the command does not declare. `None` for a shape that is Node's.
+fn parse(args: &[String]) -> Option<(Request, Option<String>)> {
+    let Arguments { parsed, rejection } =
+        flags::parse("prune", args, &[], &["cache-dir", "scope", "keep-last", "max-age-days", "max-size"])?;
+    let request = Request {
+        cache_dir: parsed.value("cache-dir").map(str::to_owned),
+        scope: Scope::from_flag(parsed.value("scope"))?,
+        keep_last: match parsed.value("keep-last") {
             None => None,
             Some(value) => Some(usize::try_from(whole(value)?).ok()?),
         },
         // `handler.ts` hands the days over as a number, and `prune.ts` multiplies them out: `days * 24 * 60 * 60 * 1000`.
-        max_age: match max_age {
+        max_age: match parsed.value("max-age-days") {
             None => None,
             Some(value) => Some(decimal(value)? * 24.0 * 60.0 * 60.0 * 1000.0),
         },
-        max_size: match max_size {
+        max_size: match parsed.value("max-size") {
             None => None,
             Some(value) => Some(size(value)?),
         },
-    })
+    };
+
+    Some((request, rejection))
 }
 
-/// The plan when the invocation is native, or `None` to delegate.
-fn plan(args: &[String]) -> Option<Plan> {
-    let request = parse(args)?;
+/// What a native run ends with.
+enum Reply {
+    Plan(Plan),
+    /// The lines Node prints on stderr for a token `cache prune` does not declare; the run exits 1.
+    Rejection(String),
+}
+
+/// The reply when the invocation is native, or `None` to delegate.
+fn plan(args: &[String]) -> Option<Reply> {
+    let (request, rejection) = parse(args)?;
     let cwd = env::current_dir().ok()?;
     let root = quiet_workspace_root(&cwd)?;
 
@@ -278,6 +277,12 @@ fn plan(args: &[String]) -> Option<Plan> {
 
     let layout = Layout::detect(args)?;
     let settings = read_settings(&cwd, &root)?;
+
+    // The context is checked as for an answer, so a run Node would print its own notices around is Node's.
+    if let Some(text) = rejection {
+        return Some(Reply::Rejection(text));
+    }
+
     let directories = evict_directories(&root, request.cache_dir.as_deref(), request.scope, &settings)?;
     let mut plan = Plan { layout, parts: Vec::new(), removals: Vec::new(), gone_by_removal: false };
 
@@ -293,7 +298,7 @@ fn plan(args: &[String]) -> Option<Plan> {
         prune_directory(&request, directory, layout, &mut plan)?;
     }
 
-    Some(plan)
+    Some(Reply::Plan(plan))
 }
 
 /// `runPrune` for one directory.
@@ -429,7 +434,7 @@ mod tests {
 
     #[test]
     fn parses_the_flags_it_answers() {
-        let request = parse(&argv(&[
+        let (request, rejection) = parse(&argv(&[
             "cache",
             "prune",
             "--keep-last",
@@ -442,6 +447,7 @@ mod tests {
         ]))
         .unwrap();
 
+        assert_eq!(rejection, None);
         assert_eq!(request.keep_last, Some(30));
         assert_eq!(request.max_age, Some(129_600_000.0));
         assert_eq!(request.max_size, Some(524_288_000.0));
@@ -527,6 +533,25 @@ mod tests {
     }
 
     #[test]
+    fn rejects_what_it_does_not_declare_in_nodes_words() {
+        let rejected = |shape: &[&str]| {
+            let mut args = vec!["cache", "prune"];
+
+            args.extend(shape);
+
+            parse(&argv(&args)).unwrap().1.unwrap()
+        };
+
+        assert_eq!(rejected(&["--frobnicate"]), "Found unknown option \"--frobnicate\"");
+        assert_eq!(
+            rejected(&["--keep-las", "3"]),
+            "Found unknown option \"--keep-las\", did you mean --keep-last?\nFound unknown argument \"3\""
+        );
+        assert_eq!(rejected(&["--dry-run"]), "Found unknown option \"--dry-run\"");
+        assert_eq!(rejected(&["--keep-last", "3", "extra"]), "Found unknown argument \"extra\"");
+    }
+
+    #[test]
     fn declines_every_other_shape() {
         for shape in [
             &["cache", "prune", "--keep-last", "-1"][..],
@@ -546,9 +571,16 @@ mod tests {
             &["cache", "prune", "--max-size", "bogus"],
             &["cache", "prune", "--scope", "bogus"],
             &["cache", "prune", "--keep-last", "1", "--keep-last", "2"],
-            &["cache", "prune", "--dry-run"],
-            &["cache", "prune", "extra"],
             &["cache", "prune", "--keep-last"],
+            &["cache", "prune", "--keep-last=", "--frobnicate"],
+            &["cache", "prune", "--keep-last", "--scope", "all"],
+            &["cache", "prune", "--cache-dir=-x"],
+            &["cache", "prune", "--cache-dir", ""],
+            &["cache", "prune", "--scope=all", "--scope=all"],
+            &["cache", "prune", "--keep-last=1.5", "--frobnicate"],
+            &["cache", "prune", "--cwd", "."],
+            &["cache", "prune", "-q"],
+            &["cache", "prune", "--frobnicate", "--debug"],
         ] {
             assert!(parse(&argv(shape)).is_none(), "{shape:?}");
         }

@@ -1,5 +1,62 @@
-//! The flag syntax the native cache commands accept: `--name value` and `--name=value`, each flag once, with a value
-//! that does not start like another flag.
+//! The flag syntax the native cache commands accept. The subcommands without a positional are parsed by the tree that
+//! `manifest.json` describes (see [`parse`] and [`crate::clap_tree`]); the other commands that read their words with
+//! [`split`] and [`take_value`] accept `--name value` and `--name=value`, each flag once, with a value that does not
+//! start like another flag.
+
+use crate::clap_tree::{self, Outcome, Parsed};
+
+/// What the manifest's tree makes of the arguments after `cache <subcommand>`.
+pub(crate) struct Arguments {
+    /// The tokens the command declares. For a rejection these are the ones before the first unknown token, which count
+    /// as a parse that succeeded does: a global option there changes what Node does around its error.
+    pub(crate) parsed: Parsed,
+    /// The lines Node prints on stderr (exit 1) for the tokens a strict command does not declare.
+    pub(crate) rejection: Option<String>,
+}
+
+/// Parses `args` (`cache`, the subcommand, then its own tokens) against the command's tree.
+///
+/// `None` is a hand-over to Node, for everything the native answer does not reproduce:
+///
+/// - a declared option outside `flags` and `values` (the globals included);
+/// - a value that is empty or starts with a dash, and an option given twice (an array in Node, while the tree keeps
+///   the last one);
+/// - a shape `clap` rejects and Node accepts (`--type` with no value, `--dry-run=1`), which the tree reports as a
+///   hand-over.
+///
+/// `flags` and `values` name options the command declares, so reading them cannot fail.
+pub(crate) fn parse(subcommand: &str, args: &[String], flags: &[&str], values: &[&str]) -> Option<Arguments> {
+    if args.get(1).map(String::as_str) != Some(subcommand) {
+        return None;
+    }
+
+    let tokens = args.get(2..)?;
+
+    let (parsed, rejection) = match clap_tree::parse(&["cache", subcommand], tokens) {
+        Outcome::Parsed(parsed) => (parsed, None),
+        Outcome::Rejected(rejection) => (rejection.before, Some(rejection.text)),
+        Outcome::Passthrough | Outcome::Decline => return None,
+    };
+
+    let declared = |id: &&str| flags.contains(id) || values.contains(id);
+
+    if !parsed.passed().iter().all(declared)
+        || values.iter().any(|name| parsed.value(name).is_some_and(|value| value.is_empty() || value.starts_with('-')))
+        || flags.iter().chain(values).any(|name| tokens.iter().filter(|token| names(token, name)).count() > 1)
+    {
+        return None;
+    }
+
+    Some(Arguments { parsed, rejection })
+}
+
+/// Whether `token` is `--name` or `--name=value`.
+fn names(token: &str, name: &str) -> bool {
+    token
+        .strip_prefix("--")
+        .and_then(|rest| rest.strip_prefix(name))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+}
 
 /// `--name=value` as `("--name", Some("value"))`, and a token without `=` as itself.
 pub(crate) fn split(token: &str) -> (&str, Option<&str>) {

@@ -267,6 +267,38 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         });
     });
 
+    /**
+     * The binary parses the arguments with the tree `manifest.json` describes (`native/cli/src/clap_tree`): `cache prune`
+     * takes no positional, so a token it does not declare is Node's error, printed by the binary in Node's words (stderr,
+     * exit 1, nothing on stdout, nothing removed), from the first unknown token to the end of the arguments.
+     */
+    describe("rejected in Node's words", () => {
+        it.each([
+            [["--frobnicate"]],
+            [["--keep-las", "3"]],
+            [["--max-age", "3"]],
+            [["--max-siz=1MB"]],
+            [["--dry-run"]],
+            [["--format", "json"]],
+            [["--KEEP-LAST", "3"]],
+            [["extra"]],
+            [["-x"]],
+            [["--keep-last", "3", "extra"]],
+            [["--scope", "all", "--frobnicate", "--cache-dir", "x"]],
+            [["--", "--keep-last"]],
+            [["--keep-last", "3", "--"]],
+            [[""]],
+            [["ünï"]],
+        ])("with the arguments %j", (args: string[]) => {
+            expect.hasAssertions();
+
+            const result = suite.expectParity(withCache(), args, {}, { prepare: prepared });
+
+            expect(result.status).toBe(1);
+            expect(result.stdout).toBe("");
+        });
+    });
+
     describe("handed to Node", () => {
         it("an entry that is a symbolic link", () => {
             expect.hasAssertions();
@@ -361,9 +393,28 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             [["--max-size", "bogus"]],
             [["--scope", "bogus"]],
             [["--keep-last", "1", "--keep-last", "2"]],
-            [["--dry-run"]],
-            [["extra"]],
+            [["--keep-last=", "--frobnicate"]],
+            [["--keep-last", "--scope", "all"]],
+            [["--cache-dir", ""]],
+            [["--cache-dir=-x"]],
+            [["--scope=all", "--scope=all"]],
             [["--no-color"]],
+            [["--frobnicate", "--no-color"]],
+            [["--cwd", "."]],
+            [["--verbose"]],
+            [["--frobnicate", "--debug"]],
+            [["--debug", "--frobnicate"]],
+            [["--keep-last", "1.5", "--frobnicate"]],
+            [["--scope", "all", "--frobnicate", "--scope", "all"]],
+            // Node hands `--<digits>` to the first number option.
+            [["--5"]],
+            [["--0"]],
+            [["--keep-last", "1", "--5"]],
+            [["--5", "--keep-last", "1"]],
+            [["--5", "extra"]],
+            // Node skips past an unknown option, and a `--` after it replaces what it has collected.
+            [["--frobnicate", "--"]],
+            [["--frobnicate", "--cache-dir", "x", "--", "y"]],
         ])("with the arguments %j", (args: string[]) => {
             expect.hasAssertions();
 

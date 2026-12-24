@@ -107,6 +107,13 @@ const handedOverArgumentSets: string[][] = [
     ["extra", "-v"],
     ["--format", "-5"],
     ["--format", "-5abc"],
+    // Node takes the value of a flag it declares out of the arguments, and a `--` after an unknown option replaces what it has collected.
+    ["--json", "true"],
+    ["--json", "0", "extra"],
+    ["extra", "--json", "1"],
+    ["--jsn", "--json=1"],
+    ["--jsn", "--"],
+    ["--jsn", "x", "--", "y"],
 ];
 
 /** A repeated flag keeps its last value, in the binary as in Node. */

@@ -231,7 +231,11 @@ fn first_unknown(tree: &Command, tokens: &[String]) -> Option<usize> {
 /// * a dash and a digit that is not a number (`-5abc`): Node reads any such word as a value, `clap` only a number;
 /// * a short cluster holding the short flag of an option that takes a value (`-fjson`): Node reads each letter as a
 ///   flag, `clap` reads the rest as the value;
-/// * a multiple option with its value inline (`--tag=a b`): Node goes on taking the words that follow, `clap` stops.
+/// * a multiple option with its value inline (`--tag=a b`): Node goes on taking the words that follow, `clap` stops;
+/// * a flag the command declares that has a value inline (`--force=x`) or is followed by `true`, `false`, `0` or `1`
+///   (`--force true`): before it looks for unknown tokens Node drops the value from the arguments, so it is neither
+///   an error nor a word, wherever in the arguments the flag stands, `clap` reads it as an unknown word or value;
+/// * `--5`, for a command with a number option: Node hands the number to the first of them.
 fn reads_differently(command: &manifest::Command, globals: &[OptionDef], tokens: &[String]) -> bool {
     let options = || command.options.iter().flatten().chain(globals);
     let takes_value = |letter: char| {
@@ -240,18 +244,50 @@ fn reads_differently(command: &manifest::Command, globals: &[OptionDef], tokens:
         })
     };
 
-    tokens.iter().any(|token| {
+    let has_number_option = options().any(|definition| definition.kind == "number");
+
+    tokens.iter().enumerate().any(|(index, token)| {
         let Some(rest) = token.strip_prefix('-') else { return false };
 
+        if flag_with_a_value_node_drops(command, globals, token, tokens.get(index + 1)) {
+            return true;
+        }
+
         if let Some(long) = rest.strip_prefix('-') {
-            return long
-                .split_once('=')
-                .is_some_and(|(name, _)| options().any(|definition| definition.multiple && definition.name == name));
+            return (has_number_option && !long.is_empty() && long.bytes().all(|byte| byte.is_ascii_digit()))
+                || long.split_once('=').is_some_and(|(name, _)| {
+                    options().any(|definition| definition.multiple && definition.name == name)
+                });
         }
 
         let negative = rest.starts_with(|first: char| first.is_ascii_digit());
 
         (negative && token.parse::<f64>().is_err()) || (rest.chars().count() > 1 && rest.chars().any(takes_value))
+    })
+}
+
+/// Whether `token` is what Node's argument pre-parse (`/^-{1,2}(\w+)(=(.+))?$/` in cerebro) takes for a flag the command
+/// declares, and it has a value Node then drops: one inline (`--force=x`), or one of `true`, `false`, `0` and `1` as the
+/// next word. A name with a dash in it does not match the pattern (`--dry-run true` stays a flag and a word).
+fn flag_with_a_value_node_drops(
+    command: &manifest::Command,
+    globals: &[OptionDef],
+    token: &str,
+    next: Option<&String>,
+) -> bool {
+    let name = token.trim_start_matches('-');
+    let dashes = token.len() - name.len();
+    let (name, inline) = name.split_once('=').map_or((name, false), |(name, value)| (name, !value.is_empty()));
+    let word = !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+
+    if !word || !(1..=2).contains(&dashes) {
+        return false;
+    }
+
+    command.options.iter().flatten().chain(globals).any(|definition| {
+        definition.kind == "boolean"
+            && (definition.name == name || definition.alias.as_deref() == Some(name))
+            && (inline || next.is_some_and(|next| matches!(next.as_str(), "true" | "false" | "0" | "1")))
     })
 }
 
@@ -296,6 +332,13 @@ fn reject(tree: &Command, command: &manifest::Command, globals: &[OptionDef], to
     let first = first_unknown(tree, tokens)?;
 
     if tokens[first..].iter().any(|token| names_a_global(globals, token)) {
+        return None;
+    }
+
+    // Node skips past an unknown option, and a `--` after it replaces what it has collected, so what it reports there
+    // is not the tail of the arguments.
+    if tokens[first].starts_with('-') && tokens[first] != "--" && tokens[first + 1..].iter().any(|token| token == "--")
+    {
         return None;
     }
 

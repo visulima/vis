@@ -1019,12 +1019,23 @@
 ["cache","clean"] => cache clean
 ["cache","clean","--"] => cache clean
 ["cache","clean","--","--help"] => cache clean
+["cache","clean","--cache-dir","x","--frobnicate","y"] => cache clean
+["cache","clean","--cache-dir="] => cache clean
+["cache","clean","--cache-dr","x"] => cache clean
+["cache","clean","--cwd","."] => cache clean
 ["cache","clean","--dry-run"] => cache clean
 ["cache","clean","--dry-run","--dry-run"] => cache clean
+["cache","clean","--dry-run=1"] => cache clean
+["cache","clean","--force","true"] => cache clean
 ["cache","clean","--format","json"] => cache clean
+["cache","clean","--frobnicate"] => cache clean
+["cache","clean","--frobnicate","--"] => cache clean
+["cache","clean","--frobnicate","--debug"] => cache clean
+["cache","clean","--frobnicate","--no-color"] => cache clean
 ["cache","clean","--help"] => surface
 ["cache","clean","--no-color","-h"] => surface
 ["cache","clean","--scope","all"] => cache clean
+["cache","clean","--type"] => cache clean
 ["cache","clean","--type","ai"] => cache clean
 ["cache","clean","--type","bogus"] => cache clean
 ["cache","clean","--type","task","--dry-run"] => cache clean
@@ -1034,6 +1045,8 @@
 ["cache","clean","-h"] => surface
 ["cache","clean","bloom","status"] => cache clean
 ["cache","clean","bloom","status","--help"] => surface
+["cache","clean","extra"] => cache clean
+["cache","clean","extra","--force","1"] => cache clean
 ["cache","clean","list"] => cache clean
 ["cache","clean","status","--help"] => surface
 ["cache","clean","target"] => cache clean
@@ -1086,9 +1099,19 @@
 ["cache","prune"] => cache prune
 ["cache","prune","--"] => cache prune
 ["cache","prune","--","--help"] => cache prune
+["cache","prune","--5"] => cache prune
+["cache","prune","--cache-dir","x","--frobnicate","y"] => cache prune
+["cache","prune","--cache-dir=-x"] => cache prune
+["cache","prune","--cache-dr","x"] => cache prune
+["cache","prune","--cwd","."] => cache prune
 ["cache","prune","--dry-run"] => cache prune
 ["cache","prune","--format","json"] => cache prune
+["cache","prune","--frobnicate"] => cache prune
+["cache","prune","--frobnicate","--"] => cache prune
+["cache","prune","--frobnicate","--debug"] => cache prune
+["cache","prune","--frobnicate","--no-color"] => cache prune
 ["cache","prune","--help"] => surface
+["cache","prune","--keep-last"] => cache prune
 ["cache","prune","--keep-last","-1"] => cache prune
 ["cache","prune","--keep-last","1","--keep-last","2"] => cache prune
 ["cache","prune","--keep-last","1.5"] => cache prune
@@ -1103,6 +1126,7 @@
 ["cache","prune","-h"] => surface
 ["cache","prune","bloom","status"] => cache prune
 ["cache","prune","bloom","status","--help"] => surface
+["cache","prune","extra"] => cache prune
 ["cache","prune","list"] => cache prune
 ["cache","prune","status","--help"] => surface
 ["cache","prune","target"] => cache prune

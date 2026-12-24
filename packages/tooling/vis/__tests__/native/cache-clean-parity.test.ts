@@ -236,6 +236,40 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         });
     });
 
+    /**
+     * The binary parses the arguments with the tree `manifest.json` describes (`native/cli/src/clap_tree`): `cache clean`
+     * takes no positional, so a token it does not declare is Node's error, printed by the binary in Node's words (stderr,
+     * exit 1, nothing on stdout, nothing removed), from the first unknown token to the end of the arguments.
+     */
+    describe("rejected in Node's words", () => {
+        it.each([
+            [["--frobnicate"]],
+            [["--cache-dr", "x"]],
+            [["--dry-ru"]],
+            [["--typ=ai"]],
+            [["--scope", "all"]],
+            [["--scope=all"]],
+            [["--DRY-RUN"]],
+            [["extra"]],
+            [["-x"]],
+            [["-xy"]],
+            [["--dry-run", "extra"]],
+            [["--force", "--frobnicate", "--type", "ai"]],
+            [["--type", "ai", "--frobnicate", "y", "z"]],
+            [["--dry-run", "--"]],
+            [["--", "--dry-run"]],
+            [[""]],
+            [["ünï"]],
+        ])("with the arguments %j", (args: string[]) => {
+            expect.hasAssertions();
+
+            const result = suite.expectParity(full(), args);
+
+            expect(result.status).toBe(1);
+            expect(result.stdout).toBe("");
+        });
+    });
+
     describe("handed to Node", () => {
         it("a task cache at another location than the default", () => {
             expect.hasAssertions();
@@ -328,11 +362,31 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             [["--dry-run", "--dry-run"]],
             [["--force", "--force"]],
             [["--dry-run=true"]],
-            [["--scope", "all"]],
+            [["--dry-run=1"]],
             [["--type", "ai", "--type", "snyk"]],
-            [["extra"]],
             [["--cache-dir"]],
+            [["--cache-dir="]],
+            [["--cache-dir", "-x"]],
+            [["--cache-dir=-x"]],
             [["--no-color"]],
+            [["--frobnicate", "--no-color"]],
+            [["--cwd", "."]],
+            [["--verbose"]],
+            [["--frobnicate", "--debug"]],
+            [["--debug", "--frobnicate"]],
+            [["--force", "--frobnicate", "--force"]],
+            // Node takes the value of a flag it declares (`true`, `false`, `0`, `1`, or one inline) out of the arguments.
+            [["--force", "true"]],
+            [["--force", "false", "--dry-run"]],
+            [["--force", "1", "extra"]],
+            [["extra", "--force", "0"]],
+            [["--frobnicate", "--force=1"]],
+            [["-force", "true"]],
+            [["-force=1"]],
+            // Node skips past an unknown option, and a `--` after it replaces what it has collected.
+            [["--frobnicate", "--"]],
+            [["--frobnicate", "--", "y"]],
+            [["--type", "bogus", "--frobnicate"]],
         ])("with the arguments %j", (args: string[]) => {
             expect.hasAssertions();
 
