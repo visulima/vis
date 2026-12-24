@@ -1984,8 +1984,8 @@ const hookMayRunNatively = (platform, environment, args, cwd, interactive, holds
 
 // Whether `vis hook migrate` can pass the binary's native gate (`parse` and `context` in `hook/migrate.rs`): a unix CI run off a terminal at the root of a pnpm
 // workspace with none of the output settings, and at most one `--dry-run` and one `--hooks-dir` with a plain relative path, in either order and either spelling. The binary re-checks
-// everything, including the husky directory, the repository, `package.json` and the config, and hands to Node, before it writes or starts anything, whatever it does not answer (the
-// prek branch included), so this only skips the extra process for a call it would delegate anyway. Windows stays in Node.
+// everything, including the husky directory, the repository, `package.json` and the config (a prek config is read by the binary's own YAML and TOML readers, which take the plain subset of each and
+// leave the rest to Node), and hands to Node, before it writes or starts anything, whatever it does not answer, so this only skips the extra process for a call it would delegate anyway. Windows stays in Node.
 const hookMigrateShapeIsNative = (flags) => {
     const directories = [];
     let dryRuns = 0;
@@ -2909,7 +2909,7 @@ const NATIVE_SHAPE_GATES = new Map([
     ["graph", ({ args, environment, interactive, platform }) => helpOrNative(args, () => graphMayRunNatively(platform, environment, args, interactive))],
     // `hook list`, `hook validate` (which the binary answers only when it has nothing to report), `hook install` and `hook uninstall` (one checkout, nothing else
     // claiming the hooks; the binary hands the rest to Node before it writes anything); `hook run` is native for every shape (`alwaysNative`) and the other `hook`
-    // subcommands are Node's. `hook add` (`hook/add.rs`) answers its two user mistakes, the notices and the one write of the hook file, and `hook migrate` (`hook/migrate.rs`) the husky branch.
+    // subcommands are Node's. `hook add` (`hook/add.rs`) answers its two user mistakes, the notices and the one write of the hook file, and `hook migrate` (`hook/migrate.rs`, `hook/prek/`) the husky and the prek branch.
     [
         "hook",
         ({ args, cwd, environment, holdsMarker, interactive, platform, subcommand }) => {

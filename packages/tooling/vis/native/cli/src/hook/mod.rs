@@ -48,6 +48,8 @@ pub mod list;
 #[cfg(unix)]
 pub mod migrate;
 #[cfg(unix)]
+mod prek;
+#[cfg(unix)]
 pub mod uninstall;
 #[cfg(unix)]
 pub mod validate;

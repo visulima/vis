@@ -665,10 +665,18 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
     });
 
     describe("outcomes handed to Node", () => {
-        it.each([[".pre-commit-config.yaml"], [".pre-commit-config.yml"], ["prek.toml"]])("a prek configuration (%s) with no husky is the prek branch", (file) => {
+        // The prek branch is answered by the binary's own readers (`hook-migrate-prek-parity.test.ts` holds its corpus); a config the reader
+        // does not take is handed to Node, as this YAML is for TOML.
+        it.each([[".pre-commit-config.yaml"], [".pre-commit-config.yml"]])("a prek configuration (%s) with no husky is the prek branch, which the binary answers", (file) => {
             expect.hasAssertions();
 
-            delegation(workspaceFiles({ [file]: "repos: []\n" }));
+            parity(workspaceFiles({ [file]: "repos: []\n" }));
+        });
+
+        it("a prek.toml the binary's reader does not take is the prek branch of Node", () => {
+            expect.hasAssertions();
+
+            delegation(workspaceFiles({ "prek.toml": "repos: []\n" }));
         });
 
         it.each([["{ not json"], ["null"], ["[]"], ["1.0"], ['{"v":1.5,"scripts":{"prepare":"husky"}}'], ['{"2":"b","scripts":{"prepare":"husky"}}'], ['{"a":1,"a":2}'], ['{"scripts":"husky"}'], ['{"scripts":["husky"]}'], ['{"scripts":{"prepare":"husky && vis hook install"}}'], ['{"scripts":{"a":"vis hook install && husky"}}']])(

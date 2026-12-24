@@ -2690,7 +2690,7 @@
         { "args": ["hook", "migrate", "--hooks-dir=ci/hooks", "--dry-run"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "files": { ".config/husky/pre-commit": "npx lint-staged\n" } },
         { "args": ["hook", "migrate", "--dry-run"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "files": { ".husky/pre-commit": "x\n", "prek.toml": "" }, "note": "husky and prek side by side is a user mistake the binary words itself" },
         { "args": ["hook", "migrate"], "launcher": "native", "binary": "node", "env": { "CI": "1" }, "files": { ".husky/pre-commit": "npx lint-staged\n" }, "note": "the binary asks git about the repository, and this fixture has no git on PATH; the parity suite covers the answered shape" },
-        { "args": ["hook", "migrate", "--dry-run"], "launcher": "native", "binary": "node", "env": { "CI": "1" }, "files": { "prek.toml": "" }, "note": "the prek branch is Node's" },
+        { "args": ["hook", "migrate", "--dry-run"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "files": { "prek.toml": "" }, "note": "an empty prek.toml has no hooks to migrate, a user mistake the binary words itself" },
         { "args": ["hook", "migrate", "--help"], "launcher": "native", "binary": "native" },
         { "args": ["hook", "migrate", "--force"], "launcher": "node", "binary": "node", "env": { "CI": "1" } },
         { "args": ["hook", "migrate", "--quiet"], "launcher": "node", "binary": "node", "env": { "CI": "1" } },
@@ -2995,6 +2995,10 @@
         { "args": ["toolchain", "use", "node@22", "--dry-run"], "launcher": "node", "binary": "node" },
         { "args": ["toolchain", "use", "node@22", "--dry-run"], "launcher": "node", "env": { "CI": "1" }, "platform": "win32" },
         { "args": ["toolchain", "use", "node@22", "--dry-run"], "launcher": "node", "binary": "node", "env": { "CI": "1", "NODE_ENV": "test" } },
-        { "args": ["toolchain", "use", "--help"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } }
+        { "args": ["toolchain", "use", "--help"], "launcher": "native", "binary": "native", "env": { "CI": "1", "COLUMNS": "80" } },
+        { "args": ["hook", "migrate", "--dry-run"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "files": { ".pre-commit-config.yaml": "repos:\n  - repo: local\n    hooks:\n      - id: lint\n        entry: pnpm lint\n        language: system\n" }, "note": "a prek config in the plain subset of YAML is read by the binary's own reader" },
+        { "args": ["hook", "migrate", "--dry-run"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "files": { "prek.toml": "[[repos]]\nrepo = \"local\"\n[[repos.hooks]]\nid = \"lint\"\nentry = \"pnpm lint\"\n" }, "note": "and prek.toml by its TOML reader" },
+        { "args": ["hook", "migrate", "--dry-run"], "launcher": "native", "binary": "node", "env": { "CI": "1" }, "files": { ".pre-commit-config.yaml": "repos:\n  - repo: local\n    hooks:\n      - &anchor\n        id: lint\n        entry: pnpm lint\n" }, "note": "an anchor is outside the subset, which is Node's to read" },
+        { "args": ["hook", "migrate"], "launcher": "native", "binary": "node", "env": { "CI": "1" }, "files": { ".pre-commit-config.yaml": "repos:\n  - repo: local\n    hooks:\n      - id: lint\n        entry: pnpm lint\n" }, "note": "the binary asks git about the repository, and this fixture has no git on PATH; the parity suite covers the answered shape" }
     ]
 }

@@ -4,7 +4,7 @@
 //! directory, writes the dispatcher `vis hook install` writes, copies the user's hooks into the hooks directory, runs
 //! `<package manager> remove husky`, replaces the husky calls of the `package.json` scripts with `vis hook install`
 //! and removes the husky directory. In a CI context it prints plain lines. This module does the same, in the same order,
-//! and prints the same lines. The prek branch (YAML and TOML) is Node's.
+//! and prints the same lines. The prek branch (YAML and TOML) is `prek/`.
 //!
 //! The two mistakes a user can make are `VisUserError`s, which the CLI prints as the message alone on stderr with
 //! exit status 1: a husky directory and a prek config side by side, and neither. Both are answered here, by reading
@@ -64,7 +64,7 @@ use crate::js::{is_js_whitespace, is_truthy, trim};
 use crate::json::{self, Json};
 use crate::migrate::{accessible, document, indent_for, read_text, Declined};
 use crate::node_context::{any_ancestor_has, ci_root_context, DENO_FILES};
-use crate::output::write_streams;
+use crate::output::{write_stdout, write_streams};
 use crate::vis_config::{self, ConfigState};
 use crate::{fs_write, migrate};
 
@@ -72,33 +72,41 @@ use crate::{fs_write, migrate};
 const VIS_HOOK_INSTALL: &str = "vis hook install";
 
 /// What `spawnSync` keeps of a child's output, both streams together (`maxBuffer`): 1 MiB.
-const MAX_BUFFER: usize = 1024 * 1024;
+pub(super) const MAX_BUFFER: usize = 1024 * 1024;
 
 const NO_CONFIGURATION: &str =
     "No husky (.husky/) or prek (.pre-commit-config.yaml / prek.toml) configuration found to migrate.";
 
 /// The text of one run and its exit status.
-struct Reply {
-    stdout: String,
-    stderr: String,
-    code: i32,
+pub(super) struct Reply {
+    pub(super) stdout: String,
+    pub(super) stderr: String,
+    /// What Node prints on stdout after its warnings (the closing line of the migration), so a run that merges the two streams
+    /// sees Node's order.
+    pub(super) tail: String,
+    pub(super) code: i32,
 }
 
 impl Reply {
-    fn said(stdout: String) -> Self {
-        Self { stdout, stderr: String::new(), code: 0 }
+    pub(super) fn said(stdout: String) -> Self {
+        Self { stdout, stderr: String::new(), tail: String::new(), code: 0 }
     }
 
     /// A `VisUserError`: its message alone on stderr.
-    fn refused(message: &str) -> Self {
-        Self { stdout: String::new(), stderr: format!("{message}\n"), code: 1 }
+    pub(super) fn refused(message: &str) -> Self {
+        Self::refused_after(String::new(), message)
+    }
+
+    /// A `VisUserError` thrown after the command printed `stdout`.
+    pub(super) fn refused_after(stdout: String, message: &str) -> Self {
+        Self { stdout, stderr: format!("{message}\n"), tail: String::new(), code: 1 }
     }
 }
 
 /// What the arguments ask for.
-struct Request {
-    directory: String,
-    dry_run: bool,
+pub(super) struct Request {
+    pub(super) directory: String,
+    pub(super) dry_run: bool,
 }
 
 /// `hook migrate [--dry-run] [--hooks-dir <dir>]`, parsed by the tree `manifest.json` describes. Anything the tree does
@@ -145,10 +153,10 @@ fn parse(args: &[String]) -> Result<Request, Declined> {
 }
 
 /// What the run needs to know about where it is.
-struct Context {
-    cwd: PathBuf,
+pub(super) struct Context {
+    pub(super) cwd: PathBuf,
     /// `visConfig?.editorconfig ?? true`.
-    use_editorconfig: bool,
+    pub(super) use_editorconfig: bool,
 }
 
 /// The context of the run, when Node would reach the same answer from the working directory: a unix CI run off a terminal at
@@ -207,7 +215,7 @@ fn detect_husky(cwd: &Path) -> Result<Option<&'static str>, Declined> {
 }
 
 /// A path that is not there, or has a file where a directory should be.
-fn is_missing(error: &io::Error) -> bool {
+pub(super) fn is_missing(error: &io::Error) -> bool {
     matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
 }
 
@@ -310,6 +318,7 @@ fn plan_hooks_path(
     entries: &[(String, String)],
     target: &str,
     arbitrate: bool,
+    unset_when: fn(&str) -> bool,
 ) -> Result<HooksPath, Declined> {
     let in_local: Vec<&str> =
         entries.iter().filter(|(scope, _)| scope == "local").map(|(_, value)| value.as_str()).collect();
@@ -319,7 +328,7 @@ fn plan_hooks_path(
         return Err("a core.hooksPath the `--local` query and the listing read differently");
     }
 
-    let unset = local.starts_with(".husky");
+    let unset = unset_when(local);
     let existing = entries
         .iter()
         .rfind(|(scope, _)| !(unset && scope == "local"))
@@ -340,7 +349,7 @@ fn plan_hooks_path(
 }
 
 /// `access(2)` of `path` for `mode`.
-fn may(path: &Path, mode: libc::c_int) -> bool {
+pub(super) fn may(path: &Path, mode: libc::c_int) -> bool {
     std::ffi::CString::new(path.as_os_str().as_bytes()).is_ok_and(|path| {
         // SAFETY: `path` is a NUL-terminated string that lives through the call.
         unsafe { libc::access(path.as_ptr(), mode) == 0 }
@@ -349,7 +358,11 @@ fn may(path: &Path, mode: libc::c_int) -> bool {
 
 /// Whether the hooks directory and the hooks in it take what Node writes: every directory on the way is a real one (or
 /// not there yet, below one that takes new entries) and a hook already there is a regular file that can be written.
-fn check_target(cwd: &Path, directory: &str, hooks: &[Hook]) -> Result<(), Declined> {
+pub(super) fn check_target<'a>(
+    cwd: &Path,
+    directory: &str,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Result<(), Declined> {
     let mut path = cwd.to_path_buf();
     let mut deepest = cwd.to_path_buf();
     let mut complete = true;
@@ -377,8 +390,8 @@ fn check_target(cwd: &Path, directory: &str, hooks: &[Hook]) -> Result<(), Decli
         return Ok(());
     }
 
-    for hook in hooks {
-        let file = path.join(&hook.name);
+    for name in names {
+        let file = path.join(name);
 
         match fs::symlink_metadata(&file) {
             Ok(metadata) if metadata.is_file() && may(&file, libc::W_OK) => {}
@@ -469,7 +482,7 @@ fn plan_package_json(cwd: &Path, context: &Context, install_command: &str) -> Re
 
 /// What happened to `<package manager> remove husky`.
 #[derive(Debug, PartialEq, Eq)]
-enum Removal {
+pub(super) enum Removal {
     Removed,
     /// It failed; the trimmed text of its stderr, or `None` when there is none to read (it could not be started).
     Failed(Option<String>),
@@ -513,7 +526,7 @@ fn drain(pipe: &mut impl Read, keep: Option<&mut Vec<u8>>, total: &mut usize, li
 /// `spawnSync(program, args, { cwd, encoding: "utf8", stdio: "pipe" })` and what `uninstallHuskyPackage` reads of it.
 /// The child's output is read while it runs, so a full pipe never stops it, and kept up to [`MAX_BUFFER`] bytes: past
 /// that Node ends the child with `SIGTERM`, as this does.
-fn remove_husky_package(program: &str, args: &[&str], cwd: &Path, limit: usize) -> Removal {
+pub(super) fn spawn_captured(program: &str, args: &[&str], cwd: &Path, limit: usize) -> Removal {
     let mut command = Command::new(program);
 
     command
@@ -598,24 +611,25 @@ fn remove_husky_package(program: &str, args: &[&str], cwd: &Path, limit: usize) 
     Removal::Failed(Some(trim(&String::from_utf8_lossy(&kept)).to_owned()))
 }
 
-/// What is decided before the first effect.
-struct Plan {
-    husky: &'static str,
-    directory: String,
-    hooks: Vec<Hook>,
+/// What the repository around the run needs before the hooks directory is written: the line `installHooks` prints when it has
+/// one, the `core.hooksPath` to unset, and the dispatcher to write.
+pub(super) struct Repository {
     /// The line `installHooks` prints (`logger.info(message)`), when it has one.
-    install_note: Option<&'static str>,
+    pub(super) install_note: Option<&'static str>,
     unset_hooks_path: bool,
     dispatch: Option<Dispatch>,
-    manager: &'static str,
 }
 
-/// Reads everything the effects depend on and decides what each of them is.
-fn plan_effects(context: &Context, husky: &'static str, directory: &str, hooks: Vec<Hook>) -> Result<Plan, Declined> {
-    let cwd = &context.cwd;
-
-    if overlaps(directory, husky) || directory.split('/').next() == Some(".git") {
-        return Err("a hooks directory that holds the husky directory, is held by it, or is below .git");
+/// The steps of Node on the repository that the husky and the prek flow share (`core.hooksPath` first, then `installHooks`),
+/// decided without writing anything. `unset_when` is the test each flow makes of the value `core.hooksPath` has before it:
+/// when it holds, Node unsets it.
+pub(super) fn plan_repository(
+    cwd: &Path,
+    directory: &str,
+    unset_when: fn(&str) -> bool,
+) -> Result<Repository, Declined> {
+    if directory.split('/').next() == Some(".git") {
+        return Err("a hooks directory below .git");
     }
 
     if directory == LEGACY_HOOKS_DIRECTORY || fs::symlink_metadata(cwd.join(LEGACY_HOOKS_DIRECTORY)).is_ok() {
@@ -624,20 +638,12 @@ fn plan_effects(context: &Context, husky: &'static str, directory: &str, hooks: 
 
     let target = format!("{directory}/_");
     let hooks_disabled = env::var_os("VIS_GIT_HOOKS").is_some_and(|value| value == "0");
-    let mut plan = Plan {
-        husky,
-        directory: directory.to_owned(),
-        hooks,
-        install_note: None,
-        unset_hooks_path: false,
-        dispatch: None,
-        manager: package_manager(cwd)?,
-    };
+    let mut repository = Repository { install_note: None, unset_hooks_path: false, dispatch: None };
 
     match git(cwd, &["rev-parse", "--show-prefix"]).ok_or("git text that is not ASCII")? {
         Git::Unavailable => return Err("no git"),
         Git::Failed => {
-            plan.install_note =
+            repository.install_note =
                 Some(if hooks_disabled { SKIP_INSTALL } else { ".git directory not found (not a git repository)" });
         }
         Git::Text(prefix) if !prefix.is_empty() => {
@@ -651,20 +657,71 @@ fn plan_effects(context: &Context, husky: &'static str, directory: &str, hooks: 
             };
             let entries =
                 hooks_path_entries(cwd).ok_or("a core.hooksPath git lists in a way this module does not read")?;
-            let hooks_path = plan_hooks_path(&local, &entries, &target, !hooks_disabled)?;
+            let hooks_path = plan_hooks_path(&local, &entries, &target, !hooks_disabled, unset_when)?;
 
-            plan.unset_hooks_path = hooks_path.unset;
+            repository.unset_hooks_path = hooks_path.unset;
 
             if hooks_disabled {
-                plan.install_note = Some(SKIP_INSTALL);
+                repository.install_note = Some(SKIP_INSTALL);
             } else {
-                plan.dispatch =
+                repository.dispatch =
                     Some(plan_dispatch(cwd, directory, &hooks_path.existing).ok_or("a repository Node arbitrates")?);
             }
         }
     }
 
-    check_target(cwd, directory, &plan.hooks)?;
+    Ok(repository)
+}
+
+/// The first two effects of both flows: unset the `core.hooksPath` that is another tool's, then write the dispatcher and
+/// point `core.hooksPath` at it. A failure is a hand-over: both steps are idempotent, so Node's run over what is there ends in
+/// the tree it would have written itself.
+pub(super) fn apply_repository(repository: &Repository, cwd: &Path) -> Result<(), Declined> {
+    if repository.unset_hooks_path {
+        let unset = Command::new("git")
+            .args(["config", "--local", "--unset", "core.hooksPath"])
+            .current_dir(cwd)
+            .stderr(Stdio::null())
+            .status();
+
+        if !unset.is_ok_and(|status| status.success()) {
+            return Err("core.hooksPath could not be unset");
+        }
+    }
+
+    if let Some(dispatch) = &repository.dispatch {
+        apply_dispatch(dispatch, cwd).ok_or("the dispatcher could not be written, which only Node reports")?;
+    }
+
+    Ok(())
+}
+
+/// What is decided before the first effect.
+struct Plan {
+    husky: &'static str,
+    directory: String,
+    hooks: Vec<Hook>,
+    repository: Repository,
+    manager: &'static str,
+}
+
+/// Reads everything the effects depend on and decides what each of them is.
+fn plan_effects(context: &Context, husky: &'static str, directory: &str, hooks: Vec<Hook>) -> Result<Plan, Declined> {
+    let cwd = &context.cwd;
+
+    if overlaps(directory, husky) {
+        return Err("a hooks directory that holds the husky directory or is held by it");
+    }
+
+    let plan = Plan {
+        husky,
+        directory: directory.to_owned(),
+        repository: plan_repository(cwd, directory, |value| value.starts_with(".husky"))?,
+        hooks,
+        manager: package_manager(cwd)?,
+    };
+
+    check_target(cwd, directory, plan.hooks.iter().map(|hook| hook.name.as_str()))?;
 
     let install_command = install_command(directory);
 
@@ -741,7 +798,7 @@ fn install_command(directory: &str) -> String {
     }
 }
 
-fn hooks_count(count: usize) -> String {
+pub(super) fn hooks_count(count: usize) -> String {
     format!("{count} hook{}", if count == 1 { "" } else { "s" })
 }
 
@@ -792,7 +849,7 @@ fn answer(args: &[String]) -> Result<Reply, Declined> {
             )));
         }
         (None, None) => return Ok(Reply::refused(NO_CONFIGURATION)),
-        (None, Some(_)) => return Err("a prek configuration, which Node migrates"),
+        (None, Some(prek)) => return super::prek::answer(&request, &context, prek),
         (Some(husky), None) => husky,
     };
 
@@ -805,21 +862,7 @@ fn answer(args: &[String]) -> Result<Reply, Declined> {
     let plan = plan_effects(&context, husky, &request.directory, hooks)?;
 
     // Every decision is made. The effects are Node's, in Node's order.
-    if plan.unset_hooks_path {
-        let unset = Command::new("git")
-            .args(["config", "--local", "--unset", "core.hooksPath"])
-            .current_dir(cwd)
-            .stderr(Stdio::null())
-            .status();
-
-        if !unset.is_ok_and(|status| status.success()) {
-            return Err("core.hooksPath could not be unset");
-        }
-    }
-
-    if let Some(dispatch) = &plan.dispatch {
-        apply_dispatch(dispatch, cwd).ok_or("the dispatcher could not be written, which only Node reports")?;
-    }
+    apply_repository(&plan.repository, cwd)?;
 
     let mut out = format!("Found husky at {husky}/\n");
 
@@ -827,7 +870,7 @@ fn answer(args: &[String]) -> Result<Reply, Declined> {
         out.push_str("No user-defined hooks found in husky directory.\n");
     }
 
-    if let Some(note) = plan.install_note {
+    if let Some(note) = plan.repository.install_note {
         out.push_str(note);
         out.push('\n');
     }
@@ -857,7 +900,7 @@ fn answer(args: &[String]) -> Result<Reply, Declined> {
     out.push_str(&format!("Removing husky package via {}...\n", plan.manager));
 
     // The point of no return: the manager is started once, and nothing after it is handed over.
-    if let Removal::Failed(stderr) = remove_husky_package(plan.manager, &["remove", "husky"], cwd, MAX_BUFFER) {
+    if let Removal::Failed(stderr) = spawn_captured(plan.manager, &["remove", "husky"], cwd, MAX_BUFFER) {
         out.push_str(&format!(
             "Warning: failed to remove husky via {} ({})\n",
             plan.manager,
@@ -884,6 +927,10 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     match answer(args) {
         Ok(reply) => {
             write_streams("hook migrate", &reply.stdout, &reply.stderr);
+
+            if !reply.tail.is_empty() {
+                write_stdout("hook migrate", "the output", &reply.tail);
+            }
 
             exit(reply.code);
         }
@@ -991,7 +1038,7 @@ mod tests {
     }
 
     fn hooks_path(local: &str, list: &[(&str, &str)], arbitrate: bool) -> Result<HooksPath, Declined> {
-        plan_hooks_path(local, &entries(list), ".vis/hooks/_", arbitrate)
+        plan_hooks_path(local, &entries(list), ".vis/hooks/_", arbitrate, |value| value.starts_with(".husky"))
     }
 
     #[test]
@@ -1203,29 +1250,28 @@ mod tests {
 
     #[test]
     fn the_hooks_directory_takes_what_node_writes_and_nothing_else() {
-        let hook = |name: &str| Hook { name: name.to_owned(), content: String::new() };
         let root = workspace(&[(".vis/hooks/pre-commit", "old")]);
 
-        assert_eq!(check_target(&root, ".vis/hooks", &[hook("pre-commit"), hook("pre-push")]), Ok(()));
-        assert_eq!(check_target(&root, "a/b/c", &[hook("pre-commit")]), Ok(()), "a directory that is not there yet");
+        assert_eq!(check_target(&root, ".vis/hooks", ["pre-commit", "pre-push"]), Ok(()));
+        assert_eq!(check_target(&root, "a/b/c", ["pre-commit"]), Ok(()), "a directory that is not there yet");
 
         fs::create_dir_all(root.join(".vis/hooks/pre-push")).unwrap();
 
-        assert!(check_target(&root, ".vis/hooks", &[hook("pre-push")]).is_err(), "a directory where a hook goes");
+        assert!(check_target(&root, ".vis/hooks", ["pre-push"]).is_err(), "a directory where a hook goes");
 
         let file = workspace(&[(".vis", "a file")]);
 
-        assert!(check_target(&file, ".vis/hooks", &[]).is_err());
+        assert!(check_target(&file, ".vis/hooks", []).is_err());
 
         let linked = workspace(&[("real/x", "")]);
 
         std::os::unix::fs::symlink("real", linked.join(".vis")).unwrap();
 
-        assert!(check_target(&linked, ".vis/hooks", &[]).is_err());
+        assert!(check_target(&linked, ".vis/hooks", []).is_err());
 
         std::os::unix::fs::symlink("nowhere", root.join(".vis/hooks/pre-rebase")).unwrap();
 
-        assert!(check_target(&root, ".vis/hooks", &[hook("pre-rebase")]).is_err(), "a link is written through by Node");
+        assert!(check_target(&root, ".vis/hooks", ["pre-rebase"]).is_err(), "a link is written through by Node");
     }
 
     #[test]
@@ -1244,7 +1290,7 @@ mod tests {
     }
 
     fn removal(script: &str, limit: usize) -> Removal {
-        remove_husky_package("sh", &["-c", script], &env::current_dir().unwrap(), limit)
+        spawn_captured("sh", &["-c", script], &env::current_dir().unwrap(), limit)
     }
 
     #[test]
@@ -1270,7 +1316,7 @@ mod tests {
     fn a_package_manager_that_cannot_be_started_has_no_text() {
         let cwd = env::current_dir().unwrap();
 
-        assert_eq!(remove_husky_package("/nonexistent/pnpm", &[], &cwd, MAX_BUFFER), Removal::Failed(None));
+        assert_eq!(spawn_captured("/nonexistent/pnpm", &[], &cwd, MAX_BUFFER), Removal::Failed(None));
     }
 
     #[test]
@@ -1303,9 +1349,6 @@ mod tests {
         let dir = workspace(&[]);
         let script = "[ \"$CEREBRO_OUTPUT_LEVEL\" = 32 ] && [ \"$VIS_MONOREPO_ROOT\" = \"$PWD\" ] && [ -z \"$(cat)\" ] && exit 0; exit 9";
 
-        assert_eq!(
-            remove_husky_package("sh", &["-c", script], &dir.canonicalize().unwrap(), MAX_BUFFER),
-            Removal::Removed
-        );
+        assert_eq!(spawn_captured("sh", &["-c", script], &dir.canonicalize().unwrap(), MAX_BUFFER), Removal::Removed);
     }
 }
