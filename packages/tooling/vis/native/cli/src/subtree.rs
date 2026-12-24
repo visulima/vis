@@ -1,5 +1,5 @@
 //! What `vis import` and `vis split` share of `src/util/git/subtree.ts`: the check that the workspace root is inside a git
-//! working tree (`assertGitRepo`).
+//! working tree (`assertGitRepo`) and the check that it has no uncommitted change (`assertCleanWorktree`).
 //!
 //! The handler runs `git rev-parse --is-inside-work-tree` in the root and refuses unless it exits 0 and prints `true`. The
 //! command only reads, so the binary runs the very same command in the same directory with the same environment and reaches
@@ -48,6 +48,51 @@ pub(crate) fn inside_work_tree(cwd: &Path) -> Repository {
     }
 }
 
+/// What `git status --porcelain` said.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Worktree {
+    /// It exited 0 and printed nothing (a run of whitespace, which `trim()` empties, reads as nothing).
+    Clean,
+    /// It exited 0 and printed a change.
+    Dirty,
+    /// `git` could not be started, exited non-zero (which is a plain `Error` with a stack in Node, not a user mistake), or
+    /// printed more than the 64 MiB the handler lets a child print.
+    Unavailable,
+}
+
+/// Node lets a child print this much to `spawnSync` before it fails with an error of its own (`GIT_MAX_BUFFER`).
+const GIT_MAX_BUFFER: usize = 64 * 1024 * 1024;
+
+/// Runs the check of `assertCleanWorktree` in `cwd`: the same `git status --porcelain` with the same environment, which
+/// reads the working tree and may refresh the index exactly as it does under Node (the caller hands the run to Node after a
+/// clean verdict, which runs it again).
+pub(crate) fn worktree_state(cwd: &Path) -> Worktree {
+    let Ok(output) = Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return Worktree::Unavailable;
+    };
+
+    if !output.status.success() || output.stdout.len() > GIT_MAX_BUFFER {
+        return Worktree::Unavailable;
+    }
+
+    // `trim()` in Node strips more than ASCII whitespace, but a change always prints its status letters and a path.
+    if output.stdout.iter().all(u8::is_ascii_whitespace) {
+        Worktree::Clean
+    } else {
+        Worktree::Dirty
+    }
+}
+
+/// The message of the `VisUserError` `assertCleanWorktree` throws, with its line end.
+pub(crate) const DIRTY_WORKTREE: &str =
+    "Working tree has uncommitted changes. Commit or stash them before running this command.\n";
+
 /// The message of the `VisUserError` `assertGitRepo` throws, with its line end.
 pub(crate) fn not_a_repository(cwd: &str) -> String {
     format!("Not a git repository: {cwd}. Run inside a git working tree.\n")
@@ -60,6 +105,17 @@ mod tests {
     #[test]
     fn the_message_names_the_directory() {
         assert_eq!(not_a_repository("/ws"), "Not a git repository: /ws. Run inside a git working tree.\n");
+    }
+
+    #[test]
+    fn the_dirty_message_ends_with_a_line_end() {
+        assert!(DIRTY_WORKTREE.starts_with("Working tree has uncommitted changes."));
+        assert!(DIRTY_WORKTREE.ends_with("running this command.\n"));
+    }
+
+    #[test]
+    fn a_directory_that_does_not_exist_cannot_be_asked_for_its_state() {
+        assert_eq!(worktree_state(Path::new("/nonexistent-vis-subtree-dir")), Worktree::Unavailable);
     }
 
     #[test]

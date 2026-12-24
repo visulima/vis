@@ -2663,11 +2663,13 @@ const dockerScaffoldMayRunNatively = (platform, environment, args, interactive) 
     platform !== "win32" && !interactive && inCi(environment) && !nodeWarnsAboutColour(environment) && outputSettingsAreDefault(environment) && colourIsDecidable(environment, args);
 
 // Whether `vis import` can pass the binary's native gate (`parse` and `plan` in `import.rs`): a unix CI run off a terminal with none of the output
-// settings, and the `--dry-run` shape only, which prints the planned `git subtree add` and changes nothing: `--dry-run`, `--squash` and `--no-register`
+// settings, and `--dry-run` (which prints the planned `git subtree add` and changes nothing), `--squash` and `--no-register`
 // at most once each with no value, `--prefix`/`-p`, `--ref`/`-r` and `--message`/`-m` at most once each (as one flag or its alias, `--name value`
 // or `--name=value` and the alias with a separate value only) with a value that is not empty and does not start with a dash, and at most one
 // positional source. The binary re-checks everything, including the workspace root, the config, git and the target, so this only skips the
-// extra process for a call it would delegate anyway. A run without `--dry-run` pulls the repository in and stays in Node, and so does Windows.
+// extra process for a call it would delegate anyway. A run without `--dry-run` pulls the repository in, which stays in Node (the binary hands it over
+// before it writes anything); the binary answers only what the handler refuses before it starts git (no source, no prefix, no repository, a target
+// that exists, a dirty tree). Windows stays in Node.
 const IMPORT_FLAG_SLOTS = new Map([
     ["--message", "message"],
     ["--prefix", "prefix"],
@@ -2739,7 +2741,7 @@ const importShapeIsNative = (flags) => {
         }
     }
 
-    return seen.has("--dry-run");
+    return true;
 };
 
 const importMayRunNatively = (platform, environment, args, interactive) => {
@@ -3013,7 +3015,7 @@ const NATIVE_SHAPE_GATES = new Map([
     ["ignore", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => ignoreMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     // The self-uninstall: `--yes`, or nothing to remove.
     ["implode", ({ args, environment, interactive, platform }) => helpOrNative(args, () => implodeMayRunNatively(platform, environment, args, interactive))],
-    // The `--dry-run` plan (`import.rs`); an import itself runs `git subtree add` and is Node's.
+    // The `--dry-run` plan and what an import refuses before git (`import.rs`); the import itself runs `git subtree add` and is Node's.
     ["import", ({ args, environment, interactive, platform }) => helpOrNative(args, () => importMayRunNatively(platform, environment, args, interactive))],
     // The registry view, typed `info` or `view`.
     ["info", ({ args, environment, interactive, platform }) => helpOrNative(args, () => infoMayRunNatively(platform, environment, args, interactive))],

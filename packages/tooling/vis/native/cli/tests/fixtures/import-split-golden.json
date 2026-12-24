@@ -1,0 +1,344 @@
+{
+    "$comment": "What the Node CLI does for the mistakes `vis import` and `vis split` report before they start git, and the one directory a refused `split --remove` leaves behind; captured by scripts/capture-import-split-golden.mjs, checked against the native binary by native/cli/tests/import_split_golden.rs. `files` are written under the workspace (`<BASE>/w`), `base_files` and `dirs_base` beside it, `dirty` after the one commit of `files`; `git: false` leaves the workspace without a repository. `expected` is the capture: status, stdout and stderr (`<BASE>` for the directory of the case) and the tree it ended in (every file and directory but `.git`, with its mode).",
+    "cases": [
+        {
+            "name": "import: no source",
+            "command": "import",
+            "args": [],
+            "expected": {
+                "status": 1,
+                "stderr": "Missing <source>. Pass a git repository URL or local path to import.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "import: no prefix",
+            "command": "import",
+            "args": [
+                "../up"
+            ],
+            "expected": {
+                "status": 1,
+                "stderr": "Missing --prefix <dir>. Pass the target directory in the monorepo (e.g. packages/tooling/foo).\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "import: no source with a prefix",
+            "command": "import",
+            "args": [
+                "--prefix",
+                "packages/foo"
+            ],
+            "expected": {
+                "status": 1,
+                "stderr": "Missing <source>. Pass a git repository URL or local path to import.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "import: neither, naming the source first",
+            "command": "import",
+            "args": [
+                "--squash"
+            ],
+            "expected": {
+                "status": 1,
+                "stderr": "Missing <source>. Pass a git repository URL or local path to import.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "import: not a repository",
+            "command": "import",
+            "args": [
+                "../up",
+                "--prefix",
+                "packages/foo"
+            ],
+            "git": false,
+            "expected": {
+                "status": 1,
+                "stderr": "Not a git repository: <BASE>/w. Run inside a git working tree.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "import: no source outside a repository",
+            "command": "import",
+            "args": [
+                "--prefix",
+                "packages/foo"
+            ],
+            "git": false,
+            "expected": {
+                "status": 1,
+                "stderr": "Missing <source>. Pass a git repository URL or local path to import.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "import: target exists",
+            "command": "import",
+            "args": [
+                "../up",
+                "--prefix",
+                "packages/app"
+            ],
+            "expected": {
+                "status": 1,
+                "stderr": "Target \"packages/app\" already exists. git subtree add requires a non-existent prefix.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "import: target exists, spelled with ./ and a slash",
+            "command": "import",
+            "args": [
+                "../up",
+                "--prefix",
+                "./packages/app/"
+            ],
+            "expected": {
+                "status": 1,
+                "stderr": "Target \"packages/app\" already exists. git subtree add requires a non-existent prefix.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "import: target exists outside a repository",
+            "command": "import",
+            "args": [
+                "../up",
+                "--prefix",
+                "packages/app"
+            ],
+            "git": false,
+            "expected": {
+                "status": 1,
+                "stderr": "Not a git repository: <BASE>/w. Run inside a git working tree.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "import: a modified file",
+            "command": "import",
+            "args": [
+                "../up",
+                "--prefix",
+                "packages/foo"
+            ],
+            "dirty": {
+                "packages/app/package.json": "{\"name\":\"@s/app\",\"changed\":true}\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "Working tree has uncommitted changes. Commit or stash them before running this command.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070222c226368616e676564223a747275657d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "import: an untracked file",
+            "command": "import",
+            "args": [
+                "../up",
+                "--prefix",
+                "packages/foo"
+            ],
+            "dirty": {
+                "notes.txt": "x\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "Working tree has uncommitted changes. Commit or stash them before running this command.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/notes.txt": "file 644 780a",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "import: every option, a dirty tree",
+            "command": "import",
+            "args": [
+                "../up",
+                "-p",
+                "libs/foo",
+                "-r",
+                "v1",
+                "-m",
+                "msg",
+                "--squash",
+                "--no-register"
+            ],
+            "dirty": {
+                "notes.txt": "x\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "Working tree has uncommitted changes. Commit or stash them before running this command.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/notes.txt": "file 644 780a",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        },
+        {
+            "name": "import: the target is checked before the tree",
+            "command": "import",
+            "args": [
+                "../up",
+                "--prefix",
+                "packages/app"
+            ],
+            "dirty": {
+                "notes.txt": "x\n"
+            },
+            "expected": {
+                "status": 1,
+                "stderr": "Target \"packages/app\" already exists. git subtree add requires a non-existent prefix.\n",
+                "stdout": "",
+                "tree": {
+                    "w": "dir 755",
+                    "w/notes.txt": "file 644 780a",
+                    "w/package.json": "file 644 7b0a2020226e616d65223a2022726f6f74222c0a20202270726976617465223a20747275650a7d0a",
+                    "w/packages": "dir 755",
+                    "w/pnpm-lock.yaml": "file 644 6c6f636b66696c6556657273696f6e3a20390a",
+                    "w/pnpm-workspace.yaml": "file 644 7061636b616765733a0a20202d20227061636b616765732f2a220a",
+                    "w/packages/app": "dir 755",
+                    "w/packages/lib": "dir 755",
+                    "w/packages/app/package.json": "file 644 7b226e616d65223a2240732f617070227d0a",
+                    "w/packages/lib/package.json": "file 644 7b226e616d65223a226c6962227d0a"
+                }
+            }
+        }
+    ]
+}

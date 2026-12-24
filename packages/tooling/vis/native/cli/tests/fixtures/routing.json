@@ -2498,7 +2498,7 @@
         { "args": ["import", "x", "--prefix", "p", "--dry-run"], "launcher": "native", "binary": "node", "env": { "CI": "1" }, "git": "inside", "files": { "vis.config.ts": "export default { ...process.env.X };\n" }, "note": "the launcher does not read the config; the binary hands over a config it cannot read as data" },
         { "args": ["import", "--help"], "launcher": "native", "binary": "native" },
         { "args": ["import", "x", "--prefix", "p", "--dry-run", "--help"], "launcher": "native", "binary": "native" },
-        { "args": ["import", "x", "--prefix", "p"], "launcher": "node", "binary": "node", "env": { "CI": "1" }, "git": "inside", "note": "without --dry-run the import runs git subtree add, which only Node does" },
+        { "args": ["import", "x", "--prefix", "p"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "git": "inside", "note": "without --dry-run the import runs git subtree add, which only Node does; the binary answers what is refused before it, here a tree the stub git reports as changed" },
         { "args": ["import", "x", "--prefix", "p", "--dry-run"], "launcher": "node", "binary": "node", "git": "inside" },
         { "args": ["import", "x", "--prefix", "p", "--dry-run"], "launcher": "node", "env": { "CI": "1" }, "interactive": true },
         { "args": ["import", "x", "--prefix", "p", "--dry-run"], "launcher": "node", "env": { "CI": "1" }, "platform": "win32" },
@@ -3150,6 +3150,20 @@
         { "args": ["replay", "--frobnicate"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80", "FORCE_COLOR": "1", "NO_COLOR": "1" } },
         { "args": ["replay", "--frobnicate"], "launcher": "node", "binary": "node", "env": { "COLUMNS": "80" } },
         { "args": ["replay", "--frobnicate"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "interactive": true },
-        { "args": ["replay", "--frobnicate", "--no-color"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "note": "a colour flag is Node's: bin.ts turns it into NO_COLOR" }
+        { "args": ["replay", "--frobnicate", "--no-color"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "note": "a colour flag is Node's: bin.ts turns it into NO_COLOR" },
+        { "args": ["import", "x", "--prefix", "p"], "launcher": "native", "binary": "node", "env": { "CI": "1" }, "git": "clean", "note": "a clean tree is imported into: git subtree add and the registration are Node's, handed over before anything is written" },
+        { "args": ["import", "x", "--prefix", "p", "--squash", "-m", "msg", "-r", "v1", "--no-register"], "launcher": "native", "binary": "node", "env": { "CI": "1" }, "git": "clean" },
+        { "args": ["import", "x", "--prefix", "p"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "git": "inside", "note": "a tree the stub git reports as changed: the refusal comes before git subtree add" },
+        { "args": ["import", "--prefix", "p"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "git": "clean", "note": "no source: refused before git is asked about the tree" },
+        { "args": ["import", "x"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "git": "clean", "note": "no prefix" },
+        { "args": ["import"], "launcher": "native", "binary": "native", "env": { "CI": "1" } },
+        { "args": ["import", "x", "--prefix", "p"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "git": "outside", "note": "not a working tree" },
+        { "args": ["import", "x", "--prefix", "packages/a"], "launcher": "native", "binary": "native", "env": { "CI": "1" }, "git": "clean", "note": "the target exists" },
+        { "args": ["import", "x", "--prefix", "p"], "launcher": "native", "binary": "node", "env": { "CI": "1" }, "note": "no git on the PATH of this fixture" },
+        { "args": ["import", "x", "--prefix", "p", "--squash", "false"], "launcher": "node", "binary": "node", "env": { "CI": "1" }, "git": "inside", "note": "a word a flag without a value may take as its own" },
+        { "args": ["import", "x", "--prefix", "p", "--squash", "--squash"], "launcher": "node", "binary": "node", "env": { "CI": "1" }, "git": "inside" },
+        { "args": ["import", "x", "--prefix", "p"], "launcher": "node", "binary": "node", "env": { "CI": "1", "DEBUG": "1" }, "git": "inside" },
+        { "args": ["import", "x", "--prefix", "p"], "launcher": "node", "env": { "CI": "1" }, "platform": "win32" },
+        { "args": ["import", "x", "--prefix", "p"], "launcher": "node", "env": { "CI": "1" }, "interactive": true }
     ]
 }

@@ -1,14 +1,20 @@
-//! `vis import <source> --prefix <dir> --dry-run [--ref <ref>] [-m <message>] [--squash] [--no-register]` — the native
+//! `vis import <source> --prefix <dir> [--dry-run] [--ref <ref>] [-m <message>] [--squash] [--no-register]` — the native
 //! fast path.
 //!
 //! The Node handler (`src/commands/import/handler.ts`) checks the arguments and the target, and for `--dry-run` prints the
 //! `git subtree add` line it would run, plus the registration line, through the plain `logger` of the toolbox (info to
 //! stdout, no header, the text as it is). It changes nothing and runs no mutating git command in that shape, so this
-//! module answers only that shape: a run without `--dry-run` goes to Node, which pulls the repository in.
+//! module answers it in full.
+//!
+//! A run without `--dry-run` merges the history of the source in with `git subtree add` (a commit carrying the clock and the
+//! identity of the user's git configuration, and possibly the network) and then edits the workspace config, so the binary
+//! answers it only up to the point where the handler would start git: the mistakes below, and a working tree with
+//! uncommitted changes, which the handler refuses with `git status --porcelain` before it imports. A run that gets past
+//! them, a clean tree, goes to Node before anything is written.
 //!
 //! The mistakes a user can make are `VisUserError`s, which Node prints as the message alone on stderr with exit status 1.
 //! They are answered here in the order the handler checks them: a missing `<source>`, a missing `--prefix`, a root that is
-//! not inside a git working tree (see [`crate::subtree`]) and a target that exists.
+//! not inside a git working tree (see [`crate::subtree`]), a target that exists and, without `--dry-run`, a dirty tree.
 //!
 //! The run is worked out before anything is printed, and goes to Node, whenever one of these holds:
 //!
@@ -27,11 +33,12 @@ use std::process::exit;
 use crate::cache::flags::{split, take_value};
 use crate::docker::{docker_context, plain_relative};
 use crate::output::{node_may_cut_short, write_streams};
-use crate::subtree::{inside_work_tree, not_a_repository, Repository};
+use crate::subtree::{inside_work_tree, not_a_repository, worktree_state, Repository, Worktree, DIRTY_WORKTREE};
 
 /// What the arguments ask for.
 #[derive(Default)]
 struct Request<'a> {
+    dry_run: bool,
     source: Option<&'a str>,
     prefix: Option<&'a str>,
     reference: Option<&'a str>,
@@ -48,12 +55,11 @@ fn is_boolean_word(word: &str) -> bool {
         .any(|known| word.eq_ignore_ascii_case(known))
 }
 
-/// The flags of [`Request`], or `None` for any other shape: a missing `--dry-run`, a flag given twice (Node keeps the last
+/// The flags of [`Request`], or `None` for any other shape: a flag given twice (Node keeps the last
 /// value, and a boolean given twice may be read as a count), a flag or alias form this does not read, an empty
 /// positional, a second positional.
 fn parse(args: &[String]) -> Option<Request<'_>> {
     let mut request = Request::default();
-    let mut dry_run = false;
     let mut after_boolean = false;
     let mut tokens = args.iter().skip(1);
 
@@ -62,7 +68,7 @@ fn parse(args: &[String]) -> Option<Request<'_>> {
         let follows_boolean = std::mem::replace(&mut after_boolean, false);
 
         match (name, inline) {
-            ("--dry-run", None) if !dry_run => (dry_run, after_boolean) = (true, true),
+            ("--dry-run", None) if !request.dry_run => (request.dry_run, after_boolean) = (true, true),
             ("--squash", None) if !request.squash => (request.squash, after_boolean) = (true, true),
             ("--no-register", None) if !request.no_register => (request.no_register, after_boolean) = (true, true),
             ("--prefix", _) | ("-p", None) => take_value(&mut request.prefix, inline, &mut tokens)?,
@@ -76,7 +82,7 @@ fn parse(args: &[String]) -> Option<Request<'_>> {
         }
     }
 
-    dry_run.then_some(request)
+    Some(request)
 }
 
 /// What the run prints, decided before anything is printed.
@@ -142,6 +148,14 @@ fn plan(args: &[String]) -> Option<Plan> {
         )));
     }
 
+    // Past this point the handler starts git: a clean tree is imported into, which is Node's to do.
+    if !request.dry_run {
+        return match worktree_state(&root) {
+            Worktree::Dirty => Some(Plan::failed(DIRTY_WORKTREE.to_owned())),
+            Worktree::Clean | Worktree::Unavailable => None,
+        };
+    }
+
     let squash = if request.squash { " --squash" } else { "" };
     let message = request.message.map_or_else(String::new, |message| format!(" -m \"{message}\""));
     let reference = request.reference.unwrap_or("HEAD");
@@ -163,7 +177,7 @@ fn plan(args: &[String]) -> Option<Plan> {
     Some(Plan { stdout, stderr: String::new(), exit_code: 0 })
 }
 
-/// Answers `vis import --dry-run` natively or hands the whole invocation to Node.
+/// Answers `vis import` natively as far as it is read-only, or hands the whole invocation to Node.
 pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
     let Some(plan) = plan(args) else {
         crate::process::delegate_because(
@@ -208,10 +222,12 @@ mod tests {
     }
 
     #[test]
-    fn a_run_without_a_dry_run_is_nodes() {
-        assert!(parse(&words(&["src", "--prefix", "p"])).is_none());
-        assert!(parse(&words(&[])).is_none());
-        assert!(parse(&words(&["--dry-run"])).is_some());
+    fn a_run_without_a_dry_run_is_read_too() {
+        let owned = words(&["src", "--prefix", "p"]);
+
+        assert!(parse(&owned).is_some_and(|request| !request.dry_run));
+        assert!(parse(&words(&[])).is_some_and(|request| !request.dry_run && request.source.is_none()));
+        assert!(parse(&words(&["--dry-run"])).is_some_and(|request| request.dry_run));
     }
 
     #[test]

@@ -456,13 +456,10 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         });
     });
 
-    describe("leaves the import itself to Node", () => {
+    describe("leaves the import itself to Node (see import-split-real-parity.test.ts for what a real run is refused before git)", () => {
         it.each([
             ["an import", ["src", "--prefix", "packages/foo"]],
             ["an import with every option", ["src", "--prefix", "packages/foo", "--squash", "-m", "x", "-r", "main", "--no-register"]],
-            ["an import with no prefix", ["src"]],
-            ["an import with no source", ["--prefix", "packages/foo"]],
-            ["a bare import", []],
         ])("for %s: no dry run, no native answer", (_name, args) => {
             expect.hasAssertions();
 

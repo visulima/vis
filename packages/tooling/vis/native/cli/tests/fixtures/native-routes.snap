@@ -2358,6 +2358,7 @@
 ["import","--format","json"] => import
 ["import","--help"] => surface
 ["import","--no-color","-h"] => surface
+["import","--prefix","p"] => import
 ["import","--prefix","p","--squash","true","--dry-run"] => import
 ["import","--prefix=p/","--ref=v1","--message=hi","x","--dry-run"] => import
 ["import","--version"] => import
@@ -2371,6 +2372,7 @@
 ["import","target","--help"] => surface
 ["import","target","other"] => import
 ["import","true","--prefix","p","--dry-run"] => import
+["import","x"] => import
 ["import","x","--dry-run"] => import
 ["import","x","--prefix"] => import
 ["import","x","--prefix","--dry-run"] => import
@@ -2394,7 +2396,11 @@
 ["import","x","--prefix","p","--dry-run","-m","a","--message","b"] => import
 ["import","x","--prefix","p","--dry-run=false"] => import
 ["import","x","--prefix","p","--prefix","q","--dry-run"] => import
+["import","x","--prefix","p","--squash","--squash"] => import
+["import","x","--prefix","p","--squash","-m","msg","-r","v1","--no-register"] => import
+["import","x","--prefix","p","--squash","false"] => import
 ["import","x","--prefix","p","-p","q","--dry-run"] => import
+["import","x","--prefix","packages/a"] => import
 ["import","x","--prefix=","--dry-run"] => import
 ["import","x","-p","p","-r","v1","-m","a b","--squash","--dry-run"] => import
 ["import","x","-p=p","--dry-run"] => import

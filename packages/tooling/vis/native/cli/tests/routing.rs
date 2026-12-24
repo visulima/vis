@@ -73,6 +73,9 @@ enum GitStub {
     Inside,
     /// `fatal: not a git repository`, exit 128.
     Outside,
+    /// A working tree with no change: `true` for the working-tree question and nothing for `status --porcelain`. Any other
+    /// call of the `Inside` stub prints `true`, which reads as a change.
+    Clean,
 }
 
 /// A JS-only workspace that the gated commands (`list`, `clean`) accept; a case's `files` come on top.
@@ -116,7 +119,7 @@ fn stub_package_managers(directory: &Path) -> std::path::PathBuf {
     stubs
 }
 
-/// A directory holding a `git` that only answers the working-tree question.
+/// A directory holding a `git` that only answers the working-tree question (and, for `Clean`, the status one).
 fn stub_git(directory: &Path, answer: GitStub) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
 
@@ -124,6 +127,7 @@ fn stub_git(directory: &Path, answer: GitStub) -> std::path::PathBuf {
     let script = match answer {
         GitStub::Inside => "#!/bin/sh\necho true\n",
         GitStub::Outside => "#!/bin/sh\necho 'fatal: not a git repository' >&2\nexit 128\n",
+        GitStub::Clean => "#!/bin/sh\ncase \"$1\" in\n  status) exit 0 ;;\nesac\necho true\n",
     };
 
     fs::create_dir_all(&stub).expect("create stub git directory");
