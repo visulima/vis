@@ -539,3 +539,31 @@ fn the_suggestion_rule_is_cerebros() {
     );
     assert_eq!(suggest::unknown_tokens(&words(&["--zzz"]), &names).unwrap(), "Found unknown option \"--zzz\"");
 }
+
+#[test]
+fn a_variadic_positional_takes_every_word_before_the_first_unknown_token() {
+    // `create` declares one positional, but cerebro hands the template and the project name over as one list.
+    let Outcome::Parsed(parsed) = parse_variadic(&["create"], &words(&["vis:library", "--no-agent", "my-lib"])) else {
+        panic!("two words and a flag parse");
+    };
+
+    assert_eq!(parsed.positionals("template"), ["vis:library", "my-lib"]);
+    assert_eq!(parsed.passed(), ["no-agent", "positional:template"]);
+    assert!(parsed.flag("no-agent"));
+
+    // The tree of the manifest takes one word, and the second is one more token for the handler.
+    assert!(matches!(parse(&["create"], &words(&["vis:library", "my-lib"])), Outcome::Passthrough));
+
+    // The words after a token the command does not know are Node's `rawUnknown`: a hand-over either way.
+    assert!(matches!(
+        parse_variadic(&["create"], &words(&["vis:library", "--dry-run", "my-lib"])),
+        Outcome::Passthrough
+    ));
+    assert!(matches!(parse_variadic(&["nope"], &words(&["a"])), Outcome::Decline));
+
+    // No word given at all.
+    let Outcome::Parsed(parsed) = parse_variadic(&["create"], &words(&["--list"])) else { panic!("a flag parses") };
+
+    assert!(parsed.positionals("template").is_empty());
+    assert!(parsed.flag("list"));
+}

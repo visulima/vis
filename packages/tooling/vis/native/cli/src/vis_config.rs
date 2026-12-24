@@ -219,7 +219,7 @@ const INERT_RUN_KEYS: [(&str, Shape); 21] = [
 ];
 
 /// Whether every key of the literal `config` is one that cannot change an all-hit `run`, with the shape it must have.
-fn is_inert_for_cached_run(config: &Map<String, Value>) -> bool {
+pub(crate) fn is_inert_for_cached_run(config: &Map<String, Value>) -> bool {
     config.iter().all(|(key, value)| INERT_RUN_KEYS.iter().any(|(name, shape)| key == name && shape.holds(value)))
 }
 
