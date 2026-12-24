@@ -159,6 +159,7 @@ mod toolchain_status;
 mod toolchain_use;
 #[cfg(unix)]
 mod toolchain_write;
+mod tty;
 mod typosquat;
 mod update;
 mod version_command;

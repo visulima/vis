@@ -96,6 +96,11 @@ oxc_span = "=0.154.0"
 memchr = { version = "2", default-features = false, features = [ "std" ] }
 # Terminal width for help layout (the tty size, like the Node CLI's own lookup).
 terminal_size = "0.4"
+# `src/tty/`: the inline spinner and y/N prompt that prove the live-view dependency (an inline viewport, no
+# screen takeover). `ratatui` brings the widgets and the crossterm backend; the raw-mode and key-event calls go through
+# its `ratatui::crossterm` re-export, so they cannot drift to a second crossterm (which would keep its own raw-mode
+# state). The backend asks crossterm for its default features whatever is set here, so none are trimmed.
+ratatui = { version = "0.30", default-features = false, features = [ "crossterm" ] }
 # `src/http/`: the blocking HTTPS client (rustls + ring + the bundled Mozilla roots, gzip). Default features
 # are off so no second TLS stack or unused codec links; it is built lazily and never touched by `--version`.
 ureq = { version = "3.5", default-features = false, features = [
