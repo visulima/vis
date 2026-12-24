@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { LOCKFILES } from "../../scripts/docker-scaffold-prune-corpus";
 import { SHORT_COLOUR_ENVIRONMENTS } from "./colour-environments";
 import type { Fixture, Side } from "./destructive-parity-harness";
 import { DestructiveSuite, tree } from "./destructive-parity-harness";
@@ -16,8 +18,13 @@ import { binary, nodeEntry } from "./workspace-parity-harness";
  * state left on disk: every path with its type, mode and content (see `destructive-parity-harness.ts`). A run the binary declines
  * must hand the call to Node before it prints, clears or writes anything: the declined run leaves the tree exactly as it was.
  *
- * The binary answers `--no-prune-lockfile` and a root with no lockfile; pruning a lockfile is Node's.
+ * The binary copies the lockfiles verbatim with `--no-prune-lockfile`, and without it prunes a pnpm lockfile it reads in full
+ * (`native/cli/src/docker_lockfile.rs`: a reader of the plain subset of YAML a lockfile is written in, and a writer of what
+ * `@visulima/yaml` stringifies), logging the line Node logs. Any other lockfile to prune, and a pnpm lockfile outside the subset, is
+ * Node's. A root with no lockfile has no native root. The golden corpus of the pruner itself is `docker-scaffold-prune-corpus.test.ts`.
  */
+
+const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 const suite = new DestructiveSuite(["docker", "scaffold"]);
 
@@ -26,6 +33,117 @@ const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 const pkg = (name: string, deps: Record<string, string> = {}, extra: Record<string, unknown> = {}): string => json({ dependencies: deps, name, ...extra });
 
 const OUT = ".vis/docker";
+
+/** The lockfile of `graph()`: app uses lib and react, lib uses util and lodash, util uses nothing, other is on its own. */
+const LOCKFILE = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+overrides:
+  lodash@<=4.17.23: ^4.18.1
+
+importers:
+
+  .:
+    devDependencies:
+      typescript:
+        specifier: ^5.4.0
+        version: 5.4.5
+
+  packages/app:
+    dependencies:
+      lib:
+        specifier: workspace:*
+        version: link:../lib
+      react-dom:
+        specifier: ^18.3.0
+        version: 18.3.1(react@18.3.1)
+    optionalDependencies:
+      fsevents:
+        specifier: ^2.3.3
+        version: 2.3.3
+
+  packages/lib:
+    dependencies:
+      lodash:
+        specifier: ^4.17.21
+        version: 4.17.21
+    devDependencies:
+      util:
+        specifier: workspace:*
+        version: link:../util
+
+  packages/other:
+    dependencies:
+      left-pad:
+        specifier: 1.3.0
+        version: 1.3.0
+
+  packages/util: {}
+
+packages:
+
+  fsevents@2.3.3:
+    resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHLS+8Q/HDAvh7mjZLKQ9wZMJ8H3zT0g5kv0wbyV1v1x50Dl2aA==}
+    engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
+    os: [darwin]
+
+  left-pad@1.3.0:
+    resolution: {integrity: sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQGinBN9yTQT3bFlCBy/aVx2HrNcqQGsdot8ghrjyrvMCoEA==}
+    deprecated: use String.prototype.padStart()
+
+  lodash@4.17.21:
+    resolution: {integrity: sha512-v2kDEe57lecTulaDIuNTPy3Ry4gLGJ6Z1O3vE1krgXZNrsQ+LFTGHVxVjcXPs17LhbZVGedAJv8XZ1tvj5FvSg==}
+
+  loose-envify@1.4.0:
+    resolution: {integrity: sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==}
+    hasBin: true
+
+  react-dom@18.3.1:
+    resolution: {integrity: sha512-5m4nQKp+rZRb09LNH59GM4BxTh9251/ylbKIbpe7TpGxfJ+9kv6BLkLBXIjjspbgbnIBNqlI23tRnTWT0snUIw==}
+    peerDependencies:
+      react: ^18.3.1
+
+  react@18.3.1:
+    resolution: {integrity: sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWc3dNd2kMnTP9qYNxiOGp8A==}
+    engines: {node: '>=0.10.0'}
+
+  typescript@5.4.5:
+    resolution: {integrity: sha512-vcI4UpRgg81oIRUFwR0WSIHKt11nJ7SUA7SUFvOiEfi0qAQlsJ34zS5ulzWqiL8H1mzHdLuUBgfHBB88G/U2+Q==}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
+snapshots:
+
+  fsevents@2.3.3:
+    optional: true
+
+  left-pad@1.3.0: {}
+
+  lodash@4.17.21: {}
+
+  loose-envify@1.4.0:
+    dependencies:
+      js-tokens: 4.0.0
+
+  js-tokens@4.0.0: {}
+
+  react-dom@18.3.1(react@18.3.1):
+    dependencies:
+      loose-envify: 1.4.0
+      react: 18.3.1
+
+  react@18.3.1:
+    dependencies:
+      loose-envify: 1.4.0
+
+  typescript@5.4.5: {}
+`;
+
+/** A lockfile the reader does not take (a comment), which Node prunes. */
+const COMMENTED = `# written by hand\n${LOCKFILE}`;
 
 /** A workspace where app depends on lib, lib has util as a devDependency, and nothing reaches `other`. */
 const graph = (extra: Fixture["workspace"] = {}): Fixture => {
@@ -233,6 +351,124 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             native(graph({ "yarn.lock": "# yarn\n" }), ["--focus=lib", ...KEEP]);
         });
 
+        it("prunes the pnpm lockfile to the importers of the focus closure and logs the line Node logs", () => {
+            expect.hasAssertions();
+
+            const fixture = graph({ "pnpm-lock.yaml": LOCKFILE });
+            const result = native(fixture, ["--focus=app"]);
+
+            expect(result.stdout).toMatch(/^pnpm-lock\.yaml: kept \d+\/\d+ packages and 4 importers \(dropped \d+ packages, 1 importers\)\nScaffolded 3 project\(s\) into /);
+
+            native(fixture, ["--focus=lib"]);
+            native(fixture, ["--focus=other"]);
+            native(fixture, ["--focus=util"]);
+            native(fixture, ["--focus=app,other"]);
+            native(fixture, ["--focus=app", "--include-sources", "--out=ctx"]);
+            native(fixture, ["--focus=app"], {}, { cwd: "packages/lib" });
+        });
+
+        it("prunes the lockfile a bare workspace has", () => {
+            expect.hasAssertions();
+
+            native(graph(), ["--focus=app"]);
+            native(graph(), ["--focus=other", "--include-sources"]);
+        });
+
+        it("writes the pruned lockfile with the mode the umask leaves, whatever the mode of the lockfile", () => {
+            expect.hasAssertions();
+
+            for (const mode of [0o600, 0o640, 0o755, 0o444]) {
+                native(graph({ "pnpm-lock.yaml": LOCKFILE }), ["--focus=app"], {}, {
+                    prepare: (side) => {
+                        chmodSync(join(side.root, "pnpm-lock.yaml"), mode);
+                    },
+                });
+            }
+        });
+
+        it("replaces the lockfile an earlier scaffold left", () => {
+            expect.hasAssertions();
+
+            native(graph({ [`${OUT}/workspace/pnpm-lock.yaml`]: "old\n", [`${OUT}/workspace/yarn.lock`]: "old\n", "pnpm-lock.yaml": LOCKFILE }), ["--focus=lib"]);
+        });
+
+        it("prunes the lockfile shapes of the other versions pnpm wrote", () => {
+            expect.hasAssertions();
+
+            const peers = "lockfileVersion: '6.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n\n  packages/app:\n    dependencies:\n      a:\n        specifier: ^1.0.0\n        version: 1.0.0(b@2.0.0)\n\npackages:\n\n  /a@1.0.0(b@2.0.0):\n    resolution: {integrity: sha512-aa}\n    peerDependencies:\n      b: ^2.0.0\n    dependencies:\n      b: 2.0.0\n    dev: false\n\n  /b@2.0.0:\n    resolution: {integrity: sha512-bb}\n    dev: false\n\n  /c@3.0.0:\n    resolution: {integrity: sha512-cc}\n    dev: false\n";
+            const old = "lockfileVersion: 5.4\n\nimporters:\n\n  .:\n    specifiers:\n      a: ^1.0.0\n    dependencies:\n      a: 1.0.0\n\n  packages/app:\n    specifiers:\n      b: ^1.0.0\n    dependencies:\n      b: 1.0.0\n\npackages:\n\n  /a/1.0.0:\n    resolution: {integrity: sha512-aa}\n    dev: false\n";
+
+            native(graph({ "pnpm-lock.yaml": peers }), ["--focus=app"]);
+            native(graph({ "pnpm-lock.yaml": old }), ["--focus=app"]);
+            native(graph({ "pnpm-lock.yaml": "lockfileVersion: 9\n\nimporters:\n\n  .: {}\n" }), ["--focus=app"]);
+            native(graph({ "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" }), ["--focus=app"]);
+        });
+
+        it("prunes a lockfile whose keys, values and sections are in every spelling pnpm writes", () => {
+            expect.hasAssertions();
+
+            const spellings = LOCKFILE.replace(
+                "overrides:\n  lodash@<=4.17.23: ^4.18.1\n",
+                "overrides:\n  '@a/b': '>=1.0.0 <2.0.0'\n  \"c\": 'it''s'\n  d: 'true'\n  e: ''\n  f: '1.0'\n  g: a:b\n  h: ^1 || ^2\n  lodash@<=4.17.23: ^4.18.1\n\ncatalogs:\n  default:\n    react:\n      specifier: ^18.3.0\n      version: 18.3.1\n\npatchedDependencies:\n  foo@1.0.0:\n    hash: abcdef\n    path: patches/foo@1.0.0.patch\n\npnpmfileChecksum: sha256-abc\n\nignoredOptionalDependencies:\n  - fsevents\n",
+            );
+
+            native(graph({ "pnpm-lock.yaml": spellings }), ["--focus=app"]);
+            native(graph({ "pnpm-lock.yaml": spellings }), ["--focus=other"]);
+        });
+
+        it("prunes a lockfile of the benchmark workspace, which pnpm wrote", () => {
+            expect.hasAssertions();
+
+            const lockfile = readFileSync(join(packageRoot, "__bench__", "cli", "fixtures", "monorepo", "pnpm-lock.yaml"), "utf8");
+            const fixture: Fixture = {
+                workspace: {
+                    "packages/api/package.json": pkg("api", { shared: "workspace:*" }),
+                    "packages/shared/package.json": pkg("shared"),
+                    "packages/web/package.json": pkg("web", { shared: "workspace:*" }),
+                    "pnpm-lock.yaml": lockfile,
+                },
+            };
+
+            native(fixture, ["--focus=api"]);
+            native(fixture, ["--focus=web"]);
+            native(fixture, ["--focus=shared"]);
+            native(fixture, ["--focus=api,web"]);
+        });
+
+        it("prunes a slice of this repository's lockfile, which holds catalogs, overrides and peer suffixes of hundreds of characters", () => {
+            expect.hasAssertions();
+
+            const slice = readFileSync(join(packageRoot, "native", "cli", "tests", "fixtures", "docker-scaffold-prune", "workspace-slice.yaml"), "utf8");
+            const fixture: Fixture = {
+                workspace: {
+                    "packages/terminal/tui/npm/darwin-arm64/package.json": pkg("tui-darwin-arm64"),
+                    "packages/tooling/vis/dashboard/package.json": pkg("dashboard", { xxh3: "workspace:*" }),
+                    "pnpm-lock.yaml": slice,
+                    "pnpm-workspace.yaml": 'packages:\n  - "packages/tooling/vis/dashboard"\n  - "packages/terminal/tui/npm/*"\n  - "shared/*"\n',
+                    "shared/xxh3/package.json": pkg("xxh3"),
+                },
+            };
+
+            native(fixture, ["--focus=dashboard"]);
+            native(fixture, ["--focus=xxh3"]);
+            native(fixture, ["--focus=tui-darwin-arm64"]);
+        });
+
+        it("prunes a lockfile with explicit keys of more than 1024 characters, which pnpm writes for a long peer suffix", () => {
+            expect.hasAssertions();
+
+            const fixture: Fixture = {
+                workspace: {
+                    "apps/web/package.json": pkg("web", { react: "^18.3.0" }),
+                    "pnpm-lock.yaml": LOCKFILES.long,
+                    "pnpm-workspace.yaml": 'packages:\n  - "packages/*"\n  - "apps/*"\n',
+                },
+            };
+
+            native(fixture, ["--focus=web"]);
+            native(fixture, ["--focus=app"]);
+        });
+
         it("keeps the mode of every file it copies", () => {
             expect.hasAssertions();
 
@@ -337,15 +573,52 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
     });
 
     describe("handed to Node, before anything is cleared or written", () => {
-        it("with a lockfile to prune", () => {
+        it("with a lockfile to prune that the binary does not read", () => {
             expect.hasAssertions();
 
-            decline(graph(), ["--focus=app"]);
-            decline(graph(), ["--focus=app", "--include-sources"]);
             decline(graph(), ["--focus=app", "--prune-lockfile"]);
 
+            // Another package manager's lockfile has a pruner of its own, and it prunes next to the pnpm one.
             for (const lockfile of ["bun.lock", "bun.lockb", "npm-shrinkwrap.json", "package-lock.json", "yarn.lock"]) {
                 decline(graph({ [lockfile]: "{}\n" }), ["--focus=app"]);
+                decline(graph({ [lockfile]: "{}\n", "pnpm-lock.yaml": LOCKFILE }), ["--focus=app", "--include-sources"]);
+            }
+        });
+
+        it("with a pnpm lockfile that is outside the subset the reader takes, or that Node fails on", () => {
+            expect.hasAssertions();
+
+            const base = LOCKFILE;
+            const shapes: Record<string, Buffer | string> = {
+                "a bad indentation": base.replace("importers:\n", " x: 1\nimporters:\n"),
+                "a block scalar": base.replace("excludeLinksFromLockfile: false", "excludeLinksFromLockfile: |\n    false"),
+                "a byte order mark": `\uFEFF${base}`,
+                "a character that is not ASCII": base.replace("overrides:\n", "overrides:\n  café: a\n"),
+                "a comment": COMMENTED,
+                "a document marker": `---\n${LOCKFILE}`,
+                "a duplicate key": base.replace("autoInstallPeers: true", "autoInstallPeers: true\n  autoInstallPeers: false"),
+                "a flow mapping over two lines": base.replace("{integrity: sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQGinBN9yTQT3bFlCBy/aVx2HrNcqQGsdot8ghrjyrvMCoEA==}", "{integrity:\n      sha512-XI5}"),
+                "a key that is an array index": base.replace("lodash@<=4.17.23: ^4.18.1", "'1': a\n  lodash@<=4.17.23: ^4.18.1"),
+                "a merge key": base.replace("lodash@<=4.17.23: ^4.18.1", "<<: a"),
+                "an anchor": base.replace("autoInstallPeers: true", "autoInstallPeers: &x true"),
+                "an empty file": "",
+                "a null": base.replace("excludeLinksFromLockfile: false", "excludeLinksFromLockfile:"),
+                "a number as a version": base.replace("lockfileVersion: '9.0'", "lockfileVersion: 9.0"),
+                "an unterminated quote": base.replace("lockfileVersion: '9.0'", "lockfileVersion: '9.0"),
+                "a tab": base.replace("  autoInstallPeers: true", "\tautoInstallPeers: true"),
+                "a tilde": base.replace("excludeLinksFromLockfile: false", "excludeLinksFromLockfile: ~"),
+                "a version that is a number": base.replace("version: 4.17.21", "version: 4"),
+                "bytes that are not UTF-8": Buffer.concat([Buffer.from(base), Buffer.from([0xFF, 0xFE, 0x0A])]),
+                "carriage returns": base.replaceAll("\n", "\r\n"),
+                "no version": base.replace("lockfileVersion: '9.0'\n", ""),
+                "text that is not YAML": "{{{\n",
+                "two documents": `---\n${LOCKFILE}\n---\n${LOCKFILE}`,
+            };
+
+            for (const [name, content] of Object.entries(shapes)) {
+                expect(() => {
+                    decline(graph({ "pnpm-lock.yaml": content }), ["--focus=app"]);
+                }, name).not.toThrow();
             }
         });
 
@@ -564,7 +837,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             // The tree of an earlier scaffold is as it was when the binary declines.
             decline(graph({ [`${OUT}/sources/old.txt`]: "old", [`${OUT}/vis-docker-manifest.json`]: "old\n", [`${OUT}/workspace/old.txt`]: "old" }), ["--focus=nope", ...KEEP]);
-            decline(graph({ [`${OUT}/sources/old.txt`]: "old", [`${OUT}/vis-docker-manifest.json`]: "old\n", [`${OUT}/workspace/old.txt`]: "old" }), ["--focus=app"]);
+            decline(graph({ [`${OUT}/sources/old.txt`]: "old", [`${OUT}/vis-docker-manifest.json`]: "old\n", [`${OUT}/workspace/old.txt`]: "old", "pnpm-lock.yaml": COMMENTED }), ["--focus=app"]);
         });
     });
 

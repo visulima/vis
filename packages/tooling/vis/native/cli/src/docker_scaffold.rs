@@ -1,4 +1,4 @@
-//! `vis docker scaffold --focus <names> [--out <dir>] [--include-sources] --no-prune-lockfile` — the native fast path.
+//! `vis docker scaffold --focus <names> [--out <dir>] [--include-sources] [--no-prune-lockfile]` — the native fast path.
 //!
 //! The Node handler (`scaffoldExecute` in `src/commands/docker/handler.ts`, with `scaffoldDockerContext` in
 //! `src/util/docker.ts`) clears `<out>/workspace` and `<out>/sources`, copies the root manifests, the `package.json`
@@ -6,17 +6,20 @@
 //! focus project, writes `<out>/vis-docker-manifest.json` and prints two lines. This module writes the same tree and
 //! prints the same lines.
 //!
-//! Pruning a lockfile is Node's (a pruner per package manager), so a lockfile is only ever copied verbatim, which is
-//! what `--no-prune-lockfile` asks for. Without that flag the run is the binary's only when the root holds none of the
-//! lockfiles the pruners know. The root the binary finds is the one with a `pnpm-lock.yaml` (see
-//! [`crate::node_context::monorepo_root`]), so that case cannot arise today: a root without any lockfile has no native
-//! root and goes to Node whole, and the check stays so that a wider root search cannot start pruning here by accident.
+//! With `--no-prune-lockfile` every lockfile is copied verbatim. Without it Node prunes each lockfile it finds, one pruner
+//! per package manager, and the binary answers the run only when the root holds no lockfile but a `pnpm-lock.yaml` that
+//! [`crate::docker_lockfile`] reads, prunes and writes as Node does (it logs a line for the lockfile before the two lines
+//! below). The root the binary finds is the one with a `pnpm-lock.yaml` (see [`crate::node_context::monorepo_root`]), so a
+//! root without any lockfile has no native root and goes to Node whole, and any other lockfile next to the pnpm one is
+//! Node's, because its pruner is.
 //!
 //! The whole run is worked out before anything is removed or written, and goes to Node, before it prints or touches the
 //! disk, whenever one of these holds:
 //!
 //! - the arguments are anything but `--focus`, `--out`, `--include-sources` and `--no-prune-lockfile`, each at most once,
 //!   with plain values (an unknown option or word is Node's error, printed here in Node's words as `vis list` does);
+//! - the lockfile to prune is not a plain UTF-8 file in the subset [`crate::docker_lockfile`] reads, or is one Node's pruner
+//!   fails on (it then logs the failure and copies the file);
 //! - the context is not the one the other read-only commands answer, or the workspace is not one [`crate::graph`]
 //!   reads (a config or a non-JavaScript project that changes the projects, a pattern it does not reproduce);
 //! - `--focus` names no project, or one that does not exist (Node fails with a stack trace);
@@ -42,6 +45,7 @@ use std::process::exit;
 
 use crate::clap_tree::{self, Outcome};
 use crate::docker::{docker_context, plain_relative, plain_value, Context};
+use crate::docker_lockfile;
 use crate::graph::{project_graph_vetted_with_manifests, project_graph_with_manifests, ProjectGraph};
 use crate::output::write_streams;
 use crate::removal::{may_modify, removable_directory};
@@ -66,7 +70,8 @@ const ROOT_MANIFEST_FILES: [&str; 9] = [
     "vis.config.cjs",
 ];
 
-/// The lockfiles a pruner exists for (`LOCKFILE_FILES`): with pruning on, one of them present is Node's.
+/// The lockfiles a pruner exists for (`LOCKFILE_FILES`): with pruning on, one of them present is Node's, but for the pnpm one,
+/// which [`crate::docker_lockfile`] prunes.
 const LOCKFILES: [&str; 6] =
     ["bun.lock", "bun.lockb", "npm-shrinkwrap.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"];
 
@@ -209,6 +214,8 @@ struct Plan {
     directories: Vec<PathBuf>,
     /// The files to copy, source and destination, whose parent directories are in `directories`.
     files: Vec<(PathBuf, PathBuf)>,
+    /// The lockfile as pruned, with the place it is written to: Node writes it in place of the copy.
+    pruned: Option<(PathBuf, String)>,
     manifest: String,
     stdout: String,
 }
@@ -424,12 +431,36 @@ fn plan(args: &[String]) -> Option<Result<Plan, String>> {
         }
     }
 
+    let mut pruned = None;
+    let mut notice = String::new();
+
     for lockfile in LOCKFILES {
         let source = root.join(lockfile);
+        let exists = fs::symlink_metadata(&source).is_ok();
 
-        // Pruning is Node's, and so is a lockfile that only exists as a link.
-        if fs::symlink_metadata(&source).is_ok() && request.prune_lockfile {
-            return None;
+        if exists && request.prune_lockfile {
+            // The other pruners are Node's, and so is a lockfile that only exists as a link.
+            if lockfile != "pnpm-lock.yaml" || !copyable_file(&source)? {
+                return None;
+            }
+
+            let text = String::from_utf8(fs::read(&source).ok()?).ok()?;
+            let roots: Vec<&str> = projects
+                .iter()
+                .map(|name| graph.projects.get(name).map(|project| project.directory.as_str()))
+                .collect::<Option<_>>()?;
+
+            // The importers of the closure are matched as the text Node holds, which is the plain path of each project.
+            if !roots.iter().all(|directory| directory.is_empty() || plain_relative(directory) == Some(directory)) {
+                return None;
+            }
+
+            let result = docker_lockfile::prune(&text, &roots)?;
+
+            notice = format!("{}\n", result.message);
+            pruned = Some((workspace_dir.join(lockfile), result.content));
+
+            continue;
         }
 
         if copyable_file(&source)? {
@@ -461,10 +492,13 @@ fn plan(args: &[String]) -> Option<Result<Plan, String>> {
     // `JSON.stringify(value, null, 2)` and the newline `writeFileSync` is given.
     let manifest =
         format!("{}\n", serde_json::to_string_pretty(&serde_json::json!({ "focus": focus, "projects": sorted })).ok()?);
-    let stdout =
-        format!("Scaffolded {} project(s) into {shown}\nFocus closure: {}\n", projects.len(), sorted.join(", "));
+    let stdout = format!(
+        "{notice}Scaffolded {} project(s) into {shown}\nFocus closure: {}\n",
+        projects.len(),
+        sorted.join(", ")
+    );
 
-    Some(Ok(Plan { out_dir, directories, files, manifest, stdout }))
+    Some(Ok(Plan { out_dir, directories, files, pruned, manifest, stdout }))
 }
 
 /// Writes the scaffold; an error is a write Node must report.
@@ -484,6 +518,11 @@ fn write(plan: &Plan) -> io::Result<()> {
     for (source, destination) in &plan.files {
         // The mode of the source is the mode of the copy, as `cpSync` leaves it.
         fs::copy(source, destination)?;
+    }
+
+    // `writeFileSync` leaves the mode the umask allows.
+    if let Some((destination, content)) = &plan.pruned {
+        fs::write(destination, content)?;
     }
 
     // `@visulima/fs` stages the write in a sibling and renames it over the target.

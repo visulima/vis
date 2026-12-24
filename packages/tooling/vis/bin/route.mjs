@@ -2659,7 +2659,7 @@ const createMayRunNatively = (platform, environment, args, cwd, interactive, hol
 // Whether `vis docker scaffold` can pass the binary's native gate (`plan` in `docker_scaffold.rs`). Any argument list may: the binary parses
 // them with the tree `manifest.json` describes, answers `--focus` (and `--out`, `--include-sources`, `--no-prune-lockfile`) once each, prints
 // Node's error for an option or word the command does not declare, and hands every other shape back to Node before it prints or writes
-// anything (a lockfile to prune, a focus that is no project, a source tree it does not copy as Node does, a global option). It leaves out what
+// anything (a lockfile to prune that is not a plain pnpm one, a focus that is no project, a source tree it does not copy as Node does, a global option). It leaves out what
 // the binary cannot decide: a terminal, a run outside CI, the output settings, and a colour flag among the arguments (`bin.ts` turns it into
 // `NO_COLOR`), which only Node reads. Windows stays in Node.
 const dockerScaffoldMayRunNatively = (platform, environment, args, interactive) =>
@@ -2976,7 +2976,7 @@ const NATIVE_SHAPE_GATES = new Map([
     // The dependency-policy lints: the selectors, `--quiet` and `--format`.
     ["deps", ({ args, cwd, environment, holdsMarker, interactive, platform }) => helpOrNative(args, () => depsMayRunNatively(platform, environment, args, cwd, interactive, holdsMarker))],
     ["dlx", ({ args, environment, platform }) => helpOrNative(args, () => dlxMayRunNatively(platform, environment, args))],
-    // `docker init` (the Dockerfile template), `docker prune`, `docker lint` (which runs `hadolint` and prints its report) and `docker scaffold` (`--no-prune-lockfile`; pruning a lockfile is Node's).
+    // `docker init` (the Dockerfile template), `docker prune`, `docker lint` (which runs `hadolint` and prints its report) and `docker scaffold` (the lockfile is copied with `--no-prune-lockfile` and pruned when it is a plain pnpm one; any other pruner is Node's).
     [
         "docker",
         ({ args, environment, interactive, platform, subcommand }) => {
