@@ -206,7 +206,7 @@ export const createBackup = async (cwd: string, gitDirectory: string): Promise<B
 };
 
 /** Does this ref still resolve to this commit? */
-const refPointsAt = async (cwd: string, ref: string, sha: string): Promise<boolean> => {
+export const refPointsAt = async (cwd: string, ref: string, sha: string): Promise<boolean> => {
     const { exitCode, stdout } = await git(["rev-parse", "--verify", "--quiet", ref], { cwd, lenient: true });
 
     return exitCode === 0 && stdout.trim() === sha;

@@ -15,6 +15,8 @@ const KILL_SETTLE_MS = 250;
 export interface TaskProcessGroupsOptions {
     /** Grace between the polite signal and `SIGKILL`. Defaults to {@link GROUP_KILL_GRACE_MS}. */
     readonly graceMs?: number;
+    /** Called with the group id of every task as it is spawned, where tasks have groups of their own (not on Windows). */
+    readonly onTrack?: (pid: number) => void;
     /** Platform to act for. Defaults to `process.platform`; tests set it to exercise the Windows branch. */
     readonly platform?: NodeJS.Platform;
     /** Runs `taskkill` with the given arguments. Defaults to a synchronous spawn. */
@@ -76,6 +78,8 @@ export class TaskProcessGroups {
 
     readonly #graceMs: number;
 
+    readonly #onTrack: ((pid: number) => void) | undefined;
+
     readonly #platform: NodeJS.Platform;
 
     #sealSignal: NodeJS.Signals | undefined;
@@ -86,6 +90,7 @@ export class TaskProcessGroups {
 
     public constructor(options: TaskProcessGroupsOptions = {}) {
         this.#graceMs = options.graceMs ?? GROUP_KILL_GRACE_MS;
+        this.#onTrack = options.onTrack;
         this.#platform = options.platform ?? process.platform;
         this.#taskkill = options.taskkill ?? defaultTaskkill;
     }
@@ -106,6 +111,10 @@ export class TaskProcessGroups {
      */
     public track(pid: number): void {
         this.#entries.add(pid);
+
+        if (this.usesProcessGroups) {
+            this.#onTrack?.(pid);
+        }
 
         if (this.#sealSignal !== undefined) {
             // eslint-disable-next-line no-void -- awaited by whoever calls `terminateAll` next; it never rejects

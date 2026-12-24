@@ -43,6 +43,11 @@ impl Git {
         Self { cwd: cwd.to_owned(), search: search.to_owned() }
     }
 
+    /// The working tree root every command runs from.
+    pub(super) fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
     /// Runs `git args`, feeding `input` to its standard input; `None` when it cannot be started.
     pub(super) fn run(&self, args: &[&str], input: Option<&[u8]>) -> Option<Output> {
         self.run_with(args, input, &[])
@@ -520,7 +525,7 @@ pub(super) fn describe_backup(backup: &Backup) -> String {
 
 /// `readBackupTrees`: the trees a backup holds: the working tree it was taken from, and the index (the second parent's
 /// tree).
-fn backup_trees(git: &Git, sha: &str) -> Result<Trees, Failure> {
+pub(super) fn backup_trees(git: &Git, sha: &str) -> Result<Trees, Failure> {
     let worktree = git.out(&["rev-parse", &format!("{sha}^{{tree}}")])?;
     let index = git.out(&["rev-parse", &format!("{sha}^2^{{tree}}")])?;
 

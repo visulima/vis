@@ -32,8 +32,12 @@
 //!
 //! A run that makes a backup also records itself in a state file of the git directory ([`state`]), before it changes
 //! anything, and removes it together with the backup ref. A run that was killed leaves it behind, and the next run that
-//! holds the lock reports it with the text Node prints (and does nothing else about it: no file is restored). The
-//! binary hides no unstaged hunk, so what it records as hidden is always empty.
+//! holds the lock recovers it ([`recover`]) and reports it with the text Node prints: the unstaged changes the dead run
+//! took out of a file are put back when the file still holds exactly what the run left, a file that differs is only
+//! reported, and the backup is deleted after two clean looks in two runs. The binary hides no unstaged hunk, so what it
+//! records as hidden is always empty; a leftover of Node's whose hunks would have to be put back into a file this run
+//! stages (or, for a run on a range, into any file) goes to Node untouched, as the binary reads the repository before it
+//! recovers anything, and the hunks would leave a partially staged file it does not answer.
 //!
 //! A SIGINT, SIGTERM or SIGHUP cancels the run as it does in Node ([`cancel`]): the warning line, the signal sent to the
 //! whole process group of every task, then the usual failure path (the rollback of `--revert`, the cleanup and the
@@ -52,11 +56,12 @@ mod args;
 mod cancel;
 mod git;
 mod glob;
+mod recover;
 mod render;
 mod state;
 mod tasks;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::env;
 use std::ffi::OsString;
@@ -297,6 +302,15 @@ fn prepare(args: &[String], why: &mut Handover) -> Option<Plan> {
         return None;
     }
 
+    // Recovering a leftover that hid a staged file's unstaged hunks would make the file partially staged again, which
+    // this path declines, and a range is read from the working tree that the recovery changes: Node recovers such a
+    // leftover before it reads anything, and the binary has written nothing yet.
+    let scope = options.diff.is_none().then_some(staged.as_slice());
+
+    if lock.is_some() && recover::restores_before_reading(&git, &git_directory, scope) {
+        return None;
+    }
+
     // Node hides the unstaged part of a partially staged file before the tasks run, and warns when it makes no backup
     // (`--no-stash`, or a `--diff` run) next to one.
     let makes_backup = !options.no_stash && options.diff.is_none();
@@ -379,8 +393,10 @@ struct Run<'a> {
     renderer: Renderer,
     /// The backup, while it exists.
     backup: Option<Backup>,
-    /// The recovery state this run wrote, until it is removed together with the backup.
-    state_path: Option<PathBuf>,
+    /// The recovery state this run wrote and where, until it is removed together with the backup.
+    recorded: RefCell<Option<(PathBuf, State)>>,
+    /// Whether the warning about a task process group that could not be recorded was given.
+    group_warning: Cell<bool>,
     revert_applied: bool,
     /// Whether the warning about a signal has been printed.
     warned: Cell<bool>,
@@ -420,7 +436,7 @@ impl Run<'_> {
     /// cannot be written the run goes on with one warning and without it, because the backup ref protects the user's
     /// changes either way and a commit is never refused for this. This path hides no hunk, so none is listed as hidden.
     fn record_state(&mut self, backup: &Backup) {
-        let attempt = (|| -> Result<PathBuf, String> {
+        let attempt = (|| -> Result<(PathBuf, State), String> {
             let unstaged = self
                 .git
                 .checked(&["diff", "--name-only", "--no-relative", "-z"], None)
@@ -435,26 +451,27 @@ impl Run<'_> {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(0));
 
-            state::write(
-                &self.plan.git_directory,
-                &State {
-                    backup_commit: backup.sha.clone(),
-                    backup_ref: backup.reference.clone(),
-                    foreign_index: backup.foreign_index,
-                    hide_all: false,
-                    hidden_paths: Vec::new(),
-                    index_tree: backup.index_tree.clone(),
-                    pid: i64::from(std::process::id()),
-                    started_at,
-                    unborn: backup.unborn,
-                    unstaged_paths,
-                },
-            )
-            .map_err(|error| error.to_string())
+            let state = State {
+                backup_commit: backup.sha.clone(),
+                backup_ref: backup.reference.clone(),
+                clean_looks: 0,
+                foreign_index: backup.foreign_index,
+                hide_all: false,
+                hidden_paths: Vec::new(),
+                index_tree: backup.index_tree.clone(),
+                pid: i64::from(std::process::id()),
+                restored_paths: Vec::new(),
+                started_at,
+                task_groups: Vec::new(),
+                unborn: backup.unborn,
+                unstaged_paths,
+            };
+
+            state::write(&self.plan.git_directory, &state).map(|path| (path, state)).map_err(|error| error.to_string())
         })();
 
         match attempt {
-            Ok(path) => self.state_path = Some(path),
+            Ok(recorded) => *self.recorded.borrow_mut() = Some(recorded),
             Err(detail) => self.renderer.warn(&format!(
                 "Cannot record the recovery state in {} ({detail}); continuing without it.",
                 self.plan.git_directory.display()
@@ -462,10 +479,29 @@ impl Run<'_> {
         }
     }
 
+    /// Records the process group of a task in the state file, the moment the task is spawned: a run that is killed
+    /// leaves its tasks running, and the next run waits for the groups before it puts anything back. Fails open, with
+    /// one warning.
+    fn record_group(&self, group: i32) {
+        let mut recorded = self.recorded.borrow_mut();
+        let Some((path, state)) = recorded.as_mut() else { return };
+
+        state.task_groups.push(i64::from(group));
+
+        // The group stays in memory when the write fails, so that the next write carries it.
+        if let Err(error) = state::write_to(path, state) {
+            if !self.group_warning.replace(true) {
+                self.renderer.warn(&format!(
+                    "Cannot record a task process group in the recovery state ({error}); continuing without it."
+                ));
+            }
+        }
+    }
+
     /// Deletes the state file and the backup ref, and forgets the backup. The file goes first: a run that dies between
     /// the two leaves a ref without a record (what it always was), never a record that points at a ref that is gone.
     fn drop_backup(&mut self, backup: &Backup) -> Result<(), Failure> {
-        if let Some(path) = self.state_path.take() {
+        if let Some((path, _)) = self.recorded.take() {
             if let Err(error) = state::remove(&path) {
                 self.renderer.warn(&format!(
                     "Cannot remove the recovery state {} ({error}); the next run will report it. Delete it with: rm {}",
@@ -519,7 +555,10 @@ impl Run<'_> {
 
                 self.renderer.command_start(&task.title);
 
-                let outcome = tasks::run(&task.words, &pattern.files, &self.plan.cwd, &self.plan.search, &observe);
+                let outcome =
+                    tasks::run(&task.words, &pattern.files, &self.plan.cwd, &self.plan.search, &observe, &|group| {
+                        self.record_group(group);
+                    });
 
                 // A command the cancel reached counts as skipped, not failed: the cause is the signal, and the
                 // command's own exit status says nothing.
@@ -613,9 +652,28 @@ impl Run<'_> {
 
         if success || git::backup_is_restored(&self.git, &self.plan.git_directory, &backup)? {
             self.drop_backup(&backup)?;
+        } else {
+            self.finish_record();
         }
 
         Ok(())
+    }
+
+    /// A run that ends normally and keeps its backup leaves a record that tells the truth about the run: its tasks are
+    /// gone (their group ids may be reused). The hunks it hid, if it hid any, are back, so the next run does not take
+    /// them for a killed run's. Fails open, with a warning.
+    fn finish_record(&self) {
+        let mut recorded = self.recorded.borrow_mut();
+        let Some((path, state)) = recorded.as_mut() else { return };
+
+        state.task_groups.clear();
+
+        if let Err(error) = state::write_to(path, state) {
+            self.renderer.warn(&format!(
+                "Cannot update the recovery state {} ({error}); the next run will take it for one of a run that was killed.",
+                path.display()
+            ));
+        }
     }
 }
 
@@ -628,7 +686,8 @@ fn execute(plan: &Plan) -> i32 {
         git: Git::new(&plan.cwd, &plan.search),
         renderer,
         backup: None,
-        state_path: None,
+        recorded: RefCell::new(None),
+        group_warning: Cell::new(false),
         revert_applied: false,
         warned: Cell::new(false),
     };
@@ -643,8 +702,41 @@ fn execute(plan: &Plan) -> i32 {
     if holds_lock {
         match state::find_leftovers(&plan.git_directory) {
             Ok(leftovers) => {
+                // What the leftovers say about each other: a task process of any of them still writing, or a leftover
+                // whose paths are not known, holds every restore back.
+                let living: Vec<Vec<i64>> = leftovers
+                    .iter()
+                    .map(|leftover| match &leftover.content {
+                        state::Content::State(state) => recover::living_groups(state),
+                        _ => Vec::new(),
+                    })
+                    .collect();
+                let mut blocked_by: Vec<i64> = living.iter().flatten().copied().collect();
+                let blocked_records: Vec<String> = leftovers
+                    .iter()
+                    .zip(&living)
+                    .filter(|(_, groups)| !groups.is_empty())
+                    .map(|(leftover, _)| leftover.path.clone())
+                    .collect();
+
+                blocked_by.sort_unstable();
+                blocked_by.dedup();
+
+                let block_all = leftovers.iter().any(|leftover| match &leftover.content {
+                    state::Content::State(state) => state.hide_all,
+                    _ => true,
+                });
+                let mut context = recover::Context { block_all, blocked_by, blocked_records, claimed: HashSet::new() };
+
                 for leftover in &leftovers {
-                    run.renderer.warn(&state::describe_leftover(leftover));
+                    let report = recover::report(&run.git, &plan.git_directory, leftover, &context);
+
+                    run.renderer.warn(&report);
+
+                    // The newest leftover goes first: what it hid is not for an older one to put back.
+                    if let state::Content::State(state) = &leftover.content {
+                        context.claimed.extend(state.hidden_paths.iter().cloned());
+                    }
                 }
             }
             Err(error) => run
@@ -654,7 +746,9 @@ fn execute(plan: &Plan) -> i32 {
     }
 
     // From the first change on (the backup), a signal cancels the run and does not end it half done. Before it the
-    // run has changed nothing, and the default action is the right one.
+    // run has changed nothing of its own, and the default action is the right one. The recovery above is the one thing
+    // that writes: every file it replaces is replaced whole (renamed over), so a signal there leaves at worst a file
+    // `<name>.vis-staged-restore-*` next to its target and a record that the next run recovers.
     cancel::install();
 
     // `prepare()`: the backup comes first, and is the first thing that changes anything.

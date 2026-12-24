@@ -92,6 +92,12 @@ export class GitWorkflow {
     /** True once `applyModifications()` has refreshed the index after the tasks: from then on the tree differs from the backup on purpose. */
     private modificationsApplied = false;
 
+    /** What the state file holds, kept to rewrite it when a task group is added. */
+    private recorded: RecoveryState | null = null;
+
+    /** True once a warning about the task groups that could not be recorded was handed out. */
+    private groupWarningGiven = false;
+
     /** True once a `revert()` has begun writing. A cut-off rollback may already have put the unstaged deltas back. */
     private rollbackStarted = false;
 
@@ -116,6 +122,9 @@ export class GitWorkflow {
 
     /** Sha of the hide-all push stash (if `--hide-all` is set), tracked separately from the backup (a private ref, not a stash entry). */
     private hideAllStashSha: string | null = null;
+
+    /** True once the hide-all stash was applied and dropped again. */
+    private hideAllPopped = false;
 
     /** Paths that were `git add -N`'d (intent-to-add) — removed from the index before stashing, restored after. */
     private intentToAddPaths: string[] = [];
@@ -396,6 +405,7 @@ export class GitWorkflow {
         if (this.hideAllStashSha !== null) {
             try {
                 await popHideAllStash(this.workTree, this.hideAllStashSha);
+                this.hideAllPopped = true;
             } catch {
                 // Pop conflicts are possible when tasks added files that collide with restored untracked ones.
                 // Leave the stash in place so the user can reconcile by hand.
@@ -419,11 +429,13 @@ export class GitWorkflow {
             // patch with nothing in between, so the tree must equal the backup: when it does not (the patch is text that
             // git decoded, and a file in another encoding or a textconv driver changes its bytes), the backup stays.
             await (this.patchApplied && !this.modificationsApplied ? this.releaseBackupIfRestored() : this.dropBackup());
+            this.finishRecord();
 
             return;
         }
 
         await this.releaseBackupIfRestored();
+        this.finishRecord();
     }
 
     /**
@@ -432,6 +444,36 @@ export class GitWorkflow {
      */
     public recoveryHint(): string | null {
         return this.backup === null ? null : describeBackup(this.backup);
+    }
+
+    /**
+     * Records the process group of a task in the state file, the moment the task is spawned: a run that is killed
+     * leaves its tasks running, and the next run waits for the groups before it puts anything back. Fails open: the
+     * answer is the one warning for the first failure, and `undefined` otherwise.
+     */
+    public recordTaskGroup(group: number): string | undefined {
+        if (this.statePath === null || this.recorded === null) {
+            return undefined;
+        }
+
+        // The group stays in memory when the write fails, so that the next write carries it.
+        const next: RecoveryState = { ...this.recorded, taskGroups: [...this.recorded.taskGroups, group] };
+
+        this.recorded = next;
+
+        try {
+            this.writeRecoveryState(this.gitDir, next);
+
+            return undefined;
+        } catch (error) {
+            if (this.groupWarningGiven) {
+                return undefined;
+            }
+
+            this.groupWarningGiven = true;
+
+            return `Cannot record a task process group in the recovery state (${error instanceof Error ? error.message : String(error)}); continuing without it.`;
+        }
     }
 
     /** The files whose unstaged changes `hideUnstagedChanges()` takes out of the working tree. */
@@ -463,19 +505,25 @@ export class GitWorkflow {
             const unstagedNow = await getUnstagedPaths(this.workTree);
             const unstaged = unstagedNow.filter((path) => !hiddenSet.has(path));
 
-            this.statePath = this.writeRecoveryState(this.gitDir, {
+            const state: RecoveryState = {
                 backupCommit: this.backup.sha,
                 backupRef: this.backup.ref,
+                cleanLooks: 0,
                 foreignIndex: this.backup.foreignIndex === true,
                 hiddenPaths: hidden,
                 hideAll: this.shouldHideAll,
                 indexTree: this.backup.indexTree,
                 pid: process.pid,
+                restoredPaths: [],
                 startedAt: Date.now(),
+                taskGroups: [],
                 unborn: this.backup.unborn,
                 unstagedPaths: this.shouldHideAll ? [] : unstaged,
                 version: STATE_VERSION,
-            });
+            };
+
+            this.statePath = this.writeRecoveryState(this.gitDir, state);
+            this.recorded = state;
         } catch (error) {
             this.warnings.push(`Cannot record the recovery state in ${this.gitDir} (${error instanceof Error ? error.message : String(error)}); continuing without it.`);
         }
@@ -532,6 +580,33 @@ export class GitWorkflow {
             } catch {
                 // Best effort — merge state is non-critical on cleanup.
             }
+        }
+    }
+
+    /**
+     * A run that ends normally and keeps its backup leaves a record that tells the truth about the run: the hunks it
+     * hid are back (so the next run does not take them for a killed run's and put them back over a change of the
+     * user's), and its tasks are gone (their group ids may be reused). Fails open, with a warning.
+     */
+    private finishRecord(): void {
+        if (this.backup === null || this.statePath === null || this.recorded === null) {
+            return;
+        }
+
+        const { hiddenPaths, restoredPaths } = this.recorded;
+        // A `--hide-all` stash that was popped is not a stash this record still points at.
+        const next: RecoveryState = {
+            ...this.recorded,
+            hideAll: this.recorded.hideAll && !this.hideAllPopped,
+            restoredPaths: this.patch === null ? [...new Set([...restoredPaths, ...hiddenPaths])] : restoredPaths,
+            taskGroups: [],
+        };
+
+        try {
+            this.writeRecoveryState(this.gitDir, next);
+            this.recorded = next;
+        } catch (error) {
+            this.cleanupWarning ??= `Cannot update the recovery state ${this.statePath} (${error instanceof Error ? error.message : String(error)}); the next run will take it for one of a run that was killed.`;
         }
     }
 

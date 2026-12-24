@@ -6,8 +6,9 @@ import { resolveConfig, validateConfig } from "./config";
 import { ApplyEmptyCommitError, RunLockError, StagedError } from "./errors";
 import { GitWorkflow } from "./git";
 import { mergeIncomingNotice } from "./git/diff";
-import { findGitDirectory } from "./git/exec";
+import { findGitDirectory, getWorkTree } from "./git/exec";
 import { applyIgnore } from "./match";
+import { livingGroups, recoverLeftover } from "./recover";
 import { describeLeftover, findLeftovers } from "./recovery-state";
 import { pickRenderer } from "./renderer";
 import type { RunLock } from "./run-lock";
@@ -58,16 +59,47 @@ const resolveWorkspacePackages = (cwd: string): string[] => {
 };
 
 /**
- * Reports what runs that did not finish left in the git directory (their recovery state), once each, and touches
- * nothing. Reporting is best effort: a directory that cannot be read is one warning and the run goes on.
+ * Recovers what runs that did not finish left in the git directory (their recovery state, see `recover.ts`) and
+ * reports each once. Recovery fails open: a state that cannot be read or recovered is one warning and the run goes on.
  */
-const reportLeftovers = (gitDirectory: string, renderer: Renderer): void => {
+const recoverLeftovers = async (cwd: string, gitDirectory: string, renderer: Renderer): Promise<void> => {
+    let leftovers: ReturnType<typeof findLeftovers>;
+    let workTree: string;
+
     try {
-        for (const leftover of findLeftovers(gitDirectory)) {
-            renderer.warn({ message: describeLeftover(leftover) });
-        }
+        workTree = await getWorkTree(cwd);
+        leftovers = findLeftovers(gitDirectory);
     } catch (error) {
         renderer.warn({ message: `Cannot look for recovery state in ${gitDirectory} (${error instanceof Error ? error.message : String(error)}).` });
+
+        return;
+    }
+
+    // What the leftovers say about each other: a task process of any of them still writing, or a leftover whose
+    // paths are not known, holds every restore back.
+    const living = leftovers.map((leftover) => (leftover.state === undefined ? [] : livingGroups(leftover.state)));
+    const blockedBy = [...new Set(living.flat())].toSorted((a, b) => a - b);
+    const blockedRecords = leftovers.filter((_leftover, index) => (living[index] ?? []).length > 0).map((leftover) => leftover.path);
+    const blockAll = leftovers.some((leftover) => leftover.state === undefined || leftover.state.hideAll);
+    const claimed = new Set<string>();
+
+    for (const leftover of leftovers) {
+        if (leftover.state === undefined) {
+            renderer.warn({ message: describeLeftover(leftover) });
+
+            continue;
+        }
+
+        try {
+            renderer.warn({ message: describeLeftover(leftover, await recoverLeftover(workTree, gitDirectory, { ...leftover, state: leftover.state }, { blockAll, blockedBy, blockedRecords, claimed })) });
+        } catch (error) {
+            renderer.warn({ message: `Cannot recover from the recovery state ${leftover.path} (${error instanceof Error ? error.message : String(error)}); it was kept.` });
+        }
+
+        // The newest leftover goes first: what it hid is not for an older one to put back.
+        for (const path of leftover.state.hiddenPaths) {
+            claimed.add(path);
+        }
     }
 };
 
@@ -95,7 +127,16 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
 
     // The process group of every spawned task. Tasks are detached from the terminal's foreground group, so a
     // Ctrl+C no longer reaches them by itself: every way out below ends their groups explicitly.
-    const groups = new TaskProcessGroups();
+    const groups = new TaskProcessGroups({
+        // Recorded in the recovery state as the task is spawned, so a run that is killed still names the groups it leaves running.
+        onTrack: (group) => {
+            const warning = workflow.recordTaskGroup(group);
+
+            if (warning !== undefined) {
+                renderer.warn({ message: warning });
+            }
+        },
+    });
 
     // External abort — fired by SIGINT/SIGTERM/SIGHUP handlers so in-flight tasks cancel and the cleanup/restore path runs.
     const externalAborter = new AbortController();
@@ -160,7 +201,7 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
             // Only under the lock: a state file of a run that holds it is live, and not ours to read or to report.
             if (runLock.held) {
                 workflow.recordRecoveryState = true;
-                reportLeftovers(gitDirectory, renderer);
+                await recoverLeftovers(cwd, gitDirectory, renderer);
             }
         }
 

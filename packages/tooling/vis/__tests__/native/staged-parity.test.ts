@@ -136,6 +136,8 @@ const statesOf = (root: string): Record<string, string> =>
                     .replaceAll(RUN_ID, "<BACKUP>")
                     .replaceAll(/"pid": \d+/g, '"pid": <PID>')
                     .replaceAll(/"startedAt": \d+/g, '"startedAt": <TIME>')
+                    // The process group of a task is its pid: one entry for each task the run spawned.
+                    .replaceAll(/"taskGroups": \[[^\]]*\]/g, (groups) => groups.replaceAll(/\d+/g, "<GROUP>"))
                     .replaceAll(/"backupCommit": "[0-9a-f]+"/g, '"backupCommit": "<COMMIT>"'),
             ]),
     );
@@ -873,6 +875,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
                 {
                     backupCommit: "a".repeat(40),
                     backupRef: `refs/worktree/vis-staged/${id}`,
+                    cleanLooks: 0,
                     foreignIndex: false,
                     hiddenPaths: ["a.txt"],
                     hideAll: false,
@@ -900,7 +903,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             ["a state with hidden and visible unstaged paths", { "vis-staged.state-1-1-aaaaaa.json": stateFile("1-1-aaaaaa") }],
             ["a state of a commit hook's temporary index and an unborn branch", { "vis-staged.state-1-1-aaaaaa.json": stateFile("1-1-aaaaaa", { foreignIndex: true, unborn: true }) }],
             ["a --hide-all state with more paths than a report lists", { "vis-staged.state-1-1-aaaaaa.json": stateFile("1-1-aaaaaa", { hiddenPaths: [], hideAll: true, unstagedPaths: many }) }],
-            ["several leftovers, in the order of their names", { "vis-staged.state-1-1-aaaaaa.json": stateFile("1-1-aaaaaa", { pid: 1 }), "vis-staged.state-1-1-bbbbbb.json": stateFile("1-1-bbbbbb", { pid: 2 }) }],
+            ["several leftovers, newest run first and a tie to the later name", { "vis-staged.state-1-1-aaaaaa.json": stateFile("1-1-aaaaaa", { pid: 1 }), "vis-staged.state-1-1-bbbbbb.json": stateFile("1-1-bbbbbb", { pid: 2 }) }],
             ["a corrupt state and one of an unknown version", { "vis-staged.state-1-1-aaaaaa.json": "{ not json", "vis-staged.state-1-1-bbbbbb.json": JSON.stringify({ version: 9 }) }],
             ["a half-written temporary file, which is swept", { "vis-staged.state-1-1-aaaaaa.json.tmp": "{" }],
         ])("prints one report per leftover, as Node does, and keeps the file: %s", (_name, files) => {

@@ -242,13 +242,15 @@ const OUTPUT_PATIENCE: Duration = Duration::from_millis(250);
 /// Starts `command` in a process group of its own, captures both streams, and waits for it. While it runs, a cancel
 /// (`observe` names the signal) is sent to every group, and the command then counts as aborted whatever it exits with.
 /// The group stays tracked until the command has closed with nothing left in it.
-fn execute(command: &mut Command, observe: &dyn Fn() -> Option<i32>) -> std::io::Result<Ran> {
+fn execute(command: &mut Command, observe: &dyn Fn() -> Option<i32>, spawned: &dyn Fn(i32)) -> std::io::Result<Ran> {
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
 
     let mut child = command.spawn()?;
     let group = i32::try_from(child.id()).unwrap_or(0);
 
     cancel::track(group);
+    // On record before the task can have written anything that matters: a run killed from here on names the group.
+    spawned(group);
 
     let (sender, receiver) = channel();
     let pipes: [Option<Box<dyn Read + Send>>; 2] = [
@@ -328,13 +330,14 @@ fn execute(command: &mut Command, observe: &dyn Fn() -> Option<i32>) -> std::io:
 
 /// Runs `words` (program and leading arguments) once per chunk of `files` in `cwd`, as `execCommand` does, and stops
 /// at the first chunk that fails. A failure's `text` is the message `TaskError` carries. `observe` returns the signal
-/// that cancelled the run, once there is one.
+/// that cancelled the run, once there is one. `spawned` is told the process group of every command as it starts.
 pub(super) fn run(
     words: &[String],
     files: &[String],
     cwd: &Path,
     search: &OsStr,
     observe: &dyn Fn() -> Option<i32>,
+    spawned: &dyn Fn(i32),
 ) -> Outcome {
     let started = Instant::now();
     let program = &words[0];
@@ -362,6 +365,7 @@ pub(super) fn run(
         let result = execute(
             Command::new(&path).arg0(program).args(&words[1..]).args(&chunk).current_dir(cwd).env("PATH", search),
             observe,
+            spawned,
         );
         let output = match result {
             Ok(output) => output,

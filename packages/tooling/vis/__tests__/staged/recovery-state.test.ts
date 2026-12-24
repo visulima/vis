@@ -1,3 +1,4 @@
+import type { SpawnSyncReturns } from "node:child_process";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,14 +10,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runStaged } from "../../src/staged";
 import { GitWorkflow } from "../../src/staged/git";
 import { createBackup } from "../../src/staged/git/stash";
+import { recoverLeftover } from "../../src/staged/recover";
 import type { RecoveryState } from "../../src/staged/recovery-state";
 import { describeLeftover, findLeftovers, parseRecoveryState, recoveryStatePath, removeRecoveryState, writeRecoveryState } from "../../src/staged/recovery-state";
 import { acquireRunLock } from "../../src/staged/run-lock";
 
 /**
  * A `vis staged` run with a backup writes a record of itself before it touches a file and removes it with the backup.
- * A run that is killed leaves it behind, and the next run that holds the lock reports it. Nothing is restored for the
- * user: these tests also pin that.
+ * A run that is killed leaves it behind, and the next run that holds the lock recovers it (`src/staged/recover.ts`):
+ * it puts back a hidden edit only into a file that still holds exactly the staged content, never overwrites any other
+ * file, and deletes the backup after two clean looks in two runs.
  */
 
 const GIT_ENV_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CEILING_DIRECTORIES"] as const;
@@ -37,6 +40,23 @@ const write = (name: string, content: string): void => {
 const gitDirectory = (): string => sh(["rev-parse", "--absolute-git-dir"]);
 
 const stateFiles = (directory: string = gitDirectory()): string[] => readdirSync(directory).filter((name) => name.startsWith("vis-staged.state-")).toSorted();
+
+/** The process group a task named in `marker`: the file exists before its content is written, so wait for a number, never act on 0. */
+const groupOf = async (marker: string): Promise<number> => {
+    for (let waited = 0; waited < 5000; waited += 25) {
+        const group = Number(readFileSync(marker, "utf8").trim());
+
+        if (group > 1) {
+            return group;
+        }
+
+        await new Promise((resolve) => {
+            setTimeout(resolve, 25);
+        });
+    }
+
+    throw new Error("the task did not name its process group");
+};
 
 const backupRefs = (): string[] => sh(["for-each-ref", "--format=%(refname)", "refs/worktree/vis-staged/"]).split("\n").filter(Boolean);
 
@@ -82,12 +102,15 @@ const sample = (overrides: Partial<RecoveryState> = {}): RecoveryState => {
     return {
         backupCommit: "a".repeat(40),
         backupRef: "refs/worktree/vis-staged/1-2-abcdef",
+        cleanLooks: 0,
         foreignIndex: false,
         hiddenPaths: ["a.txt"],
         hideAll: false,
         indexTree: "b".repeat(40),
         pid: 4242,
+        restoredPaths: [],
         startedAt: 1_766_487_600_123,
+        taskGroups: [],
         unborn: false,
         unstagedPaths: ["b.txt"],
         version: 1,
@@ -165,7 +188,7 @@ describe("the state file", () => {
     });
 
     it("tells a corrupt file from a format it does not know", () => {
-        expect.assertions(7);
+        expect.assertions(12);
 
         expect(parseRecoveryState("not json")).toStrictEqual({ problem: "corrupt" });
         expect(parseRecoveryState("[]")).toStrictEqual({ problem: "corrupt" });
@@ -174,6 +197,19 @@ describe("the state file", () => {
         expect(parseRecoveryState(JSON.stringify({ ...sample(), hiddenPaths: [1] }))).toStrictEqual({ problem: "corrupt" });
         expect(parseRecoveryState(JSON.stringify({ ...sample(), startedAt: -1 }))).toStrictEqual({ problem: "corrupt" });
         expect(parseRecoveryState(JSON.stringify({ anything: true, version: 2 }))).toStrictEqual({ problem: "version", version: 2 });
+
+        // A file from before the restore rules has no count of looks; a count that is not a whole number is not one.
+        const older: Record<string, unknown> = { ...sample() };
+
+        for (const key of ["cleanLooks", "restoredPaths", "taskGroups"]) {
+            Reflect.deleteProperty(older, key);
+        }
+
+        expect(parseRecoveryState(JSON.stringify(older))).toStrictEqual({ state: sample() });
+        expect(parseRecoveryState(JSON.stringify({ ...sample(), cleanLooks: -1 }))).toStrictEqual({ problem: "corrupt" });
+        expect(parseRecoveryState(JSON.stringify({ ...sample(), cleanLooks: "1" }))).toStrictEqual({ problem: "corrupt" });
+        expect(parseRecoveryState(JSON.stringify({ ...sample(), taskGroups: [1] }))).toStrictEqual({ problem: "corrupt" });
+        expect(parseRecoveryState(JSON.stringify({ ...sample(), restoredPaths: [1] }))).toStrictEqual({ problem: "corrupt" });
     });
 
     it("is found by name under the lock, never deleted when it is bad, and the half-written files of dead runs are swept", () => {
@@ -186,8 +222,9 @@ describe("the state file", () => {
 
         const found = findLeftovers(scratch);
 
-        expect(found.map((leftover) => leftover.problem)).toStrictEqual(["corrupt", undefined]);
-        expect(found[1]?.state).toStrictEqual(sample());
+        // The state first (newest run first), then what holds none.
+        expect(found.map((leftover) => leftover.problem)).toStrictEqual([undefined, "corrupt"]);
+        expect(found[0]?.state).toStrictEqual(sample());
         expect(existsSync(join(scratch, "vis-staged.state-1-1-aaaaaa.json"))).toBe(true);
         expect(existsSync(join(scratch, "vis-staged.state-1-1-aaaaaa.json.tmp"))).toBe(false);
         expect(existsSync(join(scratch, "vis-staged.lock"))).toBe(true);
@@ -209,6 +246,31 @@ describe("the state file", () => {
         expect(describeLeftover({ path: "/a b/x.json", problem: "corrupt" })).toBe("The `vis staged` recovery state /a b/x.json is corrupt, so it was left in place. Look at it, and delete it with: rm '/a b/x.json'");
         expect(describeLeftover({ path, problem: "version", version: 7 })).toContain("has format version 7, which this vis does not know");
         expect(describeLeftover({ path, state: sample({ hiddenPaths: [], hideAll: true }) })).toContain("It ran with --hide-all");
+    });
+
+    it("says what was put back, what was left and what the look found, and does not call a deleted backup preserved", () => {
+        expect.assertions(11);
+
+        const path = "/repo/.git/vis-staged.state-1-2-abcdef.json";
+        const leftover = { path, state: sample({ hiddenPaths: ["a.txt", "b.txt"] }) };
+        const recovery = { left: ["b.txt"], restored: ["a.txt"] } as const;
+
+        const first = describeLeftover(leftover, { ...recovery, look: { dropped: false, kind: "clean", looks: 1 } });
+
+        expect(first).toContain("Put back the unstaged changes of: a.txt.\n");
+        expect(first).toContain("Not put back: the file is not what the run left behind, cannot be written back byte for byte, or was already settled (a task, a filter or you changed it, it is deleted or no plain file, or an earlier look or a newer leftover dealt with it): b.txt. The backup holds their content from before the run.\n");
+        expect(first).toContain("Backup is preserved under");
+        expect(first.endsWith("Clean look 1 of 2: the working tree and the index match the backup. The next run that holds the lock looks again, and deletes the backup and this record if both still match.")).toBe(true);
+
+        const second = describeLeftover(leftover, { left: [], look: { dropped: true, kind: "clean", looks: 2 }, restored: [] });
+
+        expect(second).not.toContain("Backup is preserved");
+        expect(second.endsWith("Clean look 2 of 2: the working tree and the index match the backup. Deleted the backup ref refs/worktree/vis-staged/1-2-abcdef and this record.")).toBe(true);
+        expect(describeLeftover(leftover, { left: [], look: { kind: "dirty", paths: ["x.txt", "y.txt"] }, restored: [] })).toContain(`differs from the backup in: x.txt, y.txt. The backup and this record were kept. Delete this record with: rm ${path}`);
+        expect(describeLeftover(leftover, { left: [], look: { kind: "missing" }, restored: [] })).toContain("is gone or names another commit, so nothing was restored.");
+        expect(describeLeftover(leftover, { left: [], look: { groups: [41, 42], kind: "busy", records: [path] }, restored: [] })).toContain(`may still be writing (process group 41, 42), so nothing was put back and nothing was deleted. The next run that holds the lock tries again. To stop waiting for them, delete the record that lists them: rm ${path}`);
+        expect(describeLeftover(leftover, { left: [], look: { kind: "failed", message: "boom" }, restored: ["a.txt"] })).toContain(`Could not look at the working tree and the index (boom). The backup and this record were kept. Delete this record with: rm ${path}`);
+        expect(describeLeftover(leftover, { left: [], look: { dropped: true, kind: "clean", looks: 2, refError: "locked" }, restored: [] })).toContain("Deleted this record, but not the backup ref refs/worktree/vis-staged/1-2-abcdef (locked). Delete it with: git update-ref -d refs/worktree/vis-staged/1-2-abcdef");
     });
 });
 
@@ -489,15 +551,14 @@ describe.skipIf(!lockAvailable)("a run", () => {
         expect(backupRefs()).toStrictEqual([]);
     });
 
-    it("reports a leftover of a dead run once, keeps it, and changes no file of the user's", async () => {
-        expect.assertions(8);
+    it("reports a leftover of a dead run once, counts the first clean look in its record, keeps the backup, and changes no file of the user's", async () => {
+        expect.assertions(9);
 
         dirtyRepository();
         sh(["add", "b.txt"]);
 
         const dead = await createBackup(root, gitDirectory());
         const path = writeRecoveryState(gitDirectory(), sample({ backupCommit: dead?.sha ?? "", backupRef: dead?.ref ?? "", indexTree: dead?.indexTree ?? "", pid: 999_999 }));
-        const bytes = readFileSync(path, "utf8");
         const before = stateOf();
         const { stderr, success } = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
 
@@ -505,10 +566,352 @@ describe.skipIf(!lockAvailable)("a run", () => {
         expect(stderr.match(/did not finish/g)).toHaveLength(1);
         expect(stderr).toContain(`Backup is preserved under ${dead?.ref}`);
         expect(stderr).toContain(`git stash apply --index ${dead?.sha}`);
-        expect(stderr).toContain(`rm ${path}`);
-        expect(readFileSync(path, "utf8")).toBe(bytes);
+        expect(stderr).toContain("Clean look 1 of 2: the working tree and the index match the backup.");
+
+        // The record keeps the count, and nothing else of it changes.
+        expect(parseRecoveryState(readFileSync(path, "utf8"))).toStrictEqual({ state: sample({ backupCommit: dead?.sha ?? "", backupRef: dead?.ref ?? "", cleanLooks: 1, indexTree: dead?.indexTree ?? "", pid: 999_999, restoredPaths: ["a.txt"] }) });
         expect(backupRefs()).toStrictEqual([dead?.ref]);
         expect(stateOf()).toStrictEqual(before);
+
+        // The second run is the second look: it deletes the backup and the record, and no file of the user's changes.
+        const again = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
+
+        expect(again.stderr).toContain(`Clean look 2 of 2: the working tree and the index match the backup. Deleted the backup ref ${dead?.ref} and this record.`);
+    });
+
+    it("goes on with one warning when a leftover cannot be recovered, and keeps it as it is", async () => {
+        expect.assertions(6);
+
+        dirtyRepository();
+        sh(["add", "b.txt"]);
+
+        // A ref to a commit that is no backup (it has no index parent): git fails when the trees are read.
+        const head = sh(["rev-parse", "HEAD"]);
+
+        sh(["update-ref", "refs/worktree/vis-staged/1-2-abcdef", head]);
+
+        const path = writeRecoveryState(gitDirectory(), sample({ backupCommit: head, indexTree: sh(["rev-parse", "HEAD^{tree}"]) }));
+        const bytes = readFileSync(path, "utf8");
+        const before = stateOf();
+        const { stderr, success } = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
+
+        expect(success).toBe(true);
+        expect(stderr.match(/Cannot recover from the recovery state /g)).toHaveLength(1);
+        expect(stderr).not.toContain("did not finish");
+        expect(readFileSync(path, "utf8")).toBe(bytes);
+        expect(backupRefs()).toStrictEqual(["refs/worktree/vis-staged/1-2-abcdef"]);
+        expect(stateOf()).toStrictEqual(before);
+    });
+
+    it("only reports a leftover of --hide-all, whose changes are in a stash entry, and a backup whose ref is gone", async () => {
+        expect.assertions(5);
+
+        dirtyRepository();
+        sh(["add", "b.txt"]);
+
+        const dead = await createBackup(root, gitDirectory());
+        const hideAll = writeRecoveryState(gitDirectory(), sample({ backupCommit: dead?.sha ?? "", backupRef: dead?.ref ?? "", hiddenPaths: [], hideAll: true, indexTree: dead?.indexTree ?? "" }));
+        const gone = writeRecoveryState(gitDirectory(), sample({ backupCommit: "c".repeat(40), backupRef: "refs/worktree/vis-staged/9-9-999999", indexTree: "d".repeat(40) }));
+        const bytes = [readFileSync(hideAll, "utf8"), readFileSync(gone, "utf8")];
+        const { stderr } = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
+
+        expect(stderr).toContain("Nothing was restored automatically.");
+        expect(stderr).toContain("is gone or names another commit, so nothing was restored.");
+        expect([readFileSync(hideAll, "utf8"), readFileSync(gone, "utf8")]).toStrictEqual(bytes);
+        expect(backupRefs()).toStrictEqual([dead?.ref]);
+        expect(stateFiles()).toHaveLength(2);
+    });
+
+    /** A backup of what the repository holds now and its record, as a run that hid `a.txt` and died leaves them, with the hide done. */
+    const hidden = async (overrides: Partial<RecoveryState> = {}): Promise<{ path: string; ref: string }> => {
+        const backup = await createBackup(root, gitDirectory());
+        const path = writeRecoveryState(gitDirectory(), sample({ backupCommit: backup?.sha ?? "", backupRef: backup?.ref ?? "", indexTree: backup?.indexTree ?? "", pid: 999_999, unstagedPaths: [], ...overrides }));
+
+        sh(["checkout", "--force", "--", "a.txt"]);
+
+        return { path, ref: backup?.ref ?? "" };
+    };
+
+    it("waits while a task process group of the dead run exists: nothing is put back or deleted, and the next run does it", async () => {
+        expect.assertions(10);
+
+        dirtyRepository();
+        sh(["add", "b.txt"]);
+
+        // A task of the dead run that outlived it, in a process group of its own.
+        const orphan = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+
+        orphan.unref();
+
+        const group = orphan.pid as number;
+
+        expect(group).toBeGreaterThan(1);
+
+        const { path } = await hidden({ taskGroups: [group] });
+        const bytes = readFileSync(path, "utf8");
+        const before = stateOf();
+        const first = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
+
+        expect(first.success).toBe(true);
+        expect(first.stderr).toContain(`Task processes of a run that did not finish may still be writing (process group ${group}), so nothing was put back and nothing was deleted.`);
+        expect(first.stderr).not.toContain("Put back");
+        expect(readFileSync(path, "utf8")).toBe(bytes);
+        expect(stateOf()).toStrictEqual(before);
+
+        // The group ends; a run only waits for processes that exist.
+        process.kill(-group, "SIGKILL");
+
+        for (let waited = 0; waited < 5000; waited += 25) {
+            try {
+                process.kill(-group, 0);
+            } catch (error) {
+                // A zombie that nobody reaped yet answers EPERM: still a member.
+                if ((error as NodeJS.ErrnoException).code === "ESRCH") {
+                    break;
+                }
+            }
+
+            await new Promise((resolve) => {
+                setTimeout(resolve, 25);
+            });
+        }
+
+        const second = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
+
+        expect(second.stderr).toContain("Put back the unstaged changes of: a.txt.");
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\nunstaged\n");
+        expect(parseRecoveryState(readFileSync(path, "utf8"))).toStrictEqual({ state: expect.objectContaining({ cleanLooks: 1, restoredPaths: ["a.txt"] }) });
+        expect(stateFiles()).toHaveLength(1);
+    });
+
+    it("recovers the newest leftover first, so an older one never puts a stale edit over a newer one", async () => {
+        expect.assertions(6);
+
+        write("a.txt", "base\n");
+        sh(["add", "-A"]);
+        sh(["commit", "-q", "-m", "init"]);
+        write("a.txt", "staged\n");
+        sh(["add", "a.txt"]);
+        write("a.txt", "staged\nolder edit\n");
+
+        // The older run hid its edit and died; the user then typed a newer one, and a second run hid that and died.
+        const older = await hidden({ startedAt: 1_000_000, unstagedPaths: [] });
+
+        write("a.txt", "staged\nnewer edit\n");
+
+        const newer = await hidden({ startedAt: 2_000_000, unstagedPaths: [] });
+        const { stderr, success } = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
+
+        expect(success).toBe(true);
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\nnewer edit\n");
+        // The report of the newer leftover comes first.
+        expect(stderr.indexOf(newer.ref.split("/").pop() ?? "")).toBeLessThan(stderr.indexOf(older.ref.split("/").pop() ?? ""));
+        expect(stderr).toContain("Put back the unstaged changes of: a.txt.");
+        expect(stderr).toContain("Not put back: the file is not what the run left behind");
+        expect(backupRefs().toSorted()).toStrictEqual([newer.ref, older.ref].toSorted());
+    });
+
+    it("puts a path back once: a hunk the user removed again is not put back at the next run", async () => {
+        expect.assertions(6);
+
+        dirtyRepository();
+        sh(["add", "b.txt"]);
+
+        const { path } = await hidden();
+        const first = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
+
+        expect(first.stderr).toContain("Put back the unstaged changes of: a.txt.");
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\nunstaged\n");
+
+        // The user does not want the hunk after all.
+        sh(["checkout", "--", "a.txt"]);
+
+        const second = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
+
+        expect(second.stderr).not.toContain("Put back");
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\n");
+        expect(parseRecoveryState(readFileSync(path, "utf8"))).toStrictEqual({ state: expect.objectContaining({ cleanLooks: 0, restoredPaths: ["a.txt"] }) });
+        expect(stateFiles()).toHaveLength(1);
+    });
+
+    it("reports what it did when the look fails after the files came back", async () => {
+        expect.assertions(6);
+
+        dirtyRepository();
+        sh(["add", "b.txt"]);
+
+        const { path } = await hidden();
+        const state = parseRecoveryState(readFileSync(path, "utf8"));
+        // The git directory the look builds its private index in does not exist, so the look fails once the file is back.
+        const recovery = await recoverLeftover(root, join(scratch, "missing"), { path, state: "state" in state ? state.state : sample() }, { blockAll: false, blockedBy: [], blockedRecords: [], claimed: new Set() });
+
+        expect(recovery.restored).toStrictEqual(["a.txt"]);
+        expect(recovery.look.kind).toBe("failed");
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\nunstaged\n");
+        // The hunk is on record as dealt with before the look: a look that fails does not let it come back later.
+        expect(parseRecoveryState(readFileSync(path, "utf8"))).toStrictEqual({ state: expect.objectContaining({ restoredPaths: ["a.txt"] }) });
+
+        const text = describeLeftover({ path, state: "state" in state ? state.state : undefined }, recovery);
+
+        expect(text).toContain("Put back the unstaged changes of: a.txt.");
+        expect(text).toContain("Could not look at the working tree and the index (");
+    });
+
+    it("puts nothing back once a clean look is on record: a file that holds the staged content again was changed back on purpose", async () => {
+        expect.assertions(3);
+
+        dirtyRepository();
+        sh(["add", "b.txt"]);
+        await hidden({ cleanLooks: 1 });
+
+        const { stderr } = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
+
+        expect(stderr).not.toContain("Put back");
+        expect(stderr).toContain("Not put back: the file is not what the run left behind");
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\n");
+    });
+
+    it("leaves a truthful record when a run fails and keeps its backup: its hunks are back, so no later run puts them back over a change of the user's", async () => {
+        expect.assertions(5);
+
+        dirtyRepository();
+        sh(["add", "b.txt"]);
+
+        // A task that changes a file and fails: the backup stays, and the hidden hunk of a.txt is back by the time the run ends.
+        const failed = await output({
+            config: {
+                "*.txt": {
+                    task: () => {
+                        write("b.txt", "changed by the task\n");
+
+                        throw new Error("task failed");
+                    },
+                    title: "task",
+                },
+            },
+        });
+        const [name] = stateFiles();
+        const record = parseRecoveryState(readFileSync(join(gitDirectory(), name ?? ""), "utf8"));
+
+        expect(failed.success).toBe(false);
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\nunstaged\n");
+        expect(record).toStrictEqual({ state: expect.objectContaining({ restoredPaths: ["a.txt"], taskGroups: [] }) });
+
+        // The user does not want the hunk after all; a later run does not bring it back.
+        sh(["checkout", "--", "a.txt"]);
+
+        const later = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
+
+        expect(later.stderr).not.toContain("Put back");
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\n");
+    });
+
+    it("touches no leftover while a task process of any of them is still writing, the older ones included", async () => {
+        expect.assertions(4);
+
+        write("a.txt", "base\n");
+        sh(["add", "-A"]);
+        sh(["commit", "-q", "-m", "init"]);
+        write("a.txt", "staged\n");
+        sh(["add", "a.txt"]);
+        write("a.txt", "staged\nolder edit\n");
+
+        const older = await hidden({ startedAt: 1_000_000, unstagedPaths: [] });
+
+        write("a.txt", "staged\nnewer edit\n");
+
+        const orphan = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+
+        orphan.unref();
+
+        const group = orphan.pid as number;
+
+        try {
+            await hidden({ startedAt: 2_000_000, taskGroups: [group], unstagedPaths: [] });
+
+            const bytes = readFileSync(older.path, "utf8");
+            const { stderr } = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
+
+            expect(stderr.match(/may still be writing/g)).toHaveLength(2);
+            expect(stderr).not.toContain("Put back");
+            expect(readFileSync(older.path, "utf8")).toBe(bytes);
+            expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\n");
+        } finally {
+            process.kill(-group, "SIGKILL");
+        }
+    });
+
+    it("never puts a path back from an older leftover when a newer one hid it, not even after the newer record is gone", async () => {
+        expect.assertions(4);
+
+        write("a.txt", "base\n");
+        sh(["add", "-A"]);
+        sh(["commit", "-q", "-m", "init"]);
+        write("a.txt", "staged\n");
+        sh(["add", "a.txt"]);
+        write("a.txt", "staged\nolder edit\n");
+        await hidden({ startedAt: 1_000_000, unstagedPaths: [] });
+        write("a.txt", "staged\nnewer edit\n");
+        await hidden({ startedAt: 2_000_000, unstagedPaths: [] });
+
+        const run = async (): Promise<string> => {
+            const { stderr } = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
+
+            return stderr;
+        };
+        const first = await run();
+
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\nnewer edit\n");
+
+        // The newer record has had its two looks and is gone; the user does not want the newer edit after all.
+        const second = await run();
+
+        expect(second).toContain("Clean look 2 of 2");
+
+        sh(["checkout", "--", "a.txt"]);
+
+        const third = await run();
+
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\n");
+        expect(`${first}${second}${third}`.match(/Put back the unstaged changes of: a\.txt\./g)).toHaveLength(1);
+    });
+
+    it("settles a path it reported as not put back: the file holding the staged content later is not given an old hunk", async () => {
+        expect.assertions(3);
+
+        dirtyRepository();
+        sh(["add", "b.txt"]);
+        await hidden();
+        // The user rewrote the file after the kill.
+        write("a.txt", "staged\nsomething else\n");
+
+        const first = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
+
+        expect(first.stderr).toContain("Not put back");
+
+        // Later the file holds the staged content again (the rewrite was committed elsewhere, say).
+        sh(["checkout", "--", "a.txt"]);
+
+        const second = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
+
+        expect(second.stderr).not.toContain("Put back");
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\n");
+    });
+
+    it("writes the new file next to the target under a name of its own and leaves nothing behind", async () => {
+        expect.assertions(4);
+
+        dirtyRepository();
+        sh(["add", "b.txt"]);
+        await hidden();
+        write("a.txt.vis-staged-restore", "the user's own file\n");
+
+        const { stderr } = await output({ config: { "*.txt": { task: () => {}, title: "task" } } });
+
+        expect(stderr).toContain("Put back the unstaged changes of: a.txt.");
+        expect(readFileSync(join(root, "a.txt.vis-staged-restore"), "utf8")).toBe("the user's own file\n");
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\nunstaged\n");
+        expect(readdirSync(root).filter((name) => name.startsWith("a.txt.vis-staged-restore-"))).toStrictEqual([]);
     });
 
     it("reports a corrupt state and one of an unknown version as such, and deletes neither", async () => {
@@ -570,14 +973,17 @@ describe.skipIf(!lockAvailable || process.platform === "win32")("a run that is k
         readonly kill?: { readonly after: boolean; readonly needsState?: boolean; readonly subcommand: string };
         /** What the run is given. */
         readonly options: Record<string, unknown>;
+        /** What the rerun puts back: the hunk of `a.txt` is only out of the file when the kill came after the hide. */
+        readonly restores: boolean;
+        /** The task process groups the killed run had recorded: none, or the one of the task it was running. */
+        readonly taskGroups: unknown[];
         readonly title: string;
     }
 
     const killPoints: KillPoint[] = [
-        { kill: { after: false, needsState: true, subcommand: "diff" }, options: { config: { "*.txt": "true" } }, title: "right after the state write" },
-        { kill: { after: true, subcommand: "checkout" }, options: { config: { "*.txt": "true" } }, title: "in the hide, after the hunks left the file" },
-        { options: { config: { "*.txt": "SLEEPER" } }, title: "in a task" },
-        { kill: { after: true, subcommand: "read-tree" }, options: { config: { "*.txt": "false" }, revert: true }, title: "in the rollback, after the files came back and before the index did" },
+        { kill: { after: false, needsState: true, subcommand: "diff" }, options: { config: { "*.txt": "true" } }, restores: false, taskGroups: [], title: "right after the state write" },
+        { kill: { after: true, subcommand: "checkout" }, options: { config: { "*.txt": "true" } }, restores: true, taskGroups: [], title: "in the hide, after the hunks left the file" },
+        { options: { config: { "*.txt": "SLEEPER" } }, restores: true, taskGroups: [expect.any(Number)], title: "in a task" },
     ];
 
     let directory: string;
@@ -639,13 +1045,11 @@ describe.skipIf(!lockAvailable || process.platform === "win32")("a run that is k
         rmSync(directory, { force: true, recursive: true });
     });
 
-    it.each(killPoints)("$title: the next run reports the leftover, alters no file, and the printed command brings everything back", { timeout: 60_000 }, async ({ kill, options }) => {
-        expect.assertions(11);
+    const rerunOnce = (marker: string): SpawnSyncReturns<string> =>
+        spawnSync(process.execPath, [join(directory, "run.mjs"), root, marker, JSON.stringify({ config: { "*.txt": "true" } })], { encoding: "utf8", env: environment });
 
-        dirtyRepository();
-
-        const marker = join(scratch, "task-pid");
-        const original = stateOf();
+    /** Runs the first process until it is killed at `kill`, or until its task runs and is killed from outside. */
+    const killedRun = async ({ kill, options }: Pick<KillPoint, "kill" | "options">, marker: string): Promise<void> => {
         const child = spawn(process.execPath, [join(directory, "run.mjs"), root, marker, JSON.stringify(options)], { env: { ...environment, ...shim(kill) }, stdio: "ignore" });
         const ended = new Promise<number | null>((resolve) => {
             child.on("close", (code, signal) => {
@@ -660,41 +1064,158 @@ describe.skipIf(!lockAvailable || process.platform === "win32")("a run that is k
                 });
             }
 
-            // The task is running: kill the run, and the task it started, which SIGKILL leaves behind.
+            // The task is running: kill the run, and the process group of the task it started, which SIGKILL leaves behind.
             child.kill("SIGKILL");
-            process.kill(Number(readFileSync(marker, "utf8").trim()), "SIGKILL");
+            const group = await groupOf(marker);
+
+            process.kill(-group, "SIGKILL");
+
+            // A killed process counts as a member of its group until it is reaped.
+            for (let waited = 0; waited < 5000; waited += 25) {
+                try {
+                    process.kill(-group, 0);
+                } catch (error) {
+                    // A zombie that nobody reaped yet answers EPERM: still a member.
+                    if ((error as NodeJS.ErrnoException).code === "ESRCH") {
+                        break;
+                    }
+                }
+
+                await new Promise((resolve) => {
+                    setTimeout(resolve, 25);
+                });
+            }
         }
 
         await expect(ended).resolves.toBe(-9);
+    };
+
+    it.each(killPoints)("$title: the next run puts back only what still holds the staged content, and the backup goes after two clean looks", { timeout: 60_000 }, async ({ kill, options, restores, taskGroups }) => {
+        expect.assertions(21);
+
+        dirtyRepository();
+
+        const marker = join(scratch, "task-pid");
+        const original = stateOf();
+
+        await killedRun({ kill, options }, marker);
 
         const [name, ...others] = stateFiles();
         const dead = join(gitDirectory(), name ?? "");
-        const bytes = readFileSync(dead, "utf8");
         const [ref] = backupRefs();
 
         // The run died with its state on disk, and a backup that holds everything.
         expect(others).toStrictEqual([]);
-        expect(parseRecoveryState(bytes)).toStrictEqual({ state: expect.objectContaining({ backupCommit: sh(["rev-parse", ref ?? ""]), backupRef: ref, version: 1 }) });
+        expect(parseRecoveryState(readFileSync(dead, "utf8"))).toStrictEqual({ state: expect.objectContaining({ backupCommit: sh(["rev-parse", ref ?? ""]), backupRef: ref, cleanLooks: 0, version: 1 }) });
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe(restores ? "staged\n" : "staged\nunstaged\n");
 
-        // The next run takes the lock the kernel released, reports, and goes on; its task changes nothing, so a clean run leaves the repository as the killed one did.
-        const rerun = spawnSync(process.execPath, [join(directory, "run.mjs"), root, marker, JSON.stringify({ config: { "*.txt": "true" } })], { encoding: "utf8", env: environment });
+        // A task that was running is on record by its process group, from the moment it was spawned.
+        expect(parseRecoveryState(readFileSync(dead, "utf8"))).toStrictEqual({ state: expect.objectContaining({ taskGroups }) });
 
-        expect(rerun.status).toBe(0);
-        expect(rerun.stderr.match(/did not finish/g)).toHaveLength(1);
-        expect(rerun.stderr).toContain(`rm ${dead}`);
-        expect(rerun.stderr).toContain("out of the working tree: a.txt");
+        // The next run takes the lock the kernel released, recovers, and goes on.
+        const first = rerunOnce(marker);
 
-        // The report changed no file; the dead run's record and backup are still there, byte for byte, and the rerun's own are gone.
-        expect(readFileSync(dead, "utf8")).toBe(bytes);
+        expect(first.status).toBe(0);
+        expect(first.stderr.match(/did not finish/g)).toHaveLength(1);
+        expect(first.stderr).toContain("out of the working tree: a.txt");
+        expect(first.stderr.includes("Put back the unstaged changes of: a.txt.")).toBe(restores);
         expect(stateFiles()).toStrictEqual([name]);
         expect(backupRefs()).toStrictEqual([ref]);
 
-        // Nothing was restored for the user, and the printed command does it.
-        const restore = /Restore with: (git reset --hard && git stash apply --index \S+)/.exec(rerun.stderr)?.[1] ?? "";
+        // Every file and the index are the user's again, and the first look is on record.
+        expect(first.stderr).toContain("Clean look 1 of 2: the working tree and the index match the backup.");
+        expect(parseRecoveryState(readFileSync(dead, "utf8"))).toStrictEqual({ state: expect.objectContaining({ cleanLooks: 1 }) });
+        expect(stateOf()).toStrictEqual(original);
+
+        // The second run is the second look, and the last: the backup and the record go, and no file changes.
+        const second = rerunOnce(marker);
+
+        expect(second.status).toBe(0);
+        expect(second.stderr).toContain(`Clean look 2 of 2: the working tree and the index match the backup. Deleted the backup ref ${ref} and this record.`);
+        expect(second.stderr).not.toContain("Backup is preserved");
+        expect(stateFiles()).toStrictEqual([]);
+        expect(backupRefs()).toStrictEqual([]);
+        expect(stateOf()).toStrictEqual(original);
+
+        // Nothing is left to report.
+        expect(rerunOnce(marker).stderr).not.toContain("did not finish");
+    });
+
+    it("in the rollback, after the files came back and before the index did, is reported as it is: the look is not clean, nothing is deleted, and the printed command brings everything back", { timeout: 60_000 }, async () => {
+        expect.assertions(14);
+
+        dirtyRepository();
+
+        const marker = join(scratch, "task-pid");
+        const original = stateOf();
+
+        await killedRun({ kill: { after: true, subcommand: "read-tree" }, options: { config: { "*.txt": "false" }, revert: true } }, marker);
+
+        const [name, ...others] = stateFiles();
+        const dead = join(gitDirectory(), name ?? "");
+        const [ref] = backupRefs();
+
+        expect(others).toStrictEqual([]);
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\nunstaged\n");
+
+        const first = rerunOnce(marker);
+
+        expect(first.status).toBe(0);
+        expect(first.stderr.match(/did not finish/g)).toHaveLength(1);
+        expect(first.stderr).not.toContain("Put back");
+        // The files are the user's, the index is not: the look is not clean and nothing is deleted.
+        expect(first.stderr).toMatch(/The working tree or the index differs from the backup in: a\.txt, b\.txt\. The backup and this record were kept\./);
+        expect(stateFiles()).toStrictEqual([name]);
+        expect(backupRefs()).toStrictEqual([ref]);
+        expect(parseRecoveryState(readFileSync(dead, "utf8"))).toStrictEqual({ state: expect.objectContaining({ cleanLooks: 0 }) });
+
+        // Run after run, the same: only a clean look counts.
+        expect(rerunOnce(marker).stderr).toContain("The backup and this record were kept.");
+        expect(backupRefs()).toStrictEqual([ref]);
+
+        const restore = /Restore with: (git reset --hard && git stash apply --index \S+)/.exec(first.stderr)?.[1] ?? "";
 
         execFileSync("sh", ["-c", restore], { cwd: root });
 
         expect(stateOf()).toStrictEqual(original);
+        expect(sh(["show", `${ref}:a.txt`])).toBe("staged\nunstaged");
+    });
+
+    it("never overwrites a file that is not what the run left: it is reported, and the backup is kept through every run", { timeout: 60_000 }, async () => {
+        expect.assertions(12);
+
+        dirtyRepository();
+
+        const marker = join(scratch, "task-pid");
+
+        await killedRun({ kill: { after: true, subcommand: "checkout" }, options: { config: { "*.txt": "true" } } }, marker);
+
+        const [name] = stateFiles();
+        const dead = join(gitDirectory(), name ?? "");
+        const [ref] = backupRefs();
+
+        // The user (or a task that outlived the run) wrote the file after the hide.
+        write("a.txt", "staged\nthe user's own edit\n");
+
+        const first = rerunOnce(marker);
+
+        expect(first.status).toBe(0);
+        expect(first.stderr).toContain("Not put back: the file is not what the run left behind");
+        expect(first.stderr).not.toContain("Put back");
+        expect(first.stderr).toContain("The working tree or the index differs from the backup in: a.txt.");
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\nthe user's own edit\n");
+
+        // Run after run, the record and the backup stay, and the count never starts.
+        const second = rerunOnce(marker);
+
+        expect(second.stderr).toContain("The backup and this record were kept.");
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("staged\nthe user's own edit\n");
+        expect(stateFiles()).toStrictEqual([name]);
+        expect(backupRefs()).toStrictEqual([ref]);
+        expect(parseRecoveryState(readFileSync(dead, "utf8"))).toStrictEqual({ state: expect.objectContaining({ cleanLooks: 0 }) });
+
+        // The backup still holds the file as it was before the run.
+        expect(sh(["show", `${ref}:a.txt`])).toBe("staged\nunstaged");
     });
 
     it("leaves no state file after a clean run, and the run that follows reports nothing", { timeout: 60_000 }, () => {
