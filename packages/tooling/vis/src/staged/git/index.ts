@@ -381,6 +381,14 @@ export class GitWorkflow {
 
         // A hunk that only inserts lines is placed by its line number, so it goes where it was written only when no task added or
         // removed a line of the file. Otherwise it is placed by the lines around it.
+        //
+        // KNOWN LIMIT: a hunk that replaces or deletes lines is anchored by its old lines, searched outward from its old line number
+        // (zero context). When a task added or removed lines above it, an identical line that sits nearer to that number than the
+        // line the user changed takes the hunk, silently: the wrong line is replaced or deleted. Trying the context patch first
+        // (as for an insertion) fixes that case and breaks another: in a file with identical blocks, where a task changed a line
+        // next to the hunk, the context of a block the user never touched matches, and the hunk lands there. A merge first
+        // (`git apply --3way`) places both, but it conflicts where a formatter appends right after the user's last-line edit, so it
+        // needs a fallback that is a guess again. None of these is a rule that never misplaces a hunk, so the placement stays as it was.
         const byNumber = !hasInsertionOnlyHunk(patch) || (await this.tasksKeptLineNumbering());
         let firstError: string | undefined;
 

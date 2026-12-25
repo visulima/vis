@@ -540,6 +540,14 @@ impl Run<'_> {
 
         // A hunk that only inserts lines is placed by its line number, so it goes where it was written only when no task
         // added or removed a line of the file. Otherwise it is placed by the lines around it.
+        //
+        // KNOWN LIMIT (the same as Node's): a hunk that replaces or deletes lines is anchored by its old lines, searched
+        // outward from its old line number (zero context). When a task added or removed lines above it, an identical line
+        // that sits nearer to that number than the line the user changed takes the hunk, silently. Trying the context patch
+        // first (as for an insertion) fixes that and breaks another case: in a file with identical blocks, where a task
+        // changed a line next to the hunk, the context of a block the user never touched matches. A merge first
+        // (`git apply --3way`) places both, but conflicts where a formatter appends right after the user's last-line edit,
+        // so it needs a fallback that is a guess again. The placement stays as it was.
         let by_number = !git::has_insertion_only_hunk(&patch) || self.tasks_kept_line_numbering();
         let first = self.git.run(&git::APPLY, Some(if by_number { &patch } else { &exact }));
 
