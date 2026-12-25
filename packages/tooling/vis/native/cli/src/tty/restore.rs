@@ -153,6 +153,7 @@ fn install_panic_hook() {
 
         panic::set_hook(Box::new(move |info| {
             let active = ACTIVE.load(Ordering::Acquire);
+            #[cfg(unix)]
             let elsewhere = active && !is_owner_thread();
 
             if active {
@@ -187,9 +188,6 @@ fn install_panic_hook() {
                 // SAFETY: `_exit` does not return and runs no destructors; the message has been written.
                 unsafe { libc::_exit(101) };
             }
-
-            #[cfg(not(unix))]
-            let _ = elsewhere;
         }));
     });
 }
