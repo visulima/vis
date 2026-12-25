@@ -181,12 +181,23 @@ fn gates(
     Some(Setup { cwd, manager, version, root, layout, corepack: through_corepack, ignored_config })
 }
 
-/// What Node's config loader writes to stderr before a command run in `cwd` (see [`vis_config::ignored_config_notice`]):
-/// `Some(Some(line))` where it surely finds no workspace root and a config it ignores, `Some(None)` where it surely says
-/// nothing, and `None` where this crate cannot tell (a marker above `cwd` that may hold the root, an inherited root, a
-/// root search it does not read, a working directory that is no UTF-8 text): the command is Node's then, before it prints
-/// or runs anything. For a command that does not go through [`setup`], which settles the same for the manager commands.
-pub(crate) fn config_notice(cwd: &Path) -> Option<Option<String>> {
+/// What Node's config loader writes to stderr before a command run in `cwd` with the arguments `args` (see
+/// [`vis_config::ignored_config_notice`]): `Some(Some(line))` where it surely finds no workspace root and a config it
+/// ignores, `Some(None)` where it surely says nothing, and `None` where this crate cannot tell (a marker above `cwd` that
+/// may hold the root, an inherited root, a `--config` that names the file it ignores, a root search it does not read, a
+/// working directory that is no UTF-8 text): the command is Node's then, before it prints or runs anything. For a command
+/// that does not go through [`setup`], which settles the same for the manager commands.
+pub(crate) fn config_notice(cwd: &Path, args: &[String]) -> Option<Option<String>> {
+    // Node's loader says nothing before a help or version flag, wherever in the arguments it stands.
+    if args.iter().any(|argument| matches!(argument.as_str(), "--help" | "-h" | "--version" | "-V")) {
+        return Some(None);
+    }
+
+    // `--config` names the file Node says it ignores, whether or not the directory holds one.
+    if args.iter().any(|argument| argument == "--config" || argument.starts_with("--config=")) {
+        return None;
+    }
+
     let Some(line) = vis_config::ignored_config_notice(cwd)? else { return Some(None) };
 
     if env::var_os("VIS_MONOREPO_ROOT").is_some() {

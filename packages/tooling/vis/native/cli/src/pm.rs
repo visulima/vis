@@ -88,7 +88,7 @@ fn try_run(args: &[String], raw_args: &[OsString]) -> Result<i32, WrapperError> 
     let cwd = env::current_dir().unwrap_or_else(|_| ".".into());
 
     // Node's config loader speaks before the command, a missing subcommand included.
-    let Some(notice) = crate::pm_run::config_notice(&cwd) else {
+    let Some(notice) = crate::pm_run::config_notice(&cwd, args) else {
         crate::process::delegate_because(
             "whether Node says it ignores the `vis.config` of this directory is not read here",
             Kind::Parity,

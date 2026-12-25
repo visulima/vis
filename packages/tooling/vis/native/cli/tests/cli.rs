@@ -1896,3 +1896,23 @@ fn a_package_manager_command_the_binary_answers_prints_the_notice_first_exactly_
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn the_notice_follows_the_arguments_node_reads_as_the_binary_does() {
+    // Node says nothing before a help or version flag, wherever it stands in the arguments (here after a `--`).
+    for args in [&["why", "left-pad", "--", "--help"][..], &["remove", "lodash", "--", "-h"]] {
+        let output = run_where_node_ignores_a_config("flags", args);
+
+        assert_eq!(output.status.code(), Some(0), "vis {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "vis {args:?}");
+    }
+
+    // `--config` names the file Node says it ignores, which the binary leaves to it.
+    for args in [&["why", "left-pad", "--config", "x.ts"][..], &["remove", "lodash", "--config=x.ts"]] {
+        let output = run_where_node_ignores_a_config("config-option", args);
+
+        assert_eq!(output.status.code(), Some(127), "vis {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("this run needs Node, but"), "vis {args:?}");
+    }
+}

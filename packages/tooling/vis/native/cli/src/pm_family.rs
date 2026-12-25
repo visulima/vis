@@ -119,7 +119,7 @@ pub fn run(full_args: &[String], raw_args: &[OsString]) -> ! {
     let verb = full_args.first().map_or("", String::as_str);
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 
-    let Some(notice) = crate::pm_run::config_notice(&cwd) else {
+    let Some(notice) = crate::pm_run::config_notice(&cwd, full_args) else {
         crate::process::delegate_because(
             "whether Node says it ignores the `vis.config` of this directory is not read here",
             crate::process::Kind::Parity,
