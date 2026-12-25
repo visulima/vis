@@ -58,6 +58,13 @@ writes the entries the native run then hits); it defaults to `--vis`. `--verbose
   sizes where a layout rule changes. A native binary answers a size it draws exactly and hands the others to Node (the replay then exits 70:
   `compare` says `MISSING (actual)` for it). To hold the native view to slice 2: `replay` the `-cached` and `-cached-sizes` scenarios
   with `--vis env VIS_PARITY_DECLINE=1 <binary> --pre-vis node <dist/bin.js>` and `compare` at the three levels.
+- `<name>-native` scenarios (slice 3: `success-stays-open-native`, `failing-task-native`, `ctrl-c-key-native`, `ctrl-c-signal-native`,
+  `auto-exit-native`, `auto-exit-failed-stays-native`, `quiet-on-success-native`) are twins of the ones that run tasks, on the `cached-view`
+  fixture (independent projects, a literal config, no `--no-preflight`) so that a native binary can execute the tasks; they leave out the steps
+  that open the output panel. A replay of a run that **executes tasks** needs two variables the harness' fixed environment lacks, through the
+  `env` wrapper: `VIS_VERSION` (any version: the task environment passes it on) and, on macOS, `__CF_USER_TEXT_ENCODING=0x<uid in hex>:0x0:0x0`:
+  `--vis env VIS_PARITY_DECLINE=1 VIS_VERSION=0.0.0 __CF_USER_TEXT_ENCODING=0x1F5:0x0:0x0 /abs/path/to/vis --pre-vis node /abs/path/to/dist/bin.js`.
+  `ctrl-c-signal-native` differs from its capture at `envelope` by `tail_before_leave` only (finding 17: Node erases rows the native view does not).
 - A scenario can set `independent` (the fixture's `app` project then depends on no other project, which the native `run` needs
   to answer a run of hits) and `static_config` (a literal `vis.config.mjs` the native reader takes as data).
 - Tasks are fake: `workspace/tasks/run.mjs.in` (every template file ends in `.in`, which the copy strips) waits on `.gates/<name>` files that a step creates (`release`), so what is

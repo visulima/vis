@@ -1,0 +1,27 @@
+{
+    "name": "auto-exit-native",
+    "description": "`auto-exit` on independent tasks: `tui.autoExit = 2` opens the quit dialog by itself after a clean run and the view closes after 2 seconds.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {},
+    "static_config": "export default { defaultBase: \"main\", tui: { autoExit: 2 } };\n",
+    "sizes": [
+        "80x24",
+        "120x40"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "dialog",
+            "wait": "Exiting in 2",
+            "quiet": 0.1
+        },
+        {
+            "name": "auto-exit",
+            "wait_exit": true
+        }
+    ]
+}

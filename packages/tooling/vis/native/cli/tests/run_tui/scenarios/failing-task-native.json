@@ -1,0 +1,100 @@
+{
+    "name": "failing-task-native",
+    "description": "`failing-task` on independent tasks, up to the steps before the output panel: `docs` fails while the others still run (the selection jumps to it, the footer keeps the running hints), the rest finish (red border, `R RETRY` while the failure is selected), the exit summary lists the failure last.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "err": "docs: error: page `guide.md` has a broken link to `/missing`"
+            },
+            {
+                "err": "  at render (docs/render.js:41:9)"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "exit": 1
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "sizes": [
+        "80x24",
+        "120x40"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "failed",
+            "release": [
+                "docs"
+            ],
+            "wait": "✖.*docs:build"
+        },
+        {
+            "name": "finish",
+            "release": [
+                "core",
+                "utils",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

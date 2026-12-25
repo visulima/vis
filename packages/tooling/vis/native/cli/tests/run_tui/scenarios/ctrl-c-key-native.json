@@ -1,0 +1,76 @@
+{
+    "name": "ctrl-c-key-native",
+    "description": "`ctrl-c-key` on independent tasks: Ctrl-C as a key while tasks run leaves at once and prints the summary with the rows still in flight as skipped. `utils` is released from the start, so the task that Node still starts after the view is gone ends by itself.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "initial_gates": [
+        "utils"
+    ],
+    "sizes": [
+        "80x24",
+        "120x40"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "ctrl-c",
+            "send": "<C-c>",
+            "wait_exit": true
+        }
+    ]
+}

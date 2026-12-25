@@ -596,3 +596,121 @@ write(
     sizes=["30x8"],
     **CACHED,
 )
+
+
+# Slice 3: runs that execute tasks, on a fixture the native `run` can answer (a literal config, projects that depend on none
+# of the others, no `--no-preflight`). The originals above (a computed config with `dependsOn`) stay the references for what
+# only they reach; each twin keeps the original's name with `-native` and the steps a native view reaches before the output
+# panel (slice 4): with four independent tasks and three slots Node starts `app`, `core` and `docs` and leaves `utils` pending.
+NATIVE = {
+    "argv": ["run", "build"],
+    "installed": True,
+    "independent": True,
+}
+STATIC = 'export default { defaultBase: "main" };\n'
+
+
+def static_config(extra=""):
+    return f'export default {{ defaultBase: "main"{extra} }};\n'
+
+
+write(
+    "success-stays-open-native",
+    "`success-stays-open` on independent tasks: `app`, `core` and `docs` run and `utils` waits for a slot; the view stays open after the last task; q opens the quit dialog, any other key closes it, q q leaves and the exit summary prints.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "core-utils-done", "release": ["core", "utils"], "wait": "✓.*utils:build"},
+        {"name": "all-done", "release": ["docs", "app"], "wait": "Completed"},
+        {"name": "quit-dialog", "send": "q", "wait": "Exiting in"},
+        {"name": "stay", "send": "x", "wait_not": "Exiting in"},
+        {"name": "quit-dialog-again", "send": "q", "wait": "Exiting in"},
+        {"name": "confirm-quit", "send": "q", "wait_exit": True},
+    ],
+    plans=GATED,
+    static_config=STATIC,
+    sizes=["80x24", "120x40"],
+    **NATIVE,
+)
+
+write(
+    "failing-task-native",
+    "`failing-task` on independent tasks, up to the steps before the output panel: `docs` fails while the others still run (the selection jumps to it, the footer keeps the running hints), the rest finish (red border, `R RETRY` while the failure is selected), the exit summary lists the failure last.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "failed", "release": ["docs"], "wait": "✖.*docs:build"},
+        {"name": "finish", "release": ["core", "utils", "app"], "wait": "Completed"},
+        *QUIT,
+    ],
+    plans=FAIL,
+    static_config=STATIC,
+    sizes=["80x24", "120x40"],
+    **NATIVE,
+)
+
+write(
+    "ctrl-c-key-native",
+    "`ctrl-c-key` on independent tasks: Ctrl-C as a key while tasks run leaves at once and prints the summary with the rows still in flight as skipped. `utils` is released from the start, so the task that Node still starts after the view is gone ends by itself.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "ctrl-c", "send": "<C-c>", "wait_exit": True},
+    ],
+    plans=GATED,
+    static_config=STATIC,
+    initial_gates=["utils"],
+    sizes=["80x24", "120x40"],
+    **NATIVE,
+)
+
+write(
+    "ctrl-c-signal-native",
+    "`ctrl-c-signal` on independent tasks: SIGINT sent to the process while tasks run restores the terminal and exits with status 1.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "sigint", "signal": "INT", "wait_exit": True},
+    ],
+    plans=GATED,
+    static_config=STATIC,
+    sizes=["120x40"],
+    **NATIVE,
+)
+
+write(
+    "auto-exit-native",
+    "`auto-exit` on independent tasks: `tui.autoExit = 2` opens the quit dialog by itself after a clean run and the view closes after 2 seconds.",
+    [
+        {"name": "dialog", "wait": "Exiting in 2", "quiet": 0.1},
+        {"name": "auto-exit", "wait_exit": True},
+    ],
+    plans={},
+    static_config=static_config(", tui: { autoExit: 2 }"),
+    sizes=["80x24", "120x40"],
+    **NATIVE,
+)
+
+write(
+    "auto-exit-failed-stays-native",
+    "`auto-exit-failed-stays` on independent tasks: `tui.autoExit = 2` with a failed task does not arm the countdown and the view stays open.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "failed", "release": ALL_GATES, "wait": "Completed"},
+        {"name": "still-open-after-3s", "sleep": 3.5},
+        *QUIT,
+    ],
+    plans=FAIL,
+    static_config=static_config(", tui: { autoExit: 2 }"),
+    sizes=["120x40"],
+    **NATIVE,
+)
+
+write(
+    "quiet-on-success-native",
+    "`quiet-on-success` on independent tasks: `run.quietOnSuccess = true` closes a clean run after 3 seconds and the exit summary does not repeat the task output.",
+    [
+        {"name": "dialog", "wait": "Exiting in 3", "quiet": 0.1},
+        {"name": "auto-exit", "wait_exit": True},
+    ],
+    plans={},
+    static_config=static_config(", run: { quietOnSuccess: true }"),
+    sizes=["120x40"],
+    **NATIVE,
+)
