@@ -536,6 +536,113 @@
         "stderr": "",
         "stdout": ""
       }
+    },
+    {
+      "args": [
+        "check"
+      ],
+      "files": {},
+      "name": "check: a workspace with no dependencies",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "No catalogs found.\n"
+      }
+    },
+    {
+      "args": [
+        "check",
+        "--format",
+        "json"
+      ],
+      "files": {},
+      "name": "check: no dependencies, as JSON",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "No catalogs found.\n"
+      }
+    },
+    {
+      "args": [
+        "check",
+        "--format",
+        "minimal",
+        "--no-security"
+      ],
+      "files": {},
+      "name": "check: no dependencies, minimal, no OSV query",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "No catalogs found.\n"
+      }
+    },
+    {
+      "args": [
+        "outdated"
+      ],
+      "files": {},
+      "name": "check: the alias outdated",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "No catalogs found.\n"
+      }
+    },
+    {
+      "args": [
+        "c",
+        "--exit-code"
+      ],
+      "files": {},
+      "name": "check: the alias c, with --exit-code",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n",
+        "stdout": "No catalogs found.\n"
+      }
+    },
+    {
+      "args": [
+        "check"
+      ],
+      "files": {
+        "vis.config.ts": "export default { logger: { level: \"info\" } };\n"
+      },
+      "name": "check: a root with a config, where Node prints nothing of its own",
+      "native": true,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "",
+        "stdout": "No catalogs found.\n"
+      }
+    },
+    {
+      "args": [
+        "check",
+        "--frobnicate"
+      ],
+      "files": {},
+      "name": "check: an option it does not declare",
+      "native": false,
+      "expected": {
+        "files": {},
+        "status": 0,
+        "stderr": "",
+        "stdout": ""
+      }
     }
   ],
   "workspace": {

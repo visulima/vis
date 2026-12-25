@@ -81,6 +81,13 @@ const input: Omit<Case, "expected">[] = [
     { args: ["implode", "--yes"], files: {}, home: IMPLODE_HOME, name: "implode: ~/.vis removed and a profile cleaned", native: true, written: ["~/.vis/bin/vis", "~/.zshrc", "~/.bashrc"] },
     { args: ["implode", "--frobnicate"], files: {}, home: IMPLODE_HOME, name: "implode: an option it does not declare", native: true, written: ["~/.vis/bin/vis", "~/.zshrc"] },
     { args: ["implode"], files: {}, home: IMPLODE_HOME, name: "implode: no flag, where Node asks (and fails without a terminal)", native: false, written: ["~/.vis/bin/vis", "~/.zshrc"] },
+    { args: ["check"], files: {}, name: "check: a workspace with no dependencies", native: true },
+    { args: ["check", "--format", "json"], files: {}, name: "check: no dependencies, as JSON", native: true },
+    { args: ["check", "--format", "minimal", "--no-security"], files: {}, name: "check: no dependencies, minimal, no OSV query", native: true },
+    { args: ["outdated"], files: {}, name: "check: the alias outdated", native: true },
+    { args: ["c", "--exit-code"], files: {}, name: "check: the alias c, with --exit-code", native: true },
+    { args: ["check"], files: { "vis.config.ts": 'export default { logger: { level: "info" } };\n' }, name: "check: a root with a config, where Node prints nothing of its own", native: true },
+    { args: ["check", "--frobnicate"], files: {}, name: "check: an option it does not declare", native: false },
 ];
 
 const mask = (text: string, base: string): string => text.replaceAll(base, "<ROOT>").replaceAll(/\b\d{2}:\d{2}:\d{2}\b/g, "<TIME>");

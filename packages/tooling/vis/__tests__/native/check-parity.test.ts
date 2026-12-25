@@ -7,8 +7,9 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { hasPython, runWithTerminalStdin } from "./stdin-terminal";
 import type { Files, Outcome, Result } from "./workspace-parity-harness";
-import { binary, Harness, json, nodeEntry, workspaceFiles } from "./workspace-parity-harness";
+import { binary, Harness, json, nodeEntry, withoutFirstRunWarning, workspaceFiles } from "./workspace-parity-harness";
 
 /**
  * `vis check` (the outdated-dependency check) exists twice: the Node handler (`src/commands/check/handler.ts`) and the
@@ -22,7 +23,13 @@ import { binary, Harness, json, nodeEntry, workspaceFiles } from "./workspace-pa
  * (or has nothing outdated), because the OSV query of a run with findings goes to `api.osv.dev`, an address the
  * environment cannot change; the run without the flag is covered by the cases that need no query and by one case that
  * is the same whichever side answers.
+ *
+ * The whole suite runs twice, in CI and with `CI` unset (plan 025, decision 1b): outside CI, off a terminal, Node prints what it prints in CI plus,
+ * for a root with no config, one warning on stderr, which the binary leaves out, so the outside-CI run drops it from Node's side only.
  */
+
+/** Whether the suite running now sets `CI` (see the note above): `parity` and `delegation` take it unless a case says otherwise. */
+let defaultCi = true;
 
 const harness = new Harness(["check"]);
 const alias = new Harness(["c"]);
@@ -170,7 +177,7 @@ const environment = (extra: Record<string, string> = {}): Record<string, string>
 };
 
 /** Both sides run the same call on identical workspaces and must end the same way, files and requests included; the native side answers. */
-const parity = async ({ args, ci = true, command = harness, extra, files = workspace(), twice = false }: Parity): Promise<Result> => {
+const parity = async ({ args, ci = defaultCi, command = harness, extra, files = workspace(), twice = false }: Parity): Promise<Result> => {
     const [nodeRoot, nativeRoot] = command.pair(files);
     const env = environment(extra);
     const runs = twice ? 2 : 1;
@@ -192,7 +199,7 @@ const parity = async ({ args, ci = true, command = harness, extra, files = works
     }
 
     expect(native?.status, `native stderr: ${native?.stderr}`).not.toBe(70);
-    expect(outcomeOf(native as Result, nativeRoot)).toStrictEqual(outcomeOf(node as Result, nodeRoot));
+    expect(outcomeOf(native as Result, nativeRoot)).toStrictEqual(ci ? outcomeOf(node as Result, nodeRoot) : withoutFirstRunWarning(outcomeOf(node as Result, nodeRoot)));
     expect(nativeRequests).toStrictEqual(nodeRequests);
 
     return native as Result;
@@ -209,7 +216,7 @@ interface Delegation {
 }
 
 /** The native side declines (exit 70 without the Node entry, nothing printed or written) and the delegated run matches Node. */
-const delegation = async ({ args, ci = true, command = harness, extra, files = workspace(), nativeOnly = false }: Delegation): Promise<Result> => {
+const delegation = async ({ args, ci = defaultCi, command = harness, extra, files = workspace(), nativeOnly = false }: Delegation): Promise<Result> => {
     const [nodeRoot, nativeRoot] = command.pair(files);
     const env = environment(extra);
     const probe = command.materialize("native", files);
@@ -234,8 +241,9 @@ const delegation = async ({ args, ci = true, command = harness, extra, files = w
 
 const NO_SECURITY = ["--no-security"];
 
-describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry))("vis check: native vs Node", () => {
+(!binary || process.platform === "win32" || !existsSync(nodeEntry) ? describe.skip : describe).each([true, false])("vis check: native vs Node (CI set: %s)", (inCi: boolean) => {
     beforeAll(async () => {
+        defaultCi = inCi;
         harness.setup("vis-check-parity-");
         alias.setup("vis-check-parity-alias-");
         outdatedAlias.setup("vis-check-parity-outdated-");
@@ -680,12 +688,6 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             await delegation({ args, nativeOnly });
         });
-
-        it("hands a run that is no CI run to Node", async () => {
-            expect.hasAssertions();
-
-            await delegation({ args: [...NO_SECURITY, "--format", "minimal"], ci: false });
-        });
     });
 
     describe("a shape of the alias `outdated` that is Node's", () => {
@@ -698,12 +700,6 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect.hasAssertions();
 
             await delegation({ args, command: outdatedAlias });
-        });
-
-        it("hands a run that is no CI run to Node", async () => {
-            expect.hasAssertions();
-
-            await delegation({ args: [...NO_SECURITY, "--format", "minimal"], ci: false, command: outdatedAlias });
         });
 
         it("hands an environment Node reads differently to Node", async () => {
@@ -753,5 +749,24 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             await delegation({ args: [...NO_SECURITY, "--format", "minimal"], files });
         });
+    });
+
+    // Outside CI Node asks to create a config where the root has none and stdin is a terminal, which only Node can do.
+    it.skipIf(!hasPython || inCi)("hands the run to Node when stdin is a terminal and the root has no config, and answers where it has one", () => {
+        expect.assertions(4);
+
+        const files = workspace();
+        const bare = harness.materialize("native", files);
+        const configured = harness.materialize("native", { ...files, "vis.config.ts": "export default {};\n" });
+        const environment_ = (): Record<string, string> => ({ ...Harness.environment({ ...environment(), VIS_PARITY_DECLINE: "1" }, false), VIS_NATIVE_BIN: binary as string });
+        const args = [binary as string, "check", ...NO_SECURITY, "--format", "minimal"];
+
+        const withoutConfig = runWithTerminalStdin(args, bare, environment_());
+        const withConfig = runWithTerminalStdin(args, configured, environment_());
+
+        expect(withoutConfig.status).toBe(70);
+        expect(withoutConfig.stdout).toBe("");
+        expect(withConfig.status).toBe(0);
+        expect(withConfig.stderr).toBe("");
     });
 });

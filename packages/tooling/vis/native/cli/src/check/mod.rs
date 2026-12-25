@@ -5,7 +5,8 @@
 //! for every package name once, picks the target version of each range, asks OSV about the versions in use, and prints
 //! the entries as a table, a JSON document or minimal lines, ending with status 1 under `--exit-code` when any is
 //! outdated. It keeps the answer of a run for a minute in `node_modules/.cache/vis/outdated-cache.json`. This module
-//! does the same in a CI context off a terminal at the root of a workspace (the context `vis add` answers in), for
+//! does the same in a CI context off a terminal at the root of a workspace (the context `vis add` answers in; outside CI too, where
+//! Node prints what it prints in CI but for one stderr warning when the root has no config), for
 //! these shapes:
 //!
 //! - flags: `--format table|json|minimal`, `--target`, `--include`, `--exclude`, `--dev`, `--prod`, `--peer`,
@@ -40,7 +41,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::audit::report::Package;
 use crate::http::node_fetch;
 use crate::output::{node_may_cut_short, write_streams};
-use crate::pm_run::{setup_allowing, Root};
+use crate::pm_run::{setup_allowing_outside_ci, OutsideCi, Root};
 use crate::vis_config::{self, ConfigState};
 
 use args::{Flags, Format};
@@ -73,8 +74,9 @@ const CONFIG_KEYS: [&str; 3] = ["update", "ai", "plugins"];
 
 /// Whether the environment and the config leave the run to this port; the reason when they do not.
 fn context(args: &[String], raw: &[OsString]) -> Result<std::path::PathBuf, String> {
-    let setup =
-        setup_allowing(args, raw, &[]).ok_or("not a CI run off a terminal at a workspace root this crate reads")?;
+    // `check` is no command the security-enforcement plugin acts on, so outside CI Node prints what it prints in CI.
+    let setup = setup_allowing_outside_ci(args, raw, &[], OutsideCi { security_summary: false })
+        .ok_or("not a run off a terminal at a workspace root this crate reads, in CI or where Node prints what it prints there")?;
 
     if setup.root != Root::Here {
         return Err("the working directory is not the workspace root".to_owned());

@@ -606,7 +606,7 @@ const addColourIsPlain = (environment) => {
 // config and the `.npmrc`. `check` takes packages as its positional, so a token it does not declare is its handler's: the binary
 // hands every shape it does not answer (`--ai`, `--security-config`, a repeated flag, ...) back to Node before it asks the registry.
 const checkMayRunNatively = (platform, environment, args, cwd, interactive, holdsMarker) =>
-    installContextIsNative(platform, environment, args, interactive)
+    installContextIsNative(platform, environment, args, interactive, [], true)
     && cwdIsRoot(environment, cwd, holdsMarker)
     && addColourIsPlain(environment)
     && networkEnvironmentIsPlain(environment);
