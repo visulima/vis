@@ -16,6 +16,8 @@ import {
     getPartiallyStagedFiles,
     getUnstagedPaths,
     getUntrackedFiles,
+    hasInsertionOnlyHunk,
+    keepsLineNumbering,
     removeFromIndex,
     splitMergeIncoming,
     updateIndexAgain,
@@ -29,6 +31,9 @@ import { applyBackup, createBackup, createHideAllStash, describeBackup, dropBack
  * they say which commit a `git commit` is about to finish.
  */
 const MID_OPERATION_FILES = ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"] as const;
+
+/** The lines of context around each hunk of the patch that places the hidden hunks by content. */
+const EXACT_PATCH_CONTEXT = 3;
 
 interface MergeFile {
     readonly body: Buffer | null;
@@ -106,7 +111,14 @@ export class GitWorkflow {
 
     private readonly options: RunOptions;
 
+    /** The unstaged hunks of the hidden files, without context lines. */
     private patch: Buffer | null = null;
+
+    /** The same hunks with the lines around them, which pin each to its place by content. */
+    private exactPatch: Buffer | null = null;
+
+    /** The files `hideUnstagedChanges()` took the hunks out of. */
+    private hiddenPaths: string[] = [];
 
     private backup: Backup | null = null;
 
@@ -275,30 +287,37 @@ export class GitWorkflow {
             return;
         }
 
-        const { patch } = this;
+        const { exactPatch, patch } = this;
 
         this.patchApplied = true;
 
         const applyArguments: ReadonlyArray<string> = ["apply", "--whitespace=nowarn", "--recount", "--unidiff-zero"];
+        const exact = exactPatch ?? patch;
 
         // A rollback that was cut off may already have put the hidden hunks back with the rest of the working tree, and
-        // applying them again would duplicate them. They are there when the patch can be taken out again.
+        // applying them again would duplicate them. They are there when the patch can be taken out again: the context
+        // lines make the check one of content, where a hunk of removed lines alone would be taken out of any file.
         if (this.rollbackStarted) {
-            const alreadyThere = await git([...applyArguments, "--reverse", "--check"], { cwd: this.workTree, input: patch, lenient: true });
+            const alreadyThere = await git([...applyArguments, "--reverse", "--check"], { cwd: this.workTree, input: exact, lenient: true });
 
             if (alreadyThere.exitCode === 0) {
                 this.patch = null;
+                this.exactPatch = null;
 
                 return;
             }
         }
 
+        // A hunk that only inserts lines is placed by its line number, so it goes where it was written only when no task added or
+        // removed a line of the file. Otherwise it is placed by the lines around it.
+        const byNumber = !hasInsertionOnlyHunk(patch) || (await this.tasksKeptLineNumbering());
         let firstError: string | undefined;
 
         try {
-            await git(applyArguments, { cwd: this.workTree, input: patch });
+            await git(applyArguments, { cwd: this.workTree, input: byNumber ? patch : exact });
 
             this.patch = null;
+            this.exactPatch = null;
 
             return;
         } catch (error) {
@@ -306,7 +325,7 @@ export class GitWorkflow {
         }
 
         try {
-            await git([...applyArguments, "--3way"], { cwd: this.workTree, input: patch });
+            await this.threeWayApply(applyArguments, exact);
         } catch (error) {
             const detail = error instanceof GitError && error.stderr ? error.stderr : String(error);
 
@@ -318,6 +337,7 @@ export class GitWorkflow {
         }
 
         this.patch = null;
+        this.exactPatch = null;
     }
 
     /**
@@ -476,6 +496,26 @@ export class GitWorkflow {
         }
     }
 
+    /** True when no task added or removed a line of a hidden file, so a line number from before the tasks still names the same place. */
+    private async tasksKeptLineNumbering(): Promise<boolean> {
+        // The tree of the index is written once the preparation is done: without it no task has run.
+        if (this.preTaskIndexTree === "") {
+            return true;
+        }
+
+        try {
+            return await keepsLineNumbering(this.preTaskIndexTree, this.hiddenPaths, { cwd: this.workTree });
+        } catch {
+            // Not knowing is the same as a task that moved lines: the hunks are placed by their content.
+            return false;
+        }
+    }
+
+    /** The hunks merged three ways into the working tree. */
+    private async threeWayApply(applyArguments: ReadonlyArray<string>, patch: Buffer): Promise<void> {
+        await git([...applyArguments, "--3way"], { cwd: this.workTree, input: patch });
+    }
+
     /** The files whose unstaged changes `hideUnstagedChanges()` takes out of the working tree. */
     private hideCandidates(): string[] {
         // `stagedFiles` holds absolute paths; `partiallyStaged` holds worktree-relative paths from `git status`.
@@ -542,6 +582,9 @@ export class GitWorkflow {
         if (this.patch === null) {
             return;
         }
+
+        this.exactPatch = await capturePatch(candidatesRelative, { context: EXACT_PATCH_CONTEXT, cwd: this.workTree });
+        this.hiddenPaths = candidatesRelative;
 
         await checkoutPaths(candidatesRelative, { cwd: this.workTree });
     }

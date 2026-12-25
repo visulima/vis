@@ -409,8 +409,12 @@ struct Run<'a> {
     recorded: RefCell<Option<(PathBuf, State)>>,
     /// Whether the warning about a task process group that could not be recorded was given.
     group_warning: Cell<bool>,
-    /// The unstaged hunks of the hidden files, until they are put back.
+    /// The unstaged hunks of the hidden files, without context lines, until they are put back.
     patch: Option<Vec<u8>>,
+    /// The same hunks with the lines around them, which pin each to its place by content.
+    exact_patch: Option<Vec<u8>>,
+    /// The tree of the index as the tasks start, when a hidden hunk only inserts lines (empty otherwise, or before the tasks).
+    pre_task_tree: String,
     /// True once the hidden hunks were put back.
     patch_applied: bool,
     /// True once the index was refreshed after the tasks: from then on the tree differs from the backup on purpose.
@@ -459,9 +463,10 @@ impl Run<'_> {
             return Ok(());
         }
 
-        self.patch = git::capture_patch(&self.git, &self.plan.hidden)?;
+        self.patch = git::capture_patch(&self.git, &self.plan.hidden, 0)?;
 
         if self.patch.is_some() {
+            self.exact_patch = git::capture_patch(&self.git, &self.plan.hidden, git::EXACT_PATCH_CONTEXT)?;
             git::checkout_paths(&self.git, &self.plan.hidden)?;
         }
 
@@ -472,27 +477,34 @@ impl Run<'_> {
     /// to do once a rollback has restored the tree from the backup, which holds them.
     fn restore_unstaged(&mut self) -> Result<(), Failure> {
         let Some(patch) = self.patch.clone().filter(|_| !self.revert_applied) else { return Ok(()) };
+        let exact = self.exact_patch.clone().unwrap_or_else(|| patch.clone());
 
         self.patch_applied = true;
 
         // A rollback that was cut off may already have put the hidden hunks back with the rest of the working tree, and
-        // applying them again would duplicate them. They are there when the patch can be taken out again.
+        // applying them again would duplicate them. They are there when the patch can be taken out again: the context
+        // lines make the check one of content, where a hunk of removed lines alone would be taken out of any file.
         if self.rollback_started.get() {
             let mut check = git::APPLY.to_vec();
 
             check.extend(["--reverse", "--check"]);
 
-            if self.git.run(&check, Some(&patch)).is_some_and(|output| output.code == 0) {
+            if self.git.run(&check, Some(&exact)).is_some_and(|output| output.code == 0) {
                 self.patch = None;
+                self.exact_patch = None;
 
                 return Ok(());
             }
         }
 
-        let first = self.git.run(&git::APPLY, Some(&patch));
+        // A hunk that only inserts lines is placed by its line number, so it goes where it was written only when no task
+        // added or removed a line of the file. Otherwise it is placed by the lines around it.
+        let by_number = !git::has_insertion_only_hunk(&patch) || self.tasks_kept_line_numbering();
+        let first = self.git.run(&git::APPLY, Some(if by_number { &patch } else { &exact }));
 
         if first.as_ref().is_some_and(|output| output.code == 0) {
             self.patch = None;
+            self.exact_patch = None;
 
             return Ok(());
         }
@@ -502,10 +514,11 @@ impl Run<'_> {
 
         three_way.push("--3way");
 
-        let second = self.git.run(&three_way, Some(&patch));
+        let second = self.git.run(&three_way, Some(&exact));
 
         if second.as_ref().is_some_and(|output| output.code == 0) {
             self.patch = None;
+            self.exact_patch = None;
 
             return Ok(());
         }
@@ -526,6 +539,14 @@ impl Run<'_> {
                 "Failed to re-apply unstaged changes after running tasks. Original changes remain in the backup. {described}\nFirst attempt: {first_error}\nSecond attempt: {detail}"
             ),
         })
+    }
+
+    /// Whether no task added or removed a line of a hidden file, so a line number from before the tasks still names the
+    /// same place. Not knowing is the same as a task that moved lines.
+    fn tasks_kept_line_numbering(&self) -> bool {
+        // The tree is taken as the tasks start: without it no task has run.
+        self.pre_task_tree.is_empty()
+            || git::keeps_line_numbering(&self.git, &self.pre_task_tree, &self.plan.hidden).unwrap_or(false)
     }
 
     /// Writes the record of this run next to the backup, before anything is changed. It fails open: when the record
@@ -802,6 +823,8 @@ fn execute(plan: &Plan) -> i32 {
         recorded: RefCell::new(None),
         group_warning: Cell::new(false),
         patch: None,
+        exact_patch: None,
+        pre_task_tree: String::new(),
         patch_applied: false,
         modifications_applied: false,
         rollback_started: Cell::new(false),
@@ -881,6 +904,10 @@ fn execute(plan: &Plan) -> i32 {
 
         // The unstaged hunks of partially staged files leave the working tree once the backup holds them.
         run.hide()?;
+
+        if run.patch.as_deref().is_some_and(git::has_insertion_only_hunk) {
+            run.pre_task_tree = run.git.out(&["write-tree"])?;
+        }
 
         let head = run.git.run(&["rev-parse", "HEAD^{tree}"], None);
 

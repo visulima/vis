@@ -1021,6 +1021,43 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(contentOf(native, "a.txt")).toBe("a\nb\nc\n");
         });
 
+        it("puts an inserted line after the line it followed when a task removed a line above it, as Node does", () => {
+            expect.hasAssertions();
+
+            const native = parity({
+                args: QUIET,
+                committed: { "a.txt": "a\nb\nc\nd\ne\n" },
+                config: `{ "*.txt": "${sh(String.raw`printf \"b\\nc\\nd\\ne\\n\" > \"$1\"`)}" }`,
+                staged: { "a.txt": "a1\nb\nc\nd\ne\n" },
+                unstaged: { "a.txt": "a1\nb\nc\nd\nX\ne\n" },
+            });
+
+            expect(native.status).toBe(0);
+            expect(contentOf(native, "a.txt")).toBe("b\nc\nd\nX\ne\n");
+            expect(native.porcelain).toBe("MM a.txt\n");
+            expect(native.refs).toBe("");
+        });
+
+        it("puts a deleted line back where it was deleted when the rollback of a failed run cannot start, as Node does", () => {
+            expect.hasAssertions();
+
+            // The rollback never wrote: the deletion is still hidden, and a hunk of removed lines alone would pass for one that is back.
+            const native = parity(
+                {
+                    args: [...QUIET, "--revert"],
+                    committed: { "a.txt": "a\nb\nc\nd\ne\n" },
+                    config: `{ "*.txt": "${sh(String.raw`printf \"a1\\nb\\nc\\nd\\ne\\nT\\n\" > \"$1\"; exit 1`)}" }`,
+                    staged: { "a.txt": "a1\nb\nc\nd\ne\n" },
+                    unstaged: { "a.txt": "a1\nb\nd\ne\n" },
+                },
+                failing("read-tree"),
+            );
+
+            expect(native.status).toBe(1);
+            expect(native.stderr).toContain("Revert failed while restoring the backup.");
+            expect(contentOf(native, "a.txt")).toBe("a1\nb\nd\ne\nT\n");
+        });
+
         it.each([
             ["a binary file", { committed: { "a.txt": Buffer.from([97, 0, 10]) }, staged: { "a.txt": Buffer.from([97, 0, 98, 10]) }, unstaged: { "a.txt": Buffer.from([97, 0, 98, 99, 10]) } }],
             ["a file with Windows line endings", { staged: { "a.txt": "a\r\nb\r\n" }, unstaged: { "a.txt": "a\r\nb\r\nc\r\n" } }],

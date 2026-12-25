@@ -765,16 +765,20 @@ pub(super) fn backup_is_restored(git: &Git, git_directory: &Path, backup: &Backu
 /// How many paths one `git diff` of the patch capture gets, to stay under the limit of a command line.
 const PATCH_BATCH: usize = 500;
 
-/// `capturePatch`: the unstaged delta of `paths` as one patch (`git apply` takes it back), or `None` when there is none.
-/// A newline ends it: `git apply` rejects a patch without one as corrupt.
-pub(super) fn capture_patch(git: &Git, paths: &[String]) -> Result<Option<Vec<u8>>, Failure> {
+/// The lines of context around each hunk of the patch that places the hidden hunks by content.
+pub(super) const EXACT_PATCH_CONTEXT: usize = 3;
+
+/// `capturePatch`: the unstaged delta of `paths` as one patch (`git apply` takes it back), or `None` when there is none,
+/// with `context` lines around each hunk. A newline ends it: `git apply` rejects a patch without one as corrupt.
+pub(super) fn capture_patch(git: &Git, paths: &[String], context: usize) -> Result<Option<Vec<u8>>, Failure> {
     let mut patch = Vec::new();
+    let unified = format!("--unified={context}");
 
     for batch in paths.chunks(PATCH_BATCH) {
         let mut args = vec![
             "diff",
             "--binary",
-            "--unified=0",
+            unified.as_str(),
             "--no-color",
             "--no-ext-diff",
             "--src-prefix=a/",
@@ -799,6 +803,71 @@ pub(super) fn capture_patch(git: &Git, paths: &[String]) -> Result<Option<Vec<u8
     Ok(Some(patch))
 }
 
+/// `hasInsertionOnlyHunk`: whether a patch holds a hunk that only inserts lines (`@@ -5,0 +6,2 @@`). With no line to find,
+/// git places such a hunk by its line number alone, so it is only as right as the numbering of the file it is applied to.
+pub(super) fn has_insertion_only_hunk(patch: &[u8]) -> bool {
+    patch.split(|byte| *byte == b'\n').any(|line| {
+        let Some(rest) = line.strip_prefix(b"@@ -") else { return false };
+        let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
+
+        digits > 0 && rest[digits..].starts_with(b",0 ")
+    })
+}
+
+/// The two line counts of a hunk header (`@@ -a[,b] +c[,d] @@`, a missing count is 1).
+fn hunk_counts(line: &str) -> Option<(u64, u64)> {
+    let rest = line.strip_prefix("@@ -")?;
+    let (old, rest) = rest.split_once(' ')?;
+    let new = rest.strip_prefix('+')?.split_once(' ')?.0;
+    let count = |range: &str| -> Option<u64> {
+        match range.split_once(',') {
+            Some((_, count)) => count.parse().ok(),
+            None => Some(1),
+        }
+    };
+
+    Some((count(old)?, count(new)?))
+}
+
+/// `keepsLineNumbering`: whether the working tree holds, for every one of `paths`, a file whose lines are numbered as they
+/// are in `tree`: no change between the two adds or removes a line. Anything git cannot show as lines counts as no.
+pub(super) fn keeps_line_numbering(git: &Git, tree: &str, paths: &[String]) -> Result<bool, Failure> {
+    for batch in paths.chunks(PATCH_BATCH) {
+        let mut args = vec![
+            "diff-index",
+            "--unified=0",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-renames",
+            "--submodule=short",
+            tree,
+            "--",
+        ];
+
+        args.extend(batch.iter().map(String::as_str));
+
+        let output = git.checked(&args, None)?;
+        let text = String::from_utf8_lossy(&output.stdout);
+
+        for line in text.lines() {
+            if line.starts_with("Binary files ")
+                || line.starts_with("deleted file mode ")
+                || line.starts_with("new file mode ")
+            {
+                return Ok(false);
+            }
+
+            if let Some((removed, added)) = hunk_counts(line) {
+                if removed != added {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+
+    Ok(true)
+}
+
 /// `checkoutPaths`: the working tree content of `paths` from the index.
 pub(super) fn checkout_paths(git: &Git, paths: &[String]) -> Result<(), Failure> {
     if paths.is_empty() {
@@ -812,7 +881,7 @@ pub(super) fn checkout_paths(git: &Git, paths: &[String]) -> Result<(), Failure>
     .map(|_| ())
 }
 
-/// The arguments every `git apply` of the hidden patch takes.
+/// The arguments every `git apply` of the hidden patches takes.
 pub(super) const APPLY: [&str; 4] = ["apply", "--whitespace=nowarn", "--recount", "--unidiff-zero"];
 
 /// `updateIndexAgain`: `update-index --again` (a failure is fine: a deleted path falls through to `add -u`), then
@@ -1225,16 +1294,66 @@ mod tests {
         repository.write("a.txt", "a\nb\nc\n");
 
         let git = repository.run();
-        let patch = capture_patch(&git, &["a.txt".to_owned()]).unwrap().unwrap();
+        let patch = capture_patch(&git, &["a.txt".to_owned()], 0).unwrap().unwrap();
 
         assert!(patch.starts_with(b"diff --git a/a.txt b/a.txt"));
         assert_eq!(patch.last(), Some(&b'\n'));
-        assert!(capture_patch(&git, &[]).unwrap().is_none());
+        assert!(capture_patch(&git, &[], 0).unwrap().is_none());
 
         checkout_paths(&git, &["a.txt".to_owned()]).unwrap();
 
         assert_eq!(repository.read("a.txt"), "a\nb\n");
         assert!(git.run(&APPLY, Some(&patch)).is_some_and(|output| output.code == 0));
         assert_eq!(repository.read("a.txt"), "a\nb\nc\n");
+    }
+
+    #[test]
+    fn a_hunk_that_only_inserts_lines_is_told_from_one_that_removes_some() {
+        assert!(has_insertion_only_hunk(b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -4,0 +5 @@ d\n+X\n"));
+        assert!(has_insertion_only_hunk(b"@@ -0,0 +1,2 @@\n+a\n+b\n"));
+        assert!(!has_insertion_only_hunk(b"@@ -3 +2,0 @@ b\n-c\n"));
+        assert!(!has_insertion_only_hunk(b"@@ -3,2 +3,2 @@ b\n-c\n-d\n+C\n+D\n"));
+        // A line of the file that looks like a header is not one: the marker is the first thing on the line.
+        assert!(!has_insertion_only_hunk(b"+@@ -4,0 +5 @@\n"));
+    }
+
+    #[test]
+    fn the_counts_of_a_hunk_header_default_to_one() {
+        assert_eq!(hunk_counts("@@ -3 +2,0 @@ b"), Some((1, 0)));
+        assert_eq!(hunk_counts("@@ -3,2 +3,2 @@"), Some((2, 2)));
+        assert_eq!(hunk_counts("@@ -4,0 +5 @@ d"), Some((0, 1)));
+        assert_eq!(hunk_counts("not a header"), None);
+    }
+
+    #[test]
+    fn line_numbering_is_kept_unless_a_task_added_or_removed_a_line() {
+        let repository = Repository::new();
+
+        repository.write("a.txt", "a\nb\nc\n");
+        repository.commit_all();
+        repository.write("a.txt", "a1\nb\nc\n");
+        repository.git(&["add", "a.txt"]);
+
+        let git = repository.run();
+        let tree = git.out(&["write-tree"]).unwrap();
+        let paths = ["a.txt".to_owned()];
+
+        assert!(keeps_line_numbering(&git, &tree, &paths).unwrap());
+
+        repository.write("a.txt", "a2\nb\nc\n");
+
+        assert!(keeps_line_numbering(&git, &tree, &paths).unwrap());
+
+        repository.write("a.txt", "b\nc\n");
+
+        assert!(!keeps_line_numbering(&git, &tree, &paths).unwrap());
+
+        repository.write("a.txt", "a1\nb\nc\nd\n");
+
+        assert!(!keeps_line_numbering(&git, &tree, &paths).unwrap());
+
+        std::fs::remove_file(repository.directory.join("a.txt")).unwrap();
+
+        assert!(!keeps_line_numbering(&git, &tree, &paths).unwrap());
     }
 }

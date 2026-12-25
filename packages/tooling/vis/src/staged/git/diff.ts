@@ -203,7 +203,7 @@ export const getFiles = async (options: {
  * `git apply` rejects patches without a final newline as "corrupt patch
  * at line N" even with `--recount --unidiff-zero`.
  */
-export const capturePatch = async (paths: ReadonlyArray<string>, options: { readonly cwd: string }): Promise<Buffer | null> => {
+export const capturePatch = async (paths: ReadonlyArray<string>, options: { readonly context?: number; readonly cwd: string }): Promise<Buffer | null> => {
     if (paths.length === 0) {
         return null;
     }
@@ -216,7 +216,7 @@ export const capturePatch = async (paths: ReadonlyArray<string>, options: { read
             [
                 "diff",
                 "--binary",
-                "--unified=0",
+                `--unified=${String(options.context ?? 0)}`,
                 "--no-color",
                 "--no-ext-diff",
                 "--src-prefix=a/",
@@ -242,6 +242,35 @@ export const capturePatch = async (paths: ReadonlyArray<string>, options: { read
     const normalized = combined.endsWith("\n") ? combined : `${combined}\n`;
 
     return Buffer.from(normalized, "utf8");
+};
+
+/**
+ * Whether a patch holds a hunk that only inserts lines (`@@ -5,0 +6,2 @@`). With no line to find, git places such a hunk by
+ * its line number alone, so it is only as right as the numbering of the file it is applied to.
+ */
+export const hasInsertionOnlyHunk = (patch: Buffer): boolean => /^@@ -\d+,0 /m.test(patch.toString("latin1"));
+
+/**
+ * Whether the working tree holds, for every one of `paths`, a file whose lines are numbered as they are in `tree`: no change
+ * between the two adds or removes a line. Anything git cannot show as lines (a binary file) counts as no.
+ */
+export const keepsLineNumbering = async (tree: string, paths: ReadonlyArray<string>, options: { readonly cwd: string }): Promise<boolean> => {
+    for (let start = 0; start < paths.length; start += PATH_BATCH_SIZE) {
+        const batch = paths.slice(start, start + PATH_BATCH_SIZE);
+        const { stdout } = await git(["diff-index", "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", "--submodule=short", tree, "--", ...batch], { cwd: options.cwd });
+
+        if (/^Binary files /m.test(stdout) || /^(?:deleted|new) file mode /m.test(stdout)) {
+            return false;
+        }
+
+        for (const [, removed = "1", added = "1"] of stdout.matchAll(/^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/gm)) {
+            if (removed !== added) {
+                return false;
+            }
+        }
+    }
+
+    return true;
 };
 
 /**
