@@ -1,0 +1,100 @@
+{
+    "name": "cached-rerun",
+    "description": "Every task is in the cache (a plain run filled it first): the Cache column, the cached count, then r reruns inside the view.",
+    "argv": [
+        "run",
+        "build",
+        "--no-preflight"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build",
+                "--no-preflight"
+            ]
+        }
+    ],
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "open-output",
+            "send": "j<Enter>",
+            "wait": "full screen"
+        },
+        {
+            "name": "back",
+            "send": "<Tab><Esc>",
+            "wait": "OUTPUT"
+        },
+        {
+            "name": "rerun",
+            "send": "r",
+            "sleep": 1.0,
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

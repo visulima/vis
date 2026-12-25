@@ -1,0 +1,137 @@
+{
+    "name": "streaming-resize",
+    "description": "A long-running task streams output into the split view (follow mode) and the terminal is resized while it runs, across the 100-column switch between the side-by-side and the stacked layout; f pauses and resumes follow.",
+    "argv": [
+        "run",
+        "build",
+        "--no-preflight"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "lines": 40,
+                "prefix": "core: chunk A"
+            },
+            {
+                "wait": "core-1"
+            },
+            {
+                "lines": 40,
+                "prefix": "core: chunk B"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "open-core",
+            "send": "j<Enter>",
+            "wait": "chunk A 001",
+            "release": [
+                "utils",
+                "docs"
+            ],
+            "sleep": 0.5
+        },
+        {
+            "name": "more-output",
+            "release": [
+                "core-1"
+            ],
+            "sleep": 0.5
+        },
+        {
+            "name": "resize-70x30",
+            "resize": "70x30",
+            "sleep": 0.5
+        },
+        {
+            "name": "resize-60x20",
+            "resize": "60x20",
+            "sleep": 0.5
+        },
+        {
+            "name": "resize-140x45",
+            "resize": "140x45",
+            "sleep": 0.5
+        },
+        {
+            "name": "pause-follow",
+            "send": "f<Up><Up><Up>",
+            "wait": "PAUSED"
+        },
+        {
+            "name": "resume-follow",
+            "send": "f",
+            "wait": "FOLLOW"
+        },
+        {
+            "name": "finish",
+            "release": [
+                "core",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

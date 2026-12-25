@@ -1,0 +1,39 @@
+{
+    "name": "quit-dialog",
+    "description": "q opens the dialog with a 3 second countdown; it exits by itself when the countdown ends (q confirms at once, any other key keeps the view: see success-stays-open).",
+    "argv": [
+        "run",
+        "build",
+        "--no-preflight"
+    ],
+    "plans": {},
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "steps": [
+        {
+            "name": "done",
+            "wait": "Completed"
+        },
+        {
+            "name": "dialog",
+            "send": "q",
+            "wait": "Exiting in 3"
+        },
+        {
+            "name": "countdown-2",
+            "wait": "Exiting in 2",
+            "quiet": 0.1
+        },
+        {
+            "name": "countdown-1",
+            "wait": "Exiting in 1",
+            "quiet": 0.1
+        },
+        {
+            "name": "auto-exit",
+            "wait_exit": true
+        }
+    ]
+}

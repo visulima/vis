@@ -1,0 +1,10 @@
+{
+    "name": "utils",
+    "version": "1.0.0",
+    "private": true,
+    "scripts": {
+        "build": "node ../../tasks/run.mjs utils build",
+        "lint": "node ../../tasks/run.mjs utils lint",
+        "test": "node ../../tasks/run.mjs utils test"
+    }
+}

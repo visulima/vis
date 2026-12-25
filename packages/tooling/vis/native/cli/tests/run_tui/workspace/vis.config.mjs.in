@@ -1,0 +1,15 @@
+import { existsSync, readFileSync } from "node:fs";
+
+// The harness writes `.scenario.json` next to this file: `{ "run": {...}, "tui": {...} }`.
+const scenario = existsSync(new URL(".scenario.json", import.meta.url)) ? JSON.parse(readFileSync(new URL(".scenario.json", import.meta.url), "utf8")) : {};
+
+const cacheable = { cache: true, inputs: ["package.json"], outputs: ["dist/**"] };
+
+export default {
+    ...scenario,
+    tasks: {
+        build: { ...cacheable, dependsOn: ["^build"] },
+        lint: cacheable,
+        test: cacheable,
+    },
+};

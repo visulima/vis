@@ -1,0 +1,98 @@
+{
+    "name": "success-stays-open",
+    "description": "All tasks succeed. Running and pending rows, then the view stays open after the last task; q opens the quit dialog, any other key closes it, q q leaves and the exit summary prints.",
+    "argv": [
+        "run",
+        "build",
+        "--no-preflight"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "core-utils-done",
+            "release": [
+                "core",
+                "utils"
+            ],
+            "wait": "✓.*utils:build"
+        },
+        {
+            "name": "all-done",
+            "release": [
+                "docs",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "stay",
+            "send": "x",
+            "wait_not": "Exiting in"
+        },
+        {
+            "name": "quit-dialog-again",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

@@ -1,0 +1,189 @@
+{
+    "name": "navigation",
+    "description": "j/k and the arrows move the selection (the list ignores PageUp/PageDown/Home/End); Enter walks list, split, fullscreen and Esc walks back; Tab switches the split focus; in the output panel j/k/arrows scroll one line, PgUp/PgDn/^u/^d twelve, Home/End jump; 1/2 pin a task, 0 clears.",
+    "argv": [
+        "run",
+        "build",
+        "--no-preflight"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "lines": 80,
+                "prefix": "core: line"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "sizes": [
+        "120x40",
+        "80x24",
+        "60x20"
+    ],
+    "steps": [
+        {
+            "name": "ready",
+            "release": [
+                "utils",
+                "docs"
+            ],
+            "wait": "✓.*utils:build",
+            "sleep": 0.3
+        },
+        {
+            "name": "down-j",
+            "send": "j"
+        },
+        {
+            "name": "down-arrow",
+            "send": "<Down>"
+        },
+        {
+            "name": "up-k",
+            "send": "k"
+        },
+        {
+            "name": "up-arrow",
+            "send": "<Up>"
+        },
+        {
+            "name": "list-paging-ignored",
+            "send": "<PgDn><End><Home>"
+        },
+        {
+            "name": "pin-1",
+            "send": "1"
+        },
+        {
+            "name": "pin-2",
+            "send": "j2"
+        },
+        {
+            "name": "clear-pins",
+            "send": "0"
+        },
+        {
+            "name": "split",
+            "send": "<Enter>",
+            "wait": "line 00[1-3]"
+        },
+        {
+            "name": "scroll-down-j",
+            "send": "jjj"
+        },
+        {
+            "name": "page-down",
+            "send": "<PgDn>"
+        },
+        {
+            "name": "ctrl-d",
+            "send": "<C-d>"
+        },
+        {
+            "name": "end",
+            "send": "<End>"
+        },
+        {
+            "name": "page-up",
+            "send": "<PgUp>"
+        },
+        {
+            "name": "ctrl-u",
+            "send": "<C-u>"
+        },
+        {
+            "name": "home",
+            "send": "<Home>"
+        },
+        {
+            "name": "tab-to-list",
+            "send": "<Tab>"
+        },
+        {
+            "name": "tab-to-output",
+            "send": "<Tab>"
+        },
+        {
+            "name": "fullscreen",
+            "send": "<Enter>",
+            "wait": "BACK"
+        },
+        {
+            "name": "fullscreen-scroll",
+            "send": "<Down><Down><PgDn>"
+        },
+        {
+            "name": "esc-to-split",
+            "send": "<Esc>",
+            "wait": "PANEL"
+        },
+        {
+            "name": "esc-focus-list",
+            "send": "<Esc>"
+        },
+        {
+            "name": "esc-to-list",
+            "send": "<Esc>",
+            "wait": "OUTPUT"
+        },
+        {
+            "name": "finish",
+            "release": [
+                "core",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

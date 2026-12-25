@@ -1,0 +1,14 @@
+{
+    "name": "app",
+    "version": "1.0.0",
+    "private": true,
+    "dependencies": {
+        "core": "workspace:*",
+        "utils": "workspace:*"
+    },
+    "scripts": {
+        "build": "node ../../tasks/run.mjs app build",
+        "lint": "node ../../tasks/run.mjs app lint",
+        "test": "node ../../tasks/run.mjs app test"
+    }
+}

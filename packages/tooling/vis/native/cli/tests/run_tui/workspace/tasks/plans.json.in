@@ -1,0 +1,6 @@
+{
+    "core:build": [{ "out": "core: compiling 12 files" }, { "out": "core: done" }],
+    "utils:build": [{ "out": "utils: compiling 4 files" }, { "out": "utils: done" }],
+    "app:build": [{ "out": "app: bundling" }, { "out": "app: done" }],
+    "docs:build": [{ "out": "docs: rendering 3 pages" }, { "out": "docs: done" }]
+}

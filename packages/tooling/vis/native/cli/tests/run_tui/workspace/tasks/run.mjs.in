@@ -1,0 +1,63 @@
+// A fake task for the run-tui capture harness. `node run.mjs <project> <target>` plays the plan
+// listed for `<project>:<target>` in `plans.json`: no clock, no randomness. The only thing a plan
+// waits for is a gate file, which the harness creates when a scenario step says so. Ops: out, err, lines, wait,
+// sleep, stdin, fail_unless (exit non-zero unless the gate is open), exit.
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const [project, target] = process.argv.slice(2);
+const here = (path) => fileURLToPath(new URL(path, import.meta.url));
+const plans = JSON.parse(readFileSync(here("plans.json"), "utf8"));
+const plan = plans[`${project}:${target}`] ?? [{ out: `${project}:${target} ok` }];
+
+const gateOpen = (name) => existsSync(here(`../.gates/${name}`)) || existsSync(here("../.gates/OPEN_ALL"));
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+for (const step of plan) {
+    if ("out" in step) {
+        process.stdout.write(`${step.out}\n`);
+    } else if ("err" in step) {
+        process.stderr.write(`${step.err}\n`);
+    } else if ("lines" in step) {
+        for (let index = 1; index <= step.lines; index += 1) {
+            process.stdout.write(`${step.prefix ?? "line"} ${String(index).padStart(3, "0")}\n`);
+        }
+    } else if ("wait" in step) {
+        const startedWaiting = Date.now();
+
+        while (!gateOpen(step.wait)) {
+            // The harness deletes the workspace when a scenario ends; a task left behind must not wait forever.
+            if (!existsSync(here("../.gates")) || Date.now() - startedWaiting > 120_000) {
+                process.exit(2);
+            }
+
+            await pause(20);
+        }
+    } else if ("sleep" in step) {
+        await pause(step.sleep);
+    } else if ("stdin" in step) {
+        process.stdout.write(step.stdin);
+        const line = await new Promise((resolve) => {
+            let buffer = "";
+
+            process.stdin.setEncoding("utf8");
+            process.stdin.on("data", (chunk) => {
+                buffer += chunk;
+
+                if (/[\r\n]/.test(buffer)) {
+                    resolve(buffer.split(/[\r\n]/)[0]);
+                }
+            });
+        });
+
+        process.stdout.write(`\ngot: ${line}\n`);
+    } else if ("fail_unless" in step) {
+        if (!gateOpen(step.fail_unless)) {
+            process.exit(step.code ?? 1);
+        }
+    } else if ("exit" in step) {
+        process.exit(step.exit);
+    }
+}
+
+process.exit(0);

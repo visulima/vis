@@ -1,0 +1,116 @@
+{
+    "name": "stdin-interactive",
+    "description": "i on a running task forwards keystrokes to its pty (yellow border and banner); Enter sends the line, Esc leaves the mode and is never forwarded.",
+    "argv": [
+        "run",
+        "build",
+        "--no-preflight"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "stdin": "core: your name? "
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "open-core",
+            "send": "j<Enter>",
+            "wait": "your name\\?",
+            "release": [
+                "utils",
+                "docs"
+            ]
+        },
+        {
+            "name": "interactive-on",
+            "send": "i",
+            "wait": "INTERACTIVE"
+        },
+        {
+            "name": "typed",
+            "send": "bob",
+            "wait": "bob"
+        },
+        {
+            "name": "sent",
+            "send": "<Enter>",
+            "wait": "got: bob"
+        },
+        {
+            "name": "interactive-off",
+            "send": "<Esc>",
+            "wait": "FOLLOW"
+        },
+        {
+            "name": "finish",
+            "release": [
+                "core",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

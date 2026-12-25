@@ -1,0 +1,29 @@
+{
+    "name": "quiet-on-success",
+    "description": "run.quietOnSuccess = true: a clean run closes itself after 3 seconds and the exit summary does not repeat the task output.",
+    "argv": [
+        "run",
+        "build",
+        "--no-preflight"
+    ],
+    "plans": {},
+    "config": {
+        "run": {
+            "quietOnSuccess": true
+        }
+    },
+    "sizes": [
+        "120x40"
+    ],
+    "steps": [
+        {
+            "name": "dialog",
+            "wait": "Exiting in 3",
+            "quiet": 0.1
+        },
+        {
+            "name": "auto-exit",
+            "wait_exit": true
+        }
+    ]
+}

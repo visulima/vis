@@ -1,0 +1,30 @@
+{
+    "name": "auto-exit",
+    "description": "tui.autoExit = 2: after a clean run the quit dialog opens by itself and the view closes after 2 seconds.",
+    "argv": [
+        "run",
+        "build",
+        "--no-preflight"
+    ],
+    "plans": {},
+    "config": {
+        "tui": {
+            "autoExit": 2
+        }
+    },
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "steps": [
+        {
+            "name": "dialog",
+            "wait": "Exiting in 2",
+            "quiet": 0.1
+        },
+        {
+            "name": "auto-exit",
+            "wait_exit": true
+        }
+    ]
+}

@@ -1,0 +1,1296 @@
+{
+ "format": 1,
+ "scenario": "navigation",
+ "size": "60x20",
+ "argv": [
+  "vis",
+  "run",
+  "build",
+  "--no-preflight"
+ ],
+ "exit": {
+  "status": 0,
+  "signal": null
+ },
+ "alt_screen_entered": 1,
+ "terminal_queries": [
+  "OSC 10 ?",
+  "OSC 11 ?",
+  "OSC 12 ?",
+  "OSC 4;0 ?",
+  "OSC 4;1 ?",
+  "OSC 4;10 ?",
+  "OSC 4;11 ?",
+  "OSC 4;12 ?",
+  "OSC 4;13 ?",
+  "OSC 4;14 ?",
+  "OSC 4;15 ?",
+  "OSC 4;2 ?",
+  "OSC 4;3 ?",
+  "OSC 4;4 ?",
+  "OSC 4;5 ?",
+  "OSC 4;6 ?",
+  "OSC 4;7 ?",
+  "OSC 4;8 ?",
+  "OSC 4;9 ?"
+ ],
+ "title": "run-tui-fixture",
+ "title_writes": 1,
+ "palette": [
+  {
+   "fg": "white"
+  },
+  {
+   "attrs": [
+    "bold",
+    "inverse"
+   ]
+  },
+  {
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "brightblack",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "white",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "green",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "brightblack"
+  },
+  {
+   "fg": "cyan"
+  },
+  {
+   "fg": "green"
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e"
+  },
+  {
+   "bg": "1e1e1e"
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "white",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "step": 0,
+   "name": "ready",
+   "input": {
+    "release": [
+     "utils",
+     "docs"
+    ],
+    "wait": "✓.*utils:build",
+    "sleep": 0.3
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 19,
+    "hidden": true
+   },
+   "bytes": 125220,
+   "rows": [
+    "┌──────────────────────────────────────────────────────────┐",
+    "│  VIS Running target build for 4          Cache  Duration │",
+    "│     projects...                                          │",
+    "│                                                          │",
+    "│ >  ·   app:build                           …           … │",
+    "│    ⠷   core:build                          …         <D> │",
+    "│    ✓   docs:build                         —          <D> │",
+    "│    ✓   utils:build                        —          <D> │",
+    "│                                                          │",
+    "│──────────────────────────────────────────────────────────│",
+    "│                                                          │",
+    "│    ⠷   core:build                          …         <D> │",
+    "│    ·   Waiting for task...                               │",
+    "│                                                          │",
+    "└──────────────────────────────────────────────────────────┘",
+    "────────────────────────────────────────────────────────────",
+    " q QUIT  ? HELP  ↑↓   NAV  / FILTER         ✓ 2 ◷ 1 4 total",
+    "",
+    "",
+    " F STATUS  ⏎ OUTPUT"
+   ],
+   "styles": [
+    "0:60:0",
+    "0:1:0 2:4:1 43:5:2 50:8:2 59:1:0",
+    "0:1:0 59:1:0",
+    "0:1:0 59:1:0",
+    "0:1:0 3:5:3 9:9:1 45:1:2 57:1:2 59:1:0",
+    "0:1:0 3:5:4 45:1:2 59:1:0",
+    "0:1:0 3:5:5 44:1:2 59:1:0",
+    "0:1:0 3:5:5 44:1:2 59:1:0",
+    "0:1:0 59:1:0",
+    "0:1:0 1:58:6 59:1:0",
+    "0:1:0 59:1:0",
+    "0:1:0 3:5:4 45:1:2 59:1:0",
+    "0:1:0 3:5:3 9:19:2 59:1:0",
+    "0:1:0 59:1:0",
+    "0:60:0",
+    "0:60:6",
+    "1:1:4 3:4:2 9:1:4 11:4:2 17:2:4 22:3:2 27:1:4 29:6:2 44:3:5 48:3:7 52:7:2",
+    "",
+    "",
+    "1:1:4 3:6:2 11:1:4 13:6:2"
+   ]
+  },
+  {
+   "step": 1,
+   "name": "down-j",
+   "input": {
+    "send": "j"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 19,
+    "hidden": true
+   },
+   "bytes": 110552,
+   "rows_changed": {
+    "4": "│    ·   app:build                           …           … │",
+    "5": "│ >  ⠷   core:build                          …         <D> │",
+    "11": "│ >  ⠷   core:build                          …         <D> │"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:3 45:1:2 57:1:2 59:1:0",
+    "5": "0:1:0 3:5:4 9:10:1 45:1:2 59:1:0",
+    "11": "0:1:0 3:5:4 9:10:1 45:1:2 59:1:0"
+   }
+  },
+  {
+   "step": 2,
+   "name": "down-arrow",
+   "input": {
+    "send": "<Down>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 19,
+    "hidden": true
+   },
+   "bytes": 107294,
+   "rows_changed": {
+    "5": "│    ⠷   core:build                          …         <D> │",
+    "6": "│ >  ✓   docs:build                         —          <D> │",
+    "11": "│    ⠷   core:build                          …         <D> │"
+   },
+   "styles_changed": {
+    "5": "0:1:0 3:5:4 45:1:2 59:1:0",
+    "6": "0:1:0 3:5:5 9:10:1 44:1:2 59:1:0",
+    "11": "0:1:0 3:5:4 45:1:2 59:1:0"
+   }
+  },
+  {
+   "step": 3,
+   "name": "up-k",
+   "input": {
+    "send": "k"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 19,
+    "hidden": true
+   },
+   "bytes": 107474,
+   "rows_changed": {
+    "5": "│ >  ⠷   core:build                          …         <D> │",
+    "6": "│    ✓   docs:build                         —          <D> │",
+    "11": "│ >  ⠷   core:build                          …         <D> │"
+   },
+   "styles_changed": {
+    "5": "0:1:0 3:5:4 9:10:1 45:1:2 59:1:0",
+    "6": "0:1:0 3:5:5 44:1:2 59:1:0",
+    "11": "0:1:0 3:5:4 9:10:1 45:1:2 59:1:0"
+   }
+  },
+  {
+   "step": 4,
+   "name": "up-arrow",
+   "input": {
+    "send": "<Up>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 19,
+    "hidden": true
+   },
+   "bytes": 107286,
+   "rows_changed": {
+    "4": "│ >  ·   app:build                           …           … │",
+    "5": "│    ⠷   core:build                          …         <D> │",
+    "11": "│    ⠷   core:build                          …         <D> │"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:3 9:9:1 45:1:2 57:1:2 59:1:0",
+    "5": "0:1:0 3:5:4 45:1:2 59:1:0",
+    "11": "0:1:0 3:5:4 45:1:2 59:1:0"
+   }
+  },
+  {
+   "step": 5,
+   "name": "list-paging-ignored",
+   "input": {
+    "send": "<PgDn><End><Home>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 19,
+    "hidden": true
+   },
+   "bytes": 130254,
+   "rows_changed": {},
+   "styles_changed": {}
+  },
+  {
+   "step": 6,
+   "name": "pin-1",
+   "input": {
+    "send": "1"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 19,
+    "hidden": true
+   },
+   "bytes": 99948,
+   "rows_changed": {
+    "4": "│ >  ·   app:build [1]                       …           … │"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:3 9:9:1 18:4:2 45:1:2 57:1:2 59:1:0"
+   }
+  },
+  {
+   "step": 7,
+   "name": "pin-2",
+   "input": {
+    "send": "j2"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 19,
+    "hidden": true
+   },
+   "bytes": 118422,
+   "rows_changed": {
+    "4": "│    ·   app:build [1]                       …           … │",
+    "5": "│ >  ⠷   core:build [2]                      …         <D> │",
+    "11": "│ >  ⠷   core:build [2]                      …         <D> │"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:3 18:4:2 45:1:2 57:1:2 59:1:0",
+    "5": "0:1:0 3:5:4 9:10:1 19:4:2 45:1:2 59:1:0",
+    "11": "0:1:0 3:5:4 9:10:1 19:4:2 45:1:2 59:1:0"
+   }
+  },
+  {
+   "step": 8,
+   "name": "clear-pins",
+   "input": {
+    "send": "0"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 19,
+    "hidden": true
+   },
+   "bytes": 108051,
+   "rows_changed": {
+    "4": "│    ·   app:build                           …           … │",
+    "5": "│ >  ⠷   core:build                          …         <D> │",
+    "11": "│ >  ⠷   core:build                          …         <D> │"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:3 45:1:2 57:1:2 59:1:0",
+    "5": "0:1:0 3:5:4 9:10:1 45:1:2 59:1:0",
+    "11": "0:1:0 3:5:4 9:10:1 45:1:2 59:1:0"
+   }
+  },
+  {
+   "step": 9,
+   "name": "split",
+   "input": {
+    "send": "<Enter>",
+    "wait": "line 00[1-3]"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 32,
+    "hidden": true
+   },
+   "bytes": 45249,
+   "rows_changed": {
+    "1": "┏ • core:build ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━         <D> ┓",
+    "2": "┃                                                          ┃",
+    "3": "┃──core: compiling 12 files───────────────────────────────░┃",
+    "4": "┃  core: line 001                                         ░┃",
+    "5": "┃  core: line 002for task...                              ░┃",
+    "6": "┃  core: line 003                                         ░┃",
+    "7": "┃  core: line 004                                         ░┃",
+    "8": "┃  core: line 005                                         ░┃",
+    "9": "┃  core: line 006                                         ░┃",
+    "10": "┃  core: line 007                                         ░┃",
+    "11": "┃  core: line 008                                          ┃",
+    "12": "┃  core: line 009                                          ┃",
+    "13": "┃                                                          ┃",
+    "14": "┗ ⏎ FULLSCREEN  i INPUT  f FOLLOW ━━━━━━━━━━━━━━━━━━━━━━━━━┛",
+    "16": " q QUIT  Esc BACK  ↑↓   SCROLL  i INPUT     ✓ 2 ◷ 1 4 total",
+    "19": " ⏎ FULLSCREEN  Tab PANEL  ? HELP"
+   },
+   "styles_changed": {
+    "0": "0:60:6",
+    "1": "0:1:0 15:31:0 59:1:0",
+    "3": "0:1:0 1:2:6 27:32:6 59:1:0",
+    "4": "0:1:0 58:1:6 59:1:0",
+    "5": "0:1:0 17:11:2 58:1:6 59:1:0",
+    "6": "0:1:0 58:1:6 59:1:0",
+    "7": "0:1:0 58:1:6 59:1:0",
+    "8": "0:1:0 58:1:6 59:1:0",
+    "9": "0:1:0 58:1:6 59:1:0",
+    "10": "0:1:0 58:1:6 59:1:0",
+    "11": "0:1:0 59:1:0",
+    "12": "0:1:0 59:1:0",
+    "14": "0:1:0 34:26:0",
+    "16": "1:1:4 3:4:2 9:3:4 13:4:2 19:2:4 24:6:2 32:1:4 34:5:2 44:3:5 48:3:7 52:7:2",
+    "19": "1:1:4 3:10:2 15:3:4 19:5:2 26:1:4 28:4:2"
+   }
+  },
+  {
+   "step": 10,
+   "name": "scroll-down-j",
+   "input": {
+    "send": "jjj"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 32,
+    "hidden": true
+   },
+   "bytes": 51469,
+   "rows_changed": {
+    "3": "┃──core: line 003─────────────────────────────────────────█┃",
+    "4": "┃  core: line 004                                         ░┃",
+    "5": "┃  core: line 005for task...                              ░┃",
+    "6": "┃  core: line 006                                         ░┃",
+    "7": "┃  core: line 007                                         ░┃",
+    "8": "┃  core: line 008                                         ░┃",
+    "9": "┃  core: line 009                                         ░┃",
+    "10": "┃  core: line 010                                         ░┃",
+    "11": "┃  core: line 011                                         ░┃",
+    "12": "┃  core: line 012                                          ┃",
+    "14": "┗ ⏎ FULLSCREEN  i INPUT  f FOLLOW  PAUSED (f resume) ━━━━━━┛"
+   },
+   "styles_changed": {
+    "3": "0:1:0 1:2:6 17:42:6 59:1:0",
+    "11": "0:1:0 58:1:6 59:1:0",
+    "14": "0:1:0 53:7:0"
+   }
+  },
+  {
+   "step": 11,
+   "name": "page-down",
+   "input": {
+    "send": "<PgDn>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 32,
+    "hidden": true
+   },
+   "bytes": 45625,
+   "rows_changed": {
+    "1": "└─ VIS  Running target build for 4 projects...─────────────┘",
+    "2": "┏ • core:build ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━         <D> ┓",
+    "3": "┃──────────────────────────────────────────────────────────┃",
+    "4": "┃  core: line 015                                         ░┃",
+    "5": "┃  core: line 016for task...                              █┃",
+    "6": "┃  core: line 017                                         █┃",
+    "7": "┃  core: line 018                                         ░┃",
+    "8": "┃  core: line 019                                         ░┃",
+    "9": "┃  core: line 020                                         ░┃",
+    "10": "┃  core: line 021                                         ░┃",
+    "11": "┃  core: line 022                                         ░┃",
+    "12": "┃  core: line 023                                         ░┃"
+   },
+   "styles_changed": {
+    "1": "0:2:6 2:5:1 46:14:6",
+    "2": "0:1:0 15:31:0 59:1:0",
+    "3": "0:1:0 1:58:6 59:1:0",
+    "12": "0:1:0 58:1:6 59:1:0"
+   }
+  },
+  {
+   "step": 12,
+   "name": "ctrl-d",
+   "input": {
+    "send": "<C-d>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 32,
+    "hidden": true
+   },
+   "bytes": 42632,
+   "rows_changed": {
+    "4": "┃  core: line 027                                         ░┃",
+    "5": "┃  core: line 028for task...                              ░┃",
+    "6": "┃  core: line 029                                         ░┃",
+    "7": "┃  core: line 030                                         █┃",
+    "8": "┃  core: line 031                                         ░┃",
+    "9": "┃  core: line 032                                         ░┃",
+    "10": "┃  core: line 033                                         ░┃",
+    "11": "┃  core: line 034                                         ░┃",
+    "12": "┃  core: line 035                                         ░┃"
+   },
+   "styles_changed": {}
+  },
+  {
+   "step": 13,
+   "name": "end",
+   "input": {
+    "send": "<End>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 32,
+    "hidden": true
+   },
+   "bytes": 43626,
+   "rows_changed": {
+    "1": "│  VIS  Running target build for 4 projects...             │",
+    "2": "│                                                          │",
+    "3": "│                                                          │",
+    "4": "│──────────────────────────────────────────────────────────│",
+    "5": "└──────────────────────────────────────────────────────────┘",
+    "6": "┏ • core:build ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━         <D> ┓",
+    "7": "┃    ·   Waiting for task...                               ┃",
+    "8": "┃  core: line 073                                         ░┃",
+    "9": "┃  core: line 074                                         ░┃",
+    "10": "┃  core: line 075                                         █┃",
+    "11": "┃  core: line 076                                          ┃",
+    "12": "┃  core: line 077                                          ┃",
+    "14": "┗ ⏎ FULLSCREEN  i INPUT  f FOLLOW ━━━━━━━━━━━━━━━━━━━━━━━━━┛"
+   },
+   "styles_changed": {
+    "1": "0:1:6 2:5:1 59:1:6",
+    "2": "0:1:6 59:1:6",
+    "3": "0:1:6 59:1:6",
+    "4": "0:60:6",
+    "5": "0:60:6",
+    "6": "0:1:0 15:31:0 59:1:0",
+    "7": "0:1:0 3:5:3 9:19:2 59:1:0",
+    "11": "0:1:0 59:1:0",
+    "12": "0:1:0 59:1:0",
+    "14": "0:1:0 34:26:0"
+   }
+  },
+  {
+   "step": 14,
+   "name": "page-up",
+   "input": {
+    "send": "<PgUp>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 32,
+    "hidden": true
+   },
+   "bytes": 39908,
+   "rows_changed": {
+    "3": "└──────────────────────────────────────────────────────────┘",
+    "4": "┏ • core:build ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━         <D> ┓",
+    "5": "┃                                                          ┃",
+    "6": "┃  core: line 061for task...                              ░┃",
+    "7": "┃  core: line 062                                         ░┃",
+    "8": "┃  core: line 063                                         ░┃",
+    "9": "┃  core: line 064                                         ░┃",
+    "10": "┃  core: line 065                                         ░┃",
+    "11": "┃  core: line 066                                         █┃",
+    "12": "┃  core: line 067                                         ░┃",
+    "14": "┗ ⏎ FULLSCREEN  i INPUT  f FOLLOW  PAUSED (f resume) ━━━━━━┛"
+   },
+   "styles_changed": {
+    "3": "0:60:6",
+    "4": "0:1:0 15:31:0 59:1:0",
+    "5": "0:1:0 59:1:0",
+    "6": "0:1:0 17:11:2 58:1:6 59:1:0",
+    "7": "0:1:0 58:1:6 59:1:0",
+    "11": "0:1:0 58:1:6 59:1:0",
+    "12": "0:1:0 58:1:6 59:1:0",
+    "14": "0:1:0 53:7:0"
+   }
+  },
+  {
+   "step": 15,
+   "name": "ctrl-u",
+   "input": {
+    "send": "<C-u>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 32,
+    "hidden": true
+   },
+   "bytes": 44809,
+   "rows_changed": {
+    "2": "└──────────────────────────────────────────────────────────┘",
+    "3": "┏ • core:build ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━         <D> ┓",
+    "4": "┃──────────────────────────────────────────────────────────┃",
+    "5": "┃  core: line 049                                         ░┃",
+    "6": "┃  core: line 050for task...                              ░┃",
+    "7": "┃  core: line 051                                         ░┃",
+    "8": "┃  core: line 052                                         ░┃",
+    "9": "┃  core: line 053                                         █┃",
+    "10": "┃  core: line 054                                         █┃",
+    "11": "┃  core: line 055                                         ░┃",
+    "12": "┃  core: line 056                                         ░┃"
+   },
+   "styles_changed": {
+    "2": "0:60:6",
+    "3": "0:1:0 15:31:0 59:1:0",
+    "4": "0:1:0 1:58:6 59:1:0",
+    "5": "0:1:0 58:1:6 59:1:0"
+   }
+  },
+  {
+   "step": 16,
+   "name": "home",
+   "input": {
+    "send": "<Home>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 32,
+    "hidden": true
+   },
+   "bytes": 41354,
+   "rows_changed": {
+    "1": "┏ • core:build ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━         <D> ┓",
+    "2": "┃                                                          ┃",
+    "3": "┃──core: compiling 12 files───────────────────────────────░┃",
+    "4": "┃  core: line 001                                         ░┃",
+    "5": "┃  core: line 002for task...                              ░┃",
+    "6": "┃  core: line 003                                         ░┃",
+    "7": "┃  core: line 004                                         ░┃",
+    "8": "┃  core: line 005                                         ░┃",
+    "9": "┃  core: line 006                                         ░┃",
+    "10": "┃  core: line 007                                         ░┃",
+    "11": "┃  core: line 008                                          ┃",
+    "12": "┃  core: line 009                                          ┃"
+   },
+   "styles_changed": {
+    "1": "0:1:0 15:31:0 59:1:0",
+    "2": "0:1:0 59:1:0",
+    "3": "0:1:0 1:2:6 27:32:6 59:1:0",
+    "4": "0:1:0 58:1:6 59:1:0",
+    "5": "0:1:0 17:11:2 58:1:6 59:1:0",
+    "6": "0:1:0 58:1:6 59:1:0",
+    "11": "0:1:0 59:1:0",
+    "12": "0:1:0 59:1:0"
+   }
+  },
+  {
+   "step": 17,
+   "name": "tab-to-list",
+   "input": {
+    "send": "<Tab>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 34,
+    "hidden": true
+   },
+   "bytes": 42458,
+   "rows_changed": {
+    "1": "┌ • core:build ───────────────────────────────         <D> ┐",
+    "2": "│                                                          │",
+    "3": "│──core: compiling 12 files───────────────────────────────░│",
+    "4": "│  core: line 001                                         ░│",
+    "5": "│  core: line 002for task...                              ░│",
+    "6": "│  core: line 003                                         ░│",
+    "7": "│  core: line 004                                         ░│",
+    "8": "│  core: line 005                                         ░│",
+    "9": "│  core: line 006                                         ░│",
+    "10": "│  core: line 007                                         ░│",
+    "11": "│  core: line 008                                          │",
+    "12": "│  core: line 009                                          │",
+    "13": "│                                                          │",
+    "14": "└ <tab> or <enter> to focus ───────────────────────────────┘",
+    "16": " q QUIT  ? HELP  ↑↓   NAV  / FILTER         ✓ 2 ◷ 1 4 total",
+    "19": " F STATUS  ⏎ FULLSCREEN  Tab PANEL"
+   },
+   "styles_changed": {
+    "0": "0:60:0",
+    "1": "0:1:7 15:31:7 59:1:7",
+    "2": "0:1:7 59:1:7",
+    "3": "0:1:7 1:2:6 27:32:6 59:1:7",
+    "4": "0:1:7 58:1:6 59:1:7",
+    "5": "0:1:7 17:11:2 58:1:6 59:1:7",
+    "6": "0:1:7 58:1:6 59:1:7",
+    "7": "0:1:7 58:1:6 59:1:7",
+    "8": "0:1:7 58:1:6 59:1:7",
+    "9": "0:1:7 58:1:6 59:1:7",
+    "10": "0:1:7 58:1:6 59:1:7",
+    "11": "0:1:7 59:1:7",
+    "12": "0:1:7 59:1:7",
+    "13": "0:1:7 59:1:7",
+    "14": "0:1:7 28:32:7",
+    "16": "1:1:4 3:4:2 9:1:4 11:4:2 17:2:4 22:3:2 27:1:4 29:6:2 44:3:5 48:3:7 52:7:2",
+    "19": "1:1:4 3:6:2 11:1:4 13:10:2 25:3:4 29:5:2"
+   }
+  },
+  {
+   "step": 18,
+   "name": "tab-to-output",
+   "input": {
+    "send": "<Tab>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 32,
+    "hidden": true
+   },
+   "bytes": 41396,
+   "rows_changed": {
+    "1": "┏ • core:build ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━         <D> ┓",
+    "2": "┃                                                          ┃",
+    "3": "┃──core: compiling 12 files───────────────────────────────░┃",
+    "4": "┃  core: line 001                                         ░┃",
+    "5": "┃  core: line 002for task...                              ░┃",
+    "6": "┃  core: line 003                                         ░┃",
+    "7": "┃  core: line 004                                         ░┃",
+    "8": "┃  core: line 005                                         ░┃",
+    "9": "┃  core: line 006                                         ░┃",
+    "10": "┃  core: line 007                                         ░┃",
+    "11": "┃  core: line 008                                          ┃",
+    "12": "┃  core: line 009                                          ┃",
+    "13": "┃                                                          ┃",
+    "14": "┗ ⏎ FULLSCREEN  i INPUT  f FOLLOW  PAUSED (f resume) ━━━━━━┛",
+    "16": " q QUIT  Esc BACK  ↑↓   SCROLL  i INPUT     ✓ 2 ◷ 1 4 total",
+    "19": " ⏎ FULLSCREEN  Tab PANEL  ? HELP"
+   },
+   "styles_changed": {
+    "0": "0:60:6",
+    "1": "0:1:0 15:31:0 59:1:0",
+    "2": "0:1:0 59:1:0",
+    "3": "0:1:0 1:2:6 27:32:6 59:1:0",
+    "4": "0:1:0 58:1:6 59:1:0",
+    "5": "0:1:0 17:11:2 58:1:6 59:1:0",
+    "6": "0:1:0 58:1:6 59:1:0",
+    "7": "0:1:0 58:1:6 59:1:0",
+    "8": "0:1:0 58:1:6 59:1:0",
+    "9": "0:1:0 58:1:6 59:1:0",
+    "10": "0:1:0 58:1:6 59:1:0",
+    "11": "0:1:0 59:1:0",
+    "12": "0:1:0 59:1:0",
+    "13": "0:1:0 59:1:0",
+    "14": "0:1:0 53:7:0",
+    "16": "1:1:4 3:4:2 9:3:4 13:4:2 19:2:4 24:6:2 32:1:4 34:5:2 44:3:5 48:3:7 52:7:2",
+    "19": "1:1:4 3:10:2 15:3:4 19:5:2 26:1:4 28:4:2"
+   }
+  },
+  {
+   "step": 19,
+   "name": "fullscreen",
+   "input": {
+    "send": "<Enter>",
+    "wait": "BACK"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 16,
+    "hidden": true
+   },
+   "bytes": 39302,
+   "rows_changed": {
+    "0": "┏ • core:build ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━         <D> ┓",
+    "1": "┃                                                          ┃",
+    "2": "┃  core: compiling 12 files                               █┃",
+    "3": "┃  core: line 001                                         █┃",
+    "4": "┃  core: line 002                                         ░┃",
+    "5": "┃  core: line 003                                         ░┃",
+    "6": "┃  core: line 004                                         ░┃",
+    "7": "┃  core: line 005                                         ░┃",
+    "8": "┃  core: line 006                                         ░┃",
+    "9": "┃  core: line 007                                         ░┃",
+    "10": "┃  core: line 008                                         ░┃",
+    "11": "┃  core: line 009                                         ░┃",
+    "12": "┃  core: line 010                                         ░┃",
+    "14": "┗ f FOLLOW  i INPUT  PAUSED (f resume) ━━━━━━━━━━━━━━━━━━━━┛",
+    "16": " Esc BACK  ↑↓   SCROLL  ^u ^d PAGE          ✓ 2 ◷ 1 4 total",
+    "19": " i INPUT  q QUIT"
+   },
+   "styles_changed": {
+    "0": "0:1:0 15:31:0 59:1:0",
+    "1": "0:1:0 59:1:0",
+    "2": "0:1:0 58:1:6 59:1:0",
+    "3": "0:1:0 58:1:6 59:1:0",
+    "5": "0:1:0 58:1:6 59:1:0",
+    "11": "0:1:0 58:1:6 59:1:0",
+    "12": "0:1:0 58:1:6 59:1:0",
+    "14": "0:1:0 39:21:0",
+    "16": "1:3:4 5:4:2 11:2:4 16:6:2 24:5:4 30:4:2 44:3:5 48:3:7 52:7:2",
+    "19": "1:1:4 3:5:2 10:1:4 12:4:2"
+   }
+  },
+  {
+   "step": 20,
+   "name": "fullscreen-scroll",
+   "input": {
+    "send": "<Down><Down><PgDn>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 16,
+    "hidden": true
+   },
+   "bytes": 50892,
+   "rows_changed": {
+    "2": "┃  core: line 014                                         ░┃",
+    "3": "┃  core: line 015                                         ░┃",
+    "4": "┃  core: line 016                                         █┃",
+    "5": "┃  core: line 017                                         █┃",
+    "6": "┃  core: line 018                                         ░┃",
+    "7": "┃  core: line 019                                         ░┃",
+    "8": "┃  core: line 020                                         ░┃",
+    "9": "┃  core: line 021                                         ░┃",
+    "10": "┃  core: line 022                                         ░┃",
+    "11": "┃  core: line 023                                         ░┃",
+    "12": "┃  core: line 024                                         ░┃"
+   },
+   "styles_changed": {}
+  },
+  {
+   "step": 21,
+   "name": "esc-to-split",
+   "input": {
+    "send": "<Esc>",
+    "wait": "PANEL"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 32,
+    "hidden": true
+   },
+   "bytes": 42833,
+   "rows_changed": {
+    "0": "┌──────────────────────────────────────────────────────────┐",
+    "1": "┏ • core:build ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━         <D> ┓",
+    "2": "┃                                                          ┃",
+    "3": "┃──core: compiling 12 files───────────────────────────────░┃",
+    "4": "┃  core: line 001                                         ░┃",
+    "5": "┃  core: line 002for task...                              ░┃",
+    "6": "┃  core: line 003                                         ░┃",
+    "7": "┃  core: line 004                                         ░┃",
+    "8": "┃  core: line 005                                         ░┃",
+    "9": "┃  core: line 006                                         ░┃",
+    "10": "┃  core: line 007                                         ░┃",
+    "11": "┃  core: line 008                                         ░┃",
+    "12": "┃  core: line 009                                          ┃",
+    "14": "┗ ⏎ FULLSCREEN  i INPUT  f FOLLOW  PAUSED (f resume) ━━━━━━┛",
+    "16": " q QUIT  Esc BACK  ↑↓   SCROLL  i INPUT     ✓ 2 ◷ 1 4 total",
+    "19": " ⏎ FULLSCREEN  Tab PANEL  ? HELP"
+   },
+   "styles_changed": {
+    "0": "0:60:6",
+    "1": "0:1:0 15:31:0 59:1:0",
+    "2": "0:1:0 59:1:0",
+    "3": "0:1:0 1:2:6 27:32:6 59:1:0",
+    "5": "0:1:0 17:11:2 58:1:6 59:1:0",
+    "12": "0:1:0 59:1:0",
+    "14": "0:1:0 53:7:0",
+    "16": "1:1:4 3:4:2 9:3:4 13:4:2 19:2:4 24:6:2 32:1:4 34:5:2 44:3:5 48:3:7 52:7:2",
+    "19": "1:1:4 3:10:2 15:3:4 19:5:2 26:1:4 28:4:2"
+   }
+  },
+  {
+   "step": 22,
+   "name": "esc-focus-list",
+   "input": {
+    "send": "<Esc>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 34,
+    "hidden": true
+   },
+   "bytes": 39892,
+   "rows_changed": {
+    "1": "┌ • core:build ────────────────────────────────        <D> ┐",
+    "2": "│                                                          │",
+    "3": "│──core: compiling 12 files───────────────────────────────░│",
+    "4": "│  core: line 001                                         ░│",
+    "5": "│  core: line 002for task...                              ░│",
+    "6": "│  core: line 003                                         ░│",
+    "7": "│  core: line 004                                         ░│",
+    "8": "│  core: line 005                                         ░│",
+    "9": "│  core: line 006                                         ░│",
+    "10": "│  core: line 007                                         ░│",
+    "11": "│  core: line 008                                         ░│",
+    "12": "│  core: line 009                                          │",
+    "13": "│                                                          │",
+    "14": "└ <tab> or <enter> to focus ───────────────────────────────┘",
+    "16": " q QUIT  ? HELP  ↑↓   NAV  / FILTER         ✓ 2 ◷ 1 4 total",
+    "19": " F STATUS  ⏎ FULLSCREEN  Tab PANEL"
+   },
+   "styles_changed": {
+    "0": "0:60:0",
+    "1": "0:1:7 15:32:7 59:1:7",
+    "2": "0:1:7 59:1:7",
+    "3": "0:1:7 1:2:6 27:32:6 59:1:7",
+    "4": "0:1:7 58:1:6 59:1:7",
+    "5": "0:1:7 17:11:2 58:1:6 59:1:7",
+    "6": "0:1:7 58:1:6 59:1:7",
+    "7": "0:1:7 58:1:6 59:1:7",
+    "8": "0:1:7 58:1:6 59:1:7",
+    "9": "0:1:7 58:1:6 59:1:7",
+    "10": "0:1:7 58:1:6 59:1:7",
+    "11": "0:1:7 58:1:6 59:1:7",
+    "12": "0:1:7 59:1:7",
+    "13": "0:1:7 59:1:7",
+    "14": "0:1:7 28:32:7",
+    "16": "1:1:4 3:4:2 9:1:4 11:4:2 17:2:4 22:3:2 27:1:4 29:6:2 44:3:5 48:3:7 52:7:2",
+    "19": "1:1:4 3:6:2 11:1:4 13:10:2 25:3:4 29:5:2"
+   }
+  },
+  {
+   "step": 23,
+   "name": "esc-to-list",
+   "input": {
+    "send": "<Esc>",
+    "wait": "OUTPUT"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 19,
+    "hidden": true
+   },
+   "bytes": 100320,
+   "rows_changed": {
+    "1": "│  VIS Running target build for 4          Cache  Duration │",
+    "2": "│     projects...                                          │",
+    "3": "│                                                          │",
+    "4": "│    ·   app:build                           …           … │",
+    "5": "│ >  ⠷   core:build                          …         <D> │",
+    "6": "│    ✓   docs:build                         —          <D> │",
+    "7": "│    ✓   utils:build                        —          <D> │",
+    "8": "│                                                          │",
+    "9": "│──────────────────────────────────────────────────────────│",
+    "10": "│                                                          │",
+    "11": "│ >  ⠷   core:build                          …         <D> │",
+    "12": "│    ·   Waiting for task...                               │",
+    "14": "└──────────────────────────────────────────────────────────┘",
+    "19": " F STATUS  ⏎ OUTPUT"
+   },
+   "styles_changed": {
+    "1": "0:1:0 2:4:1 43:5:2 50:8:2 59:1:0",
+    "2": "0:1:0 59:1:0",
+    "3": "0:1:0 59:1:0",
+    "4": "0:1:0 3:5:3 45:1:2 57:1:2 59:1:0",
+    "5": "0:1:0 3:5:4 9:10:1 45:1:2 59:1:0",
+    "6": "0:1:0 3:5:5 44:1:2 59:1:0",
+    "7": "0:1:0 3:5:5 44:1:2 59:1:0",
+    "8": "0:1:0 59:1:0",
+    "9": "0:1:0 1:58:6 59:1:0",
+    "10": "0:1:0 59:1:0",
+    "11": "0:1:0 3:5:4 9:10:1 45:1:2 59:1:0",
+    "12": "0:1:0 3:5:3 9:19:2 59:1:0",
+    "13": "0:1:0 59:1:0",
+    "14": "0:60:0",
+    "19": "1:1:4 3:6:2 11:1:4 13:6:2"
+   }
+  },
+  {
+   "step": 24,
+   "name": "finish",
+   "input": {
+    "release": [
+     "core",
+     "app"
+    ],
+    "wait": "Completed"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 13306,
+   "rows_changed": {
+    "1": "│  VIS Completed target build for 4 projectsCache Duration │",
+    "2": "│     (<D>        )                                        │",
+    "4": "│    ✓   app:build                          —          <D> │",
+    "5": "│ >  ✓   core:build                         —          <D> │",
+    "9": "│                                                          │",
+    "11": "│                                                          │",
+    "12": "│                                                          │",
+    "16": " q QUIT  r RERUN  ? HELP  ↑↓   NAV  F FILTER    ✓ 4 4 total",
+    "19": " ⏎ OUTPUT"
+   },
+   "styles_changed": {
+    "0": "0:60:8",
+    "1": "0:1:8 2:4:1 44:5:2 50:8:2 59:1:8",
+    "2": "0:1:8 59:1:8",
+    "3": "0:1:8 59:1:8",
+    "4": "0:1:8 3:5:5 44:1:2 59:1:8",
+    "5": "0:1:8 3:5:5 9:10:1 44:1:2 59:1:8",
+    "6": "0:1:8 3:5:5 44:1:2 59:1:8",
+    "7": "0:1:8 3:5:5 44:1:2 59:1:8",
+    "8": "0:1:8 59:1:8",
+    "9": "0:1:8 59:1:8",
+    "10": "0:1:8 59:1:8",
+    "11": "0:1:8 59:1:8",
+    "12": "0:1:8 59:1:8",
+    "13": "0:1:8 59:1:8",
+    "14": "0:60:8",
+    "16": "1:1:4 3:4:2 9:1:4 11:5:2 18:1:4 20:4:2 26:2:4 31:3:2 36:1:4 38:6:2 48:3:5 52:7:2",
+    "19": "1:1:4 3:6:2"
+   }
+  },
+  {
+   "step": 25,
+   "name": "quit-dialog",
+   "input": {
+    "send": "q",
+    "wait": "Exiting in"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 2837,
+   "rows_changed": {
+    "6": "│    ╭────────────────────────────────────────────────╮ ms │",
+    "7": "│    │                                                │ ms │",
+    "8": "│    │  Exiting in 3…                                 │    │",
+    "9": "│    │                                                │    │",
+    "10": "│    │  Stay to explore the results interactively.    │    │",
+    "11": "│    │                                                │    │",
+    "12": "│    │        Press q to exit, any key to stay        │    │",
+    "13": "│    │                                                │    │",
+    "14": "└────╰────────────────────────────────────────────────╯────┘"
+   },
+   "styles_changed": {
+    "6": "0:1:8 3:2:5 5:50:9 59:1:8",
+    "7": "0:1:8 3:2:5 5:1:9 6:48:10 54:1:9 59:1:8",
+    "8": "0:1:8 5:1:9 6:2:10 8:13:11 21:33:10 54:1:9 59:1:8",
+    "9": "0:1:8 5:1:9 6:48:10 54:1:9 59:1:8",
+    "10": "0:1:8 5:1:9 6:2:10 8:42:12 50:4:10 54:1:9 59:1:8",
+    "11": "0:1:8 5:1:9 6:48:10 54:1:9 59:1:8",
+    "12": "0:1:8 5:1:9 6:8:10 14:6:12 20:1:13 21:10:14 31:7:13 38:8:14 46:8:10 54:1:9 59:1:8",
+    "13": "0:1:8 5:1:9 6:48:10 54:1:9 59:1:8",
+    "14": "0:5:8 5:50:9 55:5:8"
+   }
+  },
+  {
+   "step": 26,
+   "name": "confirm-quit",
+   "input": {
+    "send": "q",
+    "wait_exit": true
+   },
+   "reached": true,
+   "alive": false,
+   "screen": "main",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 0,
+    "hidden": false
+   },
+   "bytes": 2565,
+   "scrollback": [
+    "",
+    "   ✓  vis run app:build",
+    "   ✓  vis run core:build",
+    "   ✓  vis run docs:build",
+    "   ✓  vis run utils:build",
+    "",
+    " VIS  •  Successfully ran target build for 4 projects",
+    "",
+    "   ✓  4 tasks completed  ·  Took         <D>",
+    "",
+    "  ✓  vis run app:build",
+    "",
+    "     app: bundling",
+    "     app: done",
+    "",
+    "  ✓  vis run core:build",
+    "",
+    "     core: compiling 12 files",
+    "     core: line 001",
+    "     core: line 002",
+    "     core: line 003",
+    "     core: line 004",
+    "     core: line 005",
+    "     core: line 006",
+    "     core: line 007",
+    "     core: line 008",
+    "     core: line 009",
+    "     core: line 010",
+    "     core: line 011",
+    "     core: line 012",
+    "     core: line 013",
+    "     core: line 014",
+    "     core: line 015",
+    "     core: line 016",
+    "     core: line 017",
+    "     core: line 018",
+    "     core: line 019",
+    "     core: line 020",
+    "     core: line 021",
+    "     core: line 022",
+    "     core: line 023",
+    "     core: line 024",
+    "     core: line 025",
+    "     core: line 026",
+    "     core: line 027",
+    "     core: line 028",
+    "     core: line 029",
+    "     core: line 030",
+    "     core: line 031",
+    "     core: line 032",
+    "     core: line 033",
+    "     core: line 034",
+    "     core: line 035",
+    "     core: line 036",
+    "     core: line 037",
+    "     core: line 038",
+    "     core: line 039",
+    "     core: line 040",
+    "     core: line 041",
+    "     core: line 042",
+    "     core: line 043",
+    "     core: line 044",
+    "     core: line 045",
+    "     core: line 046",
+    "     core: line 047",
+    "     core: line 048",
+    "     core: line 049",
+    "     core: line 050",
+    "     core: line 051",
+    "     core: line 052",
+    "     core: line 053",
+    "     core: line 054",
+    "     core: line 055",
+    "     core: line 056",
+    "     core: line 057",
+    "     core: line 058",
+    "     core: line 059",
+    "     core: line 060",
+    "     core: line 061",
+    "     core: line 062",
+    "     core: line 063",
+    "     core: line 064",
+    "     core: line 065",
+    "     core: line 066",
+    "     core: line 067",
+    "     core: line 068",
+    "     core: line 069",
+    "     core: line 070",
+    "     core: line 071",
+    "     core: line 072"
+   ],
+   "rows": [
+    "     core: line 073",
+    "     core: line 074",
+    "     core: line 075",
+    "     core: line 076",
+    "     core: line 077",
+    "     core: line 078",
+    "     core: line 079",
+    "     core: line 080",
+    "     core: done",
+    "",
+    "  ✓  vis run docs:build",
+    "",
+    "     docs: rendering 3 pages",
+    "     docs: done",
+    "",
+    "  ✓  vis run utils:build",
+    "",
+    "     utils: compiling 4 files",
+    "     utils: done",
+    ""
+   ],
+   "styles": [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "0:23:5",
+    "",
+    "",
+    "",
+    "",
+    "0:24:5",
+    "",
+    "",
+    "",
+    ""
+   ]
+  }
+ ],
+ "envelope": {
+  "enter_alt_screen_at": 20,
+  "head": "\u001b]0;run-tui-fixture\u0007\u001b[?1049h\u001b[1;1H\u001b[?25l\u001b]10;?\u0007\u001b]11;?\u0007\u001b]12;?\u0007\u001b]4;0;?\u0007\u001b]4;1;?\u0007\u001b]4;2;?\u0007\u001b]4;3;?\u0007\u001b]4;4;?\u0007\u001b]4;5;?\u0007\u001b]4;6;?\u0007\u001b]4;7;?\u0007\u001b]4;8;?\u0007\u001b]4;9;?\u0007\u001b]4;10;?\u0007\u001b]4;11;?\u0007\u001b]4;12;?\u0007\u001b]4;13;?\u0007\u001b]4;14;?\u0007\u001b]4;15;?\u0007\u001b[?2026h",
+  "leave_alt_screen_at_from_end": 2394,
+  "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
+  "after_leave_sha256": "4ec31dc4cdec6ca9",
+  "total_bytes": 1744974
+ }
+}

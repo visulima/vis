@@ -1,0 +1,151 @@
+{
+    "name": "filter",
+    "description": "F cycles the status filter (all, failed, running, passed); / opens the text filter bar and typing narrows the list; Enter or Esc closes the bar and drops the text; q typed into the bar opens the quit dialog instead.",
+    "argv": [
+        "run",
+        "build",
+        "--no-preflight"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "err": "docs: error: page `guide.md` has a broken link to `/missing`"
+            },
+            {
+                "err": "  at render (docs/render.js:41:9)"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "exit": 1
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "failed",
+            "release": [
+                "core",
+                "utils",
+                "docs",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "status-failed",
+            "send": "F",
+            "wait": "\\[failed\\]"
+        },
+        {
+            "name": "status-running",
+            "send": "F",
+            "wait": "\\[running\\]"
+        },
+        {
+            "name": "status-passed",
+            "send": "F",
+            "wait": "\\[passed\\]"
+        },
+        {
+            "name": "status-all",
+            "send": "F"
+        },
+        {
+            "name": "text-open",
+            "send": "/",
+            "wait": "/ "
+        },
+        {
+            "name": "text-typed",
+            "send": "co",
+            "wait": "/ co"
+        },
+        {
+            "name": "text-backspace",
+            "send": "<BS>"
+        },
+        {
+            "name": "text-enter-drops-text",
+            "send": "<Enter>"
+        },
+        {
+            "name": "text-open-again",
+            "send": "/ut"
+        },
+        {
+            "name": "text-esc",
+            "send": "<Esc>"
+        },
+        {
+            "name": "text-q-opens-quit",
+            "send": "/q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "cancel",
+            "send": "x",
+            "wait_not": "Exiting in"
+        },
+        {
+            "name": "leave-filter",
+            "send": "<Esc>"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

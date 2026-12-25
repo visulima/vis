@@ -50,6 +50,10 @@ export default createConfig(
             // Workspace-membership fixtures for the native CLI parity tests. Their exact bytes (quoting,
             // spacing, layout) are the input the Rust and TypeScript resolvers read, so they stay as written.
             "native/cli/tests/fixtures/**",
+            // Reference captures of Node's live view, written by tests/run_tui/harness.py in its own layout (one JSON per
+            // scenario and size). Their bytes are the reference a native binary is compared with, so they stay as written.
+            "native/cli/tests/run_tui/captures/**",
+            "native/cli/tests/run_tui/scenarios/*.json",
         ],
         typescript: {
             tsconfigPath: "./tsconfig.eslint.json",

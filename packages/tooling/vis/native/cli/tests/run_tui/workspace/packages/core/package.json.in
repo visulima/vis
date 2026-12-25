@@ -1,0 +1,10 @@
+{
+    "name": "core",
+    "version": "1.0.0",
+    "private": true,
+    "scripts": {
+        "build": "node ../../tasks/run.mjs core build",
+        "lint": "node ../../tasks/run.mjs core lint",
+        "test": "node ../../tasks/run.mjs core test"
+    }
+}
