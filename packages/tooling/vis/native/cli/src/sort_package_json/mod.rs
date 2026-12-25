@@ -35,7 +35,7 @@ use crate::output::write_streams;
 use crate::pail::{Layout, Level};
 use crate::text::is_ascii_graphic_path;
 use crate::vis_config::{self, ConfigState};
-use crate::workspace::{expand_patterns, yaml_packages, WORKSPACE_YAML_NAMES};
+use crate::workspace::{expand_patterns, yaml_packages_as_parsed, WORKSPACE_YAML_NAMES};
 
 use crate::json::{self, Json};
 use fields::Format;
@@ -360,7 +360,7 @@ fn workspace_patterns(root: &Path) -> Option<Vec<String>> {
                 return None;
             }
 
-            let patterns = yaml_packages(&text);
+            let patterns = yaml_packages_as_parsed(&text)?;
 
             if !patterns.is_empty() {
                 return Some(patterns);

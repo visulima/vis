@@ -355,6 +355,72 @@ pub(crate) fn yaml_packages(text: &str) -> Vec<String> {
     patterns
 }
 
+/// The `packages` patterns of a workspace YAML, as Node's YAML parser reads them (`readWorkspaceYamlPatterns`), for the
+/// two spellings this module reads exactly: the block list under a bare or quoted key ([`yaml_packages`]) and a
+/// single-line flow list of plain or quoted strings (`packages: ["a/*", 'b', c/**]`). `None` is a shape the line scanner
+/// reads differently from the parser (a flow list with a nested collection, a comment, an escape, a number or any other
+/// scalar the parser would not return as the string it was written as, an indented or repeated `packages` key, a key with
+/// anything else after it), and the caller hands the command to Node.
+pub(crate) fn yaml_packages_as_parsed(text: &str) -> Option<Vec<String>> {
+    let mut keys = text.split('\n').filter(|line| packages_key_rest(line.trim()).is_some());
+    let Some(key) = keys.next() else { return Some(Vec::new()) };
+
+    if keys.next().is_some() {
+        return None;
+    }
+
+    let rest = packages_key_rest(key.trim())?;
+
+    // The line scanner does not see the block list below a comment after the colon, which the parser reads.
+    if rest.starts_with('#') {
+        return None;
+    }
+
+    if rest.is_empty() {
+        return Some(yaml_packages(text));
+    }
+
+    // A flow list is read where the key stands at the margin; below another key it is that key's value.
+    if key.starts_with([' ', '\t']) {
+        return None;
+    }
+
+    flow_list(rest.trim_end_matches('\r'))
+}
+
+/// The entries of `[a, "b", 'c']`: one line, no nesting, every entry a string whose text is the same read as YAML.
+fn flow_list(text: &str) -> Option<Vec<String>> {
+    let inner = text.trim().strip_prefix('[')?.strip_suffix(']')?;
+
+    if inner.contains(['[', ']', '{', '}', '#', '\t']) {
+        return None;
+    }
+
+    if inner.trim().is_empty() {
+        return Some(Vec::new());
+    }
+
+    inner.split(',').map(|entry| flow_entry(entry.trim()).map(str::to_owned)).collect()
+}
+
+/// One entry of a flow list that YAML reads as the string written: a quoted one with no escape or inner quote, or a plain
+/// one made of path characters that starts with a letter and is no word YAML turns into a boolean or a null.
+fn flow_entry(entry: &str) -> Option<&str> {
+    for quote in ['"', '\''] {
+        if let Some(body) = entry.strip_prefix(quote).and_then(|rest| rest.strip_suffix(quote)) {
+            return (!body.contains([quote, '\\'])).then_some(body);
+        }
+    }
+
+    let starts_with_letter = entry.bytes().next().is_some_and(|byte| byte.is_ascii_alphabetic());
+    let plain =
+        entry.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'*' | b'.' | b'_' | b'-'));
+    let word = entry.to_ascii_lowercase();
+    let reserved = ["true", "false", "null", "y", "n", "yes", "no", "on", "off"].contains(&word.as_str());
+
+    (starts_with_letter && plain && !reserved).then_some(entry)
+}
+
 /// The JS `replaceAll(/^['"]|['"]$/g, "")`: drops one leading and one trailing quote.
 fn strip_quotes(entry: &str) -> &str {
     let unquoted = entry.strip_prefix(['\'', '"']).unwrap_or(entry);
@@ -630,6 +696,50 @@ mod tests {
             Some(Shape::Double { star_star: false, .. }) => "nested",
             Some(Shape::Bare(_)) => "bare",
             None => "delegate",
+        }
+    }
+
+    #[test]
+    fn a_flow_list_of_strings_is_read_as_the_parser_reads_it() {
+        let read = |text: &str| yaml_packages_as_parsed(text);
+        let strings = |entries: &[&str]| Some(entries.iter().map(|entry| (*entry).to_owned()).collect::<Vec<_>>());
+
+        assert_eq!(read("packages: [\"a/*\", 'b', c/**]\n"), strings(&["a/*", "b", "c/**"]));
+        assert_eq!(read("packages: [\"a/*\"]\r\nother: 1\r\n"), strings(&["a/*"]));
+        assert_eq!(read("\"packages\": [a]\n"), strings(&["a"]));
+        assert_eq!(read("packages: []\n"), strings(&[]));
+        assert_eq!(read("name: x\n"), strings(&[]));
+        assert_eq!(read("packages:\n  - a/*\n  - b\n"), strings(&["a/*", "b"]));
+    }
+
+    #[test]
+    fn a_flow_list_the_line_scanner_would_misread_is_left_to_node() {
+        for text in [
+            "packages: [a, [b]]\n",
+            "packages: [a, {b: c}]\n",
+            "packages: [a, b] # trailing\n",
+            "packages: [a,\n  b]\n",
+            "packages: [a, ]\n",
+            "packages: [a,, b]\n",
+            "packages: [1, a]\n",
+            "packages: [true, a]\n",
+            "packages: [null]\n",
+            "packages: [~]\n",
+            "packages: [yes]\n",
+            "packages: [!a]\n",
+            "packages: [@scope/*]\n",
+            "packages: [\"a\\n\"]\n",
+            "packages: [\"a,b\"]\n",
+            "packages: [a: b]\n",
+            "packages: [&anchor a]\n",
+            "packages: *alias\n",
+            "packages: a/*\n",
+            "packages: [a]\npackages: [b]\n",
+            "  packages: [a]\n",
+            "packages: [a]\npackages:\n  - b\n",
+            "packages: # block below\n  - a/*\n",
+        ] {
+            assert_eq!(yaml_packages_as_parsed(text), None, "{text:?}");
         }
     }
 
