@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
+import { hasPython, runWithTerminalStdin } from "./stdin-terminal";
 
 /**
  * `vis update` with package names, `--dry-run` and `--no-catalog` exists twice: the Node handler (`src/commands/update/handler.ts`,
@@ -173,6 +174,15 @@ const both = (setup: Setup, args: string[], extra: Record<string, string> = {}):
 };
 
 const PREVIEW = ["--dry-run", "--no-catalog"];
+
+/** What Node prints on stderr, outside CI, for a workspace root that has no `vis.config` (`config-loader.ts`); the binary leaves it out. */
+const FIRST_RUN_WARNING = "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n";
+
+/**
+ * What Node prints outside CI that the binary does not: the summary of the security config that comes before `install`, `add` and `update`
+ * as typed (not `up`) at a monorepo root. A run whose Node output holds it must be handed to Node.
+ */
+const NODE_ONLY_OUTPUT = ["security.policies.installScripts.strict"];
 
 /** The shapes the native side answers, typed `update` and `up`. */
 const SHAPES: string[][] = [
@@ -460,7 +470,7 @@ const DELEGATED_CASES: DelegatedCase[] = [
     ].map((shape) => { return { args: ["update", ...shape], fixture: "pnpm-root", label: `vis update ${shape.join(" ")}` }; }),
     { args: ["update", ...PREVIEW, ...ECOSYSTEMS_OFF], files: { "package.json": JSON.stringify({ ...PACKAGE, dependencies: { lodas: "1.0.0" }, workspaces: ["packages/*"] }) }, fixture: "pnpm-root", label: "a typosquat already in package.json, blanket preview" },
     { args: ["update", ...PREVIEW, ...ECOSYSTEMS_OFF], files: { "package.json": '{ "name": "app", ' }, fixture: "pnpm-root", label: "a package.json Node cannot parse, blanket preview" },
-    { args: ["update", ...PREVIEW, ...ECOSYSTEMS_OFF], ci: false, files: ECOSYSTEM_FILES, fixture: "pnpm-root", label: "the blanket preview outside CI" },
+    { args: ["update", ...PREVIEW, ...ECOSYSTEMS_OFF], ci: false, files: ECOSYSTEM_FILES, fixture: "pnpm-root", label: "the blanket preview outside CI, where Node prints the security summary of the typed name" },
     // `--rollback` with a backup to restore, a package, a typosquat, an environment that moves the cache directory, and
     // the flags this port does not read.
     ...[
@@ -480,7 +490,7 @@ const DELEGATED_CASES: DelegatedCase[] = [
     ].map((args) => { return { args, fixture: "pnpm-root", label: `vis ${args.join(" ")}` }; }),
     { args: ["update", "--rollback"], env: { CACHE_DIR: "/tmp/elsewhere" }, fixture: "pnpm-root", label: "--rollback with CACHE_DIR set" },
     { args: ["update", "--rollback"], files: { "package.json": JSON.stringify({ ...PACKAGE, dependencies: { lodas: "1.0.0" }, workspaces: ["packages/*"] }) }, fixture: "pnpm-root", label: "--rollback with a typosquat already in package.json" },
-    { args: ["update", "--rollback"], ci: false, fixture: "pnpm-root", label: "--rollback outside CI" },
+    { args: ["update", "--rollback"], ci: false, fixture: "pnpm-root", label: "--rollback outside CI, where Node prints the security summary of the typed name" },
     // A blanket `--latest` that leads elsewhere: a package, the preview (which scans the ecosystems), `--yes`, the picker,
     // a target other than `latest`, a conflict, or no flag at all.
     ...[
@@ -511,7 +521,7 @@ const DELEGATED_CASES: DelegatedCase[] = [
     ...[{ FORCE_COLOR: "1" }, { GITHUB_ACTIONS: "true" }, { TERM: "xterm-256color" }].map((env) => {
         return { args: ["update", "-L"], env, fixture: "npm-root", label: `the refusal under ${JSON.stringify(env)}` };
     }),
-    { args: ["update", "-L"], ci: false, fixture: "pnpm-root", label: "the refusal outside CI" },
+    { args: ["update", "-L"], ci: false, fixture: "pnpm-root", label: "the refusal outside CI, where Node prints the security summary of the typed name" },
     // Where Node finds no monorepo root it stops with an error. Bun workspaces are no root for Node without a `lerna.json`,
     // which the binary leaves to Node as well, so bun never gets a native answer.
     ...["pnpm-single", "npm-single", "pnpm-bare", "bun-root"].flatMap((fixture) => [
@@ -519,7 +529,7 @@ const DELEGATED_CASES: DelegatedCase[] = [
         { args: ["update", "-L"], fixture, label: "no monorepo root for a blanket --latest" },
     ]),
     // Contexts: outside CI, Node's output settings, the environment that picks the installer.
-    { args: ["update", "react", ...PREVIEW], ci: false, fixture: "pnpm-root", label: "outside CI" },
+    { args: ["update", "react", ...PREVIEW], ci: false, fixture: "pnpm-root", label: "outside CI, where Node prints the security summary of the typed name" },
     ...[
         { NODE_ENV: "test" },
         { DEBUG: "*" },
@@ -647,6 +657,101 @@ describe.skipIf(!ready)("vis update --dry-run --no-catalog: native vs Node", () 
         expect(native.stdout).toBe(`${marker}\n`);
         expect(native.stderr).toBe("");
         expect(native.log).toMatch(VERSION_ONLY);
+    });
+
+    /**
+     * Outside CI, with no terminal on stdout and stderr (plan 025, decision 1b): Node prints what it prints in CI, plus the first-run
+     * warning for a root with no config (which the binary leaves out), plus, for the typed name `update` (the alias `up` is no command the
+     * security plugin acts on), the security summary, an error block for the defaults `vis` merges into every config, which the binary hands
+     * to Node. Every case of the CI matrices runs again outside CI, typed and as `up`: where Node printed that block the native side hands the
+     * run over before any manager command; anywhere else it does what it does in CI, and when it answers it prints what Node printed but for
+     * the first-run warning, with the same log (manager, arguments, working directory, environment) and exit code.
+     */
+    describe("outside CI", () => {
+        const handedOver = (run: Run): boolean => run.stdout.includes(marker);
+        const cases = [...PARITY_CASES, ...REFUSAL_CASES, ...ROLLBACK_CASES.filter((rollback) => rollback.locked === undefined)].flatMap((parity) => {
+            const alias = { ...parity, args: parity.args.map((argument, index) => (index === 0 && argument === "update" ? "up" : argument)), label: `${parity.label ?? `vis ${parity.args.join(" ")}`} (up)` };
+
+            return parity.args[0] === "update" ? [parity, alias] : [parity];
+        });
+
+        it.each(cases.map((parity) => [`${parity.fixture}: ${parity.label ?? `vis ${parity.args.join(" ")}`}`, parity] as const))("%s", (_label: string, parity: ParityCase) => {
+            expect.assertions(3);
+
+            // A rollback leaves a cache directory behind: each run gets a project of its own, and the files are compared too.
+            const apart = parity.args.includes("--rollback");
+            const nodeSide = project(parity.fixture, parity.files);
+            const nativeSide = apart ? project(parity.fixture, parity.files) : nodeSide;
+            const ciSide = apart ? project(parity.fixture, parity.files) : nodeSide;
+            const node = runNode(nodeSide, parity.args, parity.env, false);
+            const native = runNative(nativeSide, parity.args, parity.env, false);
+            const inCi = runNative(ciSide, parity.args, parity.env, true);
+
+            if (NODE_ONLY_OUTPUT.some((text) => node.stderr.includes(text))) {
+                expect(handedOver(native)).toBe(true);
+                expect(native.log).toMatch(VERSION_ONLY);
+                expect(parity.args[0]).toBe("update");
+
+                return;
+            }
+
+            // Where Node has no text of its own the binary decides as it does in CI: it never answers what it hands over in CI, and hands over
+            // more only where the case sets a variable (the colour of a run with no `CI` is read from more of them, and the binary answers
+            // only where no colour is on).
+            expect(handedOver(native) ? handedOver(inCi) || parity.env !== undefined : !handedOver(inCi)).toBe(true);
+
+            if (handedOver(native)) {
+                expect(native.log).toMatch(VERSION_ONLY);
+                expect(true).toBe(true);
+
+                return;
+            }
+
+            expect(native).toStrictEqual({ ...node, stderr: node.stderr.replace(FIRST_RUN_WARNING, "") });
+            expect(apart ? projectFiles(nativeSide) : []).toStrictEqual(apart ? projectFiles(nodeSide) : []);
+        });
+
+        it.each(ROOTS)("%s: answers `vis up` where it hands `vis update` to Node", (fixture: string) => {
+            expect.assertions(7);
+
+            const setup = project(fixture);
+            const args = ["react", ...PREVIEW];
+            const typed = runNode(setup, ["update", ...args], {}, false);
+            const alias = runNode(setup, ["up", ...args], {}, false);
+            const native = runNative(setup, ["up", ...args], {}, false);
+
+            expect(typed.stderr).toContain("security.policies.installScripts.strict");
+            expect(handedOver(runNative(setup, ["update", ...args], {}, false))).toBe(true);
+            expect(alias.stderr).not.toContain("security.policies");
+            expect(handedOver(native)).toBe(false);
+            expect(native).toStrictEqual({ ...alias, stderr: alias.stderr.replace(FIRST_RUN_WARNING, "") });
+            expect(alias.stdout).toMatch(/^Would run: /);
+            expect(native.log).toMatch(/^(bun|npm|pnpm|yarn):--version$/m);
+        });
+
+        it("answers `vis up` at a root that has a config, where Node prints nothing of its own", () => {
+            expect.assertions(3);
+
+            const setup = project("pnpm-root", { "vis.config.ts": 'export default { update: { target: "minor" } };\n' });
+            const args = ["up", "react", ...PREVIEW];
+            const node = runNode(setup, args, {}, false);
+
+            expect(node.stderr).toBe("");
+            expect(handedOver(runNative(setup, args, {}, false))).toBe(false);
+            expect(runNative(setup, args, {}, false)).toStrictEqual(node);
+        });
+
+        // A terminal on stdin: Node asks to create a config at a root that has none, so the binary hands even the alias over.
+        it.skipIf(!hasPython)("hands `vis up` at a root with no config to Node when stdin is a terminal", () => {
+            expect.assertions(2);
+
+            const setup = project("pnpm-root");
+            const environmentOf = { ...environment(setup, {}, false), STUB_LOG: join(scratch, "tty.log"), VIS_FALLBACK_ENTRY: join(scratch, "no-such-entry.js"), VIS_NODE: join(setup.bindir, "node"), VIS_VERSION: version };
+            const run = runWithTerminalStdin([nativeBinary, "up", "react", ...PREVIEW], setup.cwd, environmentOf);
+
+            expect(run.stdout).toContain(marker);
+            expect(existsSync(join(scratch, "tty.log"))).toBe(false);
+        });
     });
 
     it("prints the security line of each manager's enforcement for `update`, and none for `up`", () => {

@@ -486,21 +486,21 @@ describe("launcher routing (bin/route.mjs)", () => {
             expect(routesToNative(["update", "-L"], "linux", ci, "/work/app", true)).toBe(false);
         });
 
-        it("keeps a rollback in Node on Windows, on a terminal, outside CI and where output settings could change", () => {
+        it("keeps a rollback in Node on Windows, on a terminal and where output settings could change, and sends it to the binary outside CI", () => {
             expect.assertions(4);
 
             expect(routesToNative(["update", "--rollback"], "win32", ci, "/work/app", false)).toBe(false);
             expect(routesToNative(["update", "--rollback"], "linux", ci, "/work/app", true)).toBe(false);
-            expect(routesToNative(["update", "--rollback"], "linux", {}, "/work/app", false)).toBe(false);
+            expect(routesToNative(["update", "--rollback"], "linux", {}, "/work/app", false)).toBe(true);
             expect(routesToNative(["update", "--rollback"], "linux", { ...ci, NODE_ENV: "test" }, "/work/app", false)).toBe(false);
         });
 
-        it("keeps the preview in Node on Windows, on a terminal and outside CI", () => {
+        it("keeps the preview in Node on Windows and on a terminal, and sends it to the binary outside CI", () => {
             expect.assertions(3);
 
             expect(routesToNative(["update", "react", ...preview, "--format", "json"], "win32", ci, "/work/app", false)).toBe(false);
             expect(routesToNative(["update", "react", ...preview, "--format", "json"], "linux", ci, "/work/app", true)).toBe(false);
-            expect(routesToNative(["update", "react", ...preview, "--format", "json"], "linux", {}, "/work/app", false)).toBe(false);
+            expect(routesToNative(["update", "react", ...preview, "--format", "json"], "linux", {}, "/work/app", false)).toBe(true);
         });
     });
 

@@ -800,7 +800,7 @@ const updateShapeIsNative = (rest, environment) => {
 // `vis install` needs. The binary re-checks everything, including the workspace root, the config, the packages (or
 // `package.json`) against the typosquat blocklist and the manager's version.
 const updateMayRunNatively = (platform, environment, args, interactive) =>
-    installContextIsNative(platform, environment, args, interactive) && updateShapeIsNative(args.slice(1), environment);
+    installContextIsNative(platform, environment, args, interactive, [], true) && updateShapeIsNative(args.slice(1), environment);
 
 // A word of `vis info` the binary passes through (`is_plain_word` in `native/cli/src/info.rs`): the package, then the fields.
 const INFO_WORD = /^[a-z@][\w@/.~^<>=*|+:#,-]*$/i;

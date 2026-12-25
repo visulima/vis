@@ -41,7 +41,9 @@ use vis_core::resolve::{resolve_update, UpdateOptions};
 
 use crate::add::{is_typosquat, parse_package_argument};
 use crate::install::typosquat_scan;
-use crate::pm_run::{filter_value, security_notices, setup, term_is_plain, ManagerRun, Root};
+use crate::pm_run::{
+    filter_value, security_notices, setup_allowing_outside_ci, term_is_plain, ManagerRun, OutsideCi, Root,
+};
 use crate::typosquat::Scan;
 
 /// What the flags asked for.
@@ -118,7 +120,7 @@ pub fn run(args: &[String], raw: &[OsString]) -> ! {
 /// The plan for this invocation, or `None` to delegate.
 fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
     let flags = parse(args)?;
-    let setup = setup(args, raw)?;
+    let setup = setup_allowing_outside_ci(args, raw, &[], OutsideCi { security_summary: !flags.alias })?;
 
     // Node stops with an error where it finds no monorepo root.
     if setup.root != Root::Here {
