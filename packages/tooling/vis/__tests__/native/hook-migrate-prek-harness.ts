@@ -131,18 +131,26 @@ const hooksPathOf = (root: string): string | null => {
     return result.status === 0 ? result.stdout.trim() : null;
 };
 
+/** The binding-package slug the committed record was made on: the dispatcher script bakes in the platform's slug (`nativeTarget`), which a hash must not depend on. */
+const RECORDED_TARGET = "darwin-arm64";
+
+// Read as latin1 so a file that is not UTF-8 text goes through byte for byte.
+const forTheRecordedPlatform = (content: Buffer): Buffer => Buffer.from(content.toString("latin1").replaceAll(/vis-binding-[\da-z-]+/g, `vis-binding-${RECORDED_TARGET}`), "latin1");
+
 const recorded = (name: string, file: RecordedFile & { content: Buffer }, input: Buffer): RecordedFile => {
     if (file.content.equals(input) && input.length > 0) {
         return { mode: file.mode, sameAsInput: true };
     }
 
+    const content = forTheRecordedPlatform(file.content);
+
     if (name.startsWith(".vis/hooks/_/")) {
-        return { mode: file.mode, sha256: createHash("sha256").update(file.content).digest("hex") };
+        return { mode: file.mode, sha256: createHash("sha256").update(content).digest("hex") };
     }
 
-    const text = file.content.toString("utf8");
+    const text = content.toString("utf8");
 
-    return Buffer.from(text, "utf8").equals(file.content) ? { mode: file.mode, text } : { b64: file.content.toString("base64"), mode: file.mode };
+    return Buffer.from(text, "utf8").equals(content) ? { mode: file.mode, text } : { b64: content.toString("base64"), mode: file.mode };
 };
 
 /**
