@@ -1,12 +1,13 @@
 {
     "name": "cached-view",
-    "description": "The slice-1 reference: a run whose tasks all hit the cache, in a workspace the native `run` can answer (a literal config, no dependsOn, no --no-preflight): the view, the quit dialog, the exit summary.",
+    "description": "The slice-1 reference: a run whose tasks all hit the cache, in a workspace the native `run` can answer (a literal config, no dependsOn, projects that depend on none of the others, no --no-preflight): the view, the quit dialog, the exit summary.",
     "argv": [
         "run",
         "build"
     ],
     "static_config": "export default { defaultBase: \"main\" };\n",
     "installed": true,
+    "independent": true,
     "plans": {
         "core:build": [
             {

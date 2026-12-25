@@ -349,7 +349,7 @@ write(
 
 write(
     "cached-view",
-    "The slice-1 reference: a run whose tasks all hit the cache, in a workspace the native `run` can answer (a literal config, no dependsOn, no --no-preflight): the view, the quit dialog, the exit summary.",
+    "The slice-1 reference: a run whose tasks all hit the cache, in a workspace the native `run` can answer (a literal config, no dependsOn, projects that depend on none of the others, no --no-preflight): the view, the quit dialog, the exit summary.",
     [
         {"name": "cached", "wait": "Completed"},
         *QUIT,
@@ -357,6 +357,7 @@ write(
     argv=["run", "build"],
     static_config='export default { defaultBase: "main" };\n',
     installed=True,
+    independent=True,
     plans=GATED,
     pre=[{"argv": ["run", "build"]}],
     sizes=["80x24", "120x40"],

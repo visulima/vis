@@ -497,6 +497,11 @@ def prepare_workspace(root: Path, scenario: dict) -> Path:
         copy = workspace / "node_modules" / ".pnpm" / "lock.yaml"
         copy.parent.mkdir(parents=True)
         copy.write_bytes((workspace / "pnpm-lock.yaml").read_bytes())
+    if scenario.get("independent"):  # no project depends on another: the native `run` answers a run of hits only then
+        manifest = workspace / "packages" / "app" / "package.json"
+        data = json.loads(manifest.read_text())
+        data.pop("dependencies", None)
+        manifest.write_text(json.dumps(data, indent=4) + "\n")
     if "static_config" in scenario:  # a literal config, which the native `run` can read as data (the default one is computed)
         (workspace / "vis.config.mjs").write_text(scenario["static_config"])
     plans = json.loads((workspace / "tasks" / "plans.json").read_text())
@@ -519,7 +524,7 @@ def run_pre(vis: list[str], workspace: Path, env: dict[str, str], pre: list[dict
             sys.exit(f"pre-run {entry['argv']} failed ({result.returncode}):\n{result.stdout}\n{result.stderr}")
 
 
-def run_scenario(scenario: dict, size: str, vis: list[str]) -> dict:
+def run_scenario(scenario: dict, size: str, vis: list[str], pre_vis: list[str] | None = None) -> dict:
     cols, rows = parse_size(size)
     with tempfile.TemporaryDirectory(prefix="run-tui-") as tmp:
         root = Path(tmp).resolve()
@@ -527,7 +532,7 @@ def run_scenario(scenario: dict, size: str, vis: list[str]) -> dict:
         home.mkdir()
         workspace = prepare_workspace(root, scenario)
         env = child_env(home, scenario.get("env", {}))
-        run_pre(vis, workspace, env, scenario.get("pre", []))
+        run_pre(pre_vis or vis, workspace, env, scenario.get("pre", []))
         for gate in scenario.get("initial_gates", []):
             (workspace / ".gates" / gate).write_text("")
         raw: list = []
@@ -701,11 +706,12 @@ def cmd_list(_: argparse.Namespace) -> None:
 def cmd_capture(args: argparse.Namespace) -> int:
     out = Path(args.out) if args.out else CAPTURES
     vis = absolute_command(args.vis or DEFAULT_VIS)
+    pre_vis = absolute_command(args.pre_vis) if args.pre_vis else None
     missed = 0
     for scenario in load_scenarios(args.scenario):
         for size in selected_sizes(scenario, args.size):
             started = time.monotonic()
-            captured = run_scenario(scenario, size, vis)
+            captured = run_scenario(scenario, size, vis, pre_vis)
             reached = all(step["reached"] for step in captured["result"]["steps"])
             print(f"{scenario['name']:28} {size:8} {'ok ' if reached else 'MISS'} {time.monotonic() - started:5.1f}s  exit={captured['result']['exit']}")
             for step in captured["result"]["steps"]:
@@ -814,8 +820,14 @@ def cmd_show(args: argparse.Namespace) -> None:
         if args.step is not None and step["step"] != args.step:
             continue
         print(f"== step {step['step']} {step['name']}  input={step['input']}  screen={step['screen']} cursor={step['cursor']} bytes={step['bytes']}")
-        for line in step["rows"]:
+        for index, line in enumerate(step["rows"]):
             print(line)
+            if args.styles and step["styles"][index]:
+                runs = []
+                for word in step["styles"][index].split():
+                    column, length, style = map(int, word.split(":"))
+                    runs.append(f"{column}+{length} {line[column : column + length]!r} {json.dumps(capture['palette'][style])}")
+                print("    styles: " + " | ".join(runs))
         for line in step.get("scrollback", []):
             print("[scrollback]", line)
 
@@ -849,11 +861,18 @@ def main() -> int:
         p.add_argument("--size", action="append")
         p.add_argument("--verbose", action="store_true", help="print the screen of a step that missed its wait")
         p.add_argument("--vis", nargs="+", help="command that starts vis (default: node dist/bin.js)")
+        p.add_argument(
+            "--pre-vis",
+            nargs="+",
+            help="command for the runs that fill the cache before the scripted one (default: --vis). A native binary under "
+            "`VIS_PARITY_DECLINE` declines those runs (`VIS_CLI_TEST` is set), so name Node's command here",
+        )
         p.add_argument("--out", required=name == "replay", help="where to write (default for capture: captures/)")
         p.set_defaults(func=cmd_capture)
     p = sub.add_parser("show")
     p.add_argument("file")
     p.add_argument("--step", type=int)
+    p.add_argument("--styles", action="store_true", help="after each row, the style runs of its cells (`column+length 'text' style`)")
     p.set_defaults(func=cmd_show)
     p = sub.add_parser("compare")
     p.add_argument("directory")

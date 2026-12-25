@@ -117,7 +117,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 44472,
+   "bytes": 51637,
    "rows": [
     "┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐",
     "│  VIS  Completed target build for 4 projects (<D>   )                                               Cache    Duration │",
@@ -353,6 +353,6 @@
   "leave_alt_screen_at_from_end": 833,
   "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
   "after_leave_sha256": "fa92e6167372027a",
-  "total_bytes": 53438
+  "total_bytes": 60603
  }
 }

@@ -19,10 +19,12 @@ Node's side needs a built package (the `build` script of `packages/tooling/vis`,
 .venv/bin/python harness.py list                                  # scenarios and their sizes
 .venv/bin/python harness.py capture --scenario navigation --out out/new           # run Node, write captures
 .venv/bin/python harness.py replay  --scenario cached-view --out out/new \
-    --vis env VIS_PARITY_DECLINE=1 /abs/path/to/vis                 # any binary
+    --vis env VIS_PARITY_DECLINE=1 /abs/path/to/vis \
+    --pre-vis node /abs/path/to/packages/tooling/vis/dist/bin.js     # any binary; Node fills the cache
 .venv/bin/python harness.py compare out/new --level screen       # against captures/
 .venv/bin/python harness.py compare out/new --level style --step cached   # only the named steps
 .venv/bin/python harness.py show captures/failing-task/120x40.json --step 2   # print a decoded screen
+.venv/bin/python harness.py show captures/cached-view/80x24.json --styles      # and the style runs of every row
 ```
 
 `capture` and `replay` are the same function; the name only says what you mean. A scenario that misses a wait is not
@@ -30,7 +32,9 @@ written, and the command exits 1 (so a good reference is never replaced by a bro
 `--vis` takes the whole command; the child starts in the scenario's workspace, so a relative path to the binary is made absolute
 first, and a variable for the binary goes through `env` (the harness builds a fixed environment for the child). A native
 binary hands a run it cannot answer to Node, and then a replay would compare Node with Node: pass `VIS_PARITY_DECLINE=1`
-(the binary then exits 70 instead). `--verbose` prints the screen of a step whose `wait` did not match (a MISS, so a scenario that drifted is loud).
+(the binary then exits 70 instead). A native binary also declines the runs that fill the cache before a scenario (`pre`: they
+run with `VIS_CLI_TEST` set, which sends a run off a terminal to Node), so `--pre-vis` names the command for those (Node's, which
+writes the entries the native run then hits); it defaults to `--vis`. `--verbose` prints the screen of a step whose `wait` did not match (a MISS, so a scenario that drifted is loud).
 
 ## How it works
 
@@ -47,6 +51,8 @@ binary hands a run it cannot answer to Node, and then a replay would compare Nod
   written alone with a settle, because Node's input layer delivers bytes of one read as one paste), `resize`, `signal`,
   `release` gates, `sleep`, and `wait` (a regex on the screen) or `wait_not`, then waits for the output to go quiet and
   snapshots the screen.
+- A scenario can set `independent` (the fixture's `app` project then depends on no other project, which the native `run` needs
+  to answer a run of hits) and `static_config` (a literal `vis.config.mjs` the native reader takes as data).
 - Tasks are fake: `workspace/tasks/run.mjs.in` (every template file ends in `.in`, which the copy strips) waits on `.gates/<name>` files that a step creates (`release`), so what is
   on screen never depends on how fast a machine is. `pre` runs happen outside a terminal and fill the cache.
 
