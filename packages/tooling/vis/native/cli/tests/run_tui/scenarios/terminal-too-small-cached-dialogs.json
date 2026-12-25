@@ -1,0 +1,143 @@
+{
+    "name": "terminal-too-small-cached-dialogs",
+    "description": "The dialogs below the minimum size: the app returns the notice before it builds them, so a quit dialog opened (or a popup scrolled) behind the notice has no countdown, takes no keys and no scrolling, and is mounted anew (from 3, at the top) when the terminal grows.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "30x8"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "too-small",
+            "wait": "too small"
+        },
+        {
+            "name": "q-behind-the-notice",
+            "send": "q",
+            "sleep": 0.4
+        },
+        {
+            "name": "keys-ignored-and-no-countdown",
+            "send": "xq",
+            "sleep": 3.6
+        },
+        {
+            "name": "grown-the-dialog-starts-at-3",
+            "resize": "80x24",
+            "wait": "Exiting in 3"
+        },
+        {
+            "name": "debounce-again",
+            "send": "x",
+            "sleep": 0.05
+        },
+        {
+            "name": "cancel",
+            "sleep": 0.4,
+            "send": "x",
+            "wait_not": "Exiting in"
+        },
+        {
+            "name": "help",
+            "send": "?",
+            "wait": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "help-scrolled",
+            "send": "jjjj"
+        },
+        {
+            "name": "shrunk-with-help",
+            "resize": "30x8",
+            "wait": "too small"
+        },
+        {
+            "name": "scroll-behind-the-notice",
+            "send": "jj"
+        },
+        {
+            "name": "grown-the-popup-is-at-the-top",
+            "resize": "80x24",
+            "wait": "KEYBOARD SHORTCUTS",
+            "sleep": 0.3
+        },
+        {
+            "name": "scroll-again",
+            "send": "j"
+        },
+        {
+            "name": "close",
+            "send": "?",
+            "wait_not": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

@@ -1,0 +1,166 @@
+{
+    "name": "help-cached",
+    "description": "`help` on a cached run: ? opens the keyboard-shortcut popup; j/k/arrows/PgUp/PgDn/Home/End scroll it, ? or Esc closes it, q inside it goes to the quit dialog; from the filter bar ? opens it too, and what the popup swallows does not reach the list.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "120x40",
+        "80x24",
+        "60x20"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "done",
+            "wait": "Completed"
+        },
+        {
+            "name": "help",
+            "send": "?",
+            "wait": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "scroll-jjj",
+            "send": "jjj"
+        },
+        {
+            "name": "page-down",
+            "send": "<PgDn>"
+        },
+        {
+            "name": "end",
+            "send": "<End>"
+        },
+        {
+            "name": "page-up",
+            "send": "<PgUp>"
+        },
+        {
+            "name": "home",
+            "send": "<Home>"
+        },
+        {
+            "name": "scroll-down-up",
+            "send": "<Down><Up>"
+        },
+        {
+            "name": "scroll-up-at-top",
+            "send": "kk"
+        },
+        {
+            "name": "keys-swallowed",
+            "send": "F/1j<Tab><Enter>"
+        },
+        {
+            "name": "close-question-mark",
+            "send": "?",
+            "wait_not": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "selection-untouched",
+            "send": "j"
+        },
+        {
+            "name": "help-again",
+            "send": "?",
+            "wait": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "close-esc",
+            "send": "<Esc>",
+            "wait_not": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "help-then-q",
+            "send": "?q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "cancel",
+            "send": "x",
+            "wait_not": "Exiting in"
+        },
+        {
+            "name": "filter-bar-then-help",
+            "send": "/ab?",
+            "wait": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "close-help-bar-stays",
+            "send": "<Esc>",
+            "wait_not": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "leave-filter",
+            "send": "<Esc>"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

@@ -1,0 +1,681 @@
+{
+ "format": 1,
+ "scenario": "navigation-cached",
+ "size": "60x20",
+ "argv": [
+  "vis",
+  "run",
+  "build"
+ ],
+ "exit": {
+  "status": 0,
+  "signal": null
+ },
+ "alt_screen_entered": 1,
+ "terminal_queries": [
+  "OSC 10 ?",
+  "OSC 11 ?",
+  "OSC 12 ?",
+  "OSC 4;0 ?",
+  "OSC 4;1 ?",
+  "OSC 4;10 ?",
+  "OSC 4;11 ?",
+  "OSC 4;12 ?",
+  "OSC 4;13 ?",
+  "OSC 4;14 ?",
+  "OSC 4;15 ?",
+  "OSC 4;2 ?",
+  "OSC 4;3 ?",
+  "OSC 4;4 ?",
+  "OSC 4;5 ?",
+  "OSC 4;6 ?",
+  "OSC 4;7 ?",
+  "OSC 4;8 ?",
+  "OSC 4;9 ?"
+ ],
+ "title": "run-tui-fixture",
+ "title_writes": 1,
+ "palette": [
+  {
+   "fg": "green"
+  },
+  {
+   "attrs": [
+    "bold",
+    "inverse"
+   ]
+  },
+  {
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "green",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "brightblack"
+  },
+  {
+   "fg": "white",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e"
+  },
+  {
+   "bg": "1e1e1e"
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "white",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "step": 0,
+   "name": "ready",
+   "input": {
+    "wait": "Completed"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 7403,
+   "rows": [
+    "┌──────────────────────────────────────────────────────────┐",
+    "│  VIS Completed target build for 4         Cache Duration │",
+    "│     projects (<D>   )                                    │",
+    "│                                                          │",
+    "│ >  ✓   app:build                       Local         <D> │",
+    "│    ✓   core:build                      Local         <D> │",
+    "│    ✓   docs:build                      Local         <D> │",
+    "│    ✓   utils:build                     Local         <D> │",
+    "│                                                          │",
+    "│                                                          │",
+    "│                                                          │",
+    "│                                                          │",
+    "│                                                          │",
+    "│                                                          │",
+    "└──────────────────────────────────────────────────────────┘",
+    "────────────────────────────────────────────────────────────",
+    " q QUIT  r RERUN  ? HELP  ↑↓   NAV  F FILTER    ✓ 4 4 total",
+    "",
+    "",
+    " ⏎ OUTPUT"
+   ],
+   "styles": [
+    "0:60:0",
+    "0:1:0 2:4:1 44:5:2 50:8:2 59:1:0",
+    "0:1:0 59:1:0",
+    "0:1:0 59:1:0",
+    "0:1:0 3:5:3 9:9:1 59:1:0",
+    "0:1:0 3:5:3 59:1:0",
+    "0:1:0 3:5:3 59:1:0",
+    "0:1:0 3:5:3 59:1:0",
+    "0:1:0 59:1:0",
+    "0:1:0 59:1:0",
+    "0:1:0 59:1:0",
+    "0:1:0 59:1:0",
+    "0:1:0 59:1:0",
+    "0:1:0 59:1:0",
+    "0:60:0",
+    "0:60:4",
+    "1:1:5 3:4:2 9:1:5 11:5:2 18:1:5 20:4:2 26:2:5 31:3:2 36:1:5 38:6:2 48:3:2 52:7:2",
+    "",
+    "",
+    "1:1:5 3:6:2"
+   ]
+  },
+  {
+   "step": 1,
+   "name": "down-j",
+   "input": {
+    "send": "j"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 2279,
+   "rows_changed": {
+    "4": "│    ✓   app:build                       Local         <D> │",
+    "5": "│ >  ✓   core:build                      Local         <D> │"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:3 59:1:0",
+    "5": "0:1:0 3:5:3 9:10:1 59:1:0"
+   }
+  },
+  {
+   "step": 2,
+   "name": "down-arrow",
+   "input": {
+    "send": "<Down>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 2279,
+   "rows_changed": {
+    "5": "│    ✓   core:build                      Local         <D> │",
+    "6": "│ >  ✓   docs:build                      Local         <D> │"
+   },
+   "styles_changed": {
+    "5": "0:1:0 3:5:3 59:1:0",
+    "6": "0:1:0 3:5:3 9:10:1 59:1:0"
+   }
+  },
+  {
+   "step": 3,
+   "name": "up-k",
+   "input": {
+    "send": "k"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 2279,
+   "rows_changed": {
+    "5": "│ >  ✓   core:build                      Local         <D> │",
+    "6": "│    ✓   docs:build                      Local         <D> │"
+   },
+   "styles_changed": {
+    "5": "0:1:0 3:5:3 9:10:1 59:1:0",
+    "6": "0:1:0 3:5:3 59:1:0"
+   }
+  },
+  {
+   "step": 4,
+   "name": "up-arrow",
+   "input": {
+    "send": "<Up>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 2279,
+   "rows_changed": {
+    "4": "│ >  ✓   app:build                       Local         <D> │",
+    "5": "│    ✓   core:build                      Local         <D> │"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:3 9:9:1 59:1:0",
+    "5": "0:1:0 3:5:3 59:1:0"
+   }
+  },
+  {
+   "step": 5,
+   "name": "clamp-bottom",
+   "input": {
+    "send": "jjjjjj"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 6837,
+   "rows_changed": {
+    "4": "│    ✓   app:build                       Local         <D> │",
+    "7": "│ >  ✓   utils:build                     Local         <D> │"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:3 59:1:0",
+    "7": "0:1:0 3:5:3 9:11:1 59:1:0"
+   }
+  },
+  {
+   "step": 6,
+   "name": "clamp-top",
+   "input": {
+    "send": "kkkkkk"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 6837,
+   "rows_changed": {
+    "4": "│ >  ✓   app:build                       Local         <D> │",
+    "7": "│    ✓   utils:build                     Local         <D> │"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:3 9:9:1 59:1:0",
+    "7": "0:1:0 3:5:3 59:1:0"
+   }
+  },
+  {
+   "step": 7,
+   "name": "list-keys-ignored",
+   "input": {
+    "send": "<PgDn><End><Home><PgUp><Tab><Esc><Left><Right>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 0,
+   "rows_changed": {},
+   "styles_changed": {}
+  },
+  {
+   "step": 8,
+   "name": "unbound-keys-ignored",
+   "input": {
+    "send": "xyzcl"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 0,
+   "rows_changed": {},
+   "styles_changed": {}
+  },
+  {
+   "step": 9,
+   "name": "pin-1",
+   "input": {
+    "send": "1"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 2288,
+   "rows_changed": {
+    "4": "│ >  ✓   app:build [1]                   Local         <D> │"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:3 9:9:1 18:4:2 59:1:0"
+   }
+  },
+  {
+   "step": 10,
+   "name": "pin-2",
+   "input": {
+    "send": "j2"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 4585,
+   "rows_changed": {
+    "4": "│    ✓   app:build [1]                   Local         <D> │",
+    "5": "│ >  ✓   core:build [2]                  Local         <D> │"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:3 18:4:2 59:1:0",
+    "5": "0:1:0 3:5:3 9:10:1 19:4:2 59:1:0"
+   }
+  },
+  {
+   "step": 11,
+   "name": "pin-same-task-twice",
+   "input": {
+    "send": "k2"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 4585,
+   "rows_changed": {
+    "4": "│ >  ✓   app:build [1]                   Local         <D> │",
+    "5": "│    ✓   core:build                      Local         <D> │"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:3 9:9:1 18:4:2 59:1:0",
+    "5": "0:1:0 3:5:3 59:1:0"
+   }
+  },
+  {
+   "step": 12,
+   "name": "pin-2-alone",
+   "input": {
+    "send": "j<Down>2"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 6873,
+   "rows_changed": {
+    "4": "│    ✓   app:build [1]                   Local         <D> │",
+    "6": "│ >  ✓   docs:build [2]                  Local         <D> │"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:3 18:4:2 59:1:0",
+    "6": "0:1:0 3:5:3 9:10:1 19:4:2 59:1:0"
+   }
+  },
+  {
+   "step": 13,
+   "name": "clear-pins",
+   "input": {
+    "send": "0"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 2279,
+   "rows_changed": {
+    "4": "│    ✓   app:build                       Local         <D> │",
+    "6": "│ >  ✓   docs:build                      Local         <D> │"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:3 59:1:0",
+    "6": "0:1:0 3:5:3 9:10:1 59:1:0"
+   }
+  },
+  {
+   "step": 14,
+   "name": "pin-then-quit-dialog",
+   "input": {
+    "send": "1q",
+    "wait": "Exiting in"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 5075,
+   "rows_changed": {
+    "6": "│ >  ╭────────────────────────────────────────────────╮ ms │",
+    "7": "│    │                                                │ ms │",
+    "8": "│    │  Exiting in 3…                                 │    │",
+    "9": "│    │                                                │    │",
+    "10": "│    │  Stay to explore the results interactively.    │    │",
+    "11": "│    │                                                │    │",
+    "12": "│    │        Press q to exit, any key to stay        │    │",
+    "13": "│    │                                                │    │",
+    "14": "└────╰────────────────────────────────────────────────╯────┘"
+   },
+   "styles_changed": {
+    "6": "0:1:0 3:2:3 5:50:6 59:1:0",
+    "7": "0:1:0 3:2:3 5:1:6 6:48:7 54:1:6 59:1:0",
+    "8": "0:1:0 5:1:6 6:2:7 8:13:8 21:33:7 54:1:6 59:1:0",
+    "9": "0:1:0 5:1:6 6:48:7 54:1:6 59:1:0",
+    "10": "0:1:0 5:1:6 6:2:7 8:42:9 50:4:7 54:1:6 59:1:0",
+    "11": "0:1:0 5:1:6 6:48:7 54:1:6 59:1:0",
+    "12": "0:1:0 5:1:6 6:8:7 14:6:9 20:1:10 21:10:11 31:7:10 38:8:11 46:8:7 54:1:6 59:1:0",
+    "13": "0:1:0 5:1:6 6:48:7 54:1:6 59:1:0",
+    "14": "0:5:0 5:50:6 55:5:0"
+   }
+  },
+  {
+   "step": 15,
+   "name": "cancel",
+   "input": {
+    "send": "x",
+    "wait_not": "Exiting in"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 2288,
+   "rows_changed": {
+    "6": "│ >  ✓   docs:build [1]                  Local         <D> │",
+    "7": "│    ✓   utils:build                     Local         <D> │",
+    "8": "│                                                          │",
+    "9": "│                                                          │",
+    "10": "│                                                          │",
+    "11": "│                                                          │",
+    "12": "│                                                          │",
+    "13": "│                                                          │",
+    "14": "└──────────────────────────────────────────────────────────┘"
+   },
+   "styles_changed": {
+    "6": "0:1:0 3:5:3 9:10:1 19:4:2 59:1:0",
+    "7": "0:1:0 3:5:3 59:1:0",
+    "8": "0:1:0 59:1:0",
+    "9": "0:1:0 59:1:0",
+    "10": "0:1:0 59:1:0",
+    "11": "0:1:0 59:1:0",
+    "12": "0:1:0 59:1:0",
+    "13": "0:1:0 59:1:0",
+    "14": "0:60:0"
+   }
+  },
+  {
+   "step": 16,
+   "name": "quit-dialog",
+   "input": {
+    "send": "q",
+    "wait": "Exiting in"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 2787,
+   "rows_changed": {
+    "6": "│ >  ╭────────────────────────────────────────────────╮ ms │",
+    "7": "│    │                                                │ ms │",
+    "8": "│    │  Exiting in 3…                                 │    │",
+    "9": "│    │                                                │    │",
+    "10": "│    │  Stay to explore the results interactively.    │    │",
+    "11": "│    │                                                │    │",
+    "12": "│    │        Press q to exit, any key to stay        │    │",
+    "13": "│    │                                                │    │",
+    "14": "└────╰────────────────────────────────────────────────╯────┘"
+   },
+   "styles_changed": {
+    "6": "0:1:0 3:2:3 5:50:6 59:1:0",
+    "7": "0:1:0 3:2:3 5:1:6 6:48:7 54:1:6 59:1:0",
+    "8": "0:1:0 5:1:6 6:2:7 8:13:8 21:33:7 54:1:6 59:1:0",
+    "9": "0:1:0 5:1:6 6:48:7 54:1:6 59:1:0",
+    "10": "0:1:0 5:1:6 6:2:7 8:42:9 50:4:7 54:1:6 59:1:0",
+    "11": "0:1:0 5:1:6 6:48:7 54:1:6 59:1:0",
+    "12": "0:1:0 5:1:6 6:8:7 14:6:9 20:1:10 21:10:11 31:7:10 38:8:11 46:8:7 54:1:6 59:1:0",
+    "13": "0:1:0 5:1:6 6:48:7 54:1:6 59:1:0",
+    "14": "0:5:0 5:50:6 55:5:0"
+   }
+  },
+  {
+   "step": 17,
+   "name": "confirm-quit",
+   "input": {
+    "send": "q",
+    "wait_exit": true
+   },
+   "reached": true,
+   "alive": false,
+   "screen": "main",
+   "size": "60x20",
+   "cursor": {
+    "row": 19,
+    "col": 0,
+    "hidden": false
+   },
+   "bytes": 1018,
+   "scrollback": [
+    "",
+    "   ✓  vis run app:build   [local cache]",
+    "   ✓  vis run core:build   [local cache]",
+    "   ✓  vis run docs:build   [local cache]",
+    "   ✓  vis run utils:build   [local cache]",
+    "",
+    " VIS  •  Successfully ran target build for 4 projects",
+    "",
+    "   ✓  4 tasks completed (4 read from cache)  ·  Took <D> 856",
+    "    ms",
+    ""
+   ],
+   "rows": [
+    "  ✓  vis run app:build",
+    "",
+    "     app: bundling",
+    "     app: done",
+    "",
+    "  ✓  vis run core:build",
+    "",
+    "     core: compiling 12 files",
+    "     core: done",
+    "",
+    "  ✓  vis run docs:build",
+    "",
+    "     docs: rendering 3 pages",
+    "     docs: done",
+    "",
+    "  ✓  vis run utils:build",
+    "",
+    "     utils: compiling 4 files",
+    "     utils: done",
+    ""
+   ],
+   "styles": [
+    "0:22:3",
+    "",
+    "",
+    "",
+    "",
+    "0:23:3",
+    "",
+    "",
+    "",
+    "",
+    "0:23:3",
+    "",
+    "",
+    "",
+    "",
+    "0:24:3",
+    "",
+    "",
+    "",
+    ""
+   ]
+  }
+ ],
+ "envelope": {
+  "enter_alt_screen_at": 20,
+  "head": "\u001b]0;run-tui-fixture\u0007\u001b[?1049h\u001b[1;1H\u001b[?25l\u001b]10;?\u0007\u001b]11;?\u0007\u001b]12;?\u0007\u001b]4;0;?\u0007\u001b]4;1;?\u0007\u001b]4;2;?\u0007\u001b]4;3;?\u0007\u001b]4;4;?\u0007\u001b]4;5;?\u0007\u001b]4;6;?\u0007\u001b]4;7;?\u0007\u001b]4;8;?\u0007\u001b]4;9;?\u0007\u001b]4;10;?\u0007\u001b]4;11;?\u0007\u001b]4;12;?\u0007\u001b]4;13;?\u0007\u001b]4;14;?\u0007\u001b]4;15;?\u0007\u001b[?2026h",
+  "leave_alt_screen_at_from_end": 847,
+  "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
+  "after_leave_sha256": "2c25dea1a242fc30",
+  "total_bytes": 61971
+ }
+}

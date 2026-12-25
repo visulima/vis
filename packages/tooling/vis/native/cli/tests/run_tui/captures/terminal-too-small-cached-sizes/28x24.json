@@ -1,0 +1,374 @@
+{
+ "format": 1,
+ "scenario": "terminal-too-small-cached-sizes",
+ "size": "28x24",
+ "argv": [
+  "vis",
+  "run",
+  "build"
+ ],
+ "exit": {
+  "status": 0,
+  "signal": null
+ },
+ "alt_screen_entered": 1,
+ "terminal_queries": [
+  "OSC 10 ?",
+  "OSC 11 ?",
+  "OSC 12 ?",
+  "OSC 4;0 ?",
+  "OSC 4;1 ?",
+  "OSC 4;10 ?",
+  "OSC 4;11 ?",
+  "OSC 4;12 ?",
+  "OSC 4;13 ?",
+  "OSC 4;14 ?",
+  "OSC 4;15 ?",
+  "OSC 4;2 ?",
+  "OSC 4;3 ?",
+  "OSC 4;4 ?",
+  "OSC 4;5 ?",
+  "OSC 4;6 ?",
+  "OSC 4;7 ?",
+  "OSC 4;8 ?",
+  "OSC 4;9 ?"
+ ],
+ "title": "run-tui-fixture",
+ "title_writes": 1,
+ "palette": [
+  {
+   "fg": "brown"
+  },
+  {
+   "fg": "green"
+  },
+  {
+   "attrs": [
+    "bold",
+    "inverse"
+   ]
+  },
+  {
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "green",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "brightblack"
+  },
+  {
+   "fg": "white",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e"
+  },
+  {
+   "bg": "1e1e1e"
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "white",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "step": 0,
+   "name": "too-small",
+   "input": {
+    "wait": "too small"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "28x24",
+   "cursor": {
+    "row": 23,
+    "col": 0,
+    "hidden": true
+   },
+   "bytes": 170,
+   "rows": [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "Terminal too small (28x24).",
+    "Minimum: 40x10",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    ""
+   ],
+   "styles": [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "0:28:0",
+    "0:14:0",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  {
+   "step": 1,
+   "name": "resize-up",
+   "input": {
+    "resize": "80x24",
+    "wait": "Completed"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 3653,
+   "rows": [
+    "┌──────────────────────────────────────────────────────────────────────────────┐",
+    "│  VIS  Completed target build for 4 projects (<D>  )        Cache    Duration │",
+    "│                                                                              │",
+    "│ >  ✓   app:build                                           Local         <D> │",
+    "│    ✓   core:build                                          Local         <D> │",
+    "│    ✓   docs:build                                          Local         <D> │",
+    "│    ✓   utils:build                                         Local         <D> │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "└──────────────────────────────────────────────────────────────────────────────┘",
+    "────────────────────────────────────────────────────────────────────────────────",
+    " q QUIT  r RERUN  ? HELP  ↑↓   NAV  F FILTER  ⏎ OUTPUT              ✓ 4 4 total"
+   ],
+   "styles": [
+    "0:80:1",
+    "0:1:1 2:5:2 61:5:3 70:8:3 79:1:1",
+    "0:1:1 79:1:1",
+    "0:1:1 3:5:4 9:9:2 79:1:1",
+    "0:1:1 3:5:4 79:1:1",
+    "0:1:1 3:5:4 79:1:1",
+    "0:1:1 3:5:4 79:1:1",
+    "0:1:1 79:1:1",
+    "0:1:1 79:1:1",
+    "0:1:1 79:1:1",
+    "0:1:1 79:1:1",
+    "0:1:1 79:1:1",
+    "0:1:1 79:1:1",
+    "0:1:1 79:1:1",
+    "0:1:1 79:1:1",
+    "0:1:1 79:1:1",
+    "0:1:1 79:1:1",
+    "0:1:1 79:1:1",
+    "0:1:1 79:1:1",
+    "0:1:1 79:1:1",
+    "0:1:1 79:1:1",
+    "0:80:1",
+    "0:80:5",
+    "1:1:6 3:4:3 9:1:6 11:5:3 18:1:6 20:4:3 26:2:6 31:3:3 36:1:6 38:6:3 46:1:6 48:6:3 68:3:3 72:7:3"
+   ]
+  },
+  {
+   "step": 2,
+   "name": "quit-dialog",
+   "input": {
+    "send": "q",
+    "wait": "Exiting in"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 4138,
+   "rows_changed": {
+    "8": "│              ╭────────────────────────────────────────────────╮              │",
+    "9": "│              │                                                │              │",
+    "10": "│              │  Exiting in 3…                                 │              │",
+    "11": "│              │                                                │              │",
+    "12": "│              │  Stay to explore the results interactively.    │              │",
+    "13": "│              │                                                │              │",
+    "14": "│              │        Press q to exit, any key to stay        │              │",
+    "15": "│              │                                                │              │",
+    "16": "│              ╰────────────────────────────────────────────────╯              │"
+   },
+   "styles_changed": {
+    "8": "0:1:1 15:50:7 79:1:1",
+    "9": "0:1:1 15:1:7 16:48:8 64:1:7 79:1:1",
+    "10": "0:1:1 15:1:7 16:2:8 18:13:9 31:33:8 64:1:7 79:1:1",
+    "11": "0:1:1 15:1:7 16:48:8 64:1:7 79:1:1",
+    "12": "0:1:1 15:1:7 16:2:8 18:42:10 60:4:8 64:1:7 79:1:1",
+    "13": "0:1:1 15:1:7 16:48:8 64:1:7 79:1:1",
+    "14": "0:1:1 15:1:7 16:8:8 24:6:10 30:1:11 31:10:12 41:7:11 48:8:12 56:8:8 64:1:7 79:1:1",
+    "15": "0:1:1 15:1:7 16:48:8 64:1:7 79:1:1",
+    "16": "0:1:1 15:50:7 79:1:1"
+   }
+  },
+  {
+   "step": 3,
+   "name": "confirm-quit",
+   "input": {
+    "send": "q",
+    "wait_exit": true
+   },
+   "reached": true,
+   "alive": false,
+   "screen": "main",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 0,
+    "hidden": false
+   },
+   "bytes": 1036,
+   "scrollback": [
+    "",
+    "   ✓  vis run app:build   [local cache]",
+    "   ✓  vis run core:build   [local cache]",
+    "   ✓  vis run docs:build   [local cache]",
+    "   ✓  vis run utils:build   [local cache]",
+    ""
+   ],
+   "rows": [
+    " VIS  •  Successfully ran target build for 4 projects",
+    "",
+    "   ✓  4 tasks completed (4 read from cache)  ·  Took        <D>",
+    "",
+    "  ✓  vis run app:build",
+    "",
+    "     app: bundling",
+    "     app: done",
+    "",
+    "  ✓  vis run core:build",
+    "",
+    "     core: compiling 12 files",
+    "     core: done",
+    "",
+    "  ✓  vis run docs:build",
+    "",
+    "     docs: rendering 3 pages",
+    "     docs: done",
+    "",
+    "  ✓  vis run utils:build",
+    "",
+    "     utils: compiling 4 files",
+    "     utils: done",
+    ""
+   ],
+   "styles": [
+    "0:5:2 6:1:4",
+    "",
+    "3:1:1 23:40:3",
+    "",
+    "0:22:4",
+    "",
+    "",
+    "",
+    "",
+    "0:23:4",
+    "",
+    "",
+    "",
+    "",
+    "0:23:4",
+    "",
+    "",
+    "",
+    "",
+    "0:24:4",
+    "",
+    "",
+    "",
+    ""
+   ]
+  }
+ ],
+ "envelope": {
+  "enter_alt_screen_at": 20,
+  "head": "\u001b]0;run-tui-fixture\u0007\u001b[?1049h\u001b[1;1H\u001b[?25l\u001b[?2026h",
+  "leave_alt_screen_at_from_end": 833,
+  "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
+  "after_leave_sha256": "fa92e6167372027a",
+  "total_bytes": 8997
+ }
+}

@@ -1,0 +1,203 @@
+{
+    "name": "filter-cached",
+    "description": "`filter` on a cached run: F cycles the status filter (all, failed, running, passed; none of the four tasks failed or runs, so two of them empty the list), a filter resets the selection, / opens the text filter bar and typing narrows the list (case does not matter), Backspace deletes, Enter or Esc closes the bar and drops the text; while the bar is open j, k, F, 1, 2 and 0 are text, the arrows do nothing, and q and ? still act as shortcuts.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "120x40",
+        "80x24",
+        "60x20"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "status-failed",
+            "send": "F",
+            "wait": "\\[failed\\]"
+        },
+        {
+            "name": "status-running",
+            "send": "F",
+            "wait": "\\[running\\]"
+        },
+        {
+            "name": "status-passed",
+            "send": "F",
+            "wait": "\\[passed\\]"
+        },
+        {
+            "name": "status-passed-moves",
+            "send": "jj"
+        },
+        {
+            "name": "status-all",
+            "send": "F"
+        },
+        {
+            "name": "selection-reset-by-filter",
+            "send": "jjF",
+            "wait": "\\[failed\\]"
+        },
+        {
+            "name": "back-to-all",
+            "send": "FFF"
+        },
+        {
+            "name": "text-open",
+            "send": "/",
+            "wait": "/ "
+        },
+        {
+            "name": "text-typed",
+            "send": "co",
+            "wait": "/ co"
+        },
+        {
+            "name": "text-backspace",
+            "send": "<BS>"
+        },
+        {
+            "name": "text-enter-drops-text",
+            "send": "<Enter>"
+        },
+        {
+            "name": "text-open-again",
+            "send": "/ut"
+        },
+        {
+            "name": "text-esc",
+            "send": "<Esc>"
+        },
+        {
+            "name": "text-uppercase",
+            "send": "/CO"
+        },
+        {
+            "name": "text-no-match",
+            "send": "zz"
+        },
+        {
+            "name": "text-backspace-all",
+            "send": "<BS><BS><BS><BS>"
+        },
+        {
+            "name": "text-navigation-keys-are-text",
+            "send": "jk12F0"
+        },
+        {
+            "name": "text-arrows-do-nothing",
+            "send": "<Down><Up><Left><Tab><PgDn>"
+        },
+        {
+            "name": "text-leave",
+            "send": "<Esc>"
+        },
+        {
+            "name": "text-status-together",
+            "send": "F/a"
+        },
+        {
+            "name": "text-esc-with-status",
+            "send": "<Esc>"
+        },
+        {
+            "name": "status-back-to-all",
+            "send": "FF"
+        },
+        {
+            "name": "text-open-for-quit",
+            "send": "/",
+            "wait": "/ "
+        },
+        {
+            "name": "text-q-opens-quit",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "cancel",
+            "send": "x",
+            "wait_not": "Exiting in"
+        },
+        {
+            "name": "bar-still-open",
+            "send": "a"
+        },
+        {
+            "name": "leave-filter",
+            "send": "<Esc>"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

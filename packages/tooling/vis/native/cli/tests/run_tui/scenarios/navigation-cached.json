@@ -1,0 +1,148 @@
+{
+    "name": "navigation-cached",
+    "description": "The list part of `navigation` on a cached run: j/k and the arrows move the selection and stop at both ends, the list ignores PageUp/PageDown/Home/End/Tab/Esc and unbound keys, 1/2 pin the selected task (a label after its name, slot 1 wins when both hold one task), 0 clears the pins. Enter, which opens the split view, is not here (output panels are a later slice).",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "120x40",
+        "80x24",
+        "60x20"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "ready",
+            "wait": "Completed"
+        },
+        {
+            "name": "down-j",
+            "send": "j"
+        },
+        {
+            "name": "down-arrow",
+            "send": "<Down>"
+        },
+        {
+            "name": "up-k",
+            "send": "k"
+        },
+        {
+            "name": "up-arrow",
+            "send": "<Up>"
+        },
+        {
+            "name": "clamp-bottom",
+            "send": "jjjjjj"
+        },
+        {
+            "name": "clamp-top",
+            "send": "kkkkkk"
+        },
+        {
+            "name": "list-keys-ignored",
+            "send": "<PgDn><End><Home><PgUp><Tab><Esc><Left><Right>"
+        },
+        {
+            "name": "unbound-keys-ignored",
+            "send": "xyzcl"
+        },
+        {
+            "name": "pin-1",
+            "send": "1"
+        },
+        {
+            "name": "pin-2",
+            "send": "j2"
+        },
+        {
+            "name": "pin-same-task-twice",
+            "send": "k2"
+        },
+        {
+            "name": "pin-2-alone",
+            "send": "j<Down>2"
+        },
+        {
+            "name": "clear-pins",
+            "send": "0"
+        },
+        {
+            "name": "pin-then-quit-dialog",
+            "send": "1q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "cancel",
+            "send": "x",
+            "wait_not": "Exiting in"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

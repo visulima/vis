@@ -1,0 +1,112 @@
+{
+    "name": "help-cached-sizes",
+    "description": "`help-cached` at sizes that decide how the popup is laid out: it is `floor(rows * 0.8)` tall at most and `min(52, columns - 4)` wide, and scrolls when the sections do not fit.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "100x30",
+        "81x25",
+        "80x14",
+        "120x47",
+        "200x60",
+        "78x24",
+        "79x50"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "done",
+            "wait": "Completed"
+        },
+        {
+            "name": "help",
+            "send": "?",
+            "wait": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "page-down",
+            "send": "<PgDn>"
+        },
+        {
+            "name": "scroll-jjj",
+            "send": "jjj"
+        },
+        {
+            "name": "end",
+            "send": "<End>"
+        },
+        {
+            "name": "close",
+            "send": "?",
+            "wait_not": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

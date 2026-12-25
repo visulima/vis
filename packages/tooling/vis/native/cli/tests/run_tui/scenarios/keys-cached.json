@@ -1,0 +1,161 @@
+{
+    "name": "keys-cached",
+    "description": "The keys that are not the usual ones, on a cached run: what Node's input layer makes of keys in one read (`send_together`: one write, one input), of Ctrl and Alt letters (they act as the letter), of named keys the view has no use for (they cancel the quit dialog and are no text in the filter bar), and of a space typed into the bar.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "80x24"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "ready",
+            "wait": "Completed"
+        },
+        {
+            "name": "together-jj",
+            "send_together": "jj"
+        },
+        {
+            "name": "together-j-down",
+            "send_together": "j<Down>"
+        },
+        {
+            "name": "together-up-up",
+            "send_together": "<Up><Up>"
+        },
+        {
+            "name": "together-qq",
+            "send_together": "qq"
+        },
+        {
+            "name": "ctrl-j-is-enter-and-does-nothing",
+            "send": "<C-j>"
+        },
+        {
+            "name": "alt-j-is-j-and-moves-down",
+            "send": "<M-j>"
+        },
+        {
+            "name": "ctrl-k-is-k-and-moves-up",
+            "send": "<C-k>"
+        },
+        {
+            "name": "shift-tab-and-f5-do-nothing",
+            "send": "<S-Tab><F5><Ins>"
+        },
+        {
+            "name": "ctrl-q-is-q",
+            "send": "<C-q>",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "f5-cancels-the-dialog",
+            "send": "<F5>",
+            "wait_not": "Exiting in"
+        },
+        {
+            "name": "alt-q-is-q",
+            "send": "<M-q>",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "left-cancels-the-dialog",
+            "send": "<Left>",
+            "wait_not": "Exiting in"
+        },
+        {
+            "name": "bar-open",
+            "send": "/",
+            "wait": "/ "
+        },
+        {
+            "name": "bar-space-is-text",
+            "send": "a<Space>b"
+        },
+        {
+            "name": "bar-tab-and-alt-are-no-text",
+            "send": "<Tab><M-a><S-Tab><F5><Ins><Del>"
+        },
+        {
+            "name": "bar-together-is-one-text",
+            "send_together": "cd"
+        },
+        {
+            "name": "bar-together-with-arrow",
+            "send_together": "e<Left>f"
+        },
+        {
+            "name": "bar-leave",
+            "send": "<Esc>"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

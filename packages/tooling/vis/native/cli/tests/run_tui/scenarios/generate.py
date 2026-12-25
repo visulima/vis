@@ -376,5 +376,223 @@ write(
     independent=True,
     plans=GATED,
     pre=[{"argv": ["run", "build"]}],
-    sizes=["79x24", "81x25", "101x23", "80x12"],
+    sizes=["79x24", "81x25", "101x23"],
+)
+
+
+# The runs the native view can answer: every task a cache hit, in a workspace it reads (see `cached-view`). The list-view
+# scenarios above (`navigation`, `filter`, `help`, `terminal-too-small`) run tasks, which the native view does not
+# until slice 3, so each has a twin on this fixture (`<name>-cached`) that a native binary can be replayed against.
+CACHED = {
+    "argv": ["run", "build"],
+    "static_config": 'export default { defaultBase: "main" };\n',
+    "installed": True,
+    "independent": True,
+    "plans": GATED,
+    "pre": [{"argv": ["run", "build"]}],
+}
+
+write(
+    "navigation-cached",
+    "The list part of `navigation` on a cached run: j/k and the arrows move the selection and stop at both ends, the list ignores PageUp/PageDown/Home/End/Tab/Esc and unbound keys, 1/2 pin the selected task (a label after its name, slot 1 wins when both hold one task), 0 clears the pins. Enter, which opens the split view, is not here (output panels are a later slice).",
+    [
+        {"name": "ready", "wait": "Completed"},
+        {"name": "down-j", "send": "j"},
+        {"name": "down-arrow", "send": "<Down>"},
+        {"name": "up-k", "send": "k"},
+        {"name": "up-arrow", "send": "<Up>"},
+        {"name": "clamp-bottom", "send": "jjjjjj"},
+        {"name": "clamp-top", "send": "kkkkkk"},
+        {"name": "list-keys-ignored", "send": "<PgDn><End><Home><PgUp><Tab><Esc><Left><Right>"},
+        {"name": "unbound-keys-ignored", "send": "xyzcl"},
+        {"name": "pin-1", "send": "1"},
+        {"name": "pin-2", "send": "j2"},
+        {"name": "pin-same-task-twice", "send": "k2"},
+        {"name": "pin-2-alone", "send": "j<Down>2"},
+        {"name": "clear-pins", "send": "0"},
+        {"name": "pin-then-quit-dialog", "send": "1q", "wait": "Exiting in"},
+        {"name": "cancel", "send": "x", "wait_not": "Exiting in"},
+        *QUIT,
+    ],
+    sizes=["120x40", "80x24", "60x20"],
+    **CACHED,
+)
+
+write(
+    "filter-cached",
+    "`filter` on a cached run: F cycles the status filter (all, failed, running, passed; none of the four tasks failed or runs, so two of them empty the list), a filter resets the selection, / opens the text filter bar and typing narrows the list (case does not matter), Backspace deletes, Enter or Esc closes the bar and drops the text; while the bar is open j, k, F, 1, 2 and 0 are text, the arrows do nothing, and q and ? still act as shortcuts.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "status-failed", "send": "F", "wait": r"\[failed\]"},
+        {"name": "status-running", "send": "F", "wait": r"\[running\]"},
+        {"name": "status-passed", "send": "F", "wait": r"\[passed\]"},
+        {"name": "status-passed-moves", "send": "jj"},
+        {"name": "status-all", "send": "F"},
+        {"name": "selection-reset-by-filter", "send": "jjF", "wait": r"\[failed\]"},
+        {"name": "back-to-all", "send": "FFF"},
+        {"name": "text-open", "send": "/", "wait": "/ "},
+        {"name": "text-typed", "send": "co", "wait": "/ co"},
+        {"name": "text-backspace", "send": "<BS>"},
+        {"name": "text-enter-drops-text", "send": "<Enter>"},
+        {"name": "text-open-again", "send": "/ut"},
+        {"name": "text-esc", "send": "<Esc>"},
+        {"name": "text-uppercase", "send": "/CO"},
+        {"name": "text-no-match", "send": "zz"},
+        {"name": "text-backspace-all", "send": "<BS><BS><BS><BS>"},
+        {"name": "text-navigation-keys-are-text", "send": "jk12F0"},
+        {"name": "text-arrows-do-nothing", "send": "<Down><Up><Left><Tab><PgDn>"},
+        {"name": "text-leave", "send": "<Esc>"},
+        {"name": "text-status-together", "send": "F/a"},
+        {"name": "text-esc-with-status", "send": "<Esc>"},
+        {"name": "status-back-to-all", "send": "FF"},
+        {"name": "text-open-for-quit", "send": "/", "wait": "/ "},
+        {"name": "text-q-opens-quit", "send": "q", "wait": "Exiting in"},
+        {"name": "cancel", "send": "x", "wait_not": "Exiting in"},
+        {"name": "bar-still-open", "send": "a"},
+        {"name": "leave-filter", "send": "<Esc>"},
+        *QUIT,
+    ],
+    sizes=["120x40", "80x24", "60x20"],
+    **CACHED,
+)
+
+write(
+    "help-cached",
+    "`help` on a cached run: ? opens the keyboard-shortcut popup; j/k/arrows/PgUp/PgDn/Home/End scroll it, ? or Esc closes it, q inside it goes to the quit dialog; from the filter bar ? opens it too, and what the popup swallows does not reach the list.",
+    [
+        {"name": "done", "wait": "Completed"},
+        {"name": "help", "send": "?", "wait": "KEYBOARD SHORTCUTS"},
+        {"name": "scroll-jjj", "send": "jjj"},
+        {"name": "page-down", "send": "<PgDn>"},
+        {"name": "end", "send": "<End>"},
+        {"name": "page-up", "send": "<PgUp>"},
+        {"name": "home", "send": "<Home>"},
+        {"name": "scroll-down-up", "send": "<Down><Up>"},
+        {"name": "scroll-up-at-top", "send": "kk"},
+        {"name": "keys-swallowed", "send": "F/1j<Tab><Enter>"},
+        {"name": "close-question-mark", "send": "?", "wait_not": "KEYBOARD SHORTCUTS"},
+        {"name": "selection-untouched", "send": "j"},
+        {"name": "help-again", "send": "?", "wait": "KEYBOARD SHORTCUTS"},
+        {"name": "close-esc", "send": "<Esc>", "wait_not": "KEYBOARD SHORTCUTS"},
+        {"name": "help-then-q", "send": "?q", "wait": "Exiting in"},
+        {"name": "cancel", "send": "x", "wait_not": "Exiting in"},
+        {"name": "filter-bar-then-help", "send": "/ab?", "wait": "KEYBOARD SHORTCUTS"},
+        {"name": "close-help-bar-stays", "send": "<Esc>", "wait_not": "KEYBOARD SHORTCUTS"},
+        {"name": "leave-filter", "send": "<Esc>"},
+        *QUIT,
+    ],
+    sizes=["120x40", "80x24", "60x20"],
+    **CACHED,
+)
+
+write(
+    "help-cached-sizes",
+    "`help-cached` at sizes that decide how the popup is laid out: it is `floor(rows * 0.8)` tall at most and `min(52, columns - 4)` wide, and scrolls when the sections do not fit.",
+    [
+        {"name": "done", "wait": "Completed"},
+        {"name": "help", "send": "?", "wait": "KEYBOARD SHORTCUTS"},
+        {"name": "page-down", "send": "<PgDn>"},
+        {"name": "scroll-jjj", "send": "jjj"},
+        {"name": "end", "send": "<End>"},
+        {"name": "close", "send": "?", "wait_not": "KEYBOARD SHORTCUTS"},
+        *QUIT,
+    ],
+    sizes=["100x30", "81x25", "80x14", "120x47", "200x60", "78x24", "79x50"],
+    **CACHED,
+)
+
+write(
+    "terminal-too-small-cached",
+    "`terminal-too-small` on a cached run: below 40x10 the view shows only the centred notice; resizing up brings the list back.",
+    [
+        {"name": "too-small", "wait": "too small"},
+        {"name": "resize-up", "resize": "80x24", "wait": "Completed"},
+        *QUIT,
+    ],
+    sizes=["30x8"],
+    **CACHED,
+)
+
+write(
+    "terminal-too-small-cached-sizes",
+    "`terminal-too-small-cached` at the sizes around the minimum: one column or one row short, and the edge cases of the centring.",
+    [
+        {"name": "too-small", "wait": "too small"},
+        {"name": "resize-up", "resize": "80x24", "wait": "Completed"},
+        *QUIT,
+    ],
+    sizes=["39x24", "100x9", "40x9", "39x9", "20x5", "28x24"],
+    **CACHED,
+)
+
+write(
+    "filter-cached-sizes",
+    "`filter-cached` at the narrowest and the shortest sizes the native view draws: the status summary at its widest (`[running]`) still fits the footer's row at 78 columns, and the shortest terminal, 14 rows, has room for the filter bar and three rows of help.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "status-failed", "send": "F", "wait": r"\[failed\]"},
+        {"name": "status-running", "send": "F", "wait": r"\[running\]"},
+        {"name": "status-passed", "send": "F", "wait": r"\[passed\]"},
+        {"name": "status-all", "send": "F"},
+        {"name": "text-typed", "send": "/co", "wait": "/ co"},
+        {"name": "text-leave", "send": "<Esc>"},
+        {"name": "help", "send": "?", "wait": "KEYBOARD SHORTCUTS"},
+        {"name": "help-end", "send": "<End>"},
+        {"name": "help-close", "send": "<Esc>", "wait_not": "KEYBOARD SHORTCUTS"},
+        *QUIT,
+    ],
+    sizes=["78x24", "80x14", "100x30", "120x14"],
+    **CACHED,
+)
+
+write(
+    "keys-cached",
+    "The keys that are not the usual ones, on a cached run: what Node's input layer makes of keys in one read (`send_together`: one write, one input), of Ctrl and Alt letters (they act as the letter), of named keys the view has no use for (they cancel the quit dialog and are no text in the filter bar), and of a space typed into the bar.",
+    [
+        {"name": "ready", "wait": "Completed"},
+        {"name": "together-jj", "send_together": "jj"},
+        {"name": "together-j-down", "send_together": "j<Down>"},
+        {"name": "together-up-up", "send_together": "<Up><Up>"},
+        {"name": "together-qq", "send_together": "qq"},
+        {"name": "ctrl-j-is-enter-and-does-nothing", "send": "<C-j>"},
+        {"name": "alt-j-is-j-and-moves-down", "send": "<M-j>"},
+        {"name": "ctrl-k-is-k-and-moves-up", "send": "<C-k>"},
+        {"name": "shift-tab-and-f5-do-nothing", "send": "<S-Tab><F5><Ins>"},
+        {"name": "ctrl-q-is-q", "send": "<C-q>", "wait": "Exiting in"},
+        {"name": "f5-cancels-the-dialog", "send": "<F5>", "wait_not": "Exiting in"},
+        {"name": "alt-q-is-q", "send": "<M-q>", "wait": "Exiting in"},
+        {"name": "left-cancels-the-dialog", "send": "<Left>", "wait_not": "Exiting in"},
+        {"name": "bar-open", "send": "/", "wait": "/ "},
+        {"name": "bar-space-is-text", "send": "a<Space>b"},
+        {"name": "bar-tab-and-alt-are-no-text", "send": "<Tab><M-a><S-Tab><F5><Ins><Del>"},
+        {"name": "bar-together-is-one-text", "send_together": "cd"},
+        {"name": "bar-together-with-arrow", "send_together": "e<Left>f"},
+        {"name": "bar-leave", "send": "<Esc>"},
+        *QUIT,
+    ],
+    sizes=["80x24"],
+    **CACHED,
+)
+
+write(
+    "terminal-too-small-cached-dialogs",
+    "The dialogs below the minimum size: the app returns the notice before it builds them, so a quit dialog opened (or a popup scrolled) behind the notice has no countdown, takes no keys and no scrolling, and is mounted anew (from 3, at the top) when the terminal grows.",
+    [
+        {"name": "too-small", "wait": "too small"},
+        {"name": "q-behind-the-notice", "send": "q", "sleep": 0.4},
+        {"name": "keys-ignored-and-no-countdown", "send": "xq", "sleep": 3.6},
+        {"name": "grown-the-dialog-starts-at-3", "resize": "80x24", "wait": "Exiting in 3"},
+        {"name": "debounce-again", "send": "x", "sleep": 0.05},
+        {"name": "cancel", "sleep": 0.4, "send": "x", "wait_not": "Exiting in"},
+        {"name": "help", "send": "?", "wait": "KEYBOARD SHORTCUTS"},
+        {"name": "help-scrolled", "send": "jjjj"},
+        {"name": "shrunk-with-help", "resize": "30x8", "wait": "too small"},
+        {"name": "scroll-behind-the-notice", "send": "jj"},
+        {"name": "grown-the-popup-is-at-the-top", "resize": "80x24", "wait": "KEYBOARD SHORTCUTS", "sleep": 0.3},
+        {"name": "scroll-again", "send": "j"},
+        {"name": "close", "send": "?", "wait_not": "KEYBOARD SHORTCUTS"},
+        *QUIT,
+    ],
+    sizes=["30x8"],
+    **CACHED,
 )

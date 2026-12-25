@@ -53,14 +53,21 @@ KEYS = {
     "Up": "\x1b[A", "Down": "\x1b[B", "Right": "\x1b[C", "Left": "\x1b[D", "Home": "\x1b[H", "End": "\x1b[F",
     "PgUp": "\x1b[5~", "PgDn": "\x1b[6~", "Del": "\x1b[3~", "Tab": "\t", "Esc": "\x1b", "Enter": "\r",
     "BS": "\x7f", "Space": " ", "lt": "<", "C-c": "\x03", "C-d": "\x04", "C-u": "\x15", "C-z": "\x1a",
+    "C-k": "\x0b", "C-q": "\x11", "C-j": "\n", "S-Tab": "\x1b[Z", "F5": "\x1b[15~", "Ins": "\x1b[2~", "M-j": "\x1bj",
+    "M-q": "\x1bq", "M-a": "\x1ba", "AppDown": "\x1bOB", "AppUp": "\x1bOA",
 }
+
+
+def parse_keys_together(text: str) -> bytes:
+    """The keys of `parse_keys` as one write: the bytes reach the program in one read (`send_together` of a step)."""
+    return b"".join(parse_keys(text))
 
 
 def parse_keys(text: str) -> list[bytes]:
     """`"j<Down><Esc>"` -> one byte string per key. Each is written on its own, because Node's input parser takes the
     bytes of one read as a single chunk (`jj` arrives as the text "jj", not as two presses of j)."""
     keys = []
-    for token in re.findall(r"<[A-Za-z-]+>|.", text):
+    for token in re.findall(r"<[A-Za-z0-9-]+>|.", text):
         if token.startswith("<") and len(token) > 2 and token[1:-1] in KEYS:
             keys.append(KEYS[token[1:-1]].encode())
         else:
@@ -569,6 +576,9 @@ def play_step(session: Session, workspace: Path, step: dict, index: int, root: P
         for key in parse_keys(step["send"]):
             session.send(key)
             session.settle(0.06, 0.2)
+    if "send_together" in step:  # one write, so one read: Node's input layer takes it as one input
+        session.send(parse_keys_together(step["send_together"]))
+        session.settle(0.06, 0.2)
     if "resize" in step:
         session.resize(*parse_size(step["resize"]))
     if "signal" in step:
@@ -590,7 +600,7 @@ def play_step(session: Session, workspace: Path, step: dict, index: int, root: P
     record = {
         "step": index,
         "name": step.get("name", f"step-{index}"),
-        "input": {k: step[k] for k in ("send", "resize", "signal", "release", "wait", "wait_not", "sleep", "wait_exit") if k in step},
+        "input": {k: step[k] for k in ("send", "send_together", "resize", "signal", "release", "wait", "wait_not", "sleep", "wait_exit") if k in step},
         "reached": ok,
         "alive": session.alive,
         "screen": snap["screen"],

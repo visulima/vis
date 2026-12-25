@@ -1,0 +1,129 @@
+{
+    "name": "filter-cached-sizes",
+    "description": "`filter-cached` at the narrowest and the shortest sizes the native view draws: the status summary at its widest (`[running]`) still fits the footer's row at 78 columns, and the shortest terminal, 14 rows, has room for the filter bar and three rows of help.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "78x24",
+        "80x14",
+        "100x30",
+        "120x14"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "status-failed",
+            "send": "F",
+            "wait": "\\[failed\\]"
+        },
+        {
+            "name": "status-running",
+            "send": "F",
+            "wait": "\\[running\\]"
+        },
+        {
+            "name": "status-passed",
+            "send": "F",
+            "wait": "\\[passed\\]"
+        },
+        {
+            "name": "status-all",
+            "send": "F"
+        },
+        {
+            "name": "text-typed",
+            "send": "/co",
+            "wait": "/ co"
+        },
+        {
+            "name": "text-leave",
+            "send": "<Esc>"
+        },
+        {
+            "name": "help",
+            "send": "?",
+            "wait": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "help-end",
+            "send": "<End>"
+        },
+        {
+            "name": "help-close",
+            "send": "<Esc>",
+            "wait_not": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}
