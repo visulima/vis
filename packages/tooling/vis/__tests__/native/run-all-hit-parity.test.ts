@@ -1085,7 +1085,8 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             { env: (d) => environmentWith(d), name: "a pinned tool that is too slow", pin: { manifest: { packageManager: "pnpm@10.4.1" } }, tools: { ...toolsAt({ node: "v22.1.0" }), pnpm: "sleep 4; echo 10.4.1" } },
             { env: (d) => environmentWith(d), name: "node that fails while pinned", pin: { manifest: { engines: { node: ">=20" } } }, prints: false, tools: { node: "exit 1" } },
             { env: (d) => baseEnvironment({ PATH: d, ...MANAGER }), name: "a pinned pnpm that is not on PATH", pin: { manifest: { packageManager: "pnpm@10.4.1" } }, tools: toolsAt({ node: "v22.1.0" }) },
-            { env: (d) => baseEnvironment({ PATH: `${d}:/usr/bin:/bin`, ...MANAGER }), name: "a pinned node that is not on PATH", pin: { manifest: { engines: { node: ">=20" } } }, prints: false, tools: {} },
+            // Needs a host with no `node` in `/usr/bin` or `/bin` (a distribution's own nodejs package puts one there, and the run then finds it).
+            ...(existsSync("/usr/bin/node") || existsSync("/bin/node") ? [] : [{ env: (d: string) => baseEnvironment({ PATH: `${d}:/usr/bin:/bin`, ...MANAGER }), name: "a pinned node that is not on PATH", pin: { manifest: { engines: { node: ">=20" } } }, prints: false, tools: {} }]),
         ];
 
         describe("a pin that is not met leaves the run to Node untouched", () => {
