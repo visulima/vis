@@ -73,6 +73,33 @@ fn launcher_environment() -> Vec<(String, String)> {
     environment
 }
 
+/// Where the first `npm` and `node` of `PATH` lead and which of the files npm reads exist: what a hand-over for npm's
+/// `script-shell` setting depends on, for the message of a plain run that was handed over.
+fn npm_found() -> String {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let find = |name: &str| {
+        std::env::split_paths(&path).map(|directory| directory.join(name)).find(|candidate| candidate.is_file())
+    };
+    let npm = find("npm").and_then(|link| std::fs::canonicalize(link).ok());
+    let node = find("node").and_then(|link| std::fs::canonicalize(link).ok());
+    let package = npm.as_deref().and_then(Path::parent).and_then(Path::parent);
+    let version = package
+        .and_then(|package| std::fs::read_to_string(package.join("package.json")).ok())
+        .map(|text| text.lines().find(|line| line.contains("\"version\"")).unwrap_or_default().trim().to_owned());
+    let present = |file: Option<PathBuf>| file.map(|file| (file.exists(), file));
+
+    format!(
+        "npm {npm:?} ({version:?}), node {node:?}, builtin npmrc {:?}, global npmrc {:?}",
+        present(package.map(|package| package.join("npmrc"))),
+        present(
+            node.as_deref()
+                .and_then(Path::parent)
+                .and_then(Path::parent)
+                .map(|prefix| prefix.join("etc").join("npmrc"))
+        )
+    )
+}
+
 /// The plain run that stores an entry per task (a run off a terminal, the miss path of `run`).
 fn fill(workspace: &Workspace) {
     let status = Command::new(VIS)
@@ -89,10 +116,11 @@ fn fill(workspace: &Workspace) {
 
     assert!(
         status.status.success(),
-        "the plain run that fills the cache failed: {} {} {:?}",
+        "the plain run that fills the cache failed: {} {} {:?}; the npm it looked for: {}",
         String::from_utf8_lossy(&status.stdout),
         String::from_utf8_lossy(&status.stderr),
-        std::fs::read_to_string(workspace.base.join("decline.log"))
+        std::fs::read_to_string(workspace.base.join("decline.log")),
+        npm_found()
     );
 }
 
