@@ -355,7 +355,11 @@ status = child.wait()
 for _ in range(30):
     if not pump(0.02):
         break
-after = settings()
+try:
+    after = settings()
+except termios.error:
+    # Once the master is closed Linux refuses to read the settings of the slave (EIO): nothing to compare.
+    after = None
 stdout_file = os.path.join(scratch, "stdout")
 print(
     json.dumps(
@@ -371,8 +375,8 @@ print(
             "cursor_visible": term.cursor_visible,
             "title": term.title,
             "snapshots": snapshots,
-            "termios_restored": before == after,
-            "termios_diff": [[i, str(a), str(b)] for i, (a, b) in enumerate(zip(before, after)) if a != b],
+            "termios_restored": None if after is None else before == after,
+            "termios_diff": [] if after is None else [[i, str(a), str(b)] for i, (a, b) in enumerate(zip(before, after)) if a != b],
             "stdout": open(stdout_file, "rb").read().decode("utf-8", "replace") if os.path.exists(stdout_file) else "",
         }
     )

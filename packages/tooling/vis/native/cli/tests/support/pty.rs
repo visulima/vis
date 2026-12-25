@@ -27,7 +27,9 @@ pub struct Run {
     pub cursor_visible: bool,
     pub title: Option<String>,
     pub snapshots: std::collections::BTreeMap<String, serde_json::Value>,
-    pub termios_restored: bool,
+    /// Whether the settings are as the child found them; `None` where the terminal could not be read any more (the master
+    /// was closed, and Linux then refuses to read the slave).
+    pub termios_restored: Option<bool>,
     /// What the child wrote to a stdout that was not the terminal.
     #[serde(default)]
     pub stdout: String,
@@ -163,9 +165,10 @@ pub fn run_driver(setup: &Setup, command: &[String], steps: Vec<Step>) -> Option
 /// The terminal is as the child found it, back on the normal screen, and the alternate screen was left exactly once.
 pub fn assert_restored(run: &Run) {
     assert!(
-        run.termios_restored,
-        "the terminal settings differ after the run: {:?}; output: {:?}",
-        run.termios_diff, run.terminal
+        run.termios_restored == Some(true),
+        "the terminal settings differ after the run or could not be read: {:?}; output: {:?}",
+        run.termios_diff,
+        run.terminal
     );
     assert!(run.cursor_visible, "the cursor was left hidden; output: {:?}", run.terminal);
     assert!(!run.in_alt_at_end, "the run ended on the alternate screen; output: {:?}", run.terminal);
