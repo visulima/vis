@@ -54,6 +54,7 @@ fn draw(screen: &mut Screen, last_key: &str) -> std::io::Result<()> {
 }
 
 /// A task as the live view starts one: a shell that leads a session of its own, whose group is recorded for the handlers.
+#[cfg(unix)]
 fn start_child() {
     use std::os::unix::process::CommandExt;
 
@@ -87,6 +88,10 @@ fn start_child() {
         let _ = child.wait();
     });
 }
+
+/// The tasks of the live view are started on unix only, and so is the test that drives this example (`tests/screen_pty.rs`).
+#[cfg(not(unix))]
+fn start_child() {}
 
 fn main() -> ExitCode {
     let mode = std::env::args().nth(1).unwrap_or_default();
