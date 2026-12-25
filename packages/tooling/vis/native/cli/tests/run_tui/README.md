@@ -65,6 +65,13 @@ writes the entries the native run then hits); it defaults to `--vis`. `--verbose
   `env` wrapper: `VIS_VERSION` (any version: the task environment passes it on) and, on macOS, `__CF_USER_TEXT_ENCODING=0x<uid in hex>:0x0:0x0`:
   `--vis env VIS_PARITY_DECLINE=1 VIS_VERSION=0.0.0 __CF_USER_TEXT_ENCODING=0x1F5:0x0:0x0 /abs/path/to/vis --pre-vis node /abs/path/to/dist/bin.js`.
   `ctrl-c-signal-native` differs from its capture at `envelope` by `tail_before_leave` only (finding 17: Node erases rows the native view does not).
+- Slice 4's twins hold the output panel: `navigation-native`, `streaming-resize-native` (without its resize steps), `failing-task-output-native`,
+  `output-keys-native`, `dialogs-output-native`, `waiting-output-native`, `streaming-widths-native` (runs that execute tasks, so the replay needs
+  the two variables above) and `output-cached`, `split-width-cached` (cached runs). The split view is side by side from 100 columns, so they are
+  captured from 100x30 up; at fewer columns a native `Enter` does nothing yet (slice 5), which the twins do not reach.
+  `corpus/*.mjs.in` are the generators of the three fixtures the Rust unit tests hold the native layout to (`tests/fixtures/output_wrap_corpus.json`,
+  `compact_header_corpus.json` and the width table of `src/run/live/nodewidth.rs`): copy one into `packages/tooling/vis` as `x.mjs` (they import the
+  renderer packages from there), run `node x.mjs <output file>`, and keep the result.
 - A scenario can set `independent` (the fixture's `app` project then depends on no other project, which the native `run` needs
   to answer a run of hits) and `static_config` (a literal `vis.config.mjs` the native reader takes as data).
 - Tasks are fake: `workspace/tasks/run.mjs.in` (every template file ends in `.in`, which the copy strips) waits on `.gates/<name>` files that a step creates (`release`), so what is

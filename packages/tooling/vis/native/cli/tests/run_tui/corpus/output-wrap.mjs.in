@@ -6,7 +6,7 @@ import fs from "node:fs";
 const h = React.createElement;
 let seed = 12345;
 const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
-const words = ["a", "bb", "ccc", "hello", "world", "compiling", "src/very/long/path/to/some/module.ts", "x".repeat(30), "日本語", "テキスト", "é", "😀", "ok✓", "done", "│", "—", "…", "12345", "(281 ms)", "ERROR:", "  "];
+const words = ["a", "bb", "ccc", "hello", "world", "compiling", "src/very/long/path/to/some/module.ts", "x".repeat(30), "日本語", "テキスト", "é", "😀", "⚠️", "✔️", "👍🏽", "👨\u200d👩\u200d👧", "1\ufe0f\u20e3", "ok✓", "done", "│", "—", "…", "12345", "(281 ms)", "ERROR:", "  "];
 const seps = [" ", " ", " ", "  ", "   ", ""];
 const sgr = ["\u001b[31m", "\u001b[0m", "\u001b[1m", "\u001b[22m", "\u001b[38;5;208m", "\u001b[7m"];
 const cases = [];
@@ -29,8 +29,9 @@ for (let i = 0; i < 700; i++) {
 const strip = (s) => s.replace(/\u001b\[[0-9;]*m/g, "");
 const out = [];
 for (const c of cases) {
-  const rendered = renderToString(h(Box, { flexDirection: "column", width: c.width }, h(Text, null, c.text)), { columns: c.width + 2 });
-  const rows = strip(rendered).split("\n").map((r) => r.trimEnd());
+  // In a bordered box, so that a blank row at the end is a row between the borders (the renderer's string drops trailing blank rows).
+  const rendered = renderToString(h(Box, { borderStyle: "single", flexDirection: "column", width: c.width + 2 }, h(Text, null, c.text)), { columns: c.width + 2 });
+  const rows = strip(rendered).split("\n").slice(1, -1).map((r) => r.slice(1, -1).trimEnd());
   out.push({ text: c.text, width: c.width, rows });
 }
 fs.writeFileSync(process.argv[2], JSON.stringify(out));

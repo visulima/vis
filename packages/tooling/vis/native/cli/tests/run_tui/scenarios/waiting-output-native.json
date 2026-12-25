@@ -54,7 +54,7 @@
     "static_config": "export default { defaultBase: \"main\" };\n",
     "sizes": [
         "120x40",
-        "100x30"
+        "107x30"
     ],
     "installed": true,
     "independent": true,

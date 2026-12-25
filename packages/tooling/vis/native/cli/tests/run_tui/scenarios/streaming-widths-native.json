@@ -64,7 +64,7 @@
     },
     "static_config": "export default { defaultBase: \"main\" };\n",
     "sizes": [
-        "100x30",
+        "107x30",
         "140x45",
         "200x60"
     ],

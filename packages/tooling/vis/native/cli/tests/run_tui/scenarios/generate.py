@@ -911,7 +911,7 @@ write(
     ],
     plans=STREAM,
     static_config=STATIC,
-    sizes=["100x30", "140x45", "200x60"],
+    sizes=["107x30", "140x45", "200x60"],
     **NATIVE,
 )
 
@@ -932,6 +932,6 @@ write(
     ],
     plans=GATED,
     static_config=STATIC,
-    sizes=["120x40", "100x30"],
+    sizes=["120x40", "107x30"],
     **NATIVE,
 )
