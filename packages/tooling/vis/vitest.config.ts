@@ -1,7 +1,14 @@
 import { getVitestConfig } from "../../../tools/get-vitest-config";
+import FileProgressReporter from "./scripts/vitest-file-progress-reporter";
 
 const config = getVitestConfig({
     test: {
+        // The shared CI reporters (dot, and github-actions on a preflight) say nothing about which file is running. This one
+        // adds a line a finished file and a minute-by-minute list of the running ones, so a run that disappears names the
+        // files it was in.
+        ...(process.env.CI && {
+            reporters: ["dot", ...(process.env.CI_PREFLIGHT ? ["github-actions"] : []), new FileProgressReporter()],
+        }),
         // With `VIS_DECLINE_LOG` set (CI), the native binary's hand-overs to Node are logged for the decline census; a no-op otherwise.
         setupFiles: ["./__tests__/native/decline-log-setup.ts"],
         // The `vis run`/staged integration tests spawn the CLI -> task-runner,

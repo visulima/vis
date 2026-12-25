@@ -92,10 +92,16 @@ jobs:
               wait: "native-artifacts"
 
             - name: "Run tests"
+              id: "run-tests"
               timeout-minutes: 60
               env:
                   # The terminal suites assert on ANSI output and fail when the runner is not a TTY.
                   FORCE_COLOR: "3"
+                  # In CI Nx holds each task's output back until the task ends, so the vis suite (40+ minutes)
+                  # shows nothing while it runs, and a run that is cut off shows nothing at all. Streaming prints it
+                  # as it is written: the vis suite adds a line for each file that finishes and a list of the files
+                  # still running every minute (scripts/vitest-file-progress-reporter.ts).
+                  NX_DEFAULT_OUTPUT_STYLE: "stream"
                   # The vis parity suites hand this to the native binary, which appends a line for every run it
                   # hands to Node. The "Decline census" step below turns the file into a table.
                   VIS_DECLINE_LOG: "${{ runner.temp }}/vis-decline.log"
@@ -103,6 +109,26 @@ jobs:
                   set -euo pipefail
 
                   pnpm run test:affected
+
+            # What the runner looked like when the tests failed: memory, the biggest processes, the cgroup's out-of-memory
+            # counters and the kernel log. A killed process (out of memory, a runner shutdown) leaves no trace in the
+            # test output, so this is where it shows.
+            - name: "Runner state after a failed test run"
+              if: "${{ failure() && steps.run-tests.outcome == 'failure' }}"
+              continue-on-error: true
+              timeout-minutes: 2
+              run: |
+                  uptime
+                  free -m
+                  ps -eo pid,ppid,pgid,rss,etime,args --sort=-rss | cut -c1-200 | head -25
+                  # The root cgroup has no memory.* files; the step's own cgroup is the one the test run shared.
+                  cgroup="/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)"
+                  for file in memory.events memory.peak memory.max; do
+                      echo "$cgroup/$file:"
+                      cat "$cgroup/$file" 2>/dev/null || echo "  not readable"
+                  done
+                  echo "kernel log:"
+                  { sudo -n dmesg --ctime 2>/dev/null || dmesg 2>/dev/null || echo "  not readable"; } | tail -n 40
 
             # The native output resolver answers glob outputs on Node 24 from 24.22 and on Node 26 from 26.12, and
             # its parity test compares it with the `fs.glob` of the Node that runs it. The job runs on Node 24, so
