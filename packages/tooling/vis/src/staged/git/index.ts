@@ -1,4 +1,4 @@
-import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 
 import { isAccessibleSync } from "@visulima/fs";
 import { join, relative as relativePath } from "@visulima/path";
@@ -20,6 +20,7 @@ import {
     keepsLineNumbering,
     removeFromIndex,
     splitMergeIncoming,
+    splitPatchByFile,
     updateIndexAgain,
 } from "./diff";
 import { assertGitVersion, getGitDirectory, getWorkTree, git, headTreeSha, isGitRepo, writeIndexTree } from "./exec";
@@ -303,27 +304,46 @@ export class GitWorkflow {
             throw this.restoreFailure;
         }
 
-        const { exactPatch, patch } = this;
+        const numberArguments: ReadonlyArray<string> = ["apply", "--whitespace=nowarn", "--recount", "--unidiff-zero"];
+        // Without `--unidiff-zero`, a hunk at the start or the end of a file must match there: the check below is of content.
+        const anchoredArguments: ReadonlyArray<string> = ["apply", "--whitespace=nowarn", "--recount"];
+        let { exactPatch, patch } = this;
 
         this.patchApplied = true;
 
-        const applyArguments: ReadonlyArray<string> = ["apply", "--whitespace=nowarn", "--recount", "--unidiff-zero"];
-        const exact = exactPatch ?? patch;
-
-        // A rollback that was cut off may already have put the hidden hunks back with the rest of the working tree, and a hide
-        // that failed may not have taken them out; applying them again would duplicate them. They are there when the patch can
-        // be taken out again: the context lines make the check one of content, where a hunk of removed lines alone would be
-        // taken out of any file.
+        // A rollback that was cut off may already have put the hidden hunks of some files back with the rest of the working
+        // tree, and a hide that failed may not have taken them out of some; applying them again would duplicate them. A
+        // file has its hunks when its patch can be taken out again: the context lines make the check one of content, where a
+        // hunk of removed lines alone would be taken out of any file. It is made file by file, so that a file that still
+        // needs its hunks does not hide that the others have them.
         if (this.rollbackStarted || this.hideInFlight) {
-            const alreadyThere = await git([...applyArguments, "--reverse", "--check"], { cwd: this.workTree, input: exact, lenient: true });
+            const numbered = splitPatchByFile(patch);
+            const exactParts = exactPatch === null ? [] : splitPatchByFile(exactPatch);
+            const wanted: number[] = [];
 
-            if (alreadyThere.exitCode === 0) {
+            for (const [index, part] of exactParts.entries()) {
+                const alreadyThere = await git([...anchoredArguments, "--reverse", "--check"], { cwd: this.workTree, input: part, lenient: true });
+
+                if (alreadyThere.exitCode !== 0) {
+                    wanted.push(index);
+                }
+            }
+
+            if (wanted.length === 0 && exactParts.length > 0) {
                 this.patch = null;
                 this.exactPatch = null;
 
                 return;
             }
+
+            // The two patches list the same files in the same order; when they do not, nothing is taken out.
+            if (numbered.length === exactParts.length) {
+                patch = Buffer.concat(wanted.map((index) => numbered[index] as Buffer));
+                exactPatch = Buffer.concat(wanted.map((index) => exactParts[index] as Buffer));
+            }
         }
+
+        const exact = exactPatch ?? patch;
 
         // A hunk that only inserts lines is placed by its line number, so it goes where it was written only when no task added or
         // removed a line of the file. Otherwise it is placed by the lines around it.
@@ -331,7 +351,7 @@ export class GitWorkflow {
         let firstError: string | undefined;
 
         try {
-            await git(applyArguments, { cwd: this.workTree, input: byNumber ? patch : exact });
+            await git(numberArguments, { cwd: this.workTree, input: byNumber ? patch : exact });
 
             this.patch = null;
             this.exactPatch = null;
@@ -342,7 +362,7 @@ export class GitWorkflow {
         }
 
         try {
-            await this.threeWayApply(applyArguments, exact);
+            await this.threeWayApply(numberArguments, exact);
         } catch (error) {
             const detail = error instanceof GitError && error.stderr ? error.stderr : String(error);
 
@@ -445,6 +465,8 @@ export class GitWorkflow {
         }
 
         await this.restoreIntentToAdd();
+        // The record says the hunks are back, or the next run would put them over a later change of the user's.
+        this.finishRecord();
 
         return problems;
     }
@@ -564,19 +586,40 @@ export class GitWorkflow {
      * behind when the merge fails). It runs on a private copy of the index instead, so the real one stays what the tasks left
      * there. The copy is told what the working tree holds for the hidden files first, because the merge needs the two to match
      * and a failed task may have changed a file without staging it.
+     *
+     * A merge that fails writes conflict markers into the files, and nothing in the real index would say so: the files are
+     * put back to what they held, and the hunks stay in the backup.
      */
     private async threeWayApply(applyArguments: ReadonlyArray<string>, patch: Buffer): Promise<void> {
-        await withPrivateIndex(this.workTree, this.gitDir, async (env) => {
-            if (this.hiddenPaths.length > 0) {
-                await git(["update-index", "--add", "--remove", "--ignore-skip-worktree-entries", "-z", "--stdin"], {
-                    cwd: this.workTree,
-                    env,
-                    input: `${this.hiddenPaths.join("\u0000")}\u0000`,
-                });
+        const before = this.hiddenPaths.flatMap((path): [string, Buffer][] => {
+            const target = join(this.workTree, path);
+
+            try {
+                return lstatSync(target).isFile() ? [[target, readFileSync(target)]] : [];
+            } catch {
+                return [];
+            }
+        });
+
+        try {
+            await withPrivateIndex(this.workTree, this.gitDir, async (env) => {
+                if (this.hiddenPaths.length > 0) {
+                    await git(["update-index", "--add", "--remove", "--ignore-skip-worktree-entries", "-z", "--stdin"], {
+                        cwd: this.workTree,
+                        env,
+                        input: `${this.hiddenPaths.join("\u0000")}\u0000`,
+                    });
+                }
+
+                await git([...applyArguments, "--3way"], { cwd: this.workTree, env, input: patch });
+            });
+        } catch (error) {
+            for (const [target, body] of before) {
+                writeFileSync(target, body);
             }
 
-            await git([...applyArguments, "--3way"], { cwd: this.workTree, env, input: patch });
-        });
+            throw error;
+        }
     }
 
     /** Pops the hide-all stash, once. */

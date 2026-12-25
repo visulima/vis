@@ -484,29 +484,46 @@ impl Run<'_> {
     /// `restoreUnstagedChanges`: puts the hidden hunks back, with a three-way apply when the plain one fails. Nothing
     /// to do once a rollback has restored the tree from the backup, which holds them.
     fn restore_unstaged(&mut self) -> Result<(), Failure> {
-        let Some(patch) = self.patch.clone().filter(|_| !self.revert_applied) else { return Ok(()) };
+        let Some(mut patch) = self.patch.clone().filter(|_| !self.revert_applied) else { return Ok(()) };
 
         if let Some(message) = &self.restore_failure {
             return Err(Failure { message: message.clone() });
         }
 
-        let exact = self.exact_patch.clone().unwrap_or_else(|| patch.clone());
+        let mut exact = self.exact_patch.clone().unwrap_or_else(|| patch.clone());
 
         self.patch_applied = true;
 
-        // A rollback that was cut off may already have put the hidden hunks back with the rest of the working tree, and
-        // applying them again would duplicate them, and so would a hide that failed without taking them out. They are there when the patch can be taken out again: the context
-        // lines make the check one of content, where a hunk of removed lines alone would be taken out of any file.
+        // A rollback that was cut off may already have put the hidden hunks of some files back with the rest of the working
+        // tree, and a hide that failed may not have taken them out of some; applying them again would duplicate them. A
+        // file has its hunks when its patch can be taken out again: the context lines make the check one of content, where
+        // a hunk of removed lines alone would be taken out of any file. It is made file by file, so that a file that still
+        // needs its hunks does not hide that the others have them.
         if self.rollback_started.get() || self.hide_in_flight {
-            let mut check = git::APPLY.to_vec();
+            let numbered = git::split_patch_by_file(&patch);
+            let exact_parts = git::split_patch_by_file(&exact);
+            let mut check = git::ANCHORED_APPLY.to_vec();
 
             check.extend(["--reverse", "--check"]);
 
-            if self.git.run(&check, Some(&exact)).is_some_and(|output| output.code == 0) {
+            let wanted: Vec<usize> = (0..exact_parts.len())
+                .filter(|index| !self.git.run(&check, Some(exact_parts[*index])).is_some_and(|output| output.code == 0))
+                .collect();
+
+            if wanted.is_empty() && !exact_parts.is_empty() {
                 self.patch = None;
                 self.exact_patch = None;
 
                 return Ok(());
+            }
+
+            // The two patches list the same files in the same order; when they do not, nothing is taken out.
+            if numbered.len() == exact_parts.len() {
+                let kept: Vec<u8> = wanted.iter().flat_map(|index| numbered[*index].iter().copied()).collect();
+                let kept_exact: Vec<u8> = wanted.iter().flat_map(|index| exact_parts[*index].iter().copied()).collect();
+
+                patch = kept;
+                exact = kept_exact;
             }
         }
 
@@ -941,6 +958,9 @@ fn execute(plan: &Plan) -> i32 {
             if let Err(problem) = run.restore_unstaged() {
                 run.renderer.error(&problem.message);
             }
+
+            // The record says the hunks are back, or the next run would put them over a later change of the user's.
+            run.finish_record();
 
             if let Some(backup) = &run.backup {
                 run.renderer.warn(&git::describe_backup(backup));

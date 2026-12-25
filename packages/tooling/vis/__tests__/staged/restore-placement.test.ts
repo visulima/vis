@@ -117,4 +117,68 @@ describe("putting the hidden unstaged hunks back", () => {
             expect(repo.read("a.txt")).toBe("a1\nb\nd\ne\n");
         });
     });
+
+    describe("at the edges of a file", () => {
+        it.each([
+            ["the last line", { after: "a1\nb\nc\nd\nT\n", head: "a\nb\nc\nd\nlast\n", staged: "a1\nb\nc\nd\nlast\n", task: "a1\nb\nc\nd\nlast\nT\n", unstaged: "a1\nb\nc\nd\n" }],
+            ["the first line", { after: "T\nb\nc\nd\ne1\n", head: "first\nb\nc\nd\ne\n", staged: "first\nb\nc\nd\ne1\n", task: "T\nfirst\nb\nc\nd\ne1\n", unstaged: "b\nc\nd\ne1\n" }],
+        ])("puts a hidden deletion of %s back when the rollback cannot start", async (_name, content) => {
+            expect.assertions(2);
+
+            repo.partiallyStage("a.txt", content);
+
+            const path = repo.failingGit(["read-tree"]);
+            const result = await repo.run(
+                (files) => {
+                    writeFileSync(files[0] ?? "", content.task);
+
+                    throw new Error("task failed");
+                },
+                { revert: true },
+                path,
+            );
+
+            expect(result.success).toBe(false);
+            expect(repo.read("a.txt")).toBe(content.after);
+        });
+
+        it("puts an appended block after the last one, though the file has several like it and a task added lines above", async () => {
+            expect.assertions(2);
+
+            const block = "it(\n  body\n)\n";
+
+            repo.partiallyStage("a.txt", { head: `s\n${block.repeat(3)}`, staged: `s1\n${block.repeat(3)}`, unstaged: `s1\n${block.repeat(4)}` });
+
+            const { success } = await repo.run((files) => {
+                writeFileSync(files[0] ?? "", `h1\nh2\nh3\ns1\n${block.repeat(3)}`);
+            });
+
+            expect(success).toBe(true);
+            expect(repo.read("a.txt")).toBe(`h1\nh2\nh3\ns1\n${block.repeat(4)}`);
+        });
+
+        it("puts every file's hunks back exactly once when the step that hides them failed after some of the files were done", async () => {
+            expect.assertions(3);
+
+            repo.write("a.txt", "a\n");
+            repo.write("b.txt", "b\n");
+            repo.commitAll();
+            repo.write("a.txt", "a1\n");
+            repo.write("b.txt", "b1\n");
+            repo.git(["add", "a.txt", "b.txt"]);
+            repo.write("a.txt", "a1\nmore a\n");
+            repo.write("b.txt", "b1\nmore b\n");
+
+            const before = repo.snapshot();
+            // Takes b.txt out only, as a checkout that is cut off after its first file does.
+            const path = repo.shimGit(
+                'for a in "$@"; do if [ "$a" = checkout ]; then "$REAL_GIT" checkout --force -- b.txt >/dev/null 2>&1; echo "fatal: simulated failure" >&2; exit 128; fi; done',
+            );
+            const result = await repo.run(() => {}, { stash: false }, path);
+
+            expect(result.success).toBe(false);
+            expect(repo.read("a.txt")).toBe("a1\nmore a\n");
+            expect(repo.snapshot()).toStrictEqual(before);
+        });
+    });
 });

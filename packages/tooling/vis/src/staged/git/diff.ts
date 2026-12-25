@@ -245,6 +245,14 @@ export const capturePatch = async (paths: ReadonlyArray<string>, options: { read
     return Buffer.from(normalized, "utf8");
 };
 
+/** The patch of each file in a patch made of several: every fragment starts with its own `diff --git` header. */
+export const splitPatchByFile = (patch: Buffer): Buffer[] => {
+    const text = patch.toString("latin1");
+    const starts = [...text.matchAll(/^diff --git /gm)].map((match) => match.index);
+
+    return starts.map((start, index) => patch.subarray(start, starts[index + 1] ?? patch.length));
+};
+
 /**
  * Whether a patch holds a hunk that only inserts lines (`@@ -5,0 +6,2 @@`). With no line to find, git places such a hunk by
  * its line number alone, so it is only as right as the numbering of the file it is applied to.

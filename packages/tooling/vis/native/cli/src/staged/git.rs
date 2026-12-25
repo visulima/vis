@@ -809,6 +809,32 @@ pub(super) fn capture_patch(git: &Git, paths: &[String], context: usize) -> Resu
 /// what the tasks left there. The copy is told what the working tree holds for the hidden files first, because the merge
 /// needs the two to match and a failed task may have changed a file without staging it.
 pub(super) fn three_way_apply(git: &Git, git_directory: &Path, hidden: &[String], patch: &[u8]) -> Option<Output> {
+    // A merge that fails writes conflict markers into the files, and nothing in the real index would say so: the files are
+    // put back to what they held, and the hunks stay in the backup.
+    let before: Vec<(PathBuf, Vec<u8>)> = hidden
+        .iter()
+        .filter_map(|path| {
+            let target = git.cwd().join(path);
+
+            std::fs::symlink_metadata(&target)
+                .ok()
+                .filter(std::fs::Metadata::is_file)
+                .and_then(|_| std::fs::read(&target).ok())
+                .map(|body| (target, body))
+        })
+        .collect();
+    let outcome = merge_in_private_index(git, git_directory, hidden, patch);
+
+    if !outcome.as_ref().is_some_and(|output| output.code == 0) {
+        for (target, body) in &before {
+            let _ = std::fs::write(target, body);
+        }
+    }
+
+    outcome
+}
+
+fn merge_in_private_index(git: &Git, git_directory: &Path, hidden: &[String], patch: &[u8]) -> Option<Output> {
     let copy = private_index(git, git_directory).ok()?;
     let env: [(&str, &OsStr); 1] = [("GIT_INDEX_FILE", copy.path.as_os_str())];
 
@@ -829,6 +855,27 @@ pub(super) fn three_way_apply(git: &Git, git_directory: &Path, hidden: &[String]
     args.push("--3way");
 
     git.run_with(&args, Some(patch), &env)
+}
+
+/// `splitPatchByFile`: the patch of each file in a patch made of several; every fragment starts with its own `diff --git`
+/// header.
+pub(super) fn split_patch_by_file(patch: &[u8]) -> Vec<&[u8]> {
+    let mut starts: Vec<usize> = Vec::new();
+    let mut offset = 0;
+
+    for line in patch.split_inclusive(|byte| *byte == b'\n') {
+        if line.starts_with(b"diff --git ") {
+            starts.push(offset);
+        }
+
+        offset += line.len();
+    }
+
+    starts
+        .iter()
+        .enumerate()
+        .map(|(index, start)| &patch[*start..starts.get(index + 1).copied().unwrap_or(patch.len())])
+        .collect()
 }
 
 /// `hasInsertionOnlyHunk`: whether a patch holds a hunk that only inserts lines (`@@ -5,0 +6,2 @@`). With no line to find,
@@ -911,6 +958,10 @@ pub(super) fn checkout_paths(git: &Git, paths: &[String]) -> Result<(), Failure>
 
 /// The arguments every `git apply` of the hidden patches takes.
 pub(super) const APPLY: [&str; 4] = ["apply", "--whitespace=nowarn", "--recount", "--unidiff-zero"];
+
+/// The arguments of the `git apply --check` that tells whether the hunks of a file are in it: without `--unidiff-zero`, a
+/// hunk at the start or the end of a file must match there.
+pub(super) const ANCHORED_APPLY: [&str; 3] = ["apply", "--whitespace=nowarn", "--recount"];
 
 /// `updateIndexAgain`: `update-index --again` (a failure is fine: a deleted path falls through to `add -u`), then
 /// `add -u` over the staged paths.
@@ -1383,5 +1434,17 @@ mod tests {
         std::fs::remove_file(repository.directory.join("a.txt")).unwrap();
 
         assert!(!keeps_line_numbering(&git, &tree, &paths).unwrap());
+    }
+
+    #[test]
+    fn a_patch_of_several_files_is_split_at_each_header() {
+        let patch = b"diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+y\ndiff --git a/b b/b\n@@ -1 +1 @@\n-diff --git no\n+z\n";
+        let parts = split_patch_by_file(patch);
+
+        assert_eq!(parts.len(), 2);
+        assert!(parts[0].starts_with(b"diff --git a/a b/a"));
+        assert!(parts[1].starts_with(b"diff --git a/b b/b"));
+        assert_eq!(parts.concat(), patch.to_vec());
+        assert!(split_patch_by_file(b"").is_empty());
     }
 }

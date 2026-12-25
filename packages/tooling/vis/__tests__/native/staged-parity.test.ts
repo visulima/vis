@@ -1018,10 +1018,13 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect.hasAssertions();
 
             const native = parity(partly, failing("checkout", true));
+            const [state] = Object.values(native.states);
 
             expect(native.status).toBe(1);
             expect(native.refs).not.toBe("");
             expect(contentOf(native, "a.txt")).toBe("a\nb\nc\n");
+            // The record says the hunks are back, so the next run does not put them over a later change of the user's.
+            expect(state ?? "").toContain('"restoredPaths": [\n    "a.txt"\n  ]');
         });
 
         it.each([
@@ -1034,6 +1037,56 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             expect(native.status).toBe(1);
             expect(contentOf(native, "a.txt")).toBe("a\nb\nc\n");
+        });
+
+        it.each([
+            ["the last line", { after: "a1\nb\nc\nd\nT\n", staged: "a1\nb\nc\nd\nlast\n", task: "a1\nb\nc\nd\nlast\nT\n", unstaged: "a1\nb\nc\nd\n" }],
+            ["the first line", { after: "T\nb\nc\nd\ne1\n", staged: "first\nb\nc\nd\ne1\n", task: "T\nfirst\nb\nc\nd\ne1\n", unstaged: "b\nc\nd\ne1\n" }],
+        ])("puts a hidden deletion of %s back when the rollback cannot start, as Node does", (_name, content) => {
+            expect.hasAssertions();
+
+            const native = parity(
+                {
+                    args: [...QUIET, "--revert"],
+                    committed: { "a.txt": "a\nb\nc\nd\ne\n" },
+                    config: `{ "*.txt": "${sh(String.raw`printf \"${content.task.replaceAll("\n", String.raw`\n`)}\" > \"$1\"; exit 1`)}" }`,
+                    staged: { "a.txt": content.staged },
+                    unstaged: { "a.txt": content.unstaged },
+                },
+                failing("read-tree"),
+            );
+
+            expect(native.status).toBe(1);
+            expect(contentOf(native, "a.txt")).toBe(content.after);
+        });
+
+        it("puts the hunks of every file back once when the step that takes them out is cut off after some of the files, as Node does", () => {
+            expect.hasAssertions();
+
+            const bin = join(harness.materialize("node", { keep: "" }), "bin");
+            const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+
+            mkdirSync(bin, { recursive: true });
+            writeFileSync(
+                join(bin, "git"),
+                `#!/bin/sh\nfor a in "$@"; do if [ "$a" = checkout ]; then "${real}" checkout --force -- b.txt >/dev/null 2>&1; echo "fatal: checkout is cut off" >&2; exit 1; fi; done\nexec "${real}" "$@"\n`,
+            );
+            chmodSync(join(bin, "git"), 0o755);
+
+            const native = parity(
+                {
+                    args: QUIET,
+                    committed: { "a.txt": "a\n", "b.txt": "b\n" },
+                    config: `{ "*.txt": "true" }`,
+                    staged: { "a.txt": "a\nb\n", "b.txt": "b\nb\n" },
+                    unstaged: { "a.txt": "a\nb\nc\n", "b.txt": "b\nb\nc\n" },
+                },
+                { PATH: `${bin}:${process.env["PATH"] ?? ""}` },
+            );
+
+            expect(native.status).toBe(1);
+            expect(contentOf(native, "a.txt")).toBe("a\nb\nc\n");
+            expect(contentOf(native, "b.txt")).toBe("b\nb\nc\n");
         });
 
         it("puts the hunks back when the rollback of a failed run cannot be done, as Node does", () => {
@@ -1113,6 +1166,8 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             expect(native.status).toBe(1);
             expect(native.index).not.toMatch(/ [123]\ta\.txt/);
+            // The file is as the task left it, with no conflict markers in a file that git does not flag.
+            expect(contentOf(native, "a.txt")).toBe("a\nZ\n");
             expect(native.refs).not.toBe("");
         });
 

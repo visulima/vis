@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+
+import { join } from "@visulima/path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ScratchRepo } from "./helpers/scratch-repo";
@@ -52,5 +55,21 @@ describe("a preparation that fails after the unstaged hunks were hidden", () => 
         expect(result.success).toBe(false);
         expect(result.output).toContain("simulated failure");
         expect(repo.snapshot()).toStrictEqual(before);
+    });
+
+    it("records the hunks as back, so that the next run does not put them back over a later change of the user's", async () => {
+        expect.assertions(2);
+
+        repo.partiallyStage("a.txt", { head: "a\n", staged: "a staged\n", unstaged: "a staged\na unstaged\n" });
+
+        const path = repo.failingGit(["ls-files", "--others"]);
+
+        await repo.run(() => {}, { stash: true }, path);
+
+        const name = readdirSync(join(repo.root, ".git")).find((entry) => entry.startsWith("vis-staged.state-"));
+        const state = JSON.parse(readFileSync(join(repo.root, ".git", name ?? ""), "utf8")) as { hiddenPaths: string[]; restoredPaths: string[] };
+
+        expect(state.hiddenPaths).toStrictEqual(["a.txt"]);
+        expect(state.restoredPaths).toStrictEqual(["a.txt"]);
     });
 });

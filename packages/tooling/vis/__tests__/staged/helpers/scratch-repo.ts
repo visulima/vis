@@ -136,6 +136,18 @@ export class ScratchRepo {
         return `${shim}:${process.env["PATH"] ?? ""}`;
     }
 
+    /** Puts a `git` in front of the real one that runs `script` first (the real one is `$REAL_GIT`, and the script `exec`s it to go on). Returns the `PATH` to run under. */
+    public shimGit(script: string): string {
+        const shim = join(this.scratch, "bin");
+        const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+
+        mkdirSync(shim, { recursive: true });
+        writeFileSync(join(shim, "git"), `#!/bin/sh\nREAL_GIT="${realGit}"\n${script}\nexec "$REAL_GIT" "$@"\n`);
+        chmodSync(join(shim, "git"), 0o755);
+
+        return `${shim}:${process.env["PATH"] ?? ""}`;
+    }
+
     /** Runs the task on every `*.txt` file under `path` and collects what the plain renderer printed. */
     public async run(task: (files: string[]) => void, options: Record<string, unknown> = {}, path?: string): Promise<{ error: unknown; output: string; success: boolean }> {
         const chunks: string[] = [];

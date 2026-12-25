@@ -43,7 +43,7 @@ describe("a three-way merge of the hidden unstaged hunks", () => {
     });
 
     it("leaves the index as it was when the merge conflicts, and keeps the backup", async () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
         repo.partiallyStage("a.txt", { head: "a\nb\nc\n", staged: "a1\nb\nc\n", unstaged: "a1\nB\nc\n" });
 
@@ -53,8 +53,9 @@ describe("a three-way merge of the hidden unstaged hunks", () => {
 
         expect(success).toBe(false);
         expect(output).toContain("Failed to re-apply unstaged changes after running tasks.");
-        // No entry of the index is a conflict, and the staged content is the task's.
+        // No entry of the index is a conflict, and the file is as the task left it: no conflict markers in a file git does not flag.
         expect(repo.git(["ls-files", "-u"])).toBe("");
+        expect(repo.read("a.txt")).toBe("a1\nZ\nc\n");
         expect(repo.backupRefs()).toHaveLength(1);
     });
 });
