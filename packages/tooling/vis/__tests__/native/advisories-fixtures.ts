@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 // eslint-disable-next-line n/no-unsupported-features/node-builtins -- node:sqlite is unflagged from Node 22.13, inside the ^22.14.0 engine range
 import { DatabaseSync } from "node:sqlite";
 import { crc32 } from "node:zlib";
@@ -199,9 +199,11 @@ export const freshTls = (): Tls | undefined => {
 
     writeFileSync(extensions, "basicConstraints=CA:FALSE\nsubjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\n");
 
-    // A CA and a leaf signed by it: the verifier of the binary refuses a CA certificate as the server's own.
+    // A CA and a leaf signed by it: the verifier of the binary refuses a CA certificate as the server's own. Each CA has a subject of its
+    // own: `openssl x509 -req` of OpenSSL 4 no longer adds an authority key identifier to the leaf, so a trust store that holds two
+    // authorities of one subject picks the first by name and fails the signature of a leaf the other one signed.
     const made
-        = run(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca-key.pem", "-out", cert, "-days", "30", "-subj", "/CN=vis advisories test CA"])
+        = run(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca-key.pem", "-out", cert, "-days", "30", "-subj", `/CN=vis advisories test CA ${basename(directory)}`])
             && run(["req", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", "leaf.csr", "-subj", "/CN=localhost"])
             && run(["x509", "-req", "-in", "leaf.csr", "-CA", cert, "-CAkey", "ca-key.pem", "-CAcreateserial", "-out", "leaf.pem", "-days", "30", "-extfile", extensions]);
 
