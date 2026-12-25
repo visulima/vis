@@ -146,7 +146,7 @@ mod signals {
 }
 
 /// What happened while waiting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Key(Key),
     /// The terminal changed size: draw again at the new size.
@@ -167,8 +167,10 @@ pub struct Screen {
 }
 
 impl Screen {
-    /// Puts the terminal in raw mode on the alternate screen, with the window `title` when there is one.
-    pub fn enter(title: Option<&str>) -> io::Result<Screen> {
+    /// Puts the terminal in raw mode on the alternate screen, with the window `title` when there is one. `ask_colours`
+    /// writes the colour queries with the head; without it [`Screen::ask_colours`] sends them later. (Node's app asks
+    /// when it first draws a dialog's component, so a view that starts below the minimum size asks only once it has grown.)
+    pub fn enter(title: Option<&str>, ask_colours: bool) -> io::Result<Screen> {
         let session = Session::enter(Stream::Stdout, true)?;
 
         // Node's handler for SIGINT and SIGTERM ends the process with status 1.
@@ -184,7 +186,10 @@ impl Screen {
         }
 
         head.push_str("\x1b[?1049h\x1b[1;1H\x1b[?25l");
-        head.push_str(&colour_queries());
+
+        if ask_colours {
+            head.push_str(&colour_queries());
+        }
 
         let mut stdout = io::stdout();
 
@@ -200,6 +205,14 @@ impl Screen {
             signals: signals::Watch::install(),
             session,
         })
+    }
+
+    /// Asks the terminal for its colours (the answers come back as input and are swallowed).
+    pub fn ask_colours(&mut self) -> io::Result<()> {
+        let writer = self.terminal.backend_mut().writer();
+
+        write_all_retrying(writer, colour_queries().as_bytes())?;
+        writer.flush()
     }
 
     pub fn size(&self) -> io::Result<Size> {

@@ -1,28 +1,42 @@
-//! The frame of the live view as a pure function: a model, a size and a clock reading go in, cells come out.
+//! The frame of the live view as a pure function: a state, a size and a clock reading go in, cells come out.
 //!
-//! Every position and style here is measured from Node's renderer (`tests/run_tui/captures/cached-view`, and the
-//! `cached-probe` sizes listed in `docs/run-tui-rebuild.md`), not read off its source: columns count terminal cells; the
-//! list panel is a single green border (the run is done and none failed); a row is the selection mark at column 2, the
-//! icon box (6 wide, `  ✓  ` bold green) at column 3, the id at column 9, then the cache label and the duration, right
-//! aligned in boxes 8 and 12 wide that end 2 columns inside the border. The footer is a separator row (`38;5;8`) and
-//! one row of hints, a key in bold white and its label dim, with the status summary right aligned. The quit dialog is
-//! 50 wide and 9 tall, centred on the whole screen with the half rounded up, drawn over the list on `#1e1e1e`.
+//! Every position and style here is measured from Node's renderer (`tests/run_tui/captures/cached-view`, the `-cached`
+//! scenarios and the probes listed in `docs/run-tui-rebuild.md`), not read off its source: columns count terminal cells;
+//! the list panel is a single green border (the run is done and none failed); a row is the selection mark at column 2,
+//! the icon box (6 wide, `  ✓  ` bold green) at column 3, the id at column 9, then the cache label and the duration,
+//! right aligned in boxes 8 and 12 wide that end 2 columns inside the border. The text filter bar is the last two rows
+//! inside the panel: a gray rule and `/ <text>` with a reversed cell for the cursor. The footer is a separator row
+//! (`38;5;8`) and one row of hints, a key in bold white and its label dim, with the status summary right aligned. The
+//! dialogs are drawn centred on the whole screen with the half rounded up, over the list, on `#1e1e1e`: the quit
+//! dialog is 50 wide and 9 tall, the help popup 52 wide and as tall as `floor(rows * 0.8)` allows, scrolled.
 //!
 //! What this module does not draw (the caller declines before the view starts, see [`fits`]): a title that wraps, a
-//! footer that wraps, a list that scrolls, a terminal with no room for the dialog. A resize after the start can
+//! footer that wraps, a list that scrolls, a terminal with no room for the dialogs. A resize after the start can
 //! reach those; the frame then degrades (cells are clipped, never out of the buffer) and the rows that differ are the
 //! ones the slice plan lists for the resize slice.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
+
+use super::state::{Row, State};
 
 /// The smallest terminal the view draws (`MIN_VIEWPORT_WIDTH`, `MIN_VIEWPORT_HEIGHT` of the Node app).
 pub(super) const MIN_COLUMNS: u16 = 40;
 pub(super) const MIN_ROWS: u16 = 10;
 
+/// The fewest rows the view starts on: the help popup then has three rows of text (at two Node's scrolling shows other
+/// rows than the top ones, which is not reproduced), and the quit dialog its nine.
+const MIN_LIST_ROWS: u16 = 14;
 const DIALOG_WIDTH: u16 = 50;
 const DIALOG_HEIGHT: u16 = 9;
+const HELP_WIDTH: u16 = 52;
+/// What the help popup is made of around its scrolling text: a border and a blank row on each side, the title and the blank
+/// row after it, the blank row before the footer and the footer.
+const HELP_FRAME: u16 = 8;
+/// The room a line of the help has beside the scrollbar: the popup's width less its border, padding and the bar.
+const HELP_TEXT_WIDTH: usize = HELP_WIDTH as usize - 7;
 /// `STATUS_ICON_WIDTH` and `DURATION_COLUMN_WIDTH` of the task list (the cache column is 8 wide, `Local` right aligned).
 const ICON_BOX: u16 = 6;
 const DURATION_BOX: u16 = 12;
@@ -39,25 +53,12 @@ const HINTS: [(&str, &str, usize); 6] = [
 ];
 /// The columns between two hints.
 const HINT_GAP: usize = 2;
+/// The widest label the status summary can add (`[running]`) and the space before it.
+const WIDEST_FILTER_LABEL: usize = "[running]".len() + 1;
 
-/// One task row.
-pub(super) struct Row {
-    pub(super) id: String,
-    /// `formatMs` of how long the task took.
-    pub(super) duration: String,
-}
-
-/// What a frame shows.
-pub(super) struct Model {
-    /// `Completed target build for 4 projects (217 ms)`.
-    pub(super) title: String,
-    pub(super) rows: Vec<Row>,
-    /// Tasks read from the cache (all of them: this view draws only runs of hits).
-    pub(super) cached: usize,
-    pub(super) total: usize,
-    pub(super) selected: usize,
-    /// The quit dialog is open, with this many seconds left.
-    pub(super) countdown: Option<u64>,
+/// How many terminal cells a text takes (ratatui's width: ambiguous characters count as one, as in Node's view).
+fn cell_width(text: &str) -> u16 {
+    u16::try_from(Span::raw(text).width()).unwrap_or(u16::MAX)
 }
 
 fn dim() -> Style {
@@ -68,7 +69,19 @@ fn hint_key() -> Style {
     Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD)
 }
 
-/// The width of the status summary at the right of the footer: `✓ <cached> <total> total`.
+/// The summary's segments, left to right: `✓ <cached>`, `<total> total` and the status filter's label, with the gap of
+/// one column between them.
+fn summary_segments(state: &State) -> Vec<(String, Style)> {
+    let mut segments = vec![(format!("\u{2713} {}", state.cached), dim()), (format!("{} total", state.total), dim())];
+
+    if let Some(label) = state.status.label() {
+        segments.push((label.to_owned(), Style::new().fg(Color::Yellow)));
+    }
+
+    segments
+}
+
+/// The width of the status summary at the right of the footer when no status filter is on: `✓ <cached> <total> total`.
 fn summary_width(cached: usize, total: usize) -> usize {
     format!("\u{2713} {cached} {total} total").chars().count()
 }
@@ -79,25 +92,38 @@ fn hints_width() -> usize {
         + HINT_GAP * (HINTS.len() - 1)
 }
 
-/// Whether Node draws this model on one screen of `columns` x `rows` the way [`render`] does: the title on one row
-/// (`columns - 30` cells are left for it), the hints and the summary on one row (one column of padding at each end of
-/// both), every task on its own row without a scrollbar, and room for the whole dialog.
-pub(super) fn fits(model: &Model, columns: u16, rows: u16) -> bool {
-    let columns = usize::from(columns);
-    let longest_id = model.rows.iter().map(|row| row.id.chars().count()).max().unwrap_or(0);
-
-    columns >= usize::from(MIN_COLUMNS)
-        && rows >= DIALOG_HEIGHT + 3
-        && model.title.chars().count() + 30 <= columns
-        && hints_width() + summary_width(model.cached, model.total) + 4 <= columns
-        && model.rows.len() + 7 <= usize::from(rows)
-        && longest_id + 28 < columns
-        && model.rows.iter().all(|row| row.duration.chars().count() < usize::from(DURATION_BOX))
+/// Whether the terminal is below what Node draws a list in: it shows only a notice.
+pub(super) fn is_too_small(columns: u16, rows: u16) -> bool {
+    columns < MIN_COLUMNS || rows < MIN_ROWS
 }
 
-/// Draws `model` over the whole of `area` (a buffer as large as the terminal).
-pub(super) fn render(model: &Model, area: Rect, buffer: &mut Buffer) {
-    if area.width < MIN_COLUMNS || area.height < MIN_ROWS {
+/// Whether Node draws this run on one screen of `columns` x `rows` the way [`render`] does, whatever the person does with
+/// the keys that the view takes: the title on one row (`columns - 30` cells are left for it), the hints and the widest
+/// summary (with the status filter's label) on one row (one column of padding at each end of both), every task on its own
+/// row without a scrollbar even with the filter bar open, and a row that holds the longest id with a pin label after it.
+/// What no check can promise is a text in the filter bar wider than the panel. A terminal below the minimum fits: the
+/// notice does not depend on the run (the caller then asks the same of a usual size, which the terminal is expected to grow to).
+pub(super) fn fits(title: &str, rows_of_tasks: &[Row], cached: usize, total: usize, columns: u16, rows: u16) -> bool {
+    if is_too_small(columns, rows) {
+        return true;
+    }
+
+    let columns = usize::from(columns);
+    let longest_id = rows_of_tasks.iter().map(|row| row.id.chars().count()).max().unwrap_or(0);
+
+    rows >= MIN_LIST_ROWS
+        && title.chars().count() + 30 <= columns
+        && hints_width() + summary_width(cached, total) + WIDEST_FILTER_LABEL + 4 <= columns
+        && rows_of_tasks.len() + 9 <= usize::from(rows)
+        // the mark, the icon box, the id and a pin label, the two columns and the panel's frame and padding
+        && longest_id + 4 + 31 <= columns
+        && rows_of_tasks.iter().all(|row| row.duration.chars().count() < usize::from(DURATION_BOX))
+}
+
+/// Draws `state` over the whole of `area` (a buffer as large as the terminal). `seconds` is what the quit dialog shows
+/// while it is open.
+pub(super) fn render(state: &State, seconds: Option<u64>, area: Rect, buffer: &mut Buffer) {
+    if is_too_small(area.width, area.height) {
         too_small(area, buffer);
 
         return;
@@ -105,11 +131,16 @@ pub(super) fn render(model: &Model, area: Rect, buffer: &mut Buffer) {
 
     let (columns, rows) = (area.width, area.height);
 
-    panel(model, columns, rows, buffer);
-    footer(model, columns, rows, buffer);
+    panel(state, columns, rows, buffer);
+    footer(state, columns, rows, buffer);
 
-    if let Some(seconds) = model.countdown {
-        dialog(seconds, columns, rows, buffer);
+    // Node builds the quit dialog before the help popup and paints in that order, so when both are open the popup is on top.
+    if let Some(seconds) = seconds {
+        quit_dialog(seconds, columns, rows, buffer);
+    }
+
+    if let Some(offset) = state.help {
+        help(offset, columns, rows, buffer);
     }
 }
 
@@ -120,8 +151,17 @@ fn put(buffer: &mut Buffer, x: u16, y: u16, text: &str, style: Style) {
     }
 }
 
-/// The task list panel: border, header row, blank row, one row per task.
-fn panel(model: &Model, columns: u16, rows: u16, buffer: &mut Buffer) {
+/// Writes `text` at a cell, up to the column `limit` (exclusive).
+fn put_until(buffer: &mut Buffer, x: u16, y: u16, text: &str, style: Style, limit: u16) {
+    let limit = limit.min(buffer.area.width);
+
+    if x < limit && y < buffer.area.height {
+        buffer.set_stringn(x, y, text, usize::from(limit - x), style);
+    }
+}
+
+/// The task list panel: border, header row, blank row, one row per task, and the filter bar.
+fn panel(state: &State, columns: u16, rows: u16, buffer: &mut Buffer) {
     let border = Style::new().fg(Color::Green);
     let bottom = rows - 3;
 
@@ -135,28 +175,60 @@ fn panel(model: &Model, columns: u16, rows: u16, buffer: &mut Buffer) {
 
     // The header: the badge, the title, and the two column titles.
     put(buffer, 2, 1, " VIS ", Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED));
-    put(buffer, 7, 1, &format!(" {}", model.title), Style::new());
+    put(buffer, 7, 1, &format!(" {}", state.title), Style::new());
     put(buffer, columns - 19, 1, "Cache", dim());
     put(buffer, columns - 10, 1, "Duration", dim());
 
-    for (index, row) in model.rows.iter().enumerate() {
-        let y = 3 + index as u16;
+    // The filter bar takes the last two rows inside the panel: a rule, and the prompt with the text and a cursor.
+    let list_end = if state.filter_active { bottom - 2 } else { bottom };
 
-        if y >= bottom {
+    if state.filter_active {
+        put(buffer, 1, bottom - 2, &"\u{2500}".repeat(usize::from(columns) - 2), Style::new().fg(Color::Indexed(8)));
+        put(buffer, 2, bottom - 1, "/ ", Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD));
+        // What is drawn is the text without its control characters (they take no cell).
+        let shown: String = state.filter_text.chars().filter(|character| !character.is_control()).collect();
+
+        put_until(buffer, 4, bottom - 1, &shown, Style::new(), columns - 2);
+
+        let cursor = 4_u16.saturating_add(cell_width(&shown));
+
+        put_until(buffer, cursor, bottom - 1, " ", Style::new().add_modifier(Modifier::REVERSED), columns - 2);
+    }
+
+    let selected = state.visible().get(state.selected).copied();
+
+    for (position, &index) in state.visible().iter().enumerate() {
+        let y = 3 + position as u16;
+
+        if y >= list_end {
             break;
         }
 
-        let selected = index == model.selected;
+        let row = &state.rows[index];
+        let is_selected = Some(index) == selected;
 
-        put(buffer, 2, y, if selected { ">" } else { " " }, Style::new());
+        put(buffer, 2, y, if is_selected { ">" } else { " " }, Style::new());
         put(buffer, 3, y, "  \u{2713}  ", Style::new().fg(Color::Green).add_modifier(Modifier::BOLD));
         put(
             buffer,
             3 + ICON_BOX,
             y,
             &row.id,
-            if selected { Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED) } else { Style::new() },
+            if is_selected { Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED) } else { Style::new() },
         );
+
+        // `[1]` for the task in the first slot, else `[2]`.
+        let pin = if state.pins[0] == Some(index) {
+            Some(" [1]")
+        } else if state.pins[1] == Some(index) {
+            Some(" [2]")
+        } else {
+            None
+        };
+
+        if let Some(label) = pin {
+            put(buffer, 3 + ICON_BOX + cell_width(&row.id), y, label, dim());
+        }
 
         // The boxes end 2 columns inside the border: 1 of border and 1 of padding.
         let duration_end = columns - 2;
@@ -168,7 +240,7 @@ fn panel(model: &Model, columns: u16, rows: u16, buffer: &mut Buffer) {
 }
 
 /// The separator, the hints and the status summary.
-fn footer(model: &Model, columns: u16, rows: u16, buffer: &mut Buffer) {
+fn footer(state: &State, columns: u16, rows: u16, buffer: &mut Buffer) {
     put(buffer, 0, rows - 2, &"\u{2500}".repeat(usize::from(columns)), Style::new().fg(Color::Indexed(8)));
 
     let y = rows - 1;
@@ -185,34 +257,37 @@ fn footer(model: &Model, columns: u16, rows: u16, buffer: &mut Buffer) {
         x += label.chars().count() as u16;
     }
 
-    // `✓ <cached>` and `<total> total`, one space apart, ending one column inside the right edge.
-    let cached = format!("\u{2713} {}", model.cached);
-    let total = format!("{} total", model.total);
-    let start = columns - 1 - (cached.chars().count() + 1 + total.chars().count()) as u16;
+    // The segments, one space apart, ending one column inside the right edge.
+    let segments = summary_segments(state);
+    let width: usize = segments.iter().map(|(text, _)| text.chars().count()).sum::<usize>() + segments.len() - 1;
+    let mut x = columns.saturating_sub(1 + width as u16);
 
-    put(buffer, start, y, &cached, dim());
-    put(buffer, start + cached.chars().count() as u16 + 1, y, &total, dim());
+    for (text, style) in segments {
+        put(buffer, x, y, &text, style);
+        x += text.chars().count() as u16 + 1;
+    }
 }
 
-/// The quit dialog: `Exiting in N…`, a line of text and the hint to quit or stay.
-fn dialog(seconds: u64, columns: u16, rows: u16, buffer: &mut Buffer) {
+/// The dialog's frame: `#1e1e1e` behind everything, and a cyan rounded border.
+fn dialog_frame(buffer: &mut Buffer, left: u16, top: u16, width: u16, height: u16) -> Style {
     let background = Color::Rgb(30, 30, 30);
     let base = Style::new().bg(background);
     let border = base.fg(Color::Cyan);
-    let width = DIALOG_WIDTH.min(columns);
-    let height = DIALOG_HEIGHT.min(rows);
-    // The half is rounded up: 80x24 puts the top at row 8 and the left at column 15; 81x25 at 8 and 16.
-    let left = (columns - width).div_ceil(2);
-    let top = (rows - height).div_ceil(2);
 
     for y in top..top + height {
         for x in left..left + width {
-            let cell = &mut buffer[(x, y)];
+            if x < buffer.area.width && y < buffer.area.height {
+                let cell = &mut buffer[(x, y)];
 
-            cell.reset();
-            cell.set_symbol(" ");
-            cell.set_style(base);
+                cell.reset();
+                cell.set_symbol(" ");
+                cell.set_style(base);
+            }
         }
+    }
+
+    if width < 2 || height < 2 {
+        return base;
     }
 
     let inner = usize::from(width) - 2;
@@ -225,17 +300,38 @@ fn dialog(seconds: u64, columns: u16, rows: u16, buffer: &mut Buffer) {
         put(buffer, left + width - 1, y, "\u{2502}", border);
     }
 
+    base
+}
+
+/// The quit dialog: `Exiting in N…`, a line of text and the hint to quit or stay.
+fn quit_dialog(seconds: u64, columns: u16, rows: u16, buffer: &mut Buffer) {
+    let width = DIALOG_WIDTH.min(columns);
+    let height = DIALOG_HEIGHT.min(rows);
+    // The half is rounded up: 80x24 puts the top at row 8 and the left at column 15; 81x25 at 8 and 16.
+    let left = (columns - width).div_ceil(2);
+    let top = (rows - height).div_ceil(2);
+    let base = dialog_frame(buffer, left, top, width, height);
+    let limit = left + width.saturating_sub(1);
+
     // Content starts two columns inside the border, below a blank row.
     let text_x = left + 3;
 
-    put(
+    put_until(
         buffer,
         text_x,
         top + 2,
         &format!("Exiting in {seconds}\u{2026}"),
         base.fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        limit,
     );
-    put(buffer, text_x, top + 4, "Stay to explore the results interactively.", base.add_modifier(Modifier::DIM));
+    put_until(
+        buffer,
+        text_x,
+        top + 4,
+        "Stay to explore the results interactively.",
+        base.add_modifier(Modifier::DIM),
+        limit,
+    );
 
     // The footer is centred in the inner width; the keys are bold white inside dim text, and the text between them is
     // bold as well (as captured).
@@ -246,57 +342,401 @@ fn dialog(seconds: u64, columns: u16, rows: u16, buffer: &mut Buffer) {
         ("any key", base.fg(Color::Gray).add_modifier(Modifier::BOLD | Modifier::DIM)),
         (" to stay", base.add_modifier(Modifier::BOLD | Modifier::DIM)),
     ];
+    let inner = usize::from(width).saturating_sub(2);
     let text_width: usize = pieces.iter().map(|(text, _)| text.chars().count()).sum();
     let mut x = left + 1 + (inner.saturating_sub(text_width) / 2) as u16;
 
     for (text, style) in pieces {
-        put(buffer, x, top + 6, text, style);
+        put_until(buffer, x, top + 6, text, style, limit);
         x += text.chars().count() as u16;
     }
 }
 
-/// `Terminal too small (WxH).` and `Minimum: 40x10`, in yellow, centred (Node's message, measured at 30x8: the lines are
-/// left aligned in a box as wide as the first line with its trailing space, which is centred with the half rounded
-/// down). Only reached by a resize below the minimum after the view started.
-fn too_small(area: Rect, buffer: &mut Buffer) {
-    let first = format!("Terminal too small ({}x{}). ", area.width, area.height);
-    let second = format!("Minimum: {MIN_COLUMNS}x{MIN_ROWS}");
-    let style = Style::new().fg(Color::Yellow);
-    let width = first.chars().count().max(second.chars().count()) as u16;
-    let left = area.width.saturating_sub(width) / 2;
-    let top = area.height.saturating_sub(2) / 2;
+// ------------------------------------------------------------------------------------------------------ the help
 
-    put(buffer, left, top, &first, style);
-    put(buffer, left, top + 1, &second, style);
+/// How a piece of the help text looks.
+#[derive(Clone, Copy)]
+enum Look {
+    Plain,
+    /// A key: bold white.
+    Key,
+    /// What a key does, and the rule before a heading: dim.
+    Label,
+    /// A heading: bold white.
+    Heading,
+}
+
+type Line = Vec<(&'static str, Look)>;
+
+/// A heading line and the blank one under it.
+fn heading(name: &'static str, note: Option<&'static str>) -> [Line; 2] {
+    let mut line = vec![("\u{2500}\u{2500} ", Look::Label), (name, Look::Heading)];
+
+    if let Some(note) = note {
+        line.push((note, Look::Label));
+    }
+
+    [line, Vec::new()]
+}
+
+/// The width of the first cell of a line of shortcuts, and so where the second starts, when both fit.
+const CELL: usize = 24;
+
+/// A run of spaces as a plain piece.
+fn blank(count: usize) -> (&'static str, Look) {
+    const SPACES: &str = "                                                  ";
+
+    (&SPACES[..count.min(SPACES.len())], Look::Plain)
+}
+
+/// One line of the shortcuts: two (key, label) cells in a row of `width` columns. The first is a box 24 wide and the second
+/// is the text after it; a second that does not fit makes both give way in proportion to their widths (`flexShrink`), and
+/// what is left of the second wraps at spaces, under its own start.
+fn cells(first: &[(&'static str, Look)], second: &[(&'static str, Look)], width: usize) -> Vec<Line> {
+    let first_width: usize = first.iter().map(|(text, _)| text.chars().count()).sum();
+    let mut line: Line = first.to_vec();
+
+    if second.is_empty() {
+        return vec![line];
+    }
+
+    let second_width: usize = second.iter().map(|(text, _)| text.chars().count()).sum();
+    let start = if CELL + second_width > width {
+        let overflow = (CELL + second_width - width) as f64;
+
+        (CELL as f64 - overflow * CELL as f64 / (CELL + second_width) as f64).floor() as usize
+    } else {
+        CELL
+    };
+
+    line.push(blank(start.saturating_sub(first_width)));
+
+    // The second cell by character, wrapped where a word would end past the room it has.
+    let room = width.saturating_sub(start);
+    let characters: Vec<(char, Look)> =
+        second.iter().flat_map(|(text, look)| text.chars().map(move |character| (character, *look))).collect();
+    let mut lines = Vec::new();
+    let mut from = 0;
+
+    while from < characters.len() {
+        let mut end = characters.len().min(from + room);
+
+        if end < characters.len() {
+            // Break after the last space that fits (and keep it on this line); a word longer than the room is cut.
+            if let Some(space) =
+                characters[from..end].iter().rposition(|(character, _)| *character == ' ').filter(|&at| at > 0)
+            {
+                end = from + space + 1;
+            }
+        }
+
+        let mut pieces: Line = if from == 0 { std::mem::take(&mut line) } else { vec![blank(start)] };
+
+        // Runs of one look, as `&'static str` slices of the cells' texts.
+        let mut position = 0;
+
+        for (text, look) in second {
+            let length = text.chars().count();
+            let (low, high) = (from.max(position), end.min(position + length));
+
+            if low < high {
+                let byte =
+                    |offset: usize| text.char_indices().nth(offset - position).map_or(text.len(), |(index, _)| index);
+
+                pieces.push((&text[byte(low)..byte(high)], *look));
+            }
+
+            position += length;
+        }
+
+        lines.push(pieces);
+        from = end;
+    }
+
+    lines
+}
+
+/// The text of the help popup, `vis-task-runner-app.tsx` line by line, for rows of `width` columns (30 lines at the
+/// widths the popup has).
+fn help_lines(width: usize) -> Vec<Line> {
+    use Look::{Key, Label};
+
+    let mut lines: Vec<Line> = Vec::new();
+
+    lines.extend(heading("NAVIGATION", None));
+    lines.extend(cells(
+        &[(" \u{2191}/k", Key), (" Move up", Label)],
+        &[(" \u{2193}/j", Key), (" Move down", Label)],
+        width,
+    ));
+    lines.extend(cells(&[(" Tab", Key), (" Switch panel (split)", Label)], &[], width));
+    lines.extend(cells(&[(" Esc", Key), (" Back / close", Label)], &[], width));
+    lines.extend(cells(&[(" Enter", Key), (" Show output / fullscreen", Label)], &[], width));
+    lines.push(Vec::new());
+
+    lines.extend(heading("VIEWS", None));
+    lines.extend(cells(&[(" Enter", Key), (" List \u{2192} Split \u{2192} Fullscreen", Label)], &[], width));
+    lines.extend(cells(&[(" Esc", Key), (" Fullscreen \u{2192} Split \u{2192} List", Label)], &[], width));
+    lines.push(Vec::new());
+
+    lines.extend(heading("ACTIONS", None));
+    lines.extend(cells(
+        &[(" /", Key), (" Filter by text", Label)],
+        &[(" F", Key), (" Filter by status", Label)],
+        width,
+    ));
+    lines.extend(cells(
+        &[(" 1", Key), ("/", Label), ("2", Key), (" Pin to output pane", Label)],
+        &[(" 0", Key), (" Clear pins", Label)],
+        width,
+    ));
+    lines.extend(cells(
+        &[(" r", Key), (" Rerun all (done)", Label)],
+        &[(" R", Key), (" Retry failed task", Label)],
+        width,
+    ));
+    lines.extend(cells(&[(" i", Key), (" Interactive input (running task)", Label)], &[], width));
+    lines.push(Vec::new());
+
+    lines.extend(heading("SCROLLING", Some(" (output panel)")));
+    lines.extend(cells(
+        &[(" \u{2191}/k", Key), (" Scroll up", Label)],
+        &[(" \u{2193}/j", Key), (" Scroll down", Label)],
+        width,
+    ));
+    lines.extend(cells(&[(" ^u", Key), (" Page up", Label)], &[(" ^d", Key), (" Page down", Label)], width));
+    lines.extend(cells(
+        &[(" Home", Key), (" Top", Label)],
+        &[(" End", Key), (" Bottom (resume follow)", Label)],
+        width,
+    ));
+    lines.extend(cells(&[(" f", Key), (" Toggle auto-scroll (tail mode)", Label)], &[], width));
+    lines.push(Vec::new());
+
+    lines.extend(heading("GENERAL", None));
+    lines.extend(cells(&[(" q", Key), (" Quit", Label)], &[(" ?", Key), (" Toggle help", Label)], width));
+
+    lines
+}
+
+/// Where the help popup is and how much of its text it shows.
+pub(super) struct HelpBox {
+    pub(super) left: u16,
+    pub(super) top: u16,
+    pub(super) width: u16,
+    pub(super) height: u16,
+    /// Rows of text the popup shows at once.
+    pub(super) viewport: usize,
+    /// Rows of text there are.
+    pub(super) content: usize,
+}
+
+impl HelpBox {
+    /// Whether the text is taller than the window, so there is a scrollbar.
+    fn scrolls(&self) -> bool {
+        self.viewport > 0 && self.content > self.viewport
+    }
+
+    /// How far the text scrolls (`getBottomOffset`).
+    pub(super) fn max_scroll(&self) -> usize {
+        self.content.saturating_sub(self.viewport)
+    }
+}
+
+/// The help popup of a terminal of this size: `min(52, columns - 4)` wide, as tall as its text and the frame make it and no
+/// taller than `floor(rows * 0.8)`, centred with the half rounded up.
+pub(super) fn help_box(columns: u16, rows: u16) -> HelpBox {
+    let content = help_lines(HELP_TEXT_WIDTH).len();
+    let width = HELP_WIDTH.min(columns.saturating_sub(4));
+    let natural = content as u16 + HELP_FRAME;
+    let height = natural.min((u32::from(rows) * 4 / 5) as u16);
+
+    HelpBox {
+        left: (columns - width).div_ceil(2),
+        top: (rows - height.min(rows)).div_ceil(2),
+        width,
+        height,
+        viewport: usize::from(height.saturating_sub(HELP_FRAME)),
+        content,
+    }
+}
+
+/// The scrollbar of a `ScrollView` of `viewport` rows over `content` rows, at `offset`: one cell per row, `█` for the
+/// thumb and `░` for the track. The thumb is measured in half rows (`ScrollBar` of the component library).
+fn scrollbar(viewport: usize, content: usize, offset: usize) -> Vec<&'static str> {
+    let content = content.max(viewport);
+    let halves = viewport * 2;
+    let size = (((halves as f64) * (viewport as f64 / content as f64).min(1.0)).round() as usize).max(2);
+    let range = content - viewport;
+    let ratio = if range > 0 { (offset as f64 / range as f64).clamp(0.0, 1.0) } else { 0.0 };
+    let start = (ratio * (halves.saturating_sub(size)) as f64).round() as usize;
+    let end = start + size;
+
+    (0..viewport)
+        .map(|row| {
+            let (top, bottom) = (row * 2, row * 2 + 1);
+            let covered = (top >= start && top < end) || (bottom >= start && bottom < end);
+
+            if covered {
+                "\u{2588}"
+            } else {
+                "\u{2591}"
+            }
+        })
+        .collect()
+}
+
+/// The help popup: `KEYBOARD SHORTCUTS`, the shortcuts (scrolled by `offset`) and how to scroll and close.
+fn help(offset: usize, columns: u16, rows: u16, buffer: &mut Buffer) {
+    let popup = help_box(columns, rows);
+    let base = dialog_frame(buffer, popup.left, popup.top, popup.width, popup.height);
+    let limit = popup.left + popup.width.saturating_sub(1);
+    let text_x = popup.left + 3;
+
+    put_until(
+        buffer,
+        text_x,
+        popup.top + 2,
+        "KEYBOARD SHORTCUTS",
+        base.fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        limit,
+    );
+
+    let scrolls = popup.scrolls();
+    let text_limit = if scrolls { popup.left + popup.width - 2 } else { limit };
+    let offset = offset.min(popup.max_scroll());
+    let lines = help_lines(usize::from(popup.width) - if scrolls { 7 } else { 6 });
+
+    for row in 0..popup.viewport {
+        let Some(line) = lines.get(offset + row) else { break };
+        let y = popup.top + 4 + row as u16;
+        let mut x = text_x;
+
+        for (text, look) in line {
+            let style = match look {
+                Look::Plain => base,
+                Look::Key | Look::Heading => base.fg(Color::Gray).add_modifier(Modifier::BOLD),
+                Look::Label => base.add_modifier(Modifier::DIM),
+            };
+
+            put_until(buffer, x, y, text, style, text_limit);
+            x += text.chars().count() as u16;
+        }
+    }
+
+    if scrolls {
+        let style = base.fg(Color::Cyan);
+
+        for (row, glyph) in scrollbar(popup.viewport, popup.content, offset).into_iter().enumerate() {
+            put(buffer, popup.left + popup.width - 2, popup.top + 4 + row as u16, glyph, style);
+        }
+    }
+
+    // The footer, centred in the inner width less the padding. Node measures the two arrows as four columns, so the text
+    // is placed as if it were 23 wide and drawn 21.
+    let footer: [(&str, Style); 6] = [
+        ("\u{2191}\u{2193}", base.fg(Color::Gray).add_modifier(Modifier::BOLD | Modifier::DIM)),
+        (" scroll ", base.add_modifier(Modifier::BOLD | Modifier::DIM)),
+        ("?", base.fg(Color::Gray).add_modifier(Modifier::BOLD | Modifier::DIM)),
+        ("/", base.add_modifier(Modifier::BOLD | Modifier::DIM)),
+        ("Esc", base.fg(Color::Gray).add_modifier(Modifier::BOLD | Modifier::DIM)),
+        (" close", base.add_modifier(Modifier::BOLD | Modifier::DIM)),
+    ];
+    let measured = 23;
+    let content_width = usize::from(popup.width).saturating_sub(6);
+    let mut x = popup.left + 3 + (content_width.saturating_sub(measured) / 2) as u16;
+    let y = popup.top + popup.height.saturating_sub(3);
+
+    for (text, style) in footer {
+        put_until(buffer, x, y, text, style, limit);
+        x += text.chars().count() as u16;
+    }
+}
+
+/// The notice's lines: the text word wrapped at the width of the terminal, the space after a word staying with it (so a
+/// wrapped line ends in a space, which counts in the box's width) and a word longer than the terminal cut.
+fn notice_lines(text: &str, columns: usize) -> Vec<String> {
+    if columns == 0 {
+        return Vec::new();
+    }
+
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    let mut words = text.split(' ').peekable();
+
+    while let Some(word) = words.next() {
+        let mut word = word.to_owned();
+
+        loop {
+            let used = line.chars().count();
+
+            if used > 0 && used + word.chars().count() > columns {
+                lines.push(std::mem::take(&mut line));
+
+                continue;
+            }
+
+            if word.chars().count() > columns {
+                let rest = word.split_off(word.char_indices().nth(columns).map_or(word.len(), |(index, _)| index));
+
+                lines.push(word);
+                word = rest;
+
+                continue;
+            }
+
+            break;
+        }
+
+        line.push_str(&word);
+
+        if words.peek().is_some() {
+            line.push(' ');
+        }
+    }
+
+    lines.push(line);
+    lines
+}
+
+/// `Terminal too small (WxH). Minimum: 40x10` in yellow, centred (Node's message: one text, wrapped at the width of the
+/// terminal, left aligned in a box as wide as its longest line, which is centred with the half rounded down).
+fn too_small(area: Rect, buffer: &mut Buffer) {
+    let text = format!("Terminal too small ({}x{}). Minimum: {MIN_COLUMNS}x{MIN_ROWS}", area.width, area.height);
+    let lines = notice_lines(&text, usize::from(area.width));
+    let width = lines.iter().map(|line| line.chars().count()).max().unwrap_or(0) as u16;
+    let style = Style::new().fg(Color::Yellow);
+    let left = area.width.saturating_sub(width) / 2;
+    let top = area.height.saturating_sub(lines.len() as u16) / 2;
+
+    for (row, line) in lines.iter().enumerate() {
+        put(buffer, left, top + row as u16, line, style);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn model(title_duration: &str, countdown: Option<u64>) -> Model {
+    fn state(title_duration: &str) -> State {
         let row = |id: &str, duration: &str| Row { id: id.to_owned(), duration: duration.to_owned() };
 
-        Model {
-            title: format!("Completed target build for 4 projects ({title_duration})"),
-            rows: vec![
+        State::new(
+            format!("Completed target build for 4 projects ({title_duration})"),
+            vec![
                 row("app:build", "41 ms"),
                 row("core:build", "78 ms"),
                 row("docs:build", "83 ms"),
                 row("utils:build", "239 ms"),
             ],
-            cached: 4,
-            total: 4,
-            selected: 0,
-            countdown,
-        }
+        )
     }
 
-    fn draw(model: &Model, columns: u16, rows: u16) -> Buffer {
+    fn draw(state: &State, seconds: Option<u64>, columns: u16, rows: u16) -> Buffer {
         let area = Rect::new(0, 0, columns, rows);
         let mut buffer = Buffer::empty(area);
 
-        render(model, area, &mut buffer);
+        render(state, seconds, area, &mut buffer);
 
         buffer
     }
@@ -306,7 +746,7 @@ mod tests {
     }
 
     /// The cells `from` to `to` (exclusive) of a row.
-    fn cells(buffer: &Buffer, y: u16, from: u16, to: u16) -> String {
+    fn cells_of(buffer: &Buffer, y: u16, from: u16, to: u16) -> String {
         (from..to).map(|x| buffer[(x, y)].symbol()).collect()
     }
 
@@ -325,7 +765,7 @@ mod tests {
 
     #[test]
     fn the_finished_list_is_laid_out_as_node_lays_it_out_at_80_by_24() {
-        let buffer = draw(&model("217 ms", None), 80, 24);
+        let buffer = draw(&state("217 ms"), None, 80, 24);
         let rule = "\u{2500}".repeat(78);
 
         assert_eq!(row_text(&buffer, 0), format!("\u{250c}{rule}\u{2510}"));
@@ -383,7 +823,7 @@ mod tests {
 
     #[test]
     fn every_cell_of_the_list_has_the_style_node_gives_it() {
-        let buffer = draw(&model("217 ms", None), 80, 24);
+        let buffer = draw(&state("217 ms"), None, 80, 24);
         let style = |x: u16, y: u16| (buffer[(x, y)].fg, buffer[(x, y)].bg, buffer[(x, y)].modifier);
         let plain = (Color::Reset, Color::Reset, Modifier::empty());
 
@@ -415,17 +855,17 @@ mod tests {
 
     #[test]
     fn the_quit_dialog_is_centred_with_the_half_rounded_up_and_drawn_over_the_list() {
-        let buffer = draw(&model("217 ms", Some(3)), 80, 24);
+        let buffer = draw(&state("217 ms"), Some(3), 80, 24);
         let bar = "\u{2500}".repeat(48);
 
-        assert_eq!(cells(&buffer, 8, 15, 65), format!("\u{256d}{bar}\u{256e}"));
+        assert_eq!(cells_of(&buffer, 8, 15, 65), format!("\u{256d}{bar}\u{256e}"));
         assert_eq!(
-            cells(&buffer, 10, 15, 65),
+            cells_of(&buffer, 10, 15, 65),
             "\u{2502}  Exiting in 3\u{2026}                                 \u{2502}"
         );
-        assert_eq!(cells(&buffer, 12, 15, 65), "\u{2502}  Stay to explore the results interactively.    \u{2502}");
-        assert_eq!(cells(&buffer, 14, 15, 65), "\u{2502}        Press q to exit, any key to stay        \u{2502}");
-        assert_eq!(cells(&buffer, 16, 15, 65), format!("\u{2570}{bar}\u{256f}"));
+        assert_eq!(cells_of(&buffer, 12, 15, 65), "\u{2502}  Stay to explore the results interactively.    \u{2502}");
+        assert_eq!(cells_of(&buffer, 14, 15, 65), "\u{2502}        Press q to exit, any key to stay        \u{2502}");
+        assert_eq!(cells_of(&buffer, 16, 15, 65), format!("\u{2570}{bar}\u{256f}"));
         // The list stays around it.
         assert!(row_text(&buffer, 3).contains("app:build"));
         assert_eq!(row_text(&buffer, 8).chars().last(), Some('\u{2502}'));
@@ -444,34 +884,175 @@ mod tests {
         assert_eq!(style(31, 14), (Color::Reset, background, Modifier::BOLD | Modifier::DIM));
 
         // 81x25 puts the dialog one column further right and the same row down (the half rounds up).
-        let odd = draw(&model("217 ms", Some(1)), 81, 25);
+        let odd = draw(&state("217 ms"), Some(1), 81, 25);
 
-        assert_eq!(cells(&odd, 8, 16, 66), format!("\u{256d}{bar}\u{256e}"));
+        assert_eq!(cells_of(&odd, 8, 16, 66), format!("\u{256d}{bar}\u{256e}"));
         assert!(row_text(&odd, 10).contains("Exiting in 1\u{2026}"));
     }
 
     #[test]
+    fn the_selection_pins_and_filters_change_the_rows_and_the_summary() {
+        let mut model = state("217 ms");
+
+        model.selected = 2;
+        model.pins = [Some(0), Some(1)];
+
+        let buffer = draw(&model, None, 80, 24);
+
+        assert_eq!(row_text(&buffer, 3).chars().position(|c| c == '['), Some(19));
+        assert!(row_text(&buffer, 4).contains("core:build [2]"));
+        assert!(row_text(&buffer, 5).starts_with("\u{2502} >"));
+        assert_eq!(buffer[(18, 3)].modifier, Modifier::DIM, "the pin label is dim, the id before it is not");
+        assert_eq!(buffer[(17, 3)].modifier, Modifier::empty());
+
+        // A text filter and the bar: the rows that match, the rule and the prompt in the last two rows of the panel.
+        let mut model = state("217 ms");
+
+        model.filter_active = true;
+        model.filter_text = "co".to_owned();
+
+        let buffer = draw(&model, None, 80, 24);
+
+        assert!(
+            row_text(&buffer, 3).contains("core:build")
+                && row_text(&buffer, 4) == format!("\u{2502}{}\u{2502}", " ".repeat(78))
+        );
+        assert_eq!(row_text(&buffer, 19), format!("\u{2502}{}\u{2502}", "\u{2500}".repeat(78)));
+        assert_eq!(row_text(&buffer, 20), row_of(80, &[(0, "\u{2502}"), (2, "/ co"), (79, "\u{2502}")]));
+        assert_eq!(buffer[(6, 20)].modifier, Modifier::REVERSED, "the cursor");
+        assert_eq!(buffer[(2, 20)].fg, Color::Gray);
+        assert_eq!(buffer[(5, 19)].fg, Color::Indexed(8));
+
+        model.status = super::super::state::Status::Failed;
+
+        let buffer = draw(&model, None, 80, 24);
+
+        assert!(row_text(&buffer, 23).ends_with("\u{2713} 4 4 total [failed]"), "{}", row_text(&buffer, 23));
+        assert_eq!(buffer[(79 - 8, 23)].fg, Color::Yellow);
+    }
+
+    #[test]
+    fn the_help_popup_is_the_height_of_its_text_or_four_fifths_of_the_screen() {
+        let tall = help_box(120, 60);
+
+        assert_eq!((tall.height, tall.viewport, tall.max_scroll()), (38, 30, 0), "it fits: no scrollbar");
+
+        let popup = help_box(80, 24);
+
+        assert_eq!((popup.left, popup.top, popup.width, popup.height), (14, 3, 52, 19));
+        assert_eq!((popup.viewport, popup.max_scroll()), (11, 19));
+        assert_eq!(help_box(120, 40).viewport, 24);
+        assert_eq!(help_box(81, 25).left, 15, "the half rounds up");
+    }
+
+    #[test]
+    fn the_scrollbar_thumb_is_measured_in_half_rows() {
+        // 11 rows over 30: a thumb of round(22 * 11/30) = 8 halves (four rows) at the top, and at the bottom.
+        let top = scrollbar(11, 30, 0);
+
+        assert_eq!(top.iter().filter(|glyph| **glyph == "\u{2588}").count(), 4);
+        assert_eq!(top[0], "\u{2588}");
+        assert_eq!(top[10], "\u{2591}");
+
+        let bottom = scrollbar(11, 30, 19);
+
+        assert_eq!(bottom[0], "\u{2591}");
+        assert_eq!(bottom[10], "\u{2588}");
+    }
+
+    #[test]
+    fn the_help_popup_shows_the_shortcuts_the_scrollbar_and_the_footer() {
+        let mut model = state("217 ms");
+
+        model.help = Some(0);
+
+        let buffer = draw(&model, None, 80, 24);
+
+        assert_eq!(cells_of(&buffer, 5, 14, 66), format!("\u{2502}  KEYBOARD SHORTCUTS{}\u{2502}", " ".repeat(30)));
+        assert_eq!(cells_of(&buffer, 3, 14, 66), format!("\u{256d}{}\u{256e}", "\u{2500}".repeat(50)));
+        assert!(row_text(&buffer, 7).contains("\u{2500}\u{2500} NAVIGATION"));
+        assert!(row_text(&buffer, 9).contains(" \u{2191}/k Move up             \u{2193}/j Move down"));
+        assert_eq!(buffer[(64, 7)].symbol(), "\u{2588}");
+        assert_eq!(buffer[(64, 17)].symbol(), "\u{2591}");
+        assert!(row_text(&buffer, 19).contains("\u{2191}\u{2193} scroll ?/Esc close"));
+        assert_eq!(cells_of(&buffer, 19, 28, 49), "\u{2191}\u{2193} scroll ?/Esc close");
+
+        model.help = Some(19);
+
+        let buffer = draw(&model, None, 80, 24);
+
+        assert!(row_text(&buffer, 17).contains("? Toggle help"), "{}", row_text(&buffer, 17));
+        assert_eq!(buffer[(64, 7)].symbol(), "\u{2591}");
+        assert_eq!(buffer[(64, 17)].symbol(), "\u{2588}");
+    }
+
+    #[test]
     fn the_title_and_the_footer_must_fit_on_one_row() {
+        let fits_at = |title: &str, columns: u16, rows: u16| {
+            let model = state(title);
+
+            fits(&model.title, &model.rows, model.cached, model.total, columns, rows)
+        };
+
         // The title has `columns - 30` cells: at 80 a ten-character duration fits and an eleven-character one wraps.
-        assert!(fits(&model("1 s 59 ms", None), 80, 24));
-        assert!(fits(&model("42 s 82 ms", None), 80, 24), "ten characters");
-        assert!(!fits(&model("42 s 821 ms", None), 80, 24), "eleven characters");
-        assert!(fits(&model("217 ms", None), 76, 24));
-        assert!(!fits(&model("217 ms", None), 75, 24));
-        // The hints and the summary need 68 columns (and the title needs more).
-        assert!(!fits(&model("5 ms", None), 60, 24));
-        // Every task on its own row, and the whole dialog on the screen.
-        assert!(fits(&model("5 ms", None), 80, 12));
-        assert!(!fits(&model("5 ms", None), 80, 11), "no room for the nine rows of the dialog");
-        assert!(!fits(&model("5 ms", None), 39, 24));
+        assert!(fits_at("1 s 59 ms", 80, 24));
+        assert!(fits_at("42 s 82 ms", 80, 24), "ten characters");
+        assert!(!fits_at("42 s 821 ms", 80, 24), "eleven characters");
+        // The footer needs room for the widest summary too (`[running]`).
+        assert!(fits_at("217 ms", 78, 24));
+        assert!(!fits_at("217 ms", 77, 24));
+        assert!(!fits_at("5 ms", 60, 24));
+        // Every task on its own row with the filter bar open, and the whole dialog on the screen.
+        assert!(fits_at("5 ms", 80, 14));
+        assert!(!fits_at("5 ms", 80, 13), "the help popup would have two rows of text");
+        // Below the minimum Node shows a notice that does not depend on the run.
+        assert!(fits_at("5 ms", 39, 24) && fits_at("5 ms", 80, 9) && fits_at("5 ms", 1, 1));
+    }
+
+    #[test]
+    fn with_the_popup_and_the_quit_dialog_both_open_the_popup_is_on_top() {
+        let mut model = state("217 ms");
+
+        model.help = Some(0);
+
+        let buffer = draw(&model, Some(3), 80, 24);
+
+        assert!(!row_text(&buffer, 10).contains("Exiting in"), "{}", row_text(&buffer, 10));
+        assert!(row_text(&buffer, 5).contains("KEYBOARD SHORTCUTS"));
+    }
+
+    #[test]
+    fn a_row_with_a_pin_label_after_the_longest_id_must_fit_the_columns() {
+        let fits_with = |id_length: usize, columns: u16| {
+            let mut model = state("5 ms");
+
+            model.rows[0].id = "a".repeat(id_length);
+
+            fits(&model.title, &model.rows, model.cached, model.total, columns, 24)
+        };
+
+        // 80 columns: 1 mark + 6 icon + id + 4 pin + 8 + 12 cache and duration + 4 frame = id + 35.
+        assert!(fits_with(45, 80));
+        assert!(!fits_with(46, 80));
     }
 
     #[test]
     fn a_terminal_below_the_minimum_gets_the_message_in_yellow() {
-        let buffer = draw(&model("5 ms", None), 30, 8);
+        let buffer = draw(&state("5 ms"), None, 30, 8);
 
         assert_eq!(row_text(&buffer, 3), " Terminal too small (30x8).");
         assert_eq!(row_text(&buffer, 4), " Minimum: 40x10");
+
+        // One text, wrapped at the width: on one row when it fits, centred with the half rounded down.
+        let wide = draw(&state("5 ms"), None, 100, 9);
+
+        assert_eq!(row_text(&wide, 4), format!("{}Terminal too small (100x9). Minimum: 40x10", " ".repeat(29)));
+
+        let narrow = draw(&state("5 ms"), None, 20, 5);
+
+        assert_eq!(row_text(&narrow, 1), "Terminal too small");
+        assert_eq!(row_text(&narrow, 2), "(20x5). Minimum:");
+        assert_eq!(row_text(&narrow, 3), "40x10");
         assert_eq!(buffer[(1, 3)].fg, Color::Yellow);
         assert_eq!(buffer[(0, 0)].symbol(), " ");
     }
@@ -479,8 +1060,18 @@ mod tests {
     #[test]
     fn a_frame_in_a_terminal_smaller_than_the_list_needs_never_draws_outside_the_buffer() {
         // The caller declines such sizes before the view starts; a resize can still reach them.
-        for (columns, rows) in [(40, 10), (41, 12), (45, 13), (200, 11)] {
-            let _ = draw(&model("217 ms", Some(2)), columns, rows);
+        for (columns, rows) in [(40, 10), (41, 12), (45, 13), (200, 11), (40, 50), (100, 10), (10, 3), (1, 1), (0, 0)] {
+            for (help, quit, filter) in
+                [(None, None, false), (Some(3), None, true), (None, Some(2), false), (Some(0), Some(1), true)]
+            {
+                let mut model = state("217 ms");
+
+                model.help = help;
+                model.filter_active = filter;
+                model.filter_text = "a long text for the bar ".repeat(8);
+
+                let _ = draw(&model, quit, columns, rows);
+            }
         }
     }
 }

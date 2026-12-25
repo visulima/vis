@@ -3,39 +3,36 @@
 //! On a terminal Node draws a full-screen view (`src/tui/`, a React renderer on the alternate screen) and prints the
 //! summary of the run after it closes. This module is the native rebuild of that view, held to the pty replay of
 //! `tests/run_tui/` (see `docs/run-tui-rebuild.md`): the same bytes where the replay compares bytes, the same screens
-//! (text and style) where it compares those. Slice 1 draws a finished, fully cached run: the task list, the footer, and
-//! the quit dialog; `q` opens the dialog, `q` again (or the three seconds running out) closes the view, and the exit
-//! summary follows on the normal screen.
+//! (text and style) where it compares those. It draws a finished, fully cached run: the task list with its selection,
+//! pins, status filter and text filter bar, the footer, the help popup and the quit dialog; `q` opens the dialog, `q` again
+//! (or the three seconds running out) closes the view, and the exit summary follows on the normal screen.
 //!
-//! **What is not here.** A key other than `q` and `Ctrl-C` does nothing (Node's navigation, filter, help and rerun keys
-//! are slices 2 and 6), so the view only runs when a person cannot have asked for them: see the gate in `preflight.rs`.
-//! Whatever the view does not draw as Node does is decided *before* it starts, by [`plan`], and hands the run to Node
-//! with nothing written. A resize after the start draws the same frame at the new size, which differs from Node's where
-//! its layout wraps (the title, the footer) or scrolls; those are the resize slice's rows.
+//! **What is not here.** The keys that belong to the output panel and to running tasks (`Enter` and `Tab` for the split
+//! view, `r` and `R`, `i`) are taken where Node takes them and do nothing yet (slices 3, 4 and 6), so the view only runs
+//! when a person cannot have asked for them: see the gate in `preflight.rs`. Whatever the view does not draw as Node
+//! does is decided *before* it starts, by [`plan`], and hands the run to Node with nothing written. A resize after the
+//! start draws the same frame at the new size, which differs from Node's where its layout wraps (the title, the footer)
+//! or scrolls; those are the resize slice's rows.
 //!
 //! The order of effects for an answered run: the service registry, `.vis/last-summary.json` (Node writes it when the
 //! runner ends, before the view waits for a key), then the terminal.
 
 mod draw;
+mod state;
 mod summary;
 
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::process::reason;
-use crate::tty::{Event, Key, Screen};
+use crate::tty::{Event, Screen};
 
 use super::duration::format_ms;
 use super::preflight::{decline, Terminal};
 use super::render::describe;
 use super::{print_order_matches_node, Answer, Status};
-use draw::{fits, render, Model, Row};
-
-/// How long the quit dialog counts down.
-const COUNTDOWN: Duration = Duration::from_secs(3);
-
-/// The quit dialog ignores keys this long after it opened (the `q` that opened it can reach it too).
-const DEBOUNCE: Duration = Duration::from_millis(200);
+use draw::{fits, help_box, is_too_small, render};
+use state::{Flow, Row, State};
 
 /// A string in a package manifest that makes Node ask a question on a terminal before the run (the offer to alias the
 /// vite client, `src/preflight/vite-client-override.ts`).
@@ -43,8 +40,11 @@ const VITE_CLIENT: &str = "@voidzero-dev/vite-task-client";
 
 /// A run the view will draw: the first frame's model and the window title.
 pub(super) struct Plan {
-    model: Model,
+    state: State,
     title: Option<String>,
+    /// The terminal is below the minimum size when the view starts: it shows the notice, and Node asks for the colours
+    /// only once something else is drawn.
+    started_small: bool,
 }
 
 /// How a started view ended.
@@ -114,53 +114,68 @@ pub(super) fn plan(root: &Path, terminal: &Terminal, answer: &Answer, directorie
         return decline(reason::RUN_TERMINAL_VIEW);
     }
 
-    let model = Model {
-        title: format!(
-            "Completed {} ({})",
-            describe(&answer.target, ids.len(), ids[0]),
-            format_ms(answer.milliseconds)
-        ),
-        rows: answer
+    let state = State::new(
+        format!("Completed {} ({})", describe(&answer.target, ids.len(), ids[0]), format_ms(answer.milliseconds)),
+        answer
             .tasks
             .iter()
             .map(|task| Row { id: task.key.id.clone(), duration: format_ms(task.milliseconds) })
             .collect(),
-        cached: ids.len(),
-        total: ids.len(),
-        selected: 0,
-        countdown: None,
-    };
+    );
 
-    if !fits(&model, terminal.columns, terminal.rows) || summary::widest_line(answer) > usize::from(terminal.columns) {
+    // A terminal that reports no size at all is one Node asks something else for (and draws at 80x24).
+    if terminal.columns == 0 || terminal.rows == 0 {
         return decline(reason::RUN_TERMINAL_VIEW);
     }
 
-    Some(Plan { model, title })
+    if !fits(&state.title, &state.rows, state.cached, state.total, terminal.columns, terminal.rows) {
+        return decline(reason::RUN_TERMINAL_VIEW);
+    }
+
+    // A terminal below the minimum is waiting to be grown: to a size this run must fit, as the usual one.
+    if is_too_small(terminal.columns, terminal.rows)
+        && !fits(&state.title, &state.rows, state.cached, state.total, 80, 24)
+    {
+        return decline(reason::RUN_TERMINAL_VIEW);
+    }
+
+    // The summary's lines wrap at the width of the terminal when the view ends, which only a terminal that is on screen
+    // at its size can promise: one below the minimum shows a notice and is waiting to be resized.
+    if !is_too_small(terminal.columns, terminal.rows) && summary::widest_line(answer) > usize::from(terminal.columns) {
+        return decline(reason::RUN_TERMINAL_VIEW);
+    }
+
+    Some(Plan { state, title, started_small: is_too_small(terminal.columns, terminal.rows) })
 }
 
-/// Seconds the dialog shows: `3` when it opens, `1` for the last second, and `0` once it is time to leave.
-fn seconds_left(opened: Instant) -> u64 {
-    COUNTDOWN.as_secs().saturating_sub(opened.elapsed().as_secs())
+/// Whether the terminal is below the size Node draws a list in now.
+fn is_small(screen: &Screen) -> bool {
+    screen.size().is_ok_and(|size| is_too_small(size.width, size.height))
 }
 
 /// Runs the view until the person closes it, then writes the summary on the normal screen.
 pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
-    let Plan { mut model, title } = plan;
-    let Ok(mut screen) = Screen::enter(title.as_deref()) else { return Outcome::NotStarted };
-    let mut dialog: Option<Instant> = None;
+    let Plan { mut state, title, started_small } = plan;
+    // Node asks for the colours when it first draws more than the notice (see `Screen::enter`).
+    let Ok(mut screen) = Screen::enter(title.as_deref(), !started_small) else { return Outcome::NotStarted };
+    let mut asked = !started_small;
+    let mut shown: Option<u64> = None;
     let mut redraw = true;
     let mut clear = false;
     let mut broken = false;
 
-    'view: loop {
-        let shown = dialog.map(seconds_left);
+    loop {
+        // Below the minimum size the dialogs are not mounted.
+        state.set_small(is_small(&screen), Instant::now());
 
-        if shown == Some(0) {
+        let seconds = state.seconds_left(Instant::now());
+
+        if seconds == Some(0) {
             break;
         }
 
-        if shown != model.countdown {
-            model.countdown = shown;
+        if seconds != shown {
+            shown = seconds;
             redraw = true;
         }
 
@@ -170,7 +185,17 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
                 clear = false;
             }
 
-            if screen.draw(|frame| render(&model, frame.area(), frame.buffer_mut())).is_err() {
+            if !asked && !is_small(&screen) {
+                asked = true;
+
+                if screen.ask_colours().is_err() {
+                    broken = true;
+
+                    break;
+                }
+            }
+
+            if screen.draw(|frame| render(&state, shown, frame.area(), frame.buffer_mut())).is_err() {
                 broken = true;
 
                 break;
@@ -180,34 +205,40 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
         }
 
         // Wake when the dialog's number is due to change.
-        let timeout = dialog.map(|opened| {
+        let timeout = state.quit.map(|opened| {
             let elapsed = opened.elapsed();
 
             Duration::from_secs(elapsed.as_secs() + 1).saturating_sub(elapsed) + Duration::from_millis(1)
         });
 
+        // The keys of one read are handled together, each against the state the read started from.
+        let mut keys = Vec::new();
+        let mut leave = false;
+
         for event in screen.wait(timeout) {
             match event {
-                Event::Closed | Event::Key(Key::Ctrl('c')) => break 'view,
+                Event::Closed => leave = true,
                 Event::Resize => redraw = true,
                 Event::Redraw => {
                     redraw = true;
                     clear = true;
                 }
-                Event::Key(key) => match dialog {
-                    None if key == Key::Char('q') => {
-                        dialog = Some(Instant::now());
-                    }
-                    Some(opened) if opened.elapsed() >= DEBOUNCE => {
-                        if key == Key::Char('q') {
-                            break 'view;
-                        }
-
-                        dialog = None;
-                    }
-                    _ => {}
-                },
+                Event::Key(key) => keys.push(key),
             }
+        }
+
+        if !keys.is_empty() {
+            state.set_small(is_small(&screen), Instant::now());
+
+            // How far the help popup scrolls at the size of the terminal now.
+            let help_max = screen.size().map_or(0, |size| help_box(size.width, size.height).max_scroll());
+
+            leave |= state.press_all(&keys, Instant::now(), help_max) == Flow::Leave;
+            redraw = true;
+        }
+
+        if leave {
+            break;
         }
     }
 

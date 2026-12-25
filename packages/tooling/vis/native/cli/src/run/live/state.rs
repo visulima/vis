@@ -1,0 +1,716 @@
+//! What the view remembers and what a key does to it, as one pure type: Node's `TaskStore` (the parts a finished, fully
+//! cached run reaches) and the key handlers of `vis-task-runner-app.tsx` and `quit-dialog.tsx`, in the order Node tries
+//! them. The frame is a function of this state (`draw.rs`); nothing here writes to a terminal or reads a clock but
+//! through the `now` it is given.
+//!
+//! **The handlers of one read see the state as it was drawn.** Node's input layer hands the app the events of one read
+//! one after the other in one tick, and React draws between ticks, so every handler of the read closes over the state of
+//! the last frame: `j` then `Down` in one write move the selection once (both compute "the row after the one that was
+//! selected"), and `e` then `Left` then `f` typed into the bar in one write leave `f` where `e` was. What a handler
+//! writes goes to the store at once, so the last write wins. [`State::press_all`] is that: it takes the [`Seen`]
+//! snapshot, and each [`State::press`] reads the snapshot and writes the state. (The popup's scroll is the one thing a
+//! handler reads live: it moves an imperative scroll view, which keeps its own offset.)
+//!
+//! **Below the minimum size the dialogs are not mounted.** Node returns the notice before it builds them, so the quit
+//! dialog has no countdown and no key handler, and the help popup's scroll view is gone, while the app's own handler keeps
+//! running (it still opens and closes them, and ignores every key but `Ctrl-C` once the quit dialog is open). A dialog that is
+//! open when the terminal grows again is mounted anew: the countdown starts from 3, the debounce from that moment, and
+//! the popup at its top ([`State::set_small`]).
+//!
+//! The order of the handlers is the behaviour, quirks included: `?`, `q`, `r`, `R` and `F` are tried before the filter
+//! bar gets a key, so the bar cannot take them as text; closing the bar drops its text; the list ignores the paging
+//! keys. Keys that start something later slices build (`Enter` and `Tab` for the split view, `r` and `R` for reruns,
+//! `i`) are consumed where Node consumes them and do nothing yet.
+
+use std::time::{Duration, Instant};
+
+use crate::tty::{Key, Name};
+
+/// The quit dialog counts down from this.
+pub(super) const COUNTDOWN: Duration = Duration::from_secs(3);
+
+/// The quit dialog ignores keys this long after it opened (the `q` that opened it can reach it too).
+pub(super) const DEBOUNCE: Duration = Duration::from_millis(200);
+
+/// One task row. A cache hit: the cache column says `Local` and the icon is a green tick.
+pub(super) struct Row {
+    pub(super) id: String,
+    /// `formatMs` of how long the task took.
+    pub(super) duration: String,
+}
+
+/// `statusFilter` of the store: the `F` key cycles through these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(super) enum Status {
+    #[default]
+    All,
+    Failed,
+    Running,
+    Passed,
+}
+
+impl Status {
+    fn next(self) -> Status {
+        match self {
+            Status::All => Status::Failed,
+            Status::Failed => Status::Running,
+            Status::Running => Status::Passed,
+            Status::Passed => Status::All,
+        }
+    }
+
+    /// The label the status summary shows, `[failed]`, for every filter but `All`.
+    pub(super) fn label(self) -> Option<&'static str> {
+        match self {
+            Status::All => None,
+            Status::Failed => Some("[failed]"),
+            Status::Running => Some("[running]"),
+            Status::Passed => Some("[passed]"),
+        }
+    }
+
+    /// Whether a row that is a cache hit passes this filter: `passed` and `all` show it, the others do not (a hit is not
+    /// failed, and is neither running nor pending).
+    fn shows_a_hit(self) -> bool {
+        matches!(self, Status::All | Status::Passed)
+    }
+}
+
+/// How far a key got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Flow {
+    Stay,
+    /// The view is over: `Ctrl-C`, or `q` in the quit dialog.
+    Leave,
+}
+
+/// The help popup's scroll movement a key asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Scroll {
+    By(i64),
+    Top,
+    Bottom,
+}
+
+/// What the handlers of one read see: the state as the last frame was drawn from it.
+pub(super) struct Seen {
+    quit: Option<Instant>,
+    small: bool,
+    help: bool,
+    filter_active: bool,
+    filter_text: String,
+    status: Status,
+    /// The rows that pass the filters, and the position of the selection in them.
+    visible: Vec<usize>,
+    selected: usize,
+}
+
+/// The state of the view.
+pub(super) struct State {
+    /// `Completed target build for 4 projects (217 ms)`.
+    pub(super) title: String,
+    pub(super) rows: Vec<Row>,
+    /// Tasks read from the cache (all of them: this view draws only runs of hits).
+    pub(super) cached: usize,
+    pub(super) total: usize,
+    /// Position in the rows that pass the filters.
+    pub(super) selected: usize,
+    /// The task pinned to each of the two output slots, by row index.
+    pub(super) pins: [Option<usize>; 2],
+    pub(super) status: Status,
+    /// The text filter bar is open.
+    pub(super) filter_active: bool,
+    pub(super) filter_text: String,
+    /// The help popup is open, scrolled by this many lines.
+    pub(super) help: Option<usize>,
+    /// The quit dialog is open, since this moment (the moment it was mounted: see [`State::set_small`]).
+    pub(super) quit: Option<Instant>,
+    /// The terminal is below the minimum size: the notice is all there is, and the dialogs are not mounted.
+    small: bool,
+}
+
+impl State {
+    pub(super) fn new(title: String, rows: Vec<Row>) -> State {
+        let count = rows.len();
+
+        State {
+            title,
+            rows,
+            cached: count,
+            total: count,
+            selected: 0,
+            pins: [None, None],
+            status: Status::All,
+            filter_active: false,
+            filter_text: String::new(),
+            help: None,
+            quit: None,
+            small: false,
+        }
+    }
+
+    /// The rows that pass the status and text filters, as indices into `rows`, in order (`filteredRows`).
+    pub(super) fn visible(&self) -> Vec<usize> {
+        let lower = (!self.filter_text.is_empty()).then(|| self.filter_text.to_lowercase());
+
+        (0..self.rows.len())
+            .filter(|&index| {
+                self.status.shows_a_hit()
+                    && lower.as_ref().is_none_or(|needle| self.rows[index].id.to_lowercase().contains(needle.as_str()))
+            })
+            .collect()
+    }
+
+    /// What the quit dialog shows, in seconds: `3` when it opens, `1` for the last second, `0` once it is time to leave.
+    pub(super) fn seconds_left(&self, now: Instant) -> Option<u64> {
+        self.quit
+            .filter(|_| !self.small)
+            .map(|opened| COUNTDOWN.as_secs().saturating_sub(now.saturating_duration_since(opened).as_secs()))
+    }
+
+    /// The terminal is (or is no longer) below the minimum size. Going below unmounts the dialogs; coming back mounts
+    /// an open one anew, at `now`.
+    pub(super) fn set_small(&mut self, small: bool, now: Instant) {
+        if small == self.small {
+            return;
+        }
+
+        self.small = small;
+
+        if small {
+            if self.help.is_some() {
+                self.help = Some(0);
+            }
+        } else if self.quit.is_some() {
+            self.quit = Some(now);
+        }
+    }
+
+    /// The help popup moves, by the lines a key asks for, inside `0..=max` (a popup that is not mounted does not).
+    pub(super) fn scroll_help(&mut self, scroll: Scroll, max: usize) {
+        let Some(offset) = self.help.filter(|_| !self.small) else { return };
+
+        self.help = Some(match scroll {
+            Scroll::By(lines) => (offset as i64 + lines).clamp(0, max as i64) as usize,
+            Scroll::Top => 0,
+            Scroll::Bottom => max,
+        });
+    }
+
+    /// What the handlers of the next read will see.
+    fn seen(&self) -> Seen {
+        Seen {
+            quit: self.quit,
+            small: self.small,
+            help: self.help.is_some(),
+            filter_active: self.filter_active,
+            filter_text: self.filter_text.clone(),
+            status: self.status,
+            visible: self.visible(),
+            selected: self.selected,
+        }
+    }
+
+    /// The key presses of one read, one after the other, each against the state the read started from. `help_max` is
+    /// how far the help popup can scroll at the size of the terminal now.
+    pub(super) fn press_all(&mut self, keys: &[Key], now: Instant, help_max: usize) -> Flow {
+        let seen = self.seen();
+
+        for key in keys {
+            if self.press(&seen, key, now, help_max) == Flow::Leave {
+                return Flow::Leave;
+            }
+        }
+
+        Flow::Stay
+    }
+
+    /// One key press.
+    fn press(&mut self, seen: &Seen, key: &Key, now: Instant, help_max: usize) -> Flow {
+        // Ctrl-C leaves at once, whatever is open.
+        if key.is_ctrl_c() {
+            return Flow::Leave;
+        }
+
+        // The quit dialog takes every key while it is open, and the keys inside its first 200 ms are ignored. (Not mounted
+        // below the minimum size: the app's handler returns for it and nothing else listens.)
+        if let Some(opened) = seen.quit {
+            if seen.small {
+                return Flow::Stay;
+            }
+
+            if now.saturating_duration_since(opened) < DEBOUNCE {
+                return Flow::Stay;
+            }
+
+            if key.input == "q" {
+                return Flow::Leave;
+            }
+
+            self.quit = None;
+
+            return Flow::Stay;
+        }
+
+        let input = key.input.as_str();
+        let name = key.name;
+
+        // The help popup scrolls, closes, or hands over to the quit dialog; the keys it does not know are swallowed.
+        if seen.help {
+            if name == Name::Escape || input == "?" {
+                self.help = None;
+            } else if input == "q" {
+                self.help = None;
+                self.quit = Some(now);
+            } else if name == Name::Down || input == "j" {
+                self.scroll_help(Scroll::By(1), help_max);
+            } else if name == Name::Up || input == "k" {
+                self.scroll_help(Scroll::By(-1), help_max);
+            } else if name == Name::PageDown {
+                self.scroll_help(Scroll::By(5), help_max);
+            } else if name == Name::PageUp {
+                self.scroll_help(Scroll::By(-5), help_max);
+            } else if name == Name::Home {
+                self.scroll_help(Scroll::Top, help_max);
+            } else if name == Name::End {
+                self.scroll_help(Scroll::Bottom, help_max);
+            }
+
+            return Flow::Stay;
+        }
+
+        if input == "?" {
+            self.help = Some(0);
+
+            return Flow::Stay;
+        }
+
+        if input == "q" {
+            self.quit = Some(now);
+
+            return Flow::Stay;
+        }
+
+        // `r` reruns every task and `R` retries the selected failed one: later slices. Node's bar cannot take either as text.
+        if input == "r" || input == "R" {
+            return Flow::Stay;
+        }
+
+        if input == "F" && !seen.filter_active {
+            self.status = seen.status.next();
+            self.selected = 0;
+
+            return Flow::Stay;
+        }
+
+        if seen.filter_active {
+            if name == Name::Escape || name == Name::Return {
+                // Closing the bar drops its text.
+                self.filter_active = false;
+                self.filter_text.clear();
+                self.selected = 0;
+            } else if name == Name::Backspace {
+                let mut text = seen.filter_text.clone();
+
+                text.pop();
+                self.filter_text = text;
+                self.selected = 0;
+            } else if !input.is_empty() && !key.ctrl && !key.meta {
+                self.filter_text = format!("{}{input}", seen.filter_text);
+                self.selected = 0;
+            }
+
+            return Flow::Stay;
+        }
+
+        // The list view. (`i`, `Tab` and `Enter` are the output panel's: a later slice.)
+        let last = seen.visible.len().saturating_sub(1);
+
+        if name == Name::Down || input == "j" {
+            self.selected = (seen.selected + 1).min(last);
+        } else if name == Name::Up || input == "k" {
+            self.selected = seen.selected.saturating_sub(1);
+        } else if input == "/" {
+            if !self.filter_active {
+                self.filter_active = true;
+                self.selected = 0;
+            }
+        } else if input == "1" || input == "2" {
+            if let Some(&row) = seen.visible.get(seen.selected) {
+                self.pins[usize::from(input == "2")] = Some(row);
+            }
+        } else if input == "0" {
+            self.pins = [None, None];
+        }
+
+        Flow::Stay
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fresh() -> State {
+        let row = |id: &str| Row { id: id.to_owned(), duration: "5 ms".to_owned() };
+
+        State::new(
+            "Completed target build for 4 projects (5 ms)".to_owned(),
+            vec![row("app:build"), row("core:build"), row("docs:build"), row("utils:build")],
+        )
+    }
+
+    fn text(input: &str) -> Key {
+        Key::text(input)
+    }
+
+    /// One key in a read of its own.
+    fn press(state: &mut State, key: &Key) -> Flow {
+        state.press_all(std::slice::from_ref(key), Instant::now(), 5)
+    }
+
+    fn type_text(state: &mut State, text: &str) {
+        for character in text.chars() {
+            press(state, &Key::text(&character.to_string()));
+        }
+    }
+
+    #[test]
+    fn the_selection_moves_with_j_k_and_the_arrows_and_stops_at_both_ends() {
+        let mut state = fresh();
+
+        press(&mut state, &text("j"));
+        press(&mut state, &Key::named(Name::Down));
+        assert_eq!(state.selected, 2);
+        press(&mut state, &text("k"));
+        press(&mut state, &Key::named(Name::Up));
+        assert_eq!(state.selected, 0);
+
+        for _ in 0..9 {
+            press(&mut state, &text("j"));
+        }
+
+        assert_eq!(state.selected, 3);
+
+        for _ in 0..9 {
+            press(&mut state, &Key::named(Name::Up));
+        }
+
+        assert_eq!(state.selected, 0);
+    }
+
+    #[test]
+    fn the_list_ignores_the_paging_keys_and_the_keys_it_does_not_know() {
+        let mut state = fresh();
+
+        press(&mut state, &text("j"));
+
+        for name in [Name::PageDown, Name::PageUp, Name::Home, Name::End, Name::Left, Name::Right, Name::Delete] {
+            press(&mut state, &Key::named(name));
+        }
+
+        press(&mut state, &text("x"));
+        press(&mut state, &text("xyz"));
+        press(&mut state, &Key::ctrl('d'));
+        assert_eq!(state.selected, 1);
+        assert!(!state.filter_active && state.help.is_none() && state.quit.is_none());
+    }
+
+    #[test]
+    fn two_keys_of_one_read_are_one_input_that_nothing_acts_on() {
+        let mut state = fresh();
+
+        press(&mut state, &text("jj"));
+        press(&mut state, &text("qq"));
+        assert_eq!((state.selected, state.quit), (0, None));
+    }
+
+    #[test]
+    fn pins_hold_a_row_per_slot_and_zero_clears_them() {
+        let mut state = fresh();
+
+        press(&mut state, &text("1"));
+        press(&mut state, &text("j"));
+        press(&mut state, &text("2"));
+        assert_eq!(state.pins, [Some(0), Some(1)]);
+        press(&mut state, &text("2"));
+        press(&mut state, &text("0"));
+        assert_eq!(state.pins, [None, None]);
+    }
+
+    #[test]
+    fn the_status_filter_cycles_and_resets_the_selection() {
+        let mut state = fresh();
+
+        press(&mut state, &text("j"));
+        press(&mut state, &text("F"));
+        assert_eq!((state.status, state.selected, state.visible().len()), (Status::Failed, 0, 0));
+        press(&mut state, &text("F"));
+        assert_eq!((state.status, state.visible().len()), (Status::Running, 0));
+        press(&mut state, &text("F"));
+        assert_eq!((state.status, state.visible().len()), (Status::Passed, 4));
+        press(&mut state, &text("F"));
+        assert_eq!(state.status, Status::All);
+        press(&mut state, &text("f"));
+        assert_eq!(state.status, Status::All, "lower case f is not the filter");
+    }
+
+    #[test]
+    fn the_text_filter_narrows_the_list_and_closing_the_bar_drops_the_text() {
+        let mut state = fresh();
+
+        press(&mut state, &text("/"));
+        type_text(&mut state, "CO");
+        assert_eq!(state.visible(), [1], "case does not matter");
+        press(&mut state, &Key::named(Name::Backspace));
+        press(&mut state, &Key::named(Name::Backspace));
+        assert_eq!(state.visible().len(), 4);
+        type_text(&mut state, "ut");
+        assert_eq!(state.visible(), [3]);
+        press(&mut state, &Key::named(Name::Return));
+        assert!(!state.filter_active);
+        assert_eq!((state.filter_text.as_str(), state.visible().len()), ("", 4));
+
+        press(&mut state, &text("/"));
+        type_text(&mut state, "ut");
+        press(&mut state, &Key::named(Name::Escape));
+        assert_eq!(state.filter_text, "");
+    }
+
+    #[test]
+    fn the_filter_bar_cannot_take_q_question_mark_r_and_capital_r_but_takes_the_other_keys_as_text() {
+        let mut state = fresh();
+
+        press(&mut state, &text("/"));
+        type_text(&mut state, "jk12F0 ");
+        assert_eq!(state.filter_text, "jk12F0 ", "navigation keys, digits, F and space are text in the bar");
+        assert_eq!(state.status, Status::All);
+        assert_eq!(state.pins, [None, None]);
+
+        press(&mut state, &text("r"));
+        press(&mut state, &text("R"));
+        assert_eq!(state.filter_text, "jk12F0 ");
+        press(&mut state, &text("?"));
+        assert_eq!(state.help, Some(0), "? opens the help from the bar");
+        press(&mut state, &Key::named(Name::Escape));
+        assert!(state.filter_active, "the bar stays while the help closes");
+        press(&mut state, &text("q"));
+        assert!(state.quit.is_some());
+
+        // Not text: the arrows, tab, paging, control and alt keys.
+        let mut state = State::new(String::new(), vec![Row { id: "a".into(), duration: String::new() }]);
+
+        press(&mut state, &text("/"));
+
+        for key in [
+            Key::named(Name::Down),
+            Key::named(Name::Tab),
+            Key::named(Name::PageDown),
+            Key::named(Name::Left),
+            Key::ctrl('d'),
+            Key { input: "x".into(), meta: true, ..Key::default() },
+        ] {
+            press(&mut state, &key);
+        }
+
+        assert_eq!(state.filter_text, "");
+        press(&mut state, &text("ab"));
+        assert_eq!(state.filter_text, "ab", "two keys of one read are typed as a whole");
+    }
+
+    #[test]
+    fn the_status_filter_cannot_be_cycled_from_the_bar() {
+        let mut state = fresh();
+
+        press(&mut state, &text("/"));
+        press(&mut state, &text("F"));
+        assert_eq!((state.status, state.filter_text.as_str()), (Status::All, "F"));
+    }
+
+    #[test]
+    fn the_help_popup_scrolls_closes_and_hands_q_to_the_quit_dialog() {
+        let mut state = fresh();
+
+        press(&mut state, &text("?"));
+        assert_eq!(state.help, Some(0));
+
+        press(&mut state, &text("j"));
+        press(&mut state, &Key::named(Name::Down));
+        assert_eq!(state.help, Some(2));
+        press(&mut state, &Key::named(Name::PageDown));
+        assert_eq!(state.help, Some(5), "the popup stops at its end (5 here)");
+        press(&mut state, &Key::named(Name::PageUp));
+        assert_eq!(state.help, Some(0));
+        press(&mut state, &Key::named(Name::End));
+        assert_eq!(state.help, Some(5));
+        press(&mut state, &text("k"));
+        assert_eq!(state.help, Some(4));
+        press(&mut state, &Key::named(Name::Home));
+        assert_eq!(state.help, Some(0));
+
+        // What the popup swallows does not reach the list.
+        for key in ["F", "/", "1", "x", "r"] {
+            press(&mut state, &text(key));
+        }
+
+        press(&mut state, &Key::named(Name::Tab));
+        press(&mut state, &Key::named(Name::Return));
+        assert_eq!(
+            (state.status, state.filter_active, state.pins, state.selected),
+            (Status::All, false, [None, None], 0)
+        );
+
+        press(&mut state, &text("?"));
+        assert_eq!(state.help, None);
+        press(&mut state, &text("?"));
+        press(&mut state, &Key::named(Name::Escape));
+        assert_eq!(state.help, None);
+        press(&mut state, &text("?"));
+        press(&mut state, &Key::named(Name::Down));
+        press(&mut state, &text("?"));
+        press(&mut state, &text("?"));
+        assert_eq!(state.help, Some(0), "it opens at the top again");
+
+        press(&mut state, &text("q"));
+        assert_eq!((state.help, state.quit.is_some()), (None, true));
+    }
+
+    #[test]
+    fn the_quit_dialog_ignores_keys_for_200_ms_and_then_q_leaves_and_anything_else_stays() {
+        let mut state = fresh();
+        let opened = Instant::now();
+
+        assert_eq!(state.press_all(&[text("q")], opened, 5), Flow::Stay);
+        assert_eq!(state.seconds_left(opened), Some(3));
+        assert_eq!(
+            state.press_all(&[text("q")], opened + Duration::from_millis(199), 5),
+            Flow::Stay,
+            "inside the debounce"
+        );
+        assert!(state.quit.is_some());
+        assert_eq!(state.press_all(&[text("x")], opened + Duration::from_millis(199), 5), Flow::Stay);
+        assert!(state.quit.is_some(), "a key inside the debounce does not close the dialog either");
+        assert_eq!(state.press_all(&[Key::named(Name::Left)], opened + Duration::from_millis(201), 5), Flow::Stay);
+        assert!(state.quit.is_none(), "any key, named or not, cancels");
+
+        state.press_all(&[text("q")], opened, 5);
+        assert_eq!(
+            state.press_all(&[Key::ctrl('q')], opened + Duration::from_millis(250), 5),
+            Flow::Leave,
+            "Ctrl-Q is q"
+        );
+        state.quit = Some(opened);
+        assert_eq!(state.press_all(&[text("q")], opened + Duration::from_millis(250), 5), Flow::Leave);
+        assert_eq!(state.seconds_left(opened + Duration::from_millis(2999)), Some(1));
+        assert_eq!(state.seconds_left(opened + Duration::from_secs(3)), Some(0));
+    }
+
+    #[test]
+    fn the_keys_of_one_read_all_see_the_state_the_read_started_from() {
+        // `j` then Down in one write: both are "the row after the first".
+        let mut state = fresh();
+
+        state.press_all(&[text("j"), Key::named(Name::Down)], Instant::now(), 5);
+        assert_eq!(state.selected, 1);
+
+        // Text typed into the bar before an arrow and after it: the last write wins and starts from the first text.
+        press(&mut state, &text("/"));
+        type_text(&mut state, "ab");
+        state.press_all(&[text("c"), Key::named(Name::Left), text("d")], Instant::now(), 5);
+        assert_eq!(state.filter_text, "abd");
+
+        // A `/` seen with the bar closed still finds it open, and does not reset what the first one did.
+        let mut state = fresh();
+
+        state.press_all(&[text("/"), Key::named(Name::Down), text("/")], Instant::now(), 5);
+        assert!(state.filter_active);
+
+        // The popup was closed when the read began: `?` opens it and `q`, which still sees no popup, opens the dialog as well.
+        let mut state = fresh();
+
+        state.press_all(&[text("?"), Key::named(Name::Left), text("q")], Instant::now(), 5);
+        assert_eq!(
+            (state.help, state.quit.is_some()),
+            (Some(0), true),
+            "both are open (the popup is painted over the dialog)"
+        );
+
+        // The dialog was open when the read began: its first key cancels it and the next, still seeing it open, is q.
+        let mut state = fresh();
+        let opened = Instant::now();
+
+        state.quit = Some(opened);
+        assert_eq!(
+            state.press_all(&[Key::named(Name::Left), text("q")], opened + Duration::from_millis(300), 5),
+            Flow::Leave
+        );
+    }
+
+    #[test]
+    fn below_the_minimum_size_the_dialogs_are_not_mounted_and_come_back_anew() {
+        let start = Instant::now();
+        let mut state = fresh();
+
+        // An open popup, scrolled, goes when the notice comes and returns at the top.
+        press(&mut state, &text("?"));
+        press(&mut state, &text("j"));
+        assert_eq!(state.help, Some(1));
+        state.set_small(true, start);
+        assert_eq!(state.help, Some(0));
+        press(&mut state, &text("j"));
+        assert_eq!(state.help, Some(0), "there is no scroll view to move");
+        press(&mut state, &Key::named(Name::Escape));
+        assert_eq!(state.help, None, "the app's own handler still closes it");
+        press(&mut state, &text("?"));
+        state.set_small(false, start);
+        press(&mut state, &text("j"));
+        assert_eq!(state.help, Some(1));
+        press(&mut state, &text("?"));
+
+        // A dialog opened by `q` below the minimum has no countdown and no handler, and ignores every key but Ctrl-C.
+        state.set_small(true, start);
+        state.press_all(&[text("q")], start, 5);
+        assert!(state.quit.is_some());
+        assert_eq!(state.seconds_left(start + Duration::from_secs(10)), None, "not counting");
+        assert_eq!(
+            state.press_all(&[text("q")], start + Duration::from_secs(10), 5),
+            Flow::Stay,
+            "the app's handler returns for it"
+        );
+        assert_eq!(state.press_all(&[text("x")], start + Duration::from_secs(10), 5), Flow::Stay);
+        assert!(state.quit.is_some(), "no key cancels it");
+        assert_eq!(state.press_all(&[Key::ctrl('c')], start, 5), Flow::Leave);
+
+        // Grown again, it is mounted at that moment: three seconds from then, and keys inside 200 ms ignored.
+        let grown = start + Duration::from_secs(12);
+
+        state.set_small(false, grown);
+        assert_eq!(state.seconds_left(grown), Some(3));
+        assert_eq!(state.press_all(&[text("q")], grown + Duration::from_millis(100), 5), Flow::Stay);
+        assert_eq!(state.press_all(&[text("q")], grown + Duration::from_millis(300), 5), Flow::Leave);
+    }
+
+    #[test]
+    fn ctrl_c_leaves_from_everywhere_and_the_keys_for_later_slices_do_nothing() {
+        for setup in [0, 1, 2, 3] {
+            let mut state = fresh();
+
+            match setup {
+                1 => state.help = Some(0),
+                2 => state.quit = Some(Instant::now()),
+                3 => state.filter_active = true,
+                _ => {}
+            }
+
+            assert_eq!(state.press_all(&[Key::ctrl('c')], Instant::now(), 5), Flow::Leave, "{setup}");
+        }
+
+        let mut state = fresh();
+
+        for key in [Key::text("r"), Key::text("R"), Key::text("i"), Key::named(Name::Return), Key::named(Name::Tab)] {
+            assert_eq!(press(&mut state, &key), Flow::Stay);
+        }
+
+        assert_eq!((state.selected, state.status, state.help, state.quit), (0, Status::All, None, None));
+    }
+}

@@ -49,6 +49,11 @@ impl Step {
         Step(serde_json::json!({ "send": keys }))
     }
 
+    /// Writes each part on its own, a few milliseconds apart: a key sequence cut across reads.
+    pub fn send_split(parts: &[&str]) -> Self {
+        Step(serde_json::json!({ "send_split": parts }))
+    }
+
     pub fn signal(name: &str) -> Self {
         Step(serde_json::json!({ "signal": name }))
     }

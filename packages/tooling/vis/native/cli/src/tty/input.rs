@@ -1,53 +1,492 @@
-//! Keys from a terminal in raw mode: a byte decoder, and a reader that waits on file descriptor 0 with `poll`.
+//! Keys from a terminal in raw mode, read the way Node's renderer reads them: what its app's `useInput` is handed.
 //!
-//! Why not `crossterm`'s event reader. A full-screen view asks the terminal for its colours when it starts (OSC 10, 11,
-//! 12 and 4), and a terminal answers on the input as `ESC ] ... BEL` (or `ESC \`): bytes that are not keys and must not
-//! become keys, because in the quit dialog "any other key" stays in the view. `crossterm` reports such a reply as an
-//! `Esc`-modified `]` followed by plain characters, which only a guess can tell from typing, and it loops on a zero-byte
-//! read or an `EIO` from a hung-up terminal. This decoder is a small state machine (the one every terminal keeps for
-//! its input): it swallows strings (OSC, DCS, APC, PM and SOS) until `BEL` or `ST` however the reads split them, turns
-//! one control sequence (an arrow key, a function key, a mouse report) into one [`Key::Other`], and reports a read that
-//! fails or returns nothing as [`Wake::Closed`], never as a busy loop.
+//! Two layers over file descriptor 0 (read with `poll`):
 //!
-//! Each key of a read is decoded separately: `qq` in one read is two presses of `q`. (Node's renderer hands the bytes
-//! of one read to the app as one string, so a paste or a script that writes two keys at once does nothing there; typing
-//! cannot do that. See `docs/run-tui-rebuild.md`, section 4.)
+//! 1. **Strings are swallowed.** A full-screen view asks the terminal for its colours when it starts (OSC 10, 11, 12 and
+//!    4), and a terminal answers on the input as `ESC ] ... BEL` (or `ESC \`). Node's parser takes such a reply for an
+//!    `Alt-]` followed by text; here it is dropped (the one deliberate difference of this module, and the reason the
+//!    reader is not `crossterm`'s, which makes the same guess and also loops on a zero-byte read or an `EIO` from a
+//!    hung-up terminal). The same goes for DCS, APC, PM and SOS strings. `Ctrl-C` ends whatever is open, and a string
+//!    that never ends is given up on after [`SEQUENCE_WAIT`] or [`MAX_STRING`] bytes.
+//! 2. **The renderer's input parser** (`packages/terminal/tui/src/ink/input-parser.ts` and `parse-keypress.ts`, ported):
+//!    the bytes of one read are cut into events, each escape sequence is one event, and the text between them is one
+//!    event as well, except that `0x7f`, `0x08` and `0x03` are always events of their own. Each event is one key press.
+//!    **Several keys that arrive in one read are therefore one input** (`jj` is the text `jj`, not two presses of `j`):
+//!    a person typing cannot do that, a paste or a script can, and Node's app does nothing for such an input unless it
+//!    is typing into its filter bar. A lone `ESC` waits [`ESCAPE_WAIT`] for the rest of a sequence before it is `Esc`.
+//!
+//! The key a press is: the `input` string and the flags Node's `useInput` hands its callback (see [`Key`]), nothing more.
 
 use std::io;
 use std::time::{Duration, Instant};
 
-/// One key press, as far as the live views tell them apart.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Key {
-    /// A printable character (a character typed with Alt/Meta held is [`Key::Other`]).
-    Char(char),
-    /// A control character: `Ctrl-C` is `Ctrl('c')`. `Tab`, `Enter` and `Backspace` are [`Key::Other`], as are the lone
-    /// `Esc` and everything that is a sequence (arrows, function keys, ...).
-    Ctrl(char),
+/// The keys that have a name in Node's key parser, as far as the live views tell them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Name {
+    /// No name: typed text, or an `Alt` key that is not a letter or a digit.
+    #[default]
+    None,
+    /// A letter, a digit or a control letter: named, and its text is the input.
+    Text,
+    /// `\r`.
+    Return,
+    /// `\n`, which Node names `enter` and does not count as `return`.
+    Enter,
+    Tab,
+    Space,
+    Backspace,
+    Escape,
+    Delete,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    /// Any other key with a name (insert, a function key, clear): it is a key press, and nothing acts on it.
     Other,
+}
+
+/// One key press: Node's `useInput` callback arguments, `(input, key)`.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Key {
+    /// What the press types: the text itself, the letter of a control key (`d` for `Ctrl-D`), nothing for a named key
+    /// such as an arrow.
+    pub input: String,
+    pub name: Name,
+    pub ctrl: bool,
+    /// `Alt`: set for `ESC` and a letter or a digit, for a modified function key, and for `ESC` before a named key.
+    pub meta: bool,
+}
+
+impl Key {
+    /// Typed text with no modifier.
+    pub fn text(input: &str) -> Key {
+        Key { input: input.to_owned(), ..Key::default() }
+    }
+
+    /// A named key with no text.
+    pub fn named(name: Name) -> Key {
+        Key { name, ..Key::default() }
+    }
+
+    /// `Ctrl` and a letter.
+    pub fn ctrl(letter: char) -> Key {
+        Key { input: letter.to_string(), name: Name::Text, ctrl: true, meta: false }
+    }
+
+    /// The press the app exits on at once.
+    pub fn is_ctrl_c(&self) -> bool {
+        self.ctrl && self.input == "c"
+    }
 }
 
 /// What a string sequence may hold before the decoder gives up on it (a terminal that never ends one).
 const MAX_STRING: usize = 4096;
 
-/// How long a lone `ESC` waits for the rest of a sequence before it is the `Esc` key.
-pub const ESCAPE_WAIT: Duration = Duration::from_millis(30);
+/// How long a lone `ESC`, or the start of a control sequence, waits for the rest before it is a key of its own
+/// (`pendingInputFlushDelayMilliseconds` of the renderer).
+pub const ESCAPE_WAIT: Duration = Duration::from_millis(20);
 
-/// How long the rest of a control sequence, or of a string, may take to arrive before the decoder gives up on it. Only an
-/// `Alt` key (`ESC` and a byte that opens a string) or a cut-off reply leaves one open, and until it closes every key
-/// would be swallowed, `Ctrl-C` included.
+/// How long the rest of a string may take to arrive before the decoder gives up on it. Only an `Alt` key (`ESC` and a
+/// byte that opens a string) or a cut-off reply leaves one open, and until it closes every key would be swallowed,
+/// `Ctrl-C` included.
 pub const SEQUENCE_WAIT: Duration = Duration::from_millis(300);
 
+const ESC: char = '\u{1b}';
+
+// ---------------------------------------------------------------------------------------------------- the parser
+
+fn is_csi_final(character: char) -> bool {
+    ('\u{40}'..='\u{7e}').contains(&character)
+}
+
+fn is_csi_parameter_or_intermediate(character: char) -> bool {
+    ('\u{20}'..='\u{3f}').contains(&character)
+}
+
+/// How far a sequence got.
+enum Parsed {
+    /// More input is needed.
+    Pending,
+    /// Not a sequence of this kind.
+    No,
+    /// The sequence ends before this index.
+    Ends(usize),
+}
+
+fn parse_csi(input: &[char], start: usize, prefix: usize) -> Parsed {
+    let payload = start + prefix + 1;
+    let mut index = payload;
+
+    // A bare `CSI M` opens a legacy (X10) mouse report: three raw bytes follow, whatever they are.
+    if prefix == 1 && input.get(payload) == Some(&'M') {
+        return if input.len() < payload + 4 { Parsed::Pending } else { Parsed::Ends(payload + 4) };
+    }
+
+    while let Some(&character) = input.get(index) {
+        // Preserve legacy terminal function-key sequences like `ESC [ [ A` and `ESC [ [ 5 ~`.
+        if character == '[' && index == payload {
+            index += 1;
+
+            continue;
+        }
+
+        // Shifted editing keys in rxvt end in `$`, which is normally a CSI intermediate byte.
+        let rxvt_shift = character == '$' && index == payload + 1 && "235678".contains(input[payload]);
+
+        if is_csi_final(character) || rxvt_shift {
+            return Parsed::Ends(index + 1);
+        }
+
+        if !is_csi_parameter_or_intermediate(character) {
+            return Parsed::No;
+        }
+
+        index += 1;
+    }
+
+    Parsed::Pending
+}
+
+fn parse_ss3(input: &[char], start: usize, prefix: usize) -> Parsed {
+    for (offset, &character) in input[start + prefix + 1..].iter().enumerate() {
+        if is_csi_final(character) {
+            return Parsed::Ends(start + prefix + 1 + offset + 1);
+        }
+
+        // Modified SS3 keys (`ESC O 1 ; 5 A`) carry numbers separated by semicolons.
+        if !character.is_ascii_digit() && character != ';' {
+            return Parsed::No;
+        }
+    }
+
+    Parsed::Pending
+}
+
+fn parse_control_sequence(input: &[char], start: usize, prefix: usize) -> Parsed {
+    match input.get(start + prefix) {
+        None => Parsed::Pending,
+        Some('[') => parse_csi(input, start, prefix),
+        Some('O') => parse_ss3(input, start, prefix),
+        Some(_) => Parsed::No,
+    }
+}
+
+/// The end of the sequence that starts with the `ESC` at `at`, or that more input is needed.
+fn parse_escape_sequence(input: &[char], at: usize) -> Parsed {
+    if at == input.len() - 1 {
+        return Parsed::Pending;
+    }
+
+    if input[at + 1] == ESC {
+        if at + 2 >= input.len() {
+            return Parsed::Pending;
+        }
+
+        return match parse_control_sequence(input, at, 2) {
+            Parsed::No => Parsed::Ends(at + 2),
+            other => other,
+        };
+    }
+
+    match parse_control_sequence(input, at, 1) {
+        // `ESC` and one character: `Alt` with it.
+        Parsed::No => Parsed::Ends(at + 2),
+        other => other,
+    }
+}
+
+/// Text with the characters `0x7f`, `0x08` and `0x03` cut out as events of their own.
+fn split_control_bytes(text: &[char], events: &mut Vec<String>) {
+    let mut start = 0;
+
+    for (index, character) in text.iter().enumerate() {
+        if matches!(character, '\u{7f}' | '\u{8}' | '\u{3}') {
+            if index > start {
+                events.push(text[start..index].iter().collect());
+            }
+
+            events.push(character.to_string());
+            start = index + 1;
+        }
+    }
+
+    if start < text.len() {
+        events.push(text[start..].iter().collect());
+    }
+}
+
+/// The events of `input` and what is left over because its end may be the start of a sequence.
+fn parse_events(input: &[char]) -> (Vec<String>, String) {
+    let mut events = Vec::new();
+    let mut index = 0;
+
+    while index < input.len() {
+        let Some(offset) = input[index..].iter().position(|&character| character == ESC) else {
+            split_control_bytes(&input[index..], &mut events);
+
+            return (events, String::new());
+        };
+        let escape = index + offset;
+
+        split_control_bytes(&input[index..escape], &mut events);
+
+        match parse_escape_sequence(input, escape) {
+            Parsed::Pending => return (events, input[escape..].iter().collect()),
+            Parsed::Ends(end) => {
+                // A legacy mouse report is no input at all.
+                if !input[escape..end].starts_with(&[ESC, '[', 'M']) {
+                    events.push(input[escape..end].iter().collect());
+                }
+
+                index = end;
+            }
+            Parsed::No => unreachable!("an escape sequence always ends or waits"),
+        }
+    }
+
+    (events, String::new())
+}
+
+/// The name of a key code such as `[A` (`keyName` of the renderer's parser).
+fn key_name(code: &str) -> Name {
+    match code {
+        "[1~" | "[7~" | "[7$" | "[7^" | "[H" | "OH" => Name::Home,
+        "[4~" | "[8~" | "[8$" | "[8^" | "[F" | "OF" => Name::End,
+        "[5~" | "[5$" | "[5^" | "[[5~" => Name::PageUp,
+        "[6~" | "[6$" | "[6^" | "[[6~" => Name::PageDown,
+        "[3~" | "[3$" | "[3^" => Name::Delete,
+        "[A" | "[a" | "OA" | "Oa" => Name::Up,
+        "[B" | "[b" | "OB" | "Ob" => Name::Down,
+        "[C" | "[c" | "OC" | "Oc" => Name::Right,
+        "[D" | "[d" | "OD" | "Od" => Name::Left,
+        "[Z" => Name::Tab,
+        // insert, clear and the function keys
+        "[2$" | "[2^" | "[2~" | "[E" | "[e" | "OE" | "Oe" | "[11~" | "[12~" | "[13~" | "[14~" | "[15~" | "[17~"
+        | "[18~" | "[19~" | "[20~" | "[21~" | "[23~" | "[24~" | "[[A" | "[[B" | "[[C" | "[[D" | "[[E" | "[P" | "[Q"
+        | "[R" | "[S" | "OP" | "OQ" | "OR" | "OS" => Name::Other,
+        _ => Name::None,
+    }
+}
+
+fn is_ctrl_code(code: &str) -> bool {
+    matches!(code, "[2^" | "[3^" | "[5^" | "[6^" | "[7^" | "[8^" | "Oa" | "Ob" | "Oc" | "Od" | "Oe")
+}
+
+/// `functionKeyRe` of the renderer's parser on a whole event: the key code and the modifier number (`1` for none).
+fn function_key(event: &[char]) -> Option<(String, u32)> {
+    let mut index = 0;
+
+    while event.get(index) == Some(&ESC) {
+        index += 1;
+    }
+
+    if index == 0 {
+        return None;
+    }
+
+    let attempt = |prefix: &str, from: usize| -> Option<(String, u32)> {
+        let digits = |at: usize| event[at..].iter().take_while(|character| character.is_ascii_digit()).count();
+        let number = |at: usize, length: usize| event[at..at + length].iter().collect::<String>().parse().unwrap_or(0);
+        let first = digits(from);
+
+        // `<digits>[;<digits>]` then `~`, `^` or `$`.
+        if first > 0 {
+            let mut at = from + first;
+            let mut modifier = 1;
+
+            if event.get(at) == Some(&';') {
+                let second = digits(at + 1);
+
+                if second > 0 {
+                    modifier = number(at + 1, second);
+                    at += 1 + second;
+                }
+            }
+
+            if let Some(&punctuation) = event.get(at).filter(|character| matches!(character, '~' | '^' | '$')) {
+                let code: String = event[from..from + first].iter().collect();
+
+                return Some((format!("{prefix}{code}{punctuation}"), modifier));
+            }
+        }
+
+        // `[1;]<digits>?` then a letter.
+        let mut letter_at = Vec::new();
+
+        if event.get(from) == Some(&'1') && event.get(from + 1) == Some(&';') {
+            letter_at.push(from + 2);
+        }
+
+        letter_at.push(from);
+
+        for start in letter_at {
+            let length = digits(start);
+            let at = start + length;
+
+            if let Some(&letter) = event.get(at).filter(|character| character.is_ascii_alphabetic()) {
+                let modifier = if length > 0 { number(start, length) } else { 1 };
+
+                return Some((format!("{prefix}{letter}"), modifier));
+            }
+        }
+
+        None
+    };
+
+    let first = *event.get(index)?;
+
+    if matches!(first, 'O' | 'N' | '[') {
+        if let Some(found) = attempt(&first.to_string(), index + 1) {
+            return Some(found);
+        }
+
+        if first == '[' && event.get(index + 1) == Some(&'[') {
+            return attempt("[[", index + 2);
+        }
+    }
+
+    None
+}
+
+/// `controlSequenceRe`: `ESC` or `ESC ESC`, then `[` or `O`, then at least one more character.
+fn is_control_sequence(characters: &[char]) -> bool {
+    let escapes = characters.iter().take_while(|&&character| character == ESC).count();
+
+    (1..=2).contains(&escapes) && matches!(characters.get(escapes), Some('[' | 'O')) && characters.len() > escapes + 1
+}
+
+/// `parseKeypress` and the translation of `useInput` for one event: `None` for an event that is not delivered to the
+/// app (a terminal's report with no key name, such as a focus change).
+fn keypress(event: &str) -> Option<Key> {
+    let characters: Vec<char> = event.chars().collect();
+    let alt = characters.first() == Some(&ESC) && characters.len() == 2;
+    let mut key = Key { input: event.to_owned(), ..Key::default() };
+
+    match event {
+        "\r" | "\u{1b}\r" => key.name = Name::Return,
+        "\u{1b}OM" => {
+            key.name = Name::Return;
+            key.input = "\r".to_owned();
+        }
+        "\n" => key.name = Name::Enter,
+        "\t" | "\u{1b}\t" => {
+            key.name = Name::Tab;
+            key.meta = alt;
+        }
+        " " | "\u{1b} " => {
+            key.name = Name::Space;
+            key.meta = alt;
+        }
+        "\u{8}" | "\u{1b}\u{8}" | "\u{7f}" | "\u{1b}\u{7f}" => {
+            key.name = Name::Backspace;
+            key.meta = alt;
+        }
+        "\u{1b}" | "\u{1b}\u{1b}" => {
+            key.name = Name::Escape;
+            key.meta = alt;
+        }
+        _ => {
+            let last = *characters.last()?;
+
+            if characters.len() <= 2 && last <= '\u{1f}' && (characters.len() == 1 || characters[0] == ESC) {
+                // Ctrl and a letter, or punctuation (`0x1c` to `0x1f`), or Ctrl-Space (`NUL`); `ESC` before it is Alt.
+                let code = last as u32;
+                let letter = char::from_u32(if code <= 26 { code + 96 } else { code + 64 }).unwrap_or(' ');
+
+                key.name = Name::Text;
+                key.ctrl = true;
+                key.meta = alt;
+                key.input = if code == 0 { " ".to_owned() } else { letter.to_string() };
+            } else if characters.len() == 1 && (last.is_ascii_alphanumeric()) {
+                key.name = Name::Text;
+            } else if alt && characters[1].is_ascii_alphanumeric() {
+                key.meta = true;
+            } else if let Some((code, modifier)) = function_key(&characters) {
+                let modifier = modifier.saturating_sub(1);
+
+                key.ctrl = modifier & 4 != 0 || is_ctrl_code(&code);
+                key.meta = modifier & 10 != 0;
+                key.name = key_name(&code);
+            }
+        }
+    }
+
+    // `nonAlphanumericKeys`: a key with one of these names types nothing (`Tab` is one, `Return` and `Space` are not).
+    if matches!(
+        key.name,
+        Name::Tab
+            | Name::Backspace
+            | Name::Delete
+            | Name::Up
+            | Name::Down
+            | Name::Left
+            | Name::Right
+            | Name::Home
+            | Name::End
+            | Name::PageUp
+            | Name::PageDown
+            | Name::Other
+    ) {
+        key.input.clear();
+    }
+
+    // The `ESC` that begins an `Alt` key is not text.
+    if key.input.starts_with(ESC) {
+        key.input.remove(0);
+    }
+
+    if key.name == Name::None && (is_control_sequence(&characters) || key.input.is_empty()) {
+        // A report the terminal sent (focus in or out, a cursor position, a mouse report) has no key name and is not typing.
+        return None;
+    }
+
+    Some(key)
+}
+
+/// The renderer's parser: bytes of reads in, key presses out, with what may be the start of a sequence kept back.
+#[derive(Default)]
+struct Parser {
+    pending: String,
+}
+
+impl Parser {
+    fn push(&mut self, text: &str, keys: &mut Vec<Key>) {
+        let input: Vec<char> = std::mem::take(&mut self.pending).chars().chain(text.chars()).collect();
+        let (events, pending) = parse_events(&input);
+
+        self.pending = pending;
+        keys.extend(events.iter().filter_map(|event| keypress(event)));
+    }
+
+    fn has_pending(&self) -> bool {
+        self.pending.starts_with(ESC)
+    }
+
+    /// The wait is over: what was kept back is a key (a lone `ESC` is `Esc`).
+    fn flush(&mut self, keys: &mut Vec<Key>) {
+        if self.has_pending() {
+            let pending = std::mem::take(&mut self.pending);
+
+            // A cut-off mouse report is dropped, as the rest of one is.
+            if !pending.starts_with("\u{1b}[M") {
+                keys.extend(keypress(&pending));
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ the decoder
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-enum State {
+enum Filter {
     #[default]
     Ground,
-    /// After `ESC`.
+    /// An `ESC` is held back: it may open a string.
     Escape,
-    /// In a control sequence (`ESC [`), before its final byte.
-    Csi,
-    /// After `ESC O`: one byte more.
-    Ss3,
     /// In a string (`ESC ]`, `P`, `_`, `^`, `X`): until `BEL` or `ESC \`.
     Text,
     /// In a string, after an `ESC`.
@@ -56,151 +495,138 @@ enum State {
 
 #[derive(Default)]
 pub struct Decoder {
-    state: State,
-    /// Bytes of a UTF-8 character begun and not yet complete, and how many it still needs.
-    partial: Vec<u8>,
-    needs: usize,
+    filter: Filter,
     string_length: usize,
+    /// Bytes of a UTF-8 character begun and not yet complete.
+    partial: Vec<u8>,
+    parser: Parser,
 }
 
 impl Decoder {
+    /// Decodes one read.
     pub fn feed(&mut self, bytes: &[u8], keys: &mut Vec<Key>) {
-        for byte in bytes {
-            self.step(*byte, keys);
+        let mut clean = Vec::with_capacity(bytes.len());
+
+        for &byte in bytes {
+            self.filter_byte(byte, &mut clean);
+        }
+
+        self.push(&clean, keys);
+    }
+
+    fn filter_byte(&mut self, byte: u8, clean: &mut Vec<u8>) {
+        // `Ctrl-C` ends whatever is open and is a key: a string the terminal never finished must not make it dead.
+        if byte == 0x03 && matches!(self.filter, Filter::Text | Filter::TextEscape) {
+            self.filter = Filter::Ground;
+            clean.push(byte);
+
+            return;
+        }
+
+        match self.filter {
+            Filter::Ground => {
+                if byte == 0x1b {
+                    self.filter = Filter::Escape;
+                } else {
+                    clean.push(byte);
+                }
+            }
+            Filter::Escape => match byte {
+                b']' | b'P' | b'_' | b'^' | b'X' => {
+                    self.filter = Filter::Text;
+                    self.string_length = 0;
+                }
+                _ => {
+                    clean.push(0x1b);
+                    self.filter = Filter::Ground;
+                    self.filter_byte(byte, clean);
+                }
+            },
+            Filter::Text => match byte {
+                0x07 | 0x18 | 0x1a => self.filter = Filter::Ground,
+                0x1b => self.filter = Filter::TextEscape,
+                _ => {
+                    self.string_length += 1;
+
+                    if self.string_length > MAX_STRING {
+                        self.filter = Filter::Ground;
+                    }
+                }
+            },
+            Filter::TextEscape => {
+                if byte == b'\\' {
+                    self.filter = Filter::Ground;
+                } else {
+                    // The string ended without its terminator and a new sequence began.
+                    self.filter = Filter::Escape;
+                    self.filter_byte(byte, clean);
+                }
+            }
+        }
+    }
+
+    /// Text from bytes, keeping the start of a character a read cut in two for the next one.
+    fn push(&mut self, bytes: &[u8], keys: &mut Vec<Key>) {
+        self.partial.extend_from_slice(bytes);
+
+        let mut text = String::new();
+        let mut rest = std::mem::take(&mut self.partial);
+
+        loop {
+            match std::str::from_utf8(&rest) {
+                Ok(valid) => {
+                    text.push_str(valid);
+
+                    break;
+                }
+                Err(error) => {
+                    let (valid, tail) = rest.split_at(error.valid_up_to());
+
+                    text.push_str(std::str::from_utf8(valid).unwrap_or_default());
+
+                    match error.error_len() {
+                        // The end of the read is the start of a character.
+                        None => {
+                            self.partial = tail.to_vec();
+
+                            break;
+                        }
+                        Some(length) => {
+                            text.push('\u{fffd}');
+                            rest = tail[length..].to_vec();
+                        }
+                    }
+                }
+            }
+        }
+
+        if !text.is_empty() {
+            self.parser.push(&text, keys);
         }
     }
 
     /// How long the reader may wait for the rest of what it has read: `None` in the middle of nothing.
     pub fn pending_wait(&self) -> Option<Duration> {
-        match self.state {
-            State::Ground => None,
-            State::Escape => Some(ESCAPE_WAIT),
-            _ => Some(SEQUENCE_WAIT),
+        match self.filter {
+            Filter::Text | Filter::TextEscape => Some(SEQUENCE_WAIT),
+            Filter::Escape => Some(ESCAPE_WAIT),
+            Filter::Ground if self.parser.has_pending() => Some(ESCAPE_WAIT),
+            Filter::Ground => None,
         }
     }
 
-    /// The wait for the rest of a sequence is over: a lone `ESC` is the `Esc` key, a control sequence is one key, and a
-    /// string that never ended is dropped.
+    /// The wait for the rest of a sequence is over: a lone `ESC` is the `Esc` key, the start of a control sequence is
+    /// what it is, and a string that never ended is dropped.
     pub fn timed_out(&mut self, keys: &mut Vec<Key>) {
-        match self.state {
-            State::Ground => {}
-            State::Text | State::TextEscape => self.state = State::Ground,
-            State::Escape | State::Csi | State::Ss3 => {
-                self.state = State::Ground;
-                keys.push(Key::Other);
+        match self.filter {
+            Filter::Text | Filter::TextEscape => self.filter = Filter::Ground,
+            Filter::Escape => {
+                self.filter = Filter::Ground;
+                self.push(&[0x1b], keys);
+                self.parser.flush(keys);
             }
+            Filter::Ground => self.parser.flush(keys),
         }
-    }
-
-    fn step(&mut self, byte: u8, keys: &mut Vec<Key>) {
-        // `Ctrl-C` ends whatever is open and is a key: a sequence the terminal never finished must not make it dead.
-        if byte == 0x03 && self.state != State::Ground {
-            self.state = State::Ground;
-            keys.push(Key::Ctrl('c'));
-
-            return;
-        }
-
-        match self.state {
-            State::Ground => self.ground(byte, keys),
-            State::Escape => match byte {
-                b'[' => self.state = State::Csi,
-                b'O' => self.state = State::Ss3,
-                b']' | b'P' | b'_' | b'^' | b'X' => {
-                    self.state = State::Text;
-                    self.string_length = 0;
-                }
-                0x1b => keys.push(Key::Other),
-                _ => {
-                    // `ESC` and a key: Alt (Meta) with it.
-                    self.state = State::Ground;
-                    keys.push(Key::Other);
-                }
-            },
-            State::Csi => match byte {
-                0x20..=0x3f => {}
-                0x40..=0x7e => {
-                    self.state = State::Ground;
-                    keys.push(Key::Other);
-                }
-                0x1b => {
-                    // A sequence cut off by a new one.
-                    self.state = State::Escape;
-                    keys.push(Key::Other);
-                }
-                _ => {
-                    self.state = State::Ground;
-                    keys.push(Key::Other);
-                }
-            },
-            State::Ss3 => {
-                self.state = State::Ground;
-                keys.push(Key::Other);
-            }
-            State::Text => match byte {
-                0x07 | 0x18 | 0x1a => self.state = State::Ground,
-                0x1b => self.state = State::TextEscape,
-                _ => {
-                    self.string_length += 1;
-
-                    if self.string_length > MAX_STRING {
-                        self.state = State::Ground;
-                    }
-                }
-            },
-            State::TextEscape => {
-                if byte == b'\\' {
-                    self.state = State::Ground;
-                } else {
-                    // The string ended without its terminator and a new sequence began.
-                    self.state = State::Escape;
-                    self.step(byte, keys);
-                }
-            }
-        }
-    }
-
-    fn ground(&mut self, byte: u8, keys: &mut Vec<Key>) {
-        if self.needs > 0 {
-            if byte & 0xc0 == 0x80 {
-                self.partial.push(byte);
-                self.needs -= 1;
-
-                if self.needs == 0 {
-                    keys.push(
-                        std::str::from_utf8(&self.partial)
-                            .ok()
-                            .and_then(|text| text.chars().next())
-                            .map_or(Key::Other, Key::Char),
-                    );
-                    self.partial.clear();
-                }
-
-                return;
-            }
-
-            // Not a continuation: the character was cut short.
-            self.partial.clear();
-            self.needs = 0;
-            keys.push(Key::Other);
-        }
-
-        match byte {
-            0x1b => self.state = State::Escape,
-            0x01..=0x08 | 0x0b | 0x0c | 0x0e..=0x1a => keys.push(Key::Ctrl(char::from(byte + 0x60))),
-            0x00 | 0x09 | 0x0a | 0x0d | 0x1c..=0x1f | 0x7f => keys.push(Key::Other),
-            0x20..=0x7e => keys.push(Key::Char(char::from(byte))),
-            0xc2..=0xdf => self.begin_character(byte, 1),
-            0xe0..=0xef => self.begin_character(byte, 2),
-            0xf0..=0xf4 => self.begin_character(byte, 3),
-            _ => keys.push(Key::Other),
-        }
-    }
-
-    fn begin_character(&mut self, lead: u8, continuation: usize) {
-        self.partial.clear();
-        self.partial.push(lead);
-        self.needs = continuation;
     }
 }
 
@@ -332,26 +758,119 @@ mod tests {
         keys
     }
 
+    fn named(name: Name) -> Key {
+        Key::named(name)
+    }
+
     #[test]
     fn printable_and_control_bytes_are_keys() {
-        assert_eq!(decode(&[b"q"]), [Key::Char('q')]);
-        assert_eq!(decode(&[b"qq"]), [Key::Char('q'), Key::Char('q')], "each key of a read is its own press");
-        assert_eq!(decode(&[b"\x03"]), [Key::Ctrl('c')]);
-        assert_eq!(decode(&[b"\x15\x04"]), [Key::Ctrl('u'), Key::Ctrl('d')]);
-        assert_eq!(decode(&[b"\r\t\x7f"]), [Key::Other, Key::Other, Key::Other]);
-        assert_eq!(decode(&["é€".as_bytes()]), [Key::Char('é'), Key::Char('€')]);
-        assert_eq!(decode(&[&"é".as_bytes()[..1], &"é".as_bytes()[1..]]), [Key::Char('é')], "split inside a character");
+        assert_eq!(decode(&[b"q"]), [Key { input: "q".into(), name: Name::Text, ..Key::default() }]);
+        assert_eq!(decode(&[b"Q"])[0].input, "Q");
+        assert_eq!(decode(&[b"\x03"]), [Key::ctrl('c')]);
+        assert!(decode(&[b"\x03"])[0].is_ctrl_c());
+        assert_eq!(decode(&[b"\x15"]), [Key::ctrl('u')]);
+        assert_eq!(decode(&[b"\x04"]), [Key::ctrl('d')]);
+        assert_eq!(decode(&[b"\r"]), [Key { input: "\r".into(), name: Name::Return, ..Key::default() }]);
+        assert_eq!(decode(&[b"\n"]), [Key { input: "\n".into(), name: Name::Enter, ..Key::default() }]);
+        assert_eq!(decode(&[b"\t"]), [named(Name::Tab)], "Tab is one of the keys that type nothing");
+        assert_eq!(decode(&[b" "]), [Key { input: " ".into(), name: Name::Space, ..Key::default() }]);
+        assert_eq!(decode(&[b"\x7f"]), [named(Name::Backspace)], "a named key types nothing");
+        assert_eq!(decode(&[b"\x08"]), [named(Name::Backspace)]);
+        assert_eq!(decode(&["é".as_bytes()])[0].input, "é");
+        assert_eq!(decode(&[&"é".as_bytes()[..1], &"é".as_bytes()[1..]])[0].input, "é", "split inside a character");
+    }
+
+    #[test]
+    fn the_bytes_of_one_read_are_one_input_but_for_the_control_bytes_that_are_always_alone() {
+        let keys = decode(&[b"qq"]);
+
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].input, "qq", "two keys in one read are the text `qq`, as in Node");
+        assert_eq!(decode(&[b"j", b"j"]).len(), 2, "two reads are two keys");
+
+        let keys = decode(&[b"ab\x7fcd\x03e"]);
+
+        assert_eq!(
+            keys.iter().map(|key| key.input.as_str()).collect::<Vec<_>>(),
+            ["ab", "", "cd", "c", "e"],
+            "0x7f and 0x03 are events of their own"
+        );
+        assert_eq!(decode(&[b"j\x1b[Bk"]).len(), 3, "a sequence ends the text on both sides");
     }
 
     #[test]
     fn a_control_sequence_is_one_key_whatever_its_length() {
-        assert_eq!(decode(&[b"\x1b[A"]), [Key::Other], "an arrow");
-        assert_eq!(decode(&[b"\x1b[1;5C"]), [Key::Other], "Ctrl with an arrow");
-        assert_eq!(decode(&[b"\x1b[5~j"]), [Key::Other, Key::Char('j')]);
-        assert_eq!(decode(&[b"\x1bOP"]), [Key::Other], "a function key");
-        assert_eq!(decode(&[b"\x1b[<0;10;5M"]), [Key::Other], "a mouse report");
-        assert_eq!(decode(&[b"\x1b", b"[", b"B", b"q"]), [Key::Other, Key::Char('q')], "split at every byte");
-        assert_eq!(decode(&[b"\x1bq"]), [Key::Other], "Alt-q is not q");
+        assert_eq!(decode(&[b"\x1b[A"]), [named(Name::Up)]);
+        assert_eq!(decode(&[b"\x1b[B"]), [named(Name::Down)]);
+        assert_eq!(decode(&[b"\x1bOB"]), [named(Name::Down)], "application mode arrows");
+        assert_eq!(decode(&[b"\x1b[H"]), [named(Name::Home)]);
+        assert_eq!(decode(&[b"\x1b[F"]), [named(Name::End)]);
+        assert_eq!(decode(&[b"\x1b[1~"]), [named(Name::Home)]);
+        assert_eq!(decode(&[b"\x1b[4~"]), [named(Name::End)]);
+        assert_eq!(decode(&[b"\x1b[5~"]), [named(Name::PageUp)]);
+        assert_eq!(decode(&[b"\x1b[6~"]), [named(Name::PageDown)]);
+        assert_eq!(decode(&[b"\x1b[3~"]), [named(Name::Delete)]);
+        assert_eq!(decode(&[b"\x1b[Z"]), [named(Name::Tab)], "shift-tab is tab");
+        assert_eq!(decode(&[b"\x1b[C"]), [named(Name::Right)]);
+        assert_eq!(decode(&[b"\x1b[D"]), [named(Name::Left)]);
+        assert_eq!(decode(&[b"\x1b[15~"]), [named(Name::Other)], "F5 is a key with no action");
+        assert_eq!(decode(&[b"\x1bOP"]), [named(Name::Other)], "F1");
+
+        let ctrl_right = decode(&[b"\x1b[1;5C"]);
+
+        assert_eq!(
+            (ctrl_right[0].name, ctrl_right[0].ctrl),
+            (Name::Right, true),
+            "the modifier is a flag, not another key"
+        );
+        assert_eq!(decode(&[b"\x1b[5~j"]).len(), 2);
+        assert_eq!(
+            decode(&[b"\x1b", b"[", b"B", b"j"]).iter().map(|key| key.name).collect::<Vec<_>>(),
+            [Name::Down, Name::Text],
+            "split at every byte"
+        );
+    }
+
+    #[test]
+    fn reports_with_no_key_name_are_not_input() {
+        assert_eq!(decode(&[b"\x1b[I"]), [], "focus in");
+        assert_eq!(decode(&[b"\x1b[<0;10;5M"]), [], "a mouse report");
+        assert_eq!(decode(&[b"\x1b[24;80R"]), [], "a cursor position");
+        assert_eq!(decode(&[b"\x1b[?62;c"]), [], "a device-attributes answer");
+        assert_eq!(decode(&[b"\x1b[200~"]), []);
+        // A legacy mouse report is `ESC [ M` and three bytes, which may be any character; none of it is input.
+        assert_eq!(decode(&[b"\x1b[M !!"]), []);
+        assert_eq!(decode(&[b"\x1b[M", b" !", b"!x"]).len(), 1, "cut across reads, and the key after it is a key");
+    }
+
+    #[test]
+    fn an_escape_and_a_character_is_alt_and_acts_as_the_character() {
+        let alt_q = decode(&[b"\x1bq"]);
+
+        assert_eq!((alt_q[0].input.as_str(), alt_q[0].meta, alt_q[0].ctrl), ("q", true, false));
+
+        let alt_question = decode(&[b"\x1b?"]);
+
+        assert_eq!(
+            (alt_question[0].input.as_str(), alt_question[0].meta),
+            ("?", false),
+            "only a letter or a digit sets meta"
+        );
+
+        let alt_arrow = decode(&[b"\x1b\x1b[A"]);
+
+        assert_eq!(alt_arrow[0].name, Name::Up);
+
+        let mut decoder = Decoder::default();
+        let mut keys = Vec::new();
+
+        decoder.feed(b"\x1b\x1b", &mut keys);
+        decoder.timed_out(&mut keys);
+        assert_eq!(
+            keys,
+            [Key { input: "\u{1b}".into(), name: Name::Escape, meta: true, ctrl: false }],
+            "a double escape is the escape key"
+        );
     }
 
     #[test]
@@ -370,14 +889,18 @@ mod tests {
             assert_eq!(decode(&[&reply_st[..split], &reply_st[split..]]), [], "ST form cut at {split}");
         }
 
-        // Keys typed around and between replies are still keys.
+        // Keys typed between replies are still keys.
         let mut mixed = b"q".to_vec();
 
         mixed.extend_from_slice(reply);
         mixed.extend_from_slice(b"x");
         mixed.extend_from_slice(reply_st);
 
-        assert_eq!(decode(&[&mixed]), [Key::Char('q'), Key::Char('x')]);
+        let keys = decode(&[&mixed]);
+
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].input, "qx", "what is left is one read's text");
+        assert_eq!(decode(&[reply, b"x"])[0].input, "x");
     }
 
     #[test]
@@ -389,18 +912,18 @@ mod tests {
 
         let keys = decode(&[&bytes]);
 
-        assert_eq!(keys.last(), Some(&Key::Char('q')), "what follows the limit is typing again");
-        assert!(keys.len() > 1, "the characters past the limit are keys");
+        assert!(keys.last().unwrap().input.ends_with('q'), "what follows the limit is typing again");
+        assert!(!keys.is_empty());
     }
 
     #[test]
     fn ctrl_c_ends_whatever_is_open_and_is_a_key() {
-        assert_eq!(decode(&[b"\x1b]q\x03"]), [Key::Ctrl('c')], "an Alt-] that opened a string");
-        assert_eq!(decode(&[b"\x1b]0;title\x1b\x03"]), [Key::Ctrl('c')], "inside a string, after an ESC");
-        assert_eq!(decode(&[b"\x1b[1;\x03"]), [Key::Ctrl('c')], "inside a control sequence");
-        assert_eq!(decode(&[b"\x1bO\x03"]), [Key::Ctrl('c')], "after ESC O");
-        assert_eq!(decode(&[b"\x1b\x03"]), [Key::Ctrl('c')], "after a lone ESC");
-        assert_eq!(decode(&[b"\x1b]q\x03q"]), [Key::Ctrl('c'), Key::Char('q')], "and the next key is a key again");
+        assert_eq!(decode(&[b"\x1b]q\x03"]), [Key::ctrl('c')], "an Alt-] that opened a string");
+        assert_eq!(decode(&[b"\x1b]0;title\x1b\x03"]), [Key::ctrl('c')], "inside a string, after an ESC");
+        assert!(decode(&[b"\x1b[1;\x03"]).iter().any(Key::is_ctrl_c), "inside a control sequence");
+        assert!(decode(&[b"\x1bO\x03"]).iter().any(Key::is_ctrl_c), "after ESC O");
+        assert!(decode(&[b"\x1b\x03"]).iter().any(Key::is_ctrl_c), "after a lone ESC");
+        assert!(decode(&[b"\x1b]q\x03", b"q"]).len() == 2, "and the next key is a key again");
     }
 
     #[test]
@@ -418,9 +941,13 @@ mod tests {
         assert_eq!(decoder.pending_wait(), None);
 
         decoder.feed(b"\x1b[1;", &mut keys);
+
+        assert_eq!(decoder.pending_wait(), Some(ESCAPE_WAIT));
+
         decoder.timed_out(&mut keys);
 
-        assert_eq!(keys, [Key::Other], "a cut-off control sequence is one key");
+        assert_eq!(keys, [], "a cut-off control sequence has no key name and is not input");
+        assert_eq!(decoder.pending_wait(), None);
     }
 
     #[test]
@@ -435,7 +962,20 @@ mod tests {
 
         decoder.timed_out(&mut keys);
 
-        assert_eq!(keys, [Key::Other]);
+        assert_eq!(keys, [named(Name::Escape)]);
         assert_eq!(decoder.pending_wait(), None);
+
+        // `ESC` and then the rest of an arrow, in two reads.
+        decoder.feed(b"\x1b", &mut keys);
+        decoder.feed(b"[A", &mut keys);
+
+        assert_eq!(keys.last(), Some(&named(Name::Up)));
+    }
+
+    #[test]
+    fn control_keys_type_their_letter_and_a_few_have_a_name_of_their_own() {
+        assert_eq!(decode(&[b"\x11"]), [Key::ctrl('q')], "Ctrl-Q is `q` with ctrl, which the app takes for q");
+        assert_eq!(decode(&[b"\x00"])[0].input, " ", "Ctrl-Space");
+        assert_eq!(decode(&[b"\x1c"])[0].input, "\\");
     }
 }

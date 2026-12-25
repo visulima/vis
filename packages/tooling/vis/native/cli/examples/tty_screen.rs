@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! tty_screen quit    draws `ready <columns>x<rows>`; `q` or Ctrl-C leaves, then `bye` is printed
-//! tty_screen echo    the same, and every other key is drawn as `key <Debug of the key>` on the second row
+//! tty_screen echo    the same, and every other key is drawn as `key <name> <text> ctrl=<bool> meta=<bool>` on the second row
 //! tty_screen hang    like `quit`, but keys do nothing: only a signal, a hang-up or a resize does anything
 //! tty_screen panic   draws once, then panics
 //! tty_screen spin    draws as fast as it can, a different frame each time, until a signal ends it
@@ -16,7 +16,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use ratatui::style::Style;
-use tty::{Event, Key, Screen};
+use tty::{Event, Screen};
 
 fn draw(screen: &mut Screen, last_key: &str) -> std::io::Result<()> {
     screen.draw(|frame| {
@@ -32,7 +32,7 @@ fn draw(screen: &mut Screen, last_key: &str) -> std::io::Result<()> {
 
 fn main() -> ExitCode {
     let mode = std::env::args().nth(1).unwrap_or_default();
-    let Ok(mut screen) = Screen::enter(Some("screen-example")) else { return ExitCode::from(3) };
+    let Ok(mut screen) = Screen::enter(Some("screen-example"), true) else { return ExitCode::from(3) };
 
     let mut last_key = String::new();
 
@@ -57,7 +57,7 @@ fn main() -> ExitCode {
     'wait: loop {
         for event in screen.wait(None) {
             match event {
-                Event::Key(Key::Char('q') | Key::Ctrl('c')) if mode != "hang" => break 'wait,
+                Event::Key(key) if mode != "hang" && (key.is_ctrl_c() || key.input == "q") => break 'wait,
                 Event::Closed => break 'wait,
                 Event::Resize => {
                     let _ = draw(&mut screen, &last_key);
@@ -68,7 +68,7 @@ fn main() -> ExitCode {
                 }
                 Event::Key(key) => {
                     if mode == "echo" {
-                        last_key = format!("{key:?}");
+                        last_key = format!("{:?} {:?} ctrl={} meta={}", key.name, key.input, key.ctrl, key.meta);
 
                         let _ = draw(&mut screen, &last_key);
                     }

@@ -191,7 +191,7 @@ fn replies_to_the_colour_queries_are_not_keys_however_they_arrive() {
 
     steps.push(Step::snapshot("after replies"));
     steps.push(Step::send("x"));
-    steps.push(Step::wait("key Char('x')"));
+    steps.push(Step::wait("key Text \"x\" ctrl=false meta=false"));
     steps.push(Step::send("q"));
 
     let setup = Setup { answer_queries: true, ..Setup::default() };
@@ -277,10 +277,88 @@ fn a_string_that_never_ended_is_given_up_on_and_keys_work_again() {
         Step::send("\\x1b]hello"),
         Step::sleep(0.6),
         Step::send("x"),
-        Step::wait("key Char('x')"),
+        Step::wait("key Text \"x\" ctrl=false meta=false"),
         Step::send("q"),
     ];
     let Some(run) = screen("echo", &Setup::default(), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+}
+
+/// The keys the view takes, one write each, and what the echo example says the decoder made of them.
+fn echoed(keys: &[(&str, &str)]) {
+    let mut steps = vec![Step::wait("ready")];
+
+    for (bytes, expected) in keys {
+        steps.push(Step::send(bytes));
+        steps.push(Step::wait(&format!("key {expected}")));
+    }
+
+    steps.push(Step::send("q"));
+
+    let Some(run) = screen("echo", &Setup::default(), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+}
+
+#[test]
+fn named_keys_arrive_as_one_key_each_whatever_their_encoding() {
+    echoed(&[
+        ("\\x1b[A", "Up \"\" ctrl=false"),
+        ("\\x1bOB", "Down \"\" ctrl=false"),
+        ("\\x1b[6~", "PageDown \"\" ctrl=false"),
+        ("\\x1b[5~", "PageUp \"\" ctrl=false"),
+        ("\\x1b[H", "Home \"\" ctrl=false"),
+        ("\\x1b[4~", "End \"\" ctrl=false"),
+        ("\\x1b[1;5C", "Right \"\" ctrl=true"),
+        ("\\x7f", "Backspace \"\" ctrl=false"),
+        ("\\r", "Return \"\\r\" ctrl=false"),
+        ("\\t", "Tab \"\" ctrl=false"),
+        ("\\x04", "Text \"d\" ctrl=true"),
+        ("\\x1bx", "None \"x\" ctrl=false meta=true"),
+    ]);
+}
+
+#[test]
+fn the_keys_of_one_read_are_one_input_and_a_sequence_split_across_reads_is_one_key() {
+    let steps = vec![
+        Step::wait("ready"),
+        // Two letters in one write are one text; a letter and an arrow are two keys.
+        Step::send("ab"),
+        Step::wait("key None \"ab\""),
+        Step::send("x\\x1b[B"),
+        Step::wait("key Down"),
+        // `ESC [ B` cut at every byte, with a gap shorter than the wait a lone ESC gets.
+        Step::send_split(&["\\x1b", "[", "D"]),
+        Step::wait("key Left"),
+        // A lone ESC is the Esc key once the wait is over.
+        Step::send("\\x1b"),
+        Step::wait("key Escape"),
+        Step::send("q"),
+    ];
+    let Some(run) = screen("echo", &Setup::default(), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+}
+
+#[test]
+fn replies_to_the_colour_queries_do_not_swallow_the_keys_around_them() {
+    // A reply cut inside its string, then a key in the next write, then a whole reply: the key is the only input.
+    let steps = vec![
+        Step::wait("ready"),
+        Step::osc_reply(9),
+        Step::sleep(0.1),
+        Step::send("\\x1b[A"),
+        Step::wait("key Up"),
+        Step::osc_reply(0),
+        Step::sleep(0.1),
+        Step::send("q"),
+    ];
+    let setup = Setup { answer_queries: true, ..Setup::default() };
+    let Some(run) = screen("echo", &setup, steps) else { return };
 
     assert_eq!(run.status, 0, "{:?}", run.terminal);
     assert_restored(&run);

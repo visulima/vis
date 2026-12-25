@@ -1,8 +1,9 @@
 # Native `vis run` live view: rebuilding the terminal TUI on ratatui
 
-Status: slice 1 of the rebuild is in the binary (section 10, "Slice 1: what landed"): a fully cached `run` on a terminal is
-drawn natively, and only when `VIS_CLI_TEST` is set (below, section 8). Everything else on a terminal is Node's. The
-capture harness and the reference captures are in `native/cli/tests/run_tui/` (see its README for how to use them).
+Status: slices 1 and 2 of the rebuild are in the binary (section 10, "Slice 1: what landed" and "Slice 2: what landed"): a
+fully cached `run` on a terminal is drawn natively, with the list keys, the filters, the help popup and the too-small
+notice, and only when `VIS_CLI_TEST` is set (below, section 8). Everything else on a terminal is Node's. The capture
+harness and the reference captures are in `native/cli/tests/run_tui/` (see its README for how to use them).
 
 ## 1. Scope
 
@@ -22,9 +23,12 @@ What Node does, for reference: `render(<VisTaskRunnerApp/>, { alternateScreen: t
 
 ## 2. Evidence: what was captured
 
-19 scenarios, 45 scenario/size captures, all against Node, each replayed against Node a second time and compared equal at
-`envelope`, `screen` and `style` level (45 of 45; the replay uses the same compare that a native binary will be held to).
-Sizes are 80x24, 120x40 and 60x20; the others are noted.
+28 scenarios, 74 scenario/size captures, all against Node, each replayed against Node a second time and compared equal at
+`envelope`, `screen` and `style` level (the replay uses the same compare that a native binary is held to). That held for the
+45 captures of the first 19 scenarios; of the 29 of the 9 added by slice 2 it holds for all but the scrollback of `navigation-cached`
+and `help-cached` at 60x20, where the exit summary's `Took` line wraps across rows and a duration's width differs from run
+to run (the known limit of the harness; the screens while the view is open are the same). Sizes are 80x24, 120x40 and 60x20; the
+others are noted.
 
 | scenario                 | what it drives                                                                                                                                 | sizes                    |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
@@ -45,8 +49,22 @@ Sizes are 80x24, 120x40 and 60x20; the others are noted.
 | `ctrl-c-signal`          | SIGINT sent to the process                                                                                                                     | 120x40                   |
 | `terminal-too-small`     | 30x8, then resized to 80x24                                                                                                                    | 30x8                     |
 | `cached-view`            | the slice 1 reference: a cached run in a workspace the native `run` can read; view, quit dialog, exit summary                                  | 80x24 120x40             |
-| `cached-view-sizes`      | `cached-view` at the sizes that decide the layout rules the native view holds to                                                               | 79x24 81x25 101x23 80x12 |
+| `cached-view-sizes`      | `cached-view` at the sizes that decide the layout rules the native view holds to                                                               | 79x24 81x25 101x23       |
 | `split-width`            | the split view at 99, 100, 104, 107, 121, 128, 142 and 200 columns (where the list panel ends)                                                 | 8 widths, 30 rows        |
+| `navigation-cached`      | the list part of `navigation` on a cached run: j/k/arrows, both ends, ignored keys, pins                                                       | 80x24 120x40 60x20       |
+| `filter-cached`          | `filter` on a cached run: `F` cycle (two of the four filters empty the list), the `/` bar, text, Backspace, Enter, Esc, `q` from the bar       | 80x24 120x40 60x20       |
+| `help-cached`            | `help` on a cached run: scroll keys, close by `?` and Esc, `q` inside it, `?` from the filter bar                                              | 80x24 120x40 60x20       |
+| `terminal-too-small-cached` | `terminal-too-small` on a cached run: 30x8, then resized to 80x24                                                                           | 30x8                     |
+| `help-cached-sizes`      | the help popup where its height, width and wrapped line change                                                                                 | 100x30 81x25 80x14 120x47 200x60 78x24 79x50 |
+| `filter-cached-sizes`    | the widest status summary and the filter bar at the narrowest and shortest sizes the native view draws                                         | 78x24 80x14 100x30 120x14 |
+| `terminal-too-small-cached-sizes` | the notice one column or row short of the minimum, and how it wraps                                                                    | 39x24 100x9 40x9 39x9 20x5 28x24 |
+| `terminal-too-small-cached-dialogs` | the dialogs behind the notice: a quit dialog and a scrolled popup are not mounted below the minimum size                    | 30x8                     |
+| `keys-cached`            | keys in one read (`send_together`), Ctrl and Alt letters, named keys with no use, a space and Tab in the filter bar                            | 80x24                    |
+
+The scenarios `navigation`, `filter`, `help` and `terminal-too-small` run tasks (gates, a computed config, `--no-preflight`),
+which the native `run` answers from slice 3 on. Slice 2 holds the list views to their **cached twins** (`<name>-cached`: the
+`cached-view` fixture, the steps of the original that a cached run can reach under the same names, and probes for the rules
+measured below). The originals stay the references for the states with running and failed tasks.
 
 **Not captured, and why**
 
@@ -79,7 +97,9 @@ All measurements: Node, `TERM=xterm-256color`, true-colour, UTF-8, `TZ=UTC`. Col
 1. `ESC ] 0 ; <title> BEL` (the root `package.json` name), before anything else.
 2. `ESC [ ? 1049 h`, `ESC [ 1 ; 1 H`, `ESC [ ? 25 l`: alternate screen, cursor home, cursor hidden.
 3. The colour queries above, then frames. Every frame is `ESC [ ? 2026 h`, a full rewrite of all rows, `ESC [ ? 2026 l`.
-   The first frame at 120x40 is about 36 KB.
+   The first frame at 120x40 is about 36 KB. **The queries are sent when the first `Dialog` is drawn** (its palette hook
+   asks), which is the first frame at 40x10 or more: a view that starts below that writes its notice first and the queries
+   after the resize, before the next frame (`terminal-too-small-cached`, `envelope.head`).
 4. On leaving: the previous frame's rows are cleared (`ESC [ 1 A ESC [ 2 K` per row), then `ESC [ G`, `ESC [ ? 25 h`,
    `ESC [ ? 1049 l`. The exit summary is written after that, on the normal screen.
 5. No mouse capture, no bracketed paste, no kitty keyboard flags, no scroll region.
@@ -105,9 +125,11 @@ and `1`, `2`, `7` as Node does, and the `?2026` block per frame.
  q QUIT  r RERUN  ? HELP  ↑↓   NAV  F FILTER  ⏎ OUTPUT              ✓ 4 4 total   footer, status summary right
 ```
 
-- **Viewport.** Smaller than 40 columns or 10 rows replaces everything with ` Terminal too small (WxH).` and
-  ` Minimum: 40x10`, one column in, vertically centred (rows 3 and 4 of 8, captured at 30x8). Growing the terminal
-  restores the view.
+- **Viewport.** Smaller than 40 columns or 10 rows replaces everything with one yellow text,
+  `Terminal too small (WxH). Minimum: 40x10`, word wrapped at the terminal's width (the space after a word stays on its line,
+  so a wrapped line is one wider), left aligned in a box as wide as its longest line, which is centred with the half
+  rounded down in both directions (30x8: ` Terminal too small (30x8). ` over ` Minimum: 40x10`, rows 3 and 4; 100x9: one row, column 29;
+  20x5: `Terminal too small`, `(20x5). Minimum:`, `40x10`). Growing the terminal restores the view.
 - **Task list panel**, `┌─┐│└┘` single border. Border colour: red when any task failed (captured), green when the run
   succeeded and white when focused with a run in progress (source); otherwise gray.
 - **Header row.** `VIS` is bold + inverse at columns 2 to 6 (captured). The title follows after two spaces:
@@ -150,8 +172,13 @@ and `1`, `2`, `7` as Node does, and the `?2026` block per frame.
     segments, in this order: `✓ N` bold green (tasks that ran and passed), `✗ N` bold red (failed; U+2717, not the row's
     U+2716), `◷ N` cyan, not bold (running), `N total` dim, and the active status filter in yellow `[failed]`,
     `[running]` or `[passed]`. A count of zero is omitted. When every task was a cache hit the `✓ N` segment is **dim**,
-    not green (`cached-rerun`; this is the slice 1 case). The text filter is a row inside the list panel's bottom edge,
-    `│ / co`, and `Enter` or `Esc` removes it together with the text (finding 3).
+    not green (`cached-rerun`; this is the slice 1 case). The status filter works on the rows' status: with the cache hits of
+    the cached fixture `failed` and `running` show no row (the list is empty and nothing is selected) and `passed` shows all.
+    **The text filter bar** is the last two rows inside the panel's border: a rule of `─` in palette gray across the inside
+    (columns 1 to width - 2), then `│ / co`: `/ ` bold white at column 2, the text from column 4 and a reversed space after it
+    as the cursor; the list loses those two rows. The match is a case-insensitive substring of the task id, any change of the
+    text or of the status filter puts the selection on the first row, and `Enter` or `Esc` removes the bar together with the
+    text (finding 3). A pinned task's name is followed by a dim ` [1]` or ` [2]` (the first slot that holds it).
 
 - **Split.** Horizontal when columns >= 100, vertical below. Horizontal: the task list panel's width is
   `round(b - b*b/(b+cols))` with `b = floor(cols * 0.4)`. Measured in `split-width` (`captures/split-width`): 100 gives 29,
@@ -172,9 +199,23 @@ and `1`, `2`, `7` as Node does, and the `?2026` block per frame.
 - **Fullscreen output.** The output panel over the whole terminal; the footer stays. Esc goes back to split.
 - **Dialogs** (`Dialog` of `tui-kit`): a rounded border `╭─╮│╰╯`, background `#1e1e1e` (the `48;2;30;30;30` SGR in the
   stream), centred, drawn over the content, which stays visible around it (`q` with the help open leaves the help and opens the quit
-  dialog; no help is visible in `help` step 10). Help: title `KEYBOARD SHORTCUTS`,
-  width 52, sections `── NAVIGATION`, `── VIEWS`, ..., scrollable with a `█`/`░` scrollbar, footer line
-  `↑↓ scroll ?/Esc close`. Quit: width 50, `Exiting in N…` (the `…` is U+2026), `Stay to explore the results interactively.`,
+  dialog; no help is visible in `help` step 10). Both are centred on the whole screen with the half rounded up
+  (80x24 puts the quit dialog at column 15 and row 8, 81x25 at 16 and 8) and filled with the background over their whole
+  rectangle. Help: title `KEYBOARD SHORTCUTS` (bold cyan), width `min(52, columns - 4)`, 30 lines of text (`── NAVIGATION`,
+  `── VIEWS`, `── ACTIONS`, `── SCROLLING (output panel)`, `── GENERAL`: a heading, a blank line, the key lines, a blank line;
+  one or two (key, label) cells per line, the first in a box 24 wide), of which one wraps: `Home Top` / `End Bottom (resume
+  follow)` does not fit the 45 columns beside the scrollbar, so the box shrinks in proportion to the two widths
+  (`24 - overflow * 24 / (24 + 27)`, floored: 21 at 45 columns and at 46) and the second cell wraps at its last space, keeping
+  that space on its first line and starting its second line under its own start. The popup is `min(38, floor(rows * 0.8))` tall
+  (a border, a blank row, the title, a blank row, the window of text, a blank row, the footer, a blank row, a border: 8 rows around the
+  window), so the window is `height - 8` rows (80x24: 11, 120x40: 24); when the text is taller than the window a scrollbar
+  fills the last column inside the border, over the window's rows only: `█` thumb and `░` track measured in half rows (the
+  thumb is `max(2, round(2 * window * window / 30))` halves at `round(offset / (30 - window) * (2 * window - thumb))`, and a cell is
+  thumb when either of its halves is). Keys scroll by 1 (`j`, `k`, arrows) or 5 (`PgUp`, `PgDn`), `Home` and `End` go to the ends, the
+  offset stops at 0 and at `30 - window`, and the popup opens at the top each time. The footer `↑↓ scroll ?/Esc close` is bold and dim
+  with the keys white, centred as if the arrows were four columns wide (they are drawn two). **With a window of two rows
+  or fewer (80x13) Node shows other lines than the top ones** (the first two rows blank, and `End` stops at lines 24 and 25 of 30);
+  that is not explained, and the native view starts only from 14 rows. Quit: width 50, `Exiting in N…` (the `…` is U+2026), `Stay to explore the results interactively.`,
   `Press q to exit, any key to stay`. The quit dialog ignores keys for its first 200 ms. The countdown text is only
   deterministic right after the dialog opens (`Exiting in 3…`).
 - **Interactive mode.** The banner `INTERACTIVE | keystrokes forwarded to task | Esc to exit` centred on the last content
@@ -201,19 +242,33 @@ One reader. A single thread reads stdin in raw mode and decodes keys; nothing el
 reader is the renderer's input layer, and the same loop forwards keys to a task when interactive mode is on. The native
 view does the same with crossterm's event reader.
 
-**Bytes of one read are one input.** The renderer delivers whatever arrives in one `read` as a single string: `jj`
-or `qq` sent together are one unrecognised input, not two key presses (the harness found this when `qq` did not quit).
-A person typing cannot hit it, but a paste and a test harness can. The native reader decodes each key separately, which
-is the usual behaviour and is a deliberate difference only for multi-key reads; if exact parity is wanted for a paste,
-the native reader can drop a multi-byte read that is not one escape sequence. Decision for the owner: the default
-proposed here is the per-key behaviour (it is a Node bug, finding 7). Slice 1 takes it (`src/tty/input.rs`).
+**Bytes of one read are one input, and so is the state they are handled with.** The renderer's input parser
+(`packages/terminal/tui/src/ink/input-parser.ts`) cuts a read into events: every escape sequence is one event, and the text between
+sequences is **one** event, except that `0x7f`, `0x08` and `0x03` are always alone. `jj` or `qq` sent together are the one
+input `jj`, which no handler acts on (the harness found this when `qq` did not quit); typed into the filter bar it is text,
+whole. And **all events of one read are handled against the state of the last frame**: the handlers close over the render's
+`state` and React draws between ticks, so `j` then `Down` in one write move the selection once (`keys-cached`,
+`together-j-down`) and `e`, `Left`, `f` typed into the bar in one write leave `f` where `e` was. What a handler writes reaches
+the store at once, so the last write wins. A person typing cannot hit either; a paste and a test harness can. Slice 1 decoded each
+key separately (the usual behaviour) and called the difference deliberate; **slice 2 reproduces Node** (the owner's ruling is the
+same look and keys) in `src/tty/input.rs` (the parser, ported) and `src/run/live/state.rs` (`State::press_all`, which takes the snapshot).
 
-**The reader is not `crossterm`'s.** The view asks the terminal for its colours when it starts (section 3.1), and the
-answers come back on the input as `ESC ] ... BEL` or `ESC ] ... ESC \`. `crossterm` would report such a reply as an
-`Alt-]` followed by plain characters (in the quit dialog any other key cancels), and it loops when a hung-up terminal
-reads zero bytes or fails with `EIO`. The native decoder is a byte state machine that swallows strings until `BEL` or
-`ST` however the reads cut them, makes one key of every control sequence, waits 30 ms for the rest of a lone `ESC`, and
-ends the view when the terminal is gone.
+**What a press is** (`parse-keypress.ts` and `use-input.ts`, ported): the handlers get an `input` string and flags. A letter,
+digit or space is its own text; `Ctrl` and a letter is the **letter** with `ctrl` set, and the list, popup and dialog handlers
+look only at the text, so `Ctrl-K` moves up and `Ctrl-Q` opens the quit dialog (and confirms it); only `Ctrl-C` is looked for
+(finding 18). `ESC` and a letter or digit is `Alt` with the text, and `ESC` and any other character is that character. Named keys (arrows,
+`PgUp`, `PgDn`, `Home`, `End`, `Delete`, `Tab`, `Backspace`, the function keys) type nothing; `Enter` is `\r` and named
+`return`, `\n` is named `enter` and is not `return`. An escape sequence with no key name (a focus report, a cursor position, a mouse
+report) is not delivered at all. In the quit dialog every delivered press other than `q` cancels, a function key or `Left` included.
+
+**The reader is not `crossterm`'s, and it differs from Node's in one thing.** The view asks the terminal for its colours
+(section 3.1), and the answers come back on the input as `ESC ] ... BEL` or `ESC ] ... ESC \`. Node's parser takes such a
+reply for `Alt-]` and then the text of the rest, which would cancel the quit dialog and be typed into the filter bar (finding 19;
+not observed, the harness does not answer queries). The native decoder **swallows** such strings until `BEL` or `ST` however the
+reads cut them (OSC, DCS, APC, PM, SOS), and gives up on one on `Ctrl-C` or after 300 ms: that is the one deliberate difference of
+the input path. `crossterm` would report them as an `Alt-]` and plain characters, and it loops when a hung-up terminal reads zero
+bytes or fails with `EIO`; the native reader reports a failed or empty read as "closed" and the view ends. A lone `ESC` waits 20 ms
+for the rest of a sequence (Node's `pendingInputFlushDelayMilliseconds`) before it is `Esc`.
 
 Keys (source, confirmed by the `navigation`, `filter`, `help`, `quit-dialog`, `stdin-interactive` and `rerun-retry` captures):
 
@@ -240,7 +295,9 @@ Keys (source, confirmed by the `navigation`, `filter`, `help`, `quit-dialog`, `s
 | output, task running | `i`                             | interactive mode: every key goes to the task's pty; `Esc` leaves, and is never forwarded                                             |
 
 The paging keys do nothing in the task list (finding 5), and while the `/` bar is open `q`, `?`, `r` and `R` are still
-handled globally (finding 2).
+handled globally (finding 2). **Native today** (slice 2): `Ctrl-C`, `?` and the popup's keys, `q` and the quit dialog, `F`, `j` `k` and
+the arrows, `/` and the bar, `1` `2` `0`, `Esc` in the bar and the popup. Taken where Node takes them and with no effect yet: `r`, `R`
+(slice 6), `Enter` and `Tab` (the split view, slice 4), `i` (slice 6).
 
 **Stdin passthrough** (`i`): the key is re-encoded to the bytes a terminal would send (arrows always as `ESC [ A` and
 so on, whatever mode the task asked for; Ctrl-letters as control bytes) and written to the task's pty master. The runner already has the call: `ControlMessage::Write { index, data }`.
@@ -392,7 +449,7 @@ Estimates are for one person who knows the code, in working days including tests
 | #   | slice                                                                                                                                                                                                                                                                                           | adds                                        | proves with                                                                                                                 | size    |
 | --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------- |
 | 1   | **Cached run, static frame (landed).** The terminal path of the native `run` (answered only with `VIS_CLI_TEST` set) for a run whose tasks are all cache hits: alternate screen, title, the list panel, header, footer, status summary, quit dialog, `q`, exit summary; no pty and no execution | the view for the `cached-view` scenario     | `cached-view`: `screen`+`style`+`envelope`, 80x24 and 120x40                                                                | 7 to 9  |
-| 2   | Navigation in the list: `j/k`/arrows, selection, filter bar and status filter, help dialog, too-small screen, pins                                                                                                                                                                              | the key table's list rows                   | `help`, `filter`, `terminal-too-small`, the list part of `navigation` (with `compare --step` for the steps a slice reaches) | 4 to 5  |
+| 2   | **Navigation in the list (landed).** `j/k`/arrows, selection, filter bar and status filter, help dialog, too-small screen, pins                                                                                                                                                                 | the key table's list rows                   | `help`, `filter`, `terminal-too-small`, the list part of `navigation`, on their cached twins (section 10, "Slice 2")        | 4 to 5  |
 | 3   | Task execution on ptys with live status: spinner, `⠋` rows, durations, parallel-slot panel, failure state, exit summary for failures, Ctrl-C                                                                                                                                                    | the miss path (`miss.rs`) wired to the view | `success-stays-open`, `failing-task`, `ctrl-c-*`, `auto-exit*`, `quiet-on-success`                                          | 6 to 8  |
 | 4   | Split and fullscreen output: panels, borders, titles, scrollbar, scrolling keys, follow, task output through the emulator                                                                                                                                                                       | 6.3                                         | `navigation`, `streaming-resize` (without resize), output parts of `failing-task`                                           | 8 to 10 |
 | 5   | Resize and SIGWINCH, pty `Resize`, vertical layout, the title wrap rule                                                                                                                                                                                                                         | section 7                                   | `streaming-resize`, resize steps in `terminal-too-small`                                                                    | 3 to 4  |
@@ -407,7 +464,8 @@ About 42 to 55 working days in total; slices 3 and 4 hold most of the risk. (Sli
 **Result.** `cached-view` replayed against the native binary (`VIS_PARITY_DECLINE=1`, Node filling the cache with
 `--pre-vis`): 80x24 and 120x40 compare **exact** at `envelope`, `screen` and `style`; no accepted difference was needed.
 The layout rules below were also held against fresh Node captures at 79x24, 81x25, 99x24, 101x23, 119x39, 121x41, 200x50
-and 80x12 (the odd sizes decide how the dialog's half rounds): exact at all three levels.
+and 80x12 (the odd sizes decide how the dialog's half rounds): exact at all three levels. (Slice 2 stopped answering 80x12: the
+help popup and the filter bar need 14 rows; its capture was removed from `cached-view-sizes`.)
 
 **Which cached runs are native now.** A run of `vis run <target>` (no flag) on a terminal, where _every_ of these holds:
 
@@ -430,7 +488,7 @@ and 80x12 (the odd sizes decide how the dialog's half rounds): exact at all thre
   above: columns >= 40, rows >= 12, the title (`Completed target <t> for N projects (<duration>)`) at most `columns - 30`
   cells (Node wraps it otherwise; at 80 columns that is ten characters of duration), the hints and summary on one footer row
   (`columns >= 68` for four tasks), every task on its own row (`rows >= tasks + 7`, else Node adds a scrollbar), the exit
-  summary's widest line no wider than the terminal.
+  summary's widest line no wider than the terminal. (Slice 2 tightens these because of the keys: below.)
 
 Anything else on a terminal still goes to Node **before any byte is written and before the service registry or the summary
 file is touched**, with a reason in the decline log (`RUN_TERMINAL_NOTICES`, `_ENVIRONMENT`, `_RUN`, `_VIEW`): tasks that
@@ -446,7 +504,7 @@ and the service registry are written as for any run of hits, before the screen i
 runner ends, before the view waits). SIGINT/SIGTERM restore and exit 1, SIGHUP/SIGQUIT restore and die by the signal, a
 panic restores before its message.
 
-**What is deliberately not there (slice 2 and later).** Every key but `q` and `Ctrl-C` does nothing: `j`/`k`/arrows, `?`, `F`, `/`,
+**What is deliberately not there (slice 2 and later; slice 2 has the list keys, see below).** Every key but `q` and `Ctrl-C` did nothing: `j`/`k`/arrows, `?`, `F`, `/`,
 `r`, `Enter`, `1`/`2`/`0`, `Tab`. The footer advertises several of them, which is why the view only runs behind
 `VIS_CLI_TEST`. A resize after the start can reach layouts the entry check declines (a title or footer that wraps, a list that
 scrolls, a dialog that does not fit); the frame is then drawn clipped, not as Node draws it (slice 5). A multi-key read is
@@ -471,6 +529,90 @@ screen that Node does and the native view does not (finding 17); the too-small t
 Windows were not measured; the terminal module type-checks for `x86_64-pc-windows-gnu`, `x86_64-unknown-linux-musl` and
 `aarch64-unknown-linux-gnu` (a scratch crate that includes `src/tty/`; the whole crate needs a C cross compiler for its
 dependencies), and `src/run/live/` is unix-only.
+
+### Slice 2: what landed
+
+**Result.** The cached twins replayed against the native binary (`VIS_PARITY_DECLINE=1`, Node filling the cache with
+`--pre-vis`) compare **exact** (equal at `envelope`, `screen` and `style`, the steps' waits all matched) at every size the
+view answers (the references are stable against Node itself: section 2). No accepted difference was needed in the replay.
+
+| scenario (cached twin)            | sizes, exact                                           | hands over to Node        |
+| --------------------------------- | ------------------------------------------------------ | ------------------------- |
+| `navigation-cached` (18 steps)    | 80x24, 120x40                                          | 60x20                     |
+| `filter-cached` (30 steps)        | 80x24, 120x40                                          | 60x20                     |
+| `help-cached` (21 steps)          | 80x24, 120x40                                          | 60x20                     |
+| `terminal-too-small-cached`       | 30x8 (then 80x24)                                      |                           |
+| `terminal-too-small-cached-dialogs` | 30x8 and back: dialogs behind the notice             |                           |
+| `terminal-too-small-cached-sizes` | 39x24, 100x9, 40x9, 39x9, 20x5, 28x24 (then 80x24)     |                           |
+| `help-cached-sizes`               | 100x30, 81x25, 80x14, 120x47, 200x60, 78x24, 79x50     |                           |
+| `filter-cached-sizes`             | 78x24, 80x14, 100x30, 120x14                           |                           |
+| `keys-cached`                     | 80x24                                                  |                           |
+
+**60x20 stays Node's** (the replay exits 70 under `VIS_PARITY_DECLINE`; with no decline switch the run goes to Node before
+anything is written): at 60 columns the header's title and the footer's hints wrap, which is slice 5's rule. The measurement
+is in the captures (`navigation-cached`, `filter-cached` and `help-cached` at 60x20) and is a flexbox shrink, noted here for that
+slice: the header row holds the badge ` VIS ` (5), the title text (1 + the title) and a growing box of the two column titles (8 and
+12); when their widths exceed the row (`columns - 4`) each shrinks in proportion to its own width, so at 60 columns the badge is 4 wide
+(its trailing space goes), the title gets 36.6 columns and wraps at its last word that fits, `Cache` and `Duration` shrink to 6.2 and 9.3
+and sit right aligned in their boxes, and the second row of the title starts at the title's own column. The footer wraps its hints
+(a flex row with a gap of 2) when `hints + summary + 4 > columns`, keeping the summary on the first row. Neither is ported. (Node against itself differs in the scrollback of `navigation-cached` and `help-cached` at 60x20, in the exit summary's wrapped
+`Took` line: a duration's width again, the known limit of the harness; the screens while the view is open are stable.)
+
+**The original four scenarios** (`navigation`, `filter`, `help`, `terminal-too-small`) cannot be replayed against a native
+binary: they run tasks (section 2). Their `compare --step` use is for the twins, whose step names are the originals' where the step
+exists on a cached run (`down-j`, `down-arrow`, `up-k`, `up-arrow`, `pin-1`, `pin-2`, `clear-pins`, `status-failed`, `text-open`,
+`text-typed`, `help`, `close-esc`, `too-small`, `resize-up`, ...). The steps of `navigation` from `split` on (the output panel, fullscreen,
+the `Esc` chain, scrolling the output) and the states with running or failed tasks (a failure's `R RETRY` hint, the red border, the
+parallel-slot panel) have no cached counterpart: they belong to slices 3 and 4 and were not compared.
+
+**What is native now.** On a fully cached run (the shapes slice 1 answers): the selection (`j`, `k`, the arrows, stopping at both ends),
+the pins (`1`, `2`, `0`, the `[1]`/`[2]` label), the status filter (`F`: all, failed, running, passed, with the yellow label in the
+summary), the text filter bar (`/`, text, `Backspace`, `Enter` and `Esc`, which drop the text), the help popup (`?`, its keys, `Esc`, `?`,
+`q` to the dialog) and the quit dialog (`q`, 200 ms debounce, 3 s countdown), the too-small notice and its resize. `r`, `R`, `Enter`, `Tab`
+and `i` are taken where Node takes them and do nothing until slices 4 and 6.
+
+**What changed in the entry check** (`fits` in `draw.rs`, `plan` in `mod.rs`): a terminal below 40x10 is accepted if the run would fit 80x24 (it
+shows the notice and waits to be grown; the colour queries go out when it is), a terminal that reports no size (0x0, which Node draws at 80x24)
+is not, and the other sizes need `rows >= max(14, tasks + 9)` (the help popup then has three rows of text, and the filter bar's two rows still
+leave every task a row), `columns >= hints + the widest summary + 4` (78 for the four-task fixture: the summary can carry `[running]`) and
+`columns >= longest id + 35` (the row with a pin label after the id), besides the title rule of slice 1. The summary's width is checked against
+the terminal's width at the start unless that terminal is below the minimum; a run that starts in a notice and is quit while narrower than
+its summary's lines prints them unwrapped, where Node wraps them at the width then (accepted, below).
+
+**Node quirks reproduced as they are** (section 12): the filter bar cannot take `q`, `?`, `r`, `R` (finding 2); `Enter` or `Esc` clears the
+bar's text (3); paging keys do nothing in the list (5); the two failure glyphs are not reached (cached runs only); several keys in one read are
+one input (7) and the handlers of one read all see the state the read started from (20); `Ctrl-K`, `Ctrl-Q` and `Alt-J` act as `k`, `q` and `j` (18);
+`Tab` types nothing and `Space` a space in the bar (22); the quit dialog is cancelled by any other press, `Left` and `F5` included; the popup
+opens at the top each time and keeps the keys it does not know from the list; `q` from the popup closes it and opens the dialog; with both
+open the popup is painted over the dialog (Node builds the dialog first); below the minimum size neither dialog is mounted, so an open one has no
+countdown and no handler behind the notice and is mounted anew (from 3, popup at the top) when the terminal grows (23).
+
+**Accepted differences.** The replies to the colour queries are swallowed, where Node probably takes them for input (finding 19); the exit
+summary is not wrapped to a terminal narrower than its lines at the end of the view (see above); a filter text wider than the panel is clipped,
+where Node would wrap the bar onto more rows (and its control characters, which ratatui does not draw, are left out); `Backspace` removes a
+character where Node removes a UTF-16 unit (half an emoji); the keys listed above do nothing yet; a resize into a layout the entry check declines
+draws a clipped frame, and a popup scrolled to its end and then enlarged is clamped where Node's scroll view keeps its offset (both slice 5). The
+input path does not port what Node's terminal modes are not asked for here: the kitty keyboard protocol (`CSI ... u`: dropped), bracketed paste
+(`CSI 200~` and its end are dropped, the payload is parsed as keys, not delivered whole) and the IME buffer (Node holds text above U+00FF for
+50 ms). Not a difference: 60x20 and every size the check declines go to Node.
+
+**Corrections to this document made by the captures.** The too-small text is one wrapped text, not two fixed lines (section 3.2); the
+colour queries are sent with the first dialog, so a view that starts too small writes them later (section 3.1); the text filter is two rows
+(a rule and the prompt) (section 3.2); the help popup is 30 lines with one wrapped, and its height rule and scrollbar are measured (section
+3.2); the keys of one read are one input and see one state, which slice 1 had as a deliberate per-key difference (section 4); `Tab`, `Ctrl` and `Alt` act
+as above (section 4).
+
+**Surprises worth knowing.**
+
+- The four scenarios the plan names could not be replayed as they are: they run tasks, so the plan's "replayed against the native binary" can only
+  be held to cached twins until slice 3.
+- A first draft of the help popup had its content 29 lines; the `Home`/`End` row wraps, and the wrapped line's start is the shrunk box's, not 24.
+- The harness' own timing hid the quirk at first: its pty driver can coalesce two quick writes into one read, and then two keys are one input.
+  The Rust pty tests sleep between keys they mean to be separate (`run_view_pty.rs`).
+- Node's palette query is a hook of `Dialog`, not of the app.
+
+**Cost** (macOS arm64 release build of this change against `origin/next` at `8e1a27b8`, built the same way): the binary grows by 33,088 bytes (15,657,280 to
+15,690,368); no new dependency. `ratatui` was linked already; the input parser and the help text are the code.
 
 ### First slice that lands with a visible pty diff
 
@@ -533,8 +675,8 @@ order is stable.
    from the code (section 3.2; `round(cols*2/7)` was the first guess and is wrong at five of eight widths); the same may hold for the vertical split, the dialog widths on narrow terminals (60x20 is
    captured for help only) and the duration-dependent title wrap. Mitigation: measure with more sizes before each
    layout slice; the harness makes one more size a one-line change.
-3. **Two behaviours Node has that a native reader would not**: multi-key reads as one input, and the 200 ms quit-dialog
-   debounce. The second is cheap to match; the first needs a decision.
+3. **Two behaviours Node has that a native reader would not**: multi-key reads as one input (with every handler of the read
+   seeing the same state), and the 200 ms quit-dialog debounce. Both are matched since slice 2 (section 4).
 4. **Signals while in raw mode and the alternate screen** (section 7): restore must run on every exit path. The spike has
    it for raw mode and the cursor; a missed `?1049l` leaves the user's shell on the wrong screen, which is worse than a
    wrong colour.
@@ -592,6 +734,20 @@ Each was seen in the captures (the scenario and step are given) unless it says "
     screen was entered (the prompt), so the rows above it, the user's earlier output, are cleared. (`ctrl-c-signal` raw bytes,
     `2.162 s`; the bytes are measured, the effect on a real terminal's scrollback is inferred, not observed.) The native view
     restores and does not erase.
+
+18. **Ctrl and Alt letters act as the letter.** The handlers compare the text of a press and never look at the flags: `Ctrl-K` moves
+    up, `Ctrl-Q` opens the quit dialog (and confirms it), `Alt-J` moves down (`keys-cached`). Only `Ctrl-C` is checked.
+19. **Replies to the colour queries probably reach the app as input** (source, not observed: the harness does not answer them):
+    the parser makes `Alt-]` and a text of the rest, which cancels the quit dialog and would be typed into the filter bar. The probe
+    reads the same chunks through a `data` listener beside the app's `readable` one, and puts what it did not recognise back with
+    `unshift` when no other `data` listener exists, so a key typed in the first 200 ms after the first dialog is drawn may be
+    delivered twice (`terminal-palette.ts`, `runQuery`; source only).
+20. **The keys of one read are handled against one stale state** (section 4): `j` and `Down` in one read move once, and the bar keeps
+    only the last of the edits typed in one read.
+21. **The help popup shows other lines than the top ones when its window is two rows or fewer** (80x13, not explained; section 3.2).
+22. **`Space` types a space into the filter bar and `Tab` types nothing**, and the text of one read (a paste) is typed whole.
+23. **Below the minimum size an open quit dialog neither counts down nor takes keys, and an open popup loses its scroll** (source: the app
+    returns the notice before it builds the dialogs): `q` at 30x8 does nothing visible and the dialog appears, from 3, when the terminal grows.
 
 ## 13. Binary and dependency implications
 
