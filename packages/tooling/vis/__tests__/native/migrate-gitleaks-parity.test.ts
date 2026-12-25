@@ -95,7 +95,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             const result = expectParity(workspace({ ".gitleaks.toml": "", "gitleaks.toml": "" }, { scripts: { scan: "gitleaks" } }), APPLY);
 
-            expect(result.stdout).toContain("--config gitleaks.toml");
+            expect(result.stdout).toContain("--rules-config gitleaks.toml");
         });
 
         it("keeps the ignore file and names it with its absolute path", () => {

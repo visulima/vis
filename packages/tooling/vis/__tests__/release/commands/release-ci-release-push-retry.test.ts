@@ -238,7 +238,7 @@ describe.skipIf(process.platform === "win32")("vis release ci release — the br
         const { errors } = await runRelease(work);
 
         expect(process.exitCode).toBe(1);
-        expect(errors.join("\n")).toContain("nothing was published");
+        expect(errors.join("\n")).toContain("this wave published nothing");
         expect(published).toStrictEqual([]);
         expect(git(remote, "rev-parse", "main")).toBe(concurrent);
         expect(remoteTags(remote)).toBe(tagsBefore);
