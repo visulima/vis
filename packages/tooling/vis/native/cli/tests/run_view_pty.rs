@@ -466,9 +466,8 @@ fn the_list_navigates_filters_pins_and_shows_the_help_through_a_real_terminal() 
     assert_restored(&run);
 }
 
-#[test]
-fn keys_of_one_read_are_one_input_and_a_key_sequence_cut_across_reads_is_one_key() {
-    let Some(workspace) = workspace("keys-reads", true) else { return };
+/// The keys of the test below, one step after the other.
+fn cut_reads_steps() -> Vec<Step> {
     let mut steps = vec![
         Step::wait("Completed"),
         // `jj` is the text `jj`: no key. A letter and an arrow in one write are two keys, but both see the state the read
@@ -504,12 +503,35 @@ fn keys_of_one_read_are_one_input_and_a_key_sequence_cut_across_reads_is_one_key
 
     steps.extend(quit_steps());
 
-    let Some(run) = view(&setup(&workspace), steps) else { return };
+    steps
+}
 
+#[test]
+fn keys_of_one_read_are_one_input_and_a_key_sequence_cut_across_reads_is_one_key() {
+    let Some(workspace) = workspace("keys-reads", true) else { return };
+    let mut attempt = view(&setup(&workspace), cut_reads_steps());
+
+    // The cut keys are written a few milliseconds apart, well inside the 20 ms a lone ESC waits. A machine that stalls the
+    // driver for longer between two writes (a loaded runner) turns the input into other keys, which is no failure of the
+    // view: such a run, and only such a run, is made again.
+    for _ in 0..2 {
+        if attempt.as_ref().is_some_and(|run| !run.splits_held()) {
+            attempt = view(&setup(&workspace), cut_reads_steps());
+        }
+    }
+
+    let Some(run) = attempt else { return };
+
+    assert!(run.splits_held(), "the driver was stalled on three runs in a row: {:?}", run.split_gaps_ms);
     assert_eq!(selected(&run, "jj"), "app:build");
     assert_eq!(selected(&run, "j and arrow"), "core:build", "both keys of the read are 'the row after the first'");
     assert!(!text(&run, "qq").contains("Exiting in"), "{}", text(&run, "qq"));
-    assert_eq!(selected(&run, "split arrow"), "core:build", "j, then the arrow up that came in three reads");
+    assert_eq!(
+        selected(&run, "split arrow"),
+        "core:build",
+        "j, then the arrow up that came in three reads (the gaps between them, in ms: {:?})",
+        run.split_gaps_ms
+    );
     assert!(row(&run, "bar", "/ ab").contains("│ / ab"));
     assert!(row(&run, "bar after arrow", "/ ab").contains("│ / ab"), "an arrow is not text");
     assert!(!text(&run, "bar closed").contains("/ ab"), "a lone Esc closes the bar");

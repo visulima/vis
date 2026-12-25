@@ -231,6 +231,7 @@ output = b""
 cursor_at = 0
 answered = 0
 master_open = True
+split_gaps = []
 deadline = time.time() + options.get("timeout", 40)
 timed_out = False
 snapshots = {}
@@ -297,9 +298,13 @@ for step in options["steps"]:
         os.write(master, unescape(step["send"]))
     if "send_split" in step:
         # Separate writes with a gap that is well inside the wait a lone ESC gets before it is the Esc key.
+        # What the parts really got between them is reported: a descheduled driver can take longer than the wait.
+        written = []
         for part in step["send_split"]:
+            written.append(time.monotonic())
             os.write(master, unescape(part))
             time.sleep(step.get("gap", 0.004))
+        split_gaps.extend(round((later - earlier) * 1000, 1) for earlier, later in zip(written, written[1:]))
     if "osc_reply" in step:
         data = replies(b"\x1b]10;?\x07\x1b]11;?\x07\x1b]4;5;?\x07")
         cut = step.get("osc_cut", 0)
@@ -375,6 +380,7 @@ print(
             "cursor_visible": term.cursor_visible,
             "title": term.title,
             "snapshots": snapshots,
+            "split_gaps_ms": split_gaps,
             "termios_restored": None if after is None else before == after,
             "termios_diff": [] if after is None else [[i, str(a), str(b)] for i, (a, b) in enumerate(zip(before, after)) if a != b],
             "stdout": open(stdout_file, "rb").read().decode("utf-8", "replace") if os.path.exists(stdout_file) else "",

@@ -27,6 +27,9 @@ pub struct Run {
     pub cursor_visible: bool,
     pub title: Option<String>,
     pub snapshots: std::collections::BTreeMap<String, serde_json::Value>,
+    /// The milliseconds between the writes of each part of a `send_split` step, as they happened.
+    #[serde(default)]
+    pub split_gaps_ms: Vec<f64>,
     /// Whether the settings are as the child found them; `None` where the terminal could not be read any more (the master
     /// was closed, and Linux then refuses to read the slave).
     pub termios_restored: Option<bool>,
@@ -160,6 +163,14 @@ pub fn run_driver(setup: &Setup, command: &[String], steps: Vec<Step>) -> Option
     );
 
     Some(run)
+}
+
+impl Run {
+    /// Whether every part of the split writes came inside the wait of a lone ESC (20 ms in `tty/input.rs`, with room to spare):
+    /// on a machine that stalled the driver for longer, the input was not the one the step names.
+    pub fn splits_held(&self) -> bool {
+        self.split_gaps_ms.iter().all(|gap| *gap < 15.0)
+    }
 }
 
 /// The terminal is as the child found it, back on the normal screen, and the alternate screen was left exactly once.
