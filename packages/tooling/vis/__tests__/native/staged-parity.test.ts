@@ -988,13 +988,16 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         });
 
         /** A `git` in front of the real one that fails for one subcommand, as a broken repository would, with the same words for both sides. */
-        const failing = (subcommand: string): Record<string, string> => {
+        const failing = (subcommand: string, afterwards = false): Record<string, string> => {
             const bin = join(harness.materialize("node", { keep: "" }), "bin");
+            const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+            // With `afterwards` the real command runs first: the failure it reports is one that came too late.
+            const report = `${afterwards ? `"${real}" "$@" >/dev/null 2>&1; ` : ""}echo "fatal: ${subcommand} is broken" >&2; exit 1`;
 
             mkdirSync(bin, { recursive: true });
             writeFileSync(
                 join(bin, "git"),
-                `#!/bin/sh\nskip=0; for a in "$@"; do if [ $skip = 1 ]; then skip=0; continue; fi; if [ "$a" = "${subcommand}" ]; then echo "fatal: ${subcommand} is broken" >&2; exit 1; fi; case "$a" in -c) skip=1;; -*) ;; *) break;; esac; done\nexec "${execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim()}" "$@"\n`,
+                `#!/bin/sh\nskip=0; for a in "$@"; do if [ $skip = 1 ]; then skip=0; continue; fi; if [ "$a" = "${subcommand}" ]; then ${report}; fi; case "$a" in -c) skip=1;; -*) ;; *) break;; esac; done\nexec "${real}" "$@"\n`,
             );
             chmodSync(join(bin, "git"), 0o755);
 
@@ -1008,6 +1011,28 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
             expect(native.status).toBe(1);
             expect(native.refs).not.toBe("");
+            expect(contentOf(native, "a.txt")).toBe("a\nb\nc\n");
+        });
+
+        it("puts the hunks back when the step that takes them out reports a failure after it did, as Node does", () => {
+            expect.hasAssertions();
+
+            const native = parity(partly, failing("checkout", true));
+
+            expect(native.status).toBe(1);
+            expect(native.refs).not.toBe("");
+            expect(contentOf(native, "a.txt")).toBe("a\nb\nc\n");
+        });
+
+        it.each([
+            ["without a backup (--no-stash)", [...QUIET, "--no-stash"]],
+            ["on a range", RANGE],
+        ])("hands a run that hides hunks %s to Node, which puts them back when the hide reports a failure after it did", (_name, args) => {
+            expect.hasAssertions();
+
+            const native = delegation({ ...partly, args }, failing("checkout", true));
+
+            expect(native.status).toBe(1);
             expect(contentOf(native, "a.txt")).toBe("a\nb\nc\n");
         });
 

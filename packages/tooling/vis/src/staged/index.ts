@@ -352,7 +352,11 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
                 renderer.warn({ message: hint });
             }
         } else if (!finalSuccess) {
-            // `prepare()` threw after it wrote the backup (the hiding of unstaged changes failed, say): no cleanup runs, but the backup is there.
+            // `prepare()` threw: no cleanup runs, but what it had already hidden is put back, and a backup it wrote is still there.
+            for (const message of await workflow.rescueAfterFailedPrepare()) {
+                renderer.error({ message });
+            }
+
             const hint = workflow.recoveryHint();
 
             if (hint) {

@@ -103,6 +103,9 @@ export class GitWorkflow {
     /** True once a warning about the task groups that could not be recorded was handed out. */
     private groupWarningGiven = false;
 
+    /** True from the moment `hideUnstagedChanges()` starts taking the hunks out of the files: it may fail with some of them already out. */
+    private hideInFlight = false;
+
     /** True once a `revert()` has begun writing. A cut-off rollback may already have put the unstaged deltas back. */
     private rollbackStarted = false;
 
@@ -304,10 +307,10 @@ export class GitWorkflow {
         const applyArguments: ReadonlyArray<string> = ["apply", "--whitespace=nowarn", "--recount", "--unidiff-zero"];
         const exact = exactPatch ?? patch;
 
-        // A rollback that was cut off may already have put the hidden hunks back with the rest of the working tree, and
-        // applying them again would duplicate them. They are there when the patch can be taken out again: the context
+        // A rollback that was cut off may already have put the hidden hunks back with the rest of the working tree, and a hide that
+        // failed may not have taken them out; applying them again would duplicate them. They are there when the patch can be taken out again: the context
         // lines make the check one of content, where a hunk of removed lines alone would be taken out of any file.
-        if (this.rollbackStarted) {
+        if (this.rollbackStarted || this.hideInFlight) {
             const alreadyThere = await git([...applyArguments, "--reverse", "--check"], { cwd: this.workTree, input: exact, lenient: true });
 
             if (alreadyThere.exitCode === 0) {
@@ -412,6 +415,31 @@ export class GitWorkflow {
     }
 
     /**
+     * What `runStaged` does when `prepare()` threw: the hunks it already hid, the files `--hide-all` stashed and the
+     * intent-to-add markers it took out are put back, so that no way out of a failed preparation leaves the user's edits
+     * anywhere but in their files (a backup, when there is one, stays and is pointed out). Returns what could not be put back.
+     */
+    public async rescueAfterFailedPrepare(): Promise<string[]> {
+        const problems: string[] = [];
+
+        try {
+            await this.restoreUnstagedChanges();
+        } catch (error) {
+            problems.push(error instanceof Error ? error.message : String(error));
+        }
+
+        try {
+            await this.popHideAll();
+        } catch {
+            problems.push(`The files \`--hide-all\` set aside are still in the stash entry ${this.hideAllStashSha ?? ""}; see git stash list.`);
+        }
+
+        await this.restoreIntentToAdd();
+
+        return problems;
+    }
+
+    /**
      * Puts back any hidden unstaged changes that are still hidden (on every way out, success included), pops the
      * hide-all stash (if any), then on success drops the backup; on failure it drops it
      * only if the repo is back at the state it holds. Otherwise the backup stays
@@ -436,8 +464,7 @@ export class GitWorkflow {
         // Always try to restore the hide-all stash, even on failure — the untracked files belong to the user, not to us.
         if (this.hideAllStashSha !== null) {
             try {
-                await popHideAllStash(this.workTree, this.hideAllStashSha);
-                this.hideAllPopped = true;
+                await this.popHideAll();
             } catch {
                 // Pop conflicts are possible when tasks added files that collide with restored untracked ones.
                 // Leave the stash in place so the user can reconcile by hand.
@@ -544,6 +571,16 @@ export class GitWorkflow {
         });
     }
 
+    /** Pops the hide-all stash, once. */
+    private async popHideAll(): Promise<void> {
+        if (this.hideAllStashSha === null || this.hideAllPopped) {
+            return;
+        }
+
+        await popHideAllStash(this.workTree, this.hideAllStashSha);
+        this.hideAllPopped = true;
+    }
+
     /** The files whose unstaged changes `hideUnstagedChanges()` takes out of the working tree. */
     private hideCandidates(): string[] {
         // `stagedFiles` holds absolute paths; `partiallyStaged` holds worktree-relative paths from `git status`.
@@ -605,16 +642,23 @@ export class GitWorkflow {
         }
 
         // capturePatch and checkoutPaths need `cwd = workTree` for worktree-relative paths to resolve correctly.
-        this.patch = await capturePatch(candidatesRelative, { cwd: this.workTree });
+        const patch = await capturePatch(candidatesRelative, { cwd: this.workTree });
 
-        if (this.patch === null) {
+        if (patch === null) {
             return;
         }
 
-        this.exactPatch = await capturePatch(candidatesRelative, { context: EXACT_PATCH_CONTEXT, cwd: this.workTree });
+        const exactPatch = await capturePatch(candidatesRelative, { context: EXACT_PATCH_CONTEXT, cwd: this.workTree });
+
+        // Only the checkout changes the files: a failure before it leaves nothing to put back.
+        this.patch = patch;
+        this.exactPatch = exactPatch;
         this.hiddenPaths = candidatesRelative;
+        this.hideInFlight = true;
 
         await checkoutPaths(candidatesRelative, { cwd: this.workTree });
+
+        this.hideInFlight = false;
     }
 
     private snapshotMergeState(): void {

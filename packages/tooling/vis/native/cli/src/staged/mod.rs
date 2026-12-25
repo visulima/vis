@@ -422,6 +422,8 @@ struct Run<'a> {
     patch_applied: bool,
     /// True once the index was refreshed after the tasks: from then on the tree differs from the backup on purpose.
     modifications_applied: bool,
+    /// True from the moment the hunks start being taken out of the files: that may fail with some of them already out.
+    hide_in_flight: bool,
     /// True once a rollback has begun writing: it may already have put the hidden hunks back with the rest.
     rollback_started: Cell<bool>,
     revert_applied: bool,
@@ -466,12 +468,15 @@ impl Run<'_> {
             return Ok(());
         }
 
-        self.patch = git::capture_patch(&self.git, &self.plan.hidden, 0)?;
+        let Some(patch) = git::capture_patch(&self.git, &self.plan.hidden, 0)? else { return Ok(()) };
+        let exact_patch = git::capture_patch(&self.git, &self.plan.hidden, git::EXACT_PATCH_CONTEXT)?;
 
-        if self.patch.is_some() {
-            self.exact_patch = git::capture_patch(&self.git, &self.plan.hidden, git::EXACT_PATCH_CONTEXT)?;
-            git::checkout_paths(&self.git, &self.plan.hidden)?;
-        }
+        // Only the checkout changes the files: a failure before it leaves nothing to put back.
+        self.patch = Some(patch);
+        self.exact_patch = exact_patch;
+        self.hide_in_flight = true;
+        git::checkout_paths(&self.git, &self.plan.hidden)?;
+        self.hide_in_flight = false;
 
         Ok(())
     }
@@ -490,9 +495,9 @@ impl Run<'_> {
         self.patch_applied = true;
 
         // A rollback that was cut off may already have put the hidden hunks back with the rest of the working tree, and
-        // applying them again would duplicate them. They are there when the patch can be taken out again: the context
+        // applying them again would duplicate them, and so would a hide that failed without taking them out. They are there when the patch can be taken out again: the context
         // lines make the check one of content, where a hunk of removed lines alone would be taken out of any file.
-        if self.rollback_started.get() {
+        if self.rollback_started.get() || self.hide_in_flight {
             let mut check = git::APPLY.to_vec();
 
             check.extend(["--reverse", "--check"]);
@@ -838,6 +843,7 @@ fn execute(plan: &Plan) -> i32 {
         restore_failure: None,
         patch_applied: false,
         modifications_applied: false,
+        hide_in_flight: false,
         rollback_started: Cell::new(false),
         revert_applied: false,
         warned: Cell::new(false),
@@ -925,12 +931,16 @@ fn execute(plan: &Plan) -> i32 {
         Ok(head.filter(|output| output.code == 0).map(|output| output.text()).unwrap_or_default())
     })();
 
-    // A run whose preparation failed has nothing to clean up, as in Node, where the failure ends it: the backup and its
-    // record stay, and the hint says where the backup is.
+    // A run whose preparation failed does no cleanup, as in Node, where the failure ends it: the backup and its record
+    // stay, and the hint says where the backup is. What it already hid is put back.
     let head_tree = match started {
         Ok(tree) => tree,
         Err(failure) => {
             run.renderer.error(&failure.message);
+
+            if let Err(problem) = run.restore_unstaged() {
+                run.renderer.error(&problem.message);
+            }
 
             if let Some(backup) = &run.backup {
                 run.renderer.warn(&git::describe_backup(backup));

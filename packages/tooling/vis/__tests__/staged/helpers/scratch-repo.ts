@@ -119,15 +119,18 @@ export class ScratchRepo {
 
     /**
      * Puts a `git` in front of the real one that fails, with `fatal: simulated failure`, when every word of `words` is one of
-     * its arguments (`["stash", "push"]` is a failing `git stash push`). Returns the `PATH` to run under.
+     * its arguments (`["stash", "push"]` is a failing `git stash push`). With `afterwards` the real command runs first, so the
+     * failure it reports is one that came too late. Returns the `PATH` to run under.
      */
-    public failingGit(words: string[]): string {
+    public failingGit(words: string[], options: { readonly afterwards?: boolean } = {}): string {
         const shim = join(this.scratch, "bin");
         const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
         const checks = words.map((word) => `found=0; for a in "$@"; do [ "$a" = "${word}" ] && found=1; done; [ $found = 1 ] || exec "${realGit}" "$@"`).join("\n");
 
         mkdirSync(shim, { recursive: true });
-        writeFileSync(join(shim, "git"), `#!/bin/sh\n${checks}\necho "fatal: simulated failure" >&2\nexit 128\n`);
+        const run = options.afterwards === true ? `"${realGit}" "$@" >/dev/null 2>&1\n` : "";
+
+        writeFileSync(join(shim, "git"), `#!/bin/sh\n${checks}\n${run}echo "fatal: simulated failure" >&2\nexit 128\n`);
         chmodSync(join(shim, "git"), 0o755);
 
         return `${shim}:${process.env["PATH"] ?? ""}`;
