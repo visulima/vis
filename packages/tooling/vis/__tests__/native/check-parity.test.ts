@@ -758,11 +758,13 @@ const NO_SECURITY = ["--no-security"];
         const files = workspace();
         const bare = harness.materialize("native", files);
         const configured = harness.materialize("native", { ...files, "vis.config.ts": "export default {};\n" });
-        const environment_ = (): Record<string, string> => ({ ...Harness.environment({ ...environment(), VIS_PARITY_DECLINE: "1" }, false), VIS_NATIVE_BIN: binary as string });
+        const terminalEnvironment = (): Record<string, string> => {
+            return { ...Harness.environment({ ...environment(), VIS_PARITY_DECLINE: "1" }, false), VIS_NATIVE_BIN: binary as string };
+        };
         const args = [binary as string, "check", ...NO_SECURITY, "--format", "minimal"];
 
-        const withoutConfig = runWithTerminalStdin(args, bare, environment_());
-        const withConfig = runWithTerminalStdin(args, configured, environment_());
+        const withoutConfig = runWithTerminalStdin(args, bare, terminalEnvironment());
+        const withConfig = runWithTerminalStdin(args, configured, terminalEnvironment());
 
         expect(withoutConfig.status).toBe(70);
         expect(withoutConfig.stdout).toBe("");

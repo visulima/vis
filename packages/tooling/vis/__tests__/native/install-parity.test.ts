@@ -568,14 +568,18 @@ describe.skipIf(!ready)("vis install: native vs Node", () => {
             expect(native).toStrictEqual({ ...node, stderr: node.stderr.replace(FIRST_RUN_WARNING, "") });
         };
 
-        const handedOver = (native: Run): void => {
-            expect(native.stdout).toContain(marker);
+        const ranNoManager = (native: Run): void => {
             expect(native.stdout).not.toMatch(PACKAGE_MANAGER_LINE);
             expect(native.stdout).not.toMatch(COREPACK_LINE);
         };
 
+        const handedOver = (native: Run): void => {
+            expect(native.stdout).toContain(marker);
+            ranNoManager(native);
+        };
+
         it.each(PARITY_CASES.map((parity) => [`${parity.fixture}: ${parity.label ?? `vis ${parity.args.join(" ")}`}`, parity] as const))("%s", (_label: string, parity: ParityCase) => {
-            expect.assertions(4);
+            expect.assertions(5);
 
             const setup = project(parity.fixture, parity.files);
 
@@ -585,17 +589,19 @@ describe.skipIf(!ready)("vis install: native vs Node", () => {
 
             const node = runNode(setup, offline(parity.args), parity.env, false);
             const native = runNative(setup, offline(parity.args), parity.env, false);
+            const nodeOnly = NODE_ONLY_OUTPUT.some((text) => node.stderr.includes(text));
 
-            if (NODE_ONLY_OUTPUT.some((text) => node.stderr.includes(text))) {
-                handedOver(native);
-                expect(node.stdout).toMatch(parity.corepack === "used" ? COREPACK_LINE : PACKAGE_MANAGER_LINE);
+            // The binary hands over exactly where Node printed text of its own, and anywhere else Node prints no security summary.
+            expect(native.stdout.includes(marker)).toBe(nodeOnly);
+            expect(nodeOnly || !node.stderr.includes("security.policies")).toBe(true);
 
-                return;
+            if (nodeOnly) {
+                ranNoManager(native);
+            } else {
+                answered(native, node);
             }
 
-            answered(native, node);
             expect(node.stdout).toMatch(parity.corepack === "used" ? COREPACK_LINE : PACKAGE_MANAGER_LINE);
-            expect(node.stderr).not.toContain("security.policies");
         });
 
         // Where Node finds no monorepo root it loads no config and runs no plugin, so outside CI it prints what it prints in CI.
@@ -710,7 +716,7 @@ describe.skipIf(!ready)("vis install: native vs Node", () => {
                 const node = runWithTerminalStdin([process.execPath, nodeEntry, ...offline(["install"])], single.cwd, withoutUnset(environment(single, {}, false)));
 
                 expect(answer.stdout).not.toContain(marker);
-                expect({ ...answer, stdout: normalize(answer.stdout), stderr: normalize(answer.stderr) }).toStrictEqual({ ...node, stdout: normalize(node.stdout), stderr: normalize(node.stderr) });
+                expect({ ...answer, stderr: normalize(answer.stderr), stdout: normalize(answer.stdout) }).toStrictEqual({ ...node, stderr: normalize(node.stderr), stdout: normalize(node.stdout) });
             });
         });
     });

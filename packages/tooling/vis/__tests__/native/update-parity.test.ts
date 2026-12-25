@@ -669,6 +669,17 @@ describe.skipIf(!ready)("vis update --dry-run --no-catalog: native vs Node", () 
      */
     describe("outside CI", () => {
         const handedOver = (run: Run): boolean => run.stdout.includes(marker);
+
+        // A hand-over runs the stub `node` (which exits with 99) before any manager command: only the version may have been asked.
+        const handsOverToNode = (run: Run): void => {
+            expect(run.log).toMatch(VERSION_ONLY);
+            expect(run.status).toBe(99);
+        };
+
+        const answersAsNode = (native: Run, node: Run, [nativeFiles, nodeFiles]: [string[], string[]]): void => {
+            expect(native).toStrictEqual({ ...node, stderr: node.stderr.replace(FIRST_RUN_WARNING, "") });
+            expect(nativeFiles).toStrictEqual(nodeFiles);
+        };
         const cases = [...PARITY_CASES, ...REFUSAL_CASES, ...ROLLBACK_CASES.filter((rollback) => rollback.locked === undefined)].flatMap((parity) => {
             const alias = { ...parity, args: parity.args.map((argument, index) => (index === 0 && argument === "update" ? "up" : argument)), label: `${parity.label ?? `vis ${parity.args.join(" ")}`} (up)` };
 
@@ -676,7 +687,7 @@ describe.skipIf(!ready)("vis update --dry-run --no-catalog: native vs Node", () 
         });
 
         it.each(cases.map((parity) => [`${parity.fixture}: ${parity.label ?? `vis ${parity.args.join(" ")}`}`, parity] as const))("%s", (_label: string, parity: ParityCase) => {
-            expect.assertions(3);
+            expect.assertions(4);
 
             // A rollback leaves a cache directory behind: each run gets a project of its own, and the files are compared too.
             const apart = parity.args.includes("--rollback");
@@ -687,28 +698,22 @@ describe.skipIf(!ready)("vis update --dry-run --no-catalog: native vs Node", () 
             const native = runNative(nativeSide, parity.args, parity.env, false);
             const inCi = runNative(ciSide, parity.args, parity.env, true);
 
-            if (NODE_ONLY_OUTPUT.some((text) => node.stderr.includes(text))) {
-                expect(handedOver(native)).toBe(true);
-                expect(native.log).toMatch(VERSION_ONLY);
-                expect(parity.args[0]).toBe("update");
-
-                return;
-            }
+            const nodeOnly = NODE_ONLY_OUTPUT.some((text) => node.stderr.includes(text));
+            const handed = handedOver(native);
 
             // Where Node has no text of its own the binary decides as it does in CI: it never answers what it hands over in CI, and hands over
             // more only where the case sets a variable (the colour of a run with no `CI` is read from more of them, and the binary answers
-            // only where no colour is on).
-            expect(handedOver(native) ? handedOver(inCi) || parity.env !== undefined : !handedOver(inCi)).toBe(true);
+            // only where no colour is on). Where Node printed text of its own, the binary hands over, and only for the typed `update`.
+            const decidesAsInCi = handed ? handedOver(inCi) || parity.env !== undefined : !handedOver(inCi);
 
-            if (handedOver(native)) {
-                expect(native.log).toMatch(VERSION_ONLY);
-                expect(true).toBe(true);
+            expect(nodeOnly ? handed : decidesAsInCi).toBe(true);
+            expect(!nodeOnly || parity.args[0] === "update").toBe(true);
 
-                return;
+            if (handed) {
+                handsOverToNode(native);
+            } else {
+                answersAsNode(native, node, apart ? [projectFiles(nativeSide), projectFiles(nodeSide)] : [[], []]);
             }
-
-            expect(native).toStrictEqual({ ...node, stderr: node.stderr.replace(FIRST_RUN_WARNING, "") });
-            expect(apart ? projectFiles(nativeSide) : []).toStrictEqual(apart ? projectFiles(nodeSide) : []);
         });
 
         it.each(ROOTS)("%s: answers `vis up` where it hands `vis update` to Node", (fixture: string) => {

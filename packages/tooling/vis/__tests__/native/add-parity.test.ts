@@ -565,6 +565,12 @@ describe.skipIf(!ready)("vis add: native vs Node", () => {
             expect(native.log).toBe("");
         };
 
+        // The stub `node` that stands in for the hand-over exits with 99.
+        const handedOverWithStatus = (native: Run): void => {
+            expect(native.log).toBe("");
+            expect(native.status).toBe(99);
+        };
+
         it.each(PARITY_CASES.map((parity) => [`${parity.fixture}: ${parity.label ?? `vis ${parity.args.join(" ")}`}`, parity] as const))("%s", (_label: string, parity: ParityCase) => {
             expect.assertions(3);
 
@@ -673,13 +679,10 @@ describe.skipIf(!ready)("vis add: native vs Node", () => {
             expect(node.log).toMatch(/^pnpm:/m);
 
             if (native.stdout.includes(marker)) {
-                expect(native.log).toBe("");
-                expect(native.status).toBe(99);
-
-                return;
+                handedOverWithStatus(native);
+            } else {
+                answered(native, node);
             }
-
-            answered(native, node);
         });
 
         // A terminal on stdin: Node never asks where it finds no root, so the binary answers there.
