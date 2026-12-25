@@ -176,7 +176,10 @@ pub(crate) fn has_vis_config(cwd: &Path) -> bool {
 /// names it holds, so a `.json` config is no trigger. A link that leads nowhere and a directory of that name are listed
 /// too.
 fn node_ignored_config(cwd: &Path) -> Option<&'static str> {
-    NAMES.iter().copied().filter(|name| !name.ends_with(".json")).find(|name| cwd.join(name).symlink_metadata().is_ok())
+    // Node lists the directory and matches names exactly, which a stat of each name does not on a file system that folds case.
+    let listed: Vec<_> = fs::read_dir(cwd).ok()?.filter_map(|entry| Some(entry.ok()?.file_name())).collect();
+
+    NAMES.iter().copied().filter(|name| !name.ends_with(".json")).find(|name| listed.iter().any(|entry| entry == name))
 }
 
 /// What Node's config loader writes to stderr before the command where it finds no workspace root: `Some(None)` for a

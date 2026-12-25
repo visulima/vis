@@ -315,10 +315,49 @@ fn workspace_patterns(root: &Path) -> Option<Vec<String>> {
         .collect()
 }
 
-/// The text after the colon of a `packages` key line, for the bare, double-quoted and single-quoted spellings
+/// The text right after the colon of a `packages` key line, for the bare, double-quoted and single-quoted spellings
 /// (`packages:`, `"packages":`, `'packages':`), or `None` for any other line.
+fn packages_key_after_colon(trimmed: &str) -> Option<&str> {
+    ["packages:", "\"packages\":", "'packages':"].iter().find_map(|key| trimmed.strip_prefix(key))
+}
+
+/// [`packages_key_after_colon`] without the blanks around it.
 fn packages_key_rest(trimmed: &str) -> Option<&str> {
-    ["packages:", "\"packages\":", "'packages':"].iter().find_map(|key| trimmed.strip_prefix(key)).map(str::trim)
+    packages_key_after_colon(trimmed).map(str::trim)
+}
+
+/// A line that names the `packages` key in a spelling the parser reads but [`packages_key_rest`] does not: blanks before the
+/// colon (`packages :`).
+fn is_spaced_packages_key(trimmed: &str) -> bool {
+    ["packages", "\"packages\"", "'packages'"].iter().any(|key| {
+        trimmed
+            .strip_prefix(key)
+            .is_some_and(|rest| rest.starts_with([' ', '\t']) && rest.trim_start().starts_with(':'))
+    })
+}
+
+/// Whether every line of `text` is a top-level `key: value`, a comment or a blank line, with no key twice and no tab: the
+/// file shapes in which the parser reads a `packages` line the way the line scanner does. Anything else (a nested or
+/// continued value, a list, a document marker, a repeated key) may be a parse error, where Node reads no patterns at all.
+fn is_flat_mapping(text: &str) -> bool {
+    let mut keys = HashSet::new();
+
+    text.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line)).all(|line| {
+        if line.contains('\t') {
+            return false;
+        }
+
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            return true;
+        }
+
+        let Some((key, _)) = line.split_once(':') else { return false };
+
+        !line.starts_with(char::is_whitespace)
+            && !key.is_empty()
+            && !key.starts_with(['-', '?', '&', '*', '!', '|', '>', '%', '@'])
+            && keys.insert(key.trim_end().to_owned())
+    })
 }
 
 /// Whether a `packages` key carries its value on the same line (`packages: ["a/*"]`). [`yaml_packages`] does not read
@@ -362,14 +401,21 @@ pub(crate) fn yaml_packages(text: &str) -> Vec<String> {
 /// scalar the parser would not return as the string it was written as, an indented or repeated `packages` key, a key with
 /// anything else after it), and the caller hands the command to Node.
 pub(crate) fn yaml_packages_as_parsed(text: &str) -> Option<Vec<String>> {
-    let mut keys = text.split('\n').filter(|line| packages_key_rest(line.trim()).is_some());
+    let mut keys =
+        text.split('\n').filter(|line| packages_key_rest(line.trim()).is_some() || is_spaced_packages_key(line.trim()));
     let Some(key) = keys.next() else { return Some(Vec::new()) };
 
-    if keys.next().is_some() {
+    if keys.next().is_some() || is_spaced_packages_key(key.trim()) {
         return None;
     }
 
-    let rest = packages_key_rest(key.trim())?;
+    // Below another key (or under an indent) the parser reads the key as that key's, not as the top-level one.
+    if key.starts_with([' ', '\t']) {
+        return None;
+    }
+
+    let after_colon = packages_key_after_colon(key.trim())?;
+    let rest = after_colon.trim();
 
     // The line scanner does not see the block list below a comment after the colon, which the parser reads.
     if rest.starts_with('#') {
@@ -380,8 +426,8 @@ pub(crate) fn yaml_packages_as_parsed(text: &str) -> Option<Vec<String>> {
         return Some(yaml_packages(text));
     }
 
-    // A flow list is read where the key stands at the margin; below another key it is that key's value.
-    if key.starts_with([' ', '\t']) {
+    // `packages:[a]` is one plain string to the parser, and a flow list only where a blank follows the colon.
+    if !after_colon.starts_with([' ', '\t']) || !is_flat_mapping(text) {
         return None;
     }
 
@@ -707,6 +753,7 @@ mod tests {
         assert_eq!(yaml_packages_as_parsed("packages: [\"a/*\"]\r\nother: 1\r\n"), strings(&["a/*"]));
         assert_eq!(yaml_packages_as_parsed("\"packages\": [a]\n"), strings(&["a"]));
         assert_eq!(yaml_packages_as_parsed("packages: []\n"), strings(&[]));
+        assert_eq!(yaml_packages_as_parsed("# all\nname: x\n\npackages: [a/*]\n"), strings(&["a/*"]));
         assert_eq!(yaml_packages_as_parsed("name: x\n"), strings(&[]));
         assert_eq!(yaml_packages_as_parsed("packages:\n  - a/*\n  - b\n"), strings(&["a/*", "b"]));
     }
@@ -737,6 +784,15 @@ mod tests {
             "  packages: [a]\n",
             "packages: [a]\npackages:\n  - b\n",
             "packages: # block below\n  - a/*\n",
+            "packages:[a/*]\n",
+            "\"packages\":[a/*]\n",
+            "packages : [a/*]\n",
+            "packages :\n  - a/*\n",
+            "packages: [a/*]\nfoo: 1\nfoo: 2\n",
+            "packages: [a/*]\n  - b\n",
+            "packages: [a/*]\ncatalog:\n  react: 1\n",
+            "packages: [a/*]\n\tfoo: 1\n",
+            "catalog:\n  packages:\n    - a/*\n",
         ] {
             assert_eq!(yaml_packages_as_parsed(text), None, "{text:?}");
         }
