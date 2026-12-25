@@ -145,6 +145,15 @@ mod signals {
     }
 }
 
+/// An error once a thread of the run has panicked and the terminal was given back.
+fn gone() -> io::Result<()> {
+    if restore::panicked() {
+        return Err(io::Error::other("a thread of the run panicked"));
+    }
+
+    Ok(())
+}
+
 /// What happened while waiting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -162,6 +171,8 @@ pub struct Screen {
     reader: Reader,
     #[cfg(unix)]
     signals: Option<signals::Watch>,
+    /// A descriptor the owner of the screen wakes the wait through (see [`Screen::wake_on`]).
+    extra_wake: Option<i32>,
     // Last: the session is dropped after the terminal, so raw mode is undone and the cursor shown at the very end.
     session: Session,
 }
@@ -203,16 +214,25 @@ impl Screen {
             reader: Reader::stdin(),
             #[cfg(unix)]
             signals: signals::Watch::install(),
+            extra_wake: None,
             session,
         })
     }
 
     /// Asks the terminal for its colours (the answers come back as input and are swallowed).
     pub fn ask_colours(&mut self) -> io::Result<()> {
+        let _drawing = restore::drawing()?;
+
         let writer = self.terminal.backend_mut().writer();
 
         write_all_retrying(writer, colour_queries().as_bytes())?;
         writer.flush()
+    }
+
+    /// Makes the wait return (with no event) when `fd` becomes readable: how another thread says something happened. The
+    /// descriptor stays the caller's; it must outlive the screen.
+    pub fn wake_on(&mut self, fd: i32) {
+        self.extra_wake = Some(fd);
     }
 
     pub fn size(&self) -> io::Result<Size> {
@@ -221,11 +241,15 @@ impl Screen {
 
     /// Draws one frame: only the cells that changed since the last one are written, in one synchronised block.
     pub fn draw(&mut self, paint: impl FnOnce(&mut Frame)) -> io::Result<()> {
+        let _drawing = restore::drawing()?;
+
         self.terminal.draw(paint).map(|_| ())
     }
 
     /// Forgets what is on the screen and draws the next frame in full.
     pub fn clear(&mut self) -> io::Result<()> {
+        let _drawing = restore::drawing()?;
+
         self.terminal.clear()
     }
 
@@ -241,7 +265,7 @@ impl Screen {
             #[cfg(not(unix))]
             let wake_fd = None;
 
-            self.reader.wait(timeout, wake_fd, &mut keys)
+            self.reader.wait(timeout, [wake_fd, self.extra_wake], &mut keys)
         };
 
         #[cfg(unix)]
@@ -268,6 +292,13 @@ impl Screen {
     /// Leaves the alternate screen the way Node's renderer does and gives the terminal back: raw mode off, cursor shown.
     /// What the caller writes next goes to the normal screen, in cooked mode (`\n` returns the carriage).
     pub fn leave(mut self) -> io::Result<()> {
+        // A thread of the run panicked: the terminal was given back by the hook, and writing to it again would undo that.
+        if let Err(error) = gone() {
+            drop(self);
+
+            return Err(error);
+        }
+
         let height = self.size().map_or(24, |size| size.height);
         let mut tail = String::from("\x1b[?25h");
 

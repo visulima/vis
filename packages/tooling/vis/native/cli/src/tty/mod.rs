@@ -29,6 +29,8 @@
 
 mod ansi;
 mod backend;
+#[cfg(unix)]
+pub mod children;
 mod confirm;
 mod input;
 mod restore;
@@ -40,7 +42,7 @@ use std::io::{self, IsTerminal, Write};
 pub use ansi::AnsiBackend;
 pub use confirm::{confirm, parse_answer, Answer};
 pub use input::{Key, Name};
-pub use restore::Session;
+pub use restore::{with_signals_blocked, Session};
 pub use screen::{Event, Screen};
 pub use spinner::Spinner;
 

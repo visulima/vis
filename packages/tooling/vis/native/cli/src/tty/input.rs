@@ -655,10 +655,11 @@ impl Reader {
         Reader { fd: 0, decoder: Decoder::default() }
     }
 
-    /// Waits up to `timeout` (`None`: until something happens) for input and decodes what arrives into `keys`. `wake` is
-    /// a descriptor that signal handlers write to: when it becomes readable the wait ends with [`Wake::Interrupted`].
+    /// Waits up to `timeout` (`None`: until something happens) for input and decodes what arrives into `keys`. `wake` are
+    /// descriptors that signal handlers (and the thread that runs the tasks) write to: when one becomes readable the wait ends
+    /// with [`Wake::Interrupted`].
     #[cfg(unix)]
-    pub fn wait(&mut self, timeout: Option<Duration>, wake: Option<i32>, keys: &mut Vec<Key>) -> Wake {
+    pub fn wait(&mut self, timeout: Option<Duration>, wake: [Option<i32>; 2], keys: &mut Vec<Key>) -> Wake {
         // A lone `ESC` is the `Esc` key unless the rest of its sequence arrives at once, and a sequence left open is dropped:
         // the decoder's own limit and the caller's are separate deadlines.
         let now = Instant::now();
@@ -678,11 +679,12 @@ impl Reader {
             });
             let mut polls = [
                 libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 },
-                libc::pollfd { fd: wake.unwrap_or(-1), events: libc::POLLIN, revents: 0 },
+                libc::pollfd { fd: wake[0].unwrap_or(-1), events: libc::POLLIN, revents: 0 },
+                libc::pollfd { fd: wake[1].unwrap_or(-1), events: libc::POLLIN, revents: 0 },
             ];
 
-            // SAFETY: two valid `pollfd`s (a negative descriptor is ignored by `poll`).
-            let ready = unsafe { libc::poll(polls.as_mut_ptr(), 2, millis) };
+            // SAFETY: three valid `pollfd`s (a negative descriptor is ignored by `poll`).
+            let ready = unsafe { libc::poll(polls.as_mut_ptr(), 3, millis) };
 
             if ready < 0 {
                 return if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
@@ -692,7 +694,7 @@ impl Reader {
                 };
             }
 
-            if polls[1].revents & libc::POLLIN != 0 {
+            if (polls[1].revents | polls[2].revents) & libc::POLLIN != 0 {
                 return Wake::Interrupted;
             }
 
@@ -738,7 +740,7 @@ impl Reader {
 
     /// Windows has no live view yet: its input is always "closed".
     #[cfg(not(unix))]
-    pub fn wait(&mut self, _timeout: Option<Duration>, _wake: Option<i32>, _keys: &mut Vec<Key>) -> Wake {
+    pub fn wait(&mut self, _timeout: Option<Duration>, _wake: [Option<i32>; 2], _keys: &mut Vec<Key>) -> Wake {
         Wake::Closed
     }
 }

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use pty::{assert_restored, run_driver, Run, Setup, Step};
+use pty::{assert_restored, group_alive, run_driver, Run, Setup, Step};
 
 /// The example binary: Cargo builds it with `cargo test`, but not for `cargo test --test screen_pty` alone.
 fn example() -> PathBuf {
@@ -362,4 +362,126 @@ fn replies_to_the_colour_queries_do_not_swallow_the_keys_around_them() {
 
     assert_eq!(run.status, 0, "{:?}", run.terminal);
     assert_restored(&run);
+}
+
+// ---------------------------------------------------------------------------------------------- the tasks of a view
+
+/// The pid a task wrote to `file`, once it has.
+fn pid_of(file: &Path) -> Option<i32> {
+    for _ in 0..100 {
+        if let Some(pid) = std::fs::read_to_string(file).ok().and_then(|text| text.trim().parse().ok()) {
+            return Some(pid);
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    None
+}
+
+/// Waits (up to `seconds`) for the group of `pid` to be gone.
+fn group_gone(pid: i32, seconds: u64) -> bool {
+    for _ in 0..seconds * 20 {
+        if !group_alive(pid) {
+            return true;
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    false
+}
+
+fn child_setup(file: &Path, trap: bool) -> Setup {
+    let mut setup = Setup::default();
+
+    setup.env.push(("TTY_CHILD_FILE".to_owned(), file.to_string_lossy().into_owned()));
+
+    if trap {
+        setup.env.push(("TTY_CHILD_TRAP".to_owned(), "1".to_owned()));
+    }
+
+    setup
+}
+
+fn child_file(tag: &str) -> PathBuf {
+    let file = std::env::temp_dir().join(format!("vis-screen-child-{}-{tag}", std::process::id()));
+
+    let _ = std::fs::remove_file(&file);
+
+    file
+}
+
+#[test]
+fn every_signal_and_a_panic_stop_the_task_groups_of_the_view_before_the_process_ends() {
+    for (name, expected) in [("INT", 1), ("TERM", 1), ("HUP", SIGHUP), ("QUIT", SIGQUIT)] {
+        let file = child_file(name);
+        let steps = vec![Step::wait("ready"), Step::sleep(0.5), Step::signal(name)];
+        let Some(run) = screen("child", &child_setup(&file, false), steps) else { return };
+
+        assert_eq!(run.status, expected, "{name}");
+        assert_restored(&run);
+
+        let pid = pid_of(&file).unwrap_or_else(|| panic!("{name}: the task never started"));
+
+        assert!(group_gone(pid, 3), "{name}: the task's group {pid} is still alive");
+    }
+
+    let file = child_file("panic");
+    let Some(run) = screen("child-panic", &child_setup(&file, false), vec![]) else { return };
+
+    assert_eq!(run.status, 101);
+    assert_restored(&run);
+
+    let pid = pid_of(&file).expect("the task started");
+
+    assert!(group_gone(pid, 3), "the task's group {pid} is still alive after a panic");
+}
+
+#[test]
+fn a_task_that_ignores_sigterm_is_killed_after_the_grace_period_and_the_exit_is_not_held_longer() {
+    let file = child_file("trap");
+    let began = std::time::Instant::now();
+    let steps = vec![Step::wait("ready"), Step::sleep(0.5), Step::signal("TERM")];
+    let Some(run) = screen("child", &child_setup(&file, true), steps) else { return };
+
+    assert_eq!(run.status, 1);
+    assert_restored(&run);
+
+    let pid = pid_of(&file).expect("the task started");
+
+    assert!(group_gone(pid, 1), "SIGKILL has come by the time the process ended");
+    assert!(began.elapsed() < std::time::Duration::from_secs(15), "{:?}", began.elapsed());
+}
+
+#[test]
+fn a_second_signal_while_the_first_is_handled_does_not_cut_the_sweep_short() {
+    let file = child_file("twice");
+    // Both at once, as a launcher that passes on a signal and the terminal's own copy do.
+    let steps = vec![Step::wait("ready"), Step::sleep(0.5), Step::signal("TERM"), Step::signal("INT")];
+    let Some(run) = screen("child", &child_setup(&file, true), steps) else { return };
+
+    assert_eq!(run.status, 1);
+    assert_restored(&run);
+
+    let pid = pid_of(&file).expect("the task started");
+
+    assert!(group_gone(pid, 1), "the task that ignores SIGTERM was killed before the process ended");
+}
+
+#[test]
+fn a_panic_on_another_thread_gives_the_terminal_back_ends_the_process_and_stops_the_drawing() {
+    let Some(run) = screen("panic-elsewhere", &Setup::default(), vec![Step::sleep(1.0)]) else { return };
+
+    assert_eq!(run.status, 101, "{:?}", run.terminal);
+    assert!(run.main.iter().any(|line| line.contains("elsewhere panic")), "{:?}", run.main);
+    assert_restored(&run);
+
+    let left = run.terminal.rfind("\x1b[?1049l").unwrap();
+
+    assert!(
+        !run.terminal[left..].contains("\x1b[?2026h"),
+        "no frame is drawn after the terminal was given back: {:?}",
+        &run.terminal[left..]
+    );
 }

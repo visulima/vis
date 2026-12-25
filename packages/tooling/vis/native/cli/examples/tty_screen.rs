@@ -7,6 +7,10 @@
 //! tty_screen hang    like `quit`, but keys do nothing: only a signal, a hang-up or a resize does anything
 //! tty_screen panic   draws once, then panics
 //! tty_screen spin    draws as fast as it can, a different frame each time, until a signal ends it
+//! tty_screen panic-elsewhere  draws as fast as it can while another thread panics after a moment: the process must end
+//! tty_screen child   like `hang`, with a task of its own in a session of its own (its pid is written to `$TTY_CHILD_FILE`,
+//!                    it ignores SIGTERM when `$TTY_CHILD_TRAP` is set) recorded in `children`: what the handlers must stop
+//! tty_screen child-panic  the same, then panics
 //! ```
 
 #[path = "../src/tty/mod.rs"]
@@ -30,6 +34,41 @@ fn draw(screen: &mut Screen, last_key: &str) -> std::io::Result<()> {
     })
 }
 
+/// A task as the live view starts one: a shell that leads a session of its own, whose group is recorded for the handlers.
+fn start_child() {
+    use std::os::unix::process::CommandExt;
+
+    let file = std::env::var("TTY_CHILD_FILE").unwrap_or_default();
+    let script = if std::env::var_os("TTY_CHILD_TRAP").is_some() {
+        "trap '' TERM; echo $$ > \"$0\"; sleep 300 & while :; do sleep 1; done"
+    } else {
+        "echo $$ > \"$0\"; sleep 300 & sleep 300 & wait"
+    };
+    let mut command = std::process::Command::new("/bin/sh");
+
+    command.args(["-c", script, &file]);
+    command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+
+    // SAFETY: `setsid` between fork and exec, as a pty child does.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+
+            Ok(())
+        });
+    }
+
+    let child = command.spawn().expect("the task starts");
+
+    assert!(tty::children::register(child.id()));
+
+    // The waiter thread of a task: it reaps the task when it ends.
+    std::thread::spawn(move || {
+        let mut child = child;
+        let _ = child.wait();
+    });
+}
+
 fn main() -> ExitCode {
     let mode = std::env::args().nth(1).unwrap_or_default();
     let Ok(mut screen) = Screen::enter(Some("screen-example"), true) else { return ExitCode::from(3) };
@@ -42,6 +81,36 @@ fn main() -> ExitCode {
 
     if mode == "panic" {
         panic!("screen panic");
+    }
+
+    if mode.starts_with("child") {
+        start_child();
+
+        if mode == "child-panic" {
+            // Long enough for the shell to write its pid down.
+            std::thread::sleep(std::time::Duration::from_millis(400));
+
+            panic!("screen panic");
+        }
+    }
+
+    if mode == "panic-elsewhere" {
+        std::thread::Builder::new()
+            .name("vis-run-elsewhere".to_owned())
+            .spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+
+                panic!("elsewhere panic");
+            })
+            .expect("a thread");
+
+        let mut count = 0_u64;
+
+        loop {
+            let _ = draw(&mut screen, &count.to_string());
+
+            count = count.wrapping_add(1);
+        }
     }
 
     if mode == "spin" {
@@ -57,7 +126,11 @@ fn main() -> ExitCode {
     'wait: loop {
         for event in screen.wait(None) {
             match event {
-                Event::Key(key) if mode != "hang" && (key.is_ctrl_c() || key.input == "q") => break 'wait,
+                Event::Key(key)
+                    if mode != "hang" && !mode.starts_with("child") && (key.is_ctrl_c() || key.input == "q") =>
+                {
+                    break 'wait
+                }
                 Event::Closed => break 'wait,
                 Event::Resize => {
                     let _ = draw(&mut screen, &last_key);

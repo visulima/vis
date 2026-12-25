@@ -6,7 +6,8 @@
 //! - **Panic hook**: the same undo, run *before* the panic message is printed, so the message is not drawn in raw mode
 //!   (where `\n` does not return the carriage), not on an alternate screen that is thrown away, and a `panic = "abort"`
 //!   build restores too.
-//! - **Signals**: a handler for SIGINT, SIGTERM, SIGHUP and SIGQUIT (unix), or a console control handler (Windows), that
+//! - **Signals**: a handler for SIGINT, SIGTERM, SIGHUP and SIGQUIT (unix; the handler first stops the task groups of
+//!   [`super::children`]), or a console control handler (Windows), that
 //!   undoes the same state, then lets the default action end the process, so the shell still sees "killed by SIGINT".
 //!   A session may ask for [`Session::exit_with_status_on_interrupt`]: SIGINT and SIGTERM then end the process with that
 //!   status instead (Node's handler of the live `run` view calls `process.exit(1)`).
@@ -39,6 +40,48 @@ const LEAVE_ALT_SCREEN: &[u8] = b"\x18\x1b[0m\x1b[?2026l\x1b[?1049l";
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static HOOK: Once = Once::new();
+/// A thread other than the session's panicked: the terminal was given back and the process is ending, so the thread that
+/// draws must not draw again.
+static PANICKED: AtomicBool = AtomicBool::new(false);
+/// The thread that entered the session (the one that draws).
+static OWNER: std::sync::Mutex<Option<std::thread::ThreadId>> = std::sync::Mutex::new(None);
+
+/// A frame is being written. The panic hook waits for it to end before it gives the terminal back, and a frame that has not
+/// begun by then is never written (see [`drawing`]).
+static DRAWING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the process is ending because a thread of the run panicked: nothing may be drawn or written to the terminal.
+pub fn panicked() -> bool {
+    PANICKED.load(Ordering::SeqCst)
+}
+
+/// Held while the screen is written to.
+pub struct DrawGuard;
+
+impl Drop for DrawGuard {
+    fn drop(&mut self) {
+        DRAWING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Says a write to the screen begins, unless a thread has panicked (then it must not). With the hook's wait for [`DRAWING`] this
+/// keeps a frame from being written after the terminal was given back: either the hook sees the frame under way and waits for it,
+/// or the frame sees the panic and is not written.
+pub fn drawing() -> io::Result<DrawGuard> {
+    DRAWING.store(true, Ordering::SeqCst);
+
+    if PANICKED.load(Ordering::SeqCst) {
+        DRAWING.store(false, Ordering::SeqCst);
+
+        return Err(io::Error::other("a thread of the run panicked"));
+    }
+
+    Ok(DrawGuard)
+}
+
+fn is_owner_thread() -> bool {
+    OWNER.try_lock().ok().and_then(|owner| *owner).is_none_or(|owner| owner == std::thread::current().id())
+}
 
 /// What a live widget changed on the terminal, and the undo for it.
 pub struct Session {
@@ -71,6 +114,12 @@ impl Session {
             }
         }
 
+        if let Ok(mut owner) = OWNER.lock() {
+            *owner = Some(std::thread::current().id());
+        }
+
+        PANICKED.store(false, Ordering::SeqCst);
+
         Ok(Session { raw })
     }
 
@@ -90,6 +139,10 @@ impl Drop for Session {
         platform::restore();
         platform::disarm();
         ACTIVE.store(false, Ordering::Release);
+
+        if let Ok(mut owner) = OWNER.lock() {
+            *owner = None;
+        }
     }
 }
 
@@ -99,11 +152,44 @@ fn install_panic_hook() {
         let previous = panic::take_hook();
 
         panic::set_hook(Box::new(move |info| {
-            if ACTIVE.load(Ordering::Acquire) {
+            let active = ACTIVE.load(Ordering::Acquire);
+            let elsewhere = active && !is_owner_thread();
+
+            if active {
+                // The tasks are told first (a terminal that has stopped reading must not hold that up), then what draws is told
+                // to stop, and the terminal is given back once they are gone.
+                #[cfg(unix)]
+                let sweep = super::children::terminate();
+
+                PANICKED.store(true, Ordering::SeqCst);
+
+                // A frame that is being written is let finish (a write of a few kilobytes, and no frame is begun after this).
+                for _ in 0..400 {
+                    if !DRAWING.load(Ordering::SeqCst) || is_owner_thread() {
+                        break;
+                    }
+
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+
+                #[cfg(unix)]
+                super::children::finish(&sweep);
+
                 platform::restore();
             }
 
             previous(info);
+
+            // A panic on another thread than the one that draws (the runtime that runs the tasks, a reader of a pty) would
+            // leave a view that goes on drawing on a terminal that was just given back, and the tasks stopped: end the process.
+            #[cfg(unix)]
+            if elsewhere {
+                // SAFETY: `_exit` does not return and runs no destructors; the message has been written.
+                unsafe { libc::_exit(101) };
+            }
+
+            #[cfg(not(unix))]
+            let _ = elsewhere;
         }));
     });
 }
@@ -184,6 +270,8 @@ mod platform {
     static ALT: AtomicBool = AtomicBool::new(false);
     /// The status SIGINT and SIGTERM end the process with, or a negative number for "the signal's own".
     static INTERRUPT_STATUS: AtomicI32 = AtomicI32::new(-1);
+    /// A handler is running: the first signal does the restore and the sweep, a later one only waits for the end.
+    static HANDLING: AtomicBool = AtomicBool::new(false);
 
     pub fn mark_alt_screen(on: bool) {
         ALT.store(on, Ordering::Release);
@@ -313,7 +401,13 @@ mod platform {
             let mut new: libc::sigaction = std::mem::zeroed();
 
             new.sa_sigaction = handler as extern "C" fn(c_int) as usize;
+            // While one of them is handled the others wait: a second signal (the launcher passes on what it receives, so
+            // copies are usual) must not cut the sweep of the task groups short.
             libc::sigemptyset(&mut new.sa_mask);
+
+            for other in SIGNALS {
+                libc::sigaddset(&mut new.sa_mask, other);
+            }
 
             if libc::sigaction(signal, &new, &mut old) == 0 {
                 (*OLD[index].0.get()).write(old);
@@ -325,6 +419,14 @@ mod platform {
     /// Restores the terminal, then runs the signal's default action by re-raising it with the default disposition.
     /// Only async-signal-safe calls: `write`, `tcsetattr`, `signal`, `raise`.
     extern "C" fn handler(signal: c_int) {
+        // A signal that arrives on another thread while this one is handled has nothing to add.
+        if HANDLING.swap(true, Ordering::AcqRel) {
+            return;
+        }
+
+        // The tasks of a live view must not outlive it: their groups are stopped before the process ends, and before the
+        // terminal is written to (a terminal that has stopped reading would hold the write up for good).
+        crate::tty::children::terminate_all();
         restore();
 
         let status = INTERRUPT_STATUS.load(Ordering::Acquire);
@@ -376,6 +478,7 @@ mod platform {
         READY.store(false, Ordering::Release);
         ALT.store(false, Ordering::Release);
         INTERRUPT_STATUS.store(-1, Ordering::Release);
+        HANDLING.store(false, Ordering::Release);
 
         let tty = TTY.swap(-1, Ordering::AcqRel);
 

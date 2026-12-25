@@ -176,3 +176,28 @@ pub fn assert_restored(run: &Run) {
         assert!(!run.terminal.contains(takeover), "{takeover:?} was written: {:?}", run.terminal);
     }
 }
+
+/// The processes of the system as `(pid, process group, state)`, from `ps` (the same flags answer on Linux and macOS).
+fn processes() -> Vec<(i32, i32, String)> {
+    let output = Command::new("ps").args(["-A", "-o", "pid=,pgid=,stat="]).output().expect("ps runs");
+
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+
+            Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?, fields.next()?.to_owned()))
+        })
+        .collect()
+}
+
+/// Whether the process is there and doing something: a zombie, which a parent that never waits (the init of a container)
+/// leaves behind, is gone as far as a test is concerned.
+pub fn process_alive(pid: i32) -> bool {
+    processes().iter().any(|(found, _, state)| *found == pid && !state.starts_with('Z'))
+}
+
+/// The same for any process of the group.
+pub fn group_alive(pgid: i32) -> bool {
+    processes().iter().any(|(_, group, state)| *group == pgid && !state.starts_with('Z'))
+}
