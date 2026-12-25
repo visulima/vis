@@ -746,7 +746,7 @@
         { "args": ["install", "--no-color"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
         { "args": ["install", "--color"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80", "GITHUB_ACTIONS": "true" }, "stubPackageManagers": true },
         { "args": ["install", "react"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
-        { "args": ["install"], "launcher": "node", "binary": "node", "env": {  }, "stubPackageManagers": true },
+        { "args": ["install"], "launcher": "node", "binary": "node", "env": {  }, "stubPackageManagers": true, "note": "outside CI only a run with --offline has been compared with Node's: the lockfile check of any other asks the registry" },
         { "args": ["install"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "platform": "win32", "stubPackageManagers": true },
         { "args": ["install"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "interactive": true, "stubPackageManagers": true },
         { "args": ["install", "--ci"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true, "note": "without a HOME the lockfile check has no cache to read, so Node runs it" },
@@ -3279,7 +3279,7 @@
         { "args": ["install", "--offline", "-5"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true },
         { "args": ["install", "--offline", "--filter", "app", "extra"], "launcher": "native", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true, "note": "a word after a filter is another filter for Node" },
         { "args": ["install", "--offline", "--frobnicate", "--no-color"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80" }, "stubPackageManagers": true, "note": "a colour flag is Node's: bin.ts turns it into NO_COLOR" },
-        { "args": ["install", "--offline", "--frobnicate"], "launcher": "node", "binary": "node", "env": { "COLUMNS": "80" }, "stubPackageManagers": true },
+        { "args": ["install", "--offline", "--frobnicate"], "launcher": "native", "binary": "node", "env": { "COLUMNS": "80" }, "stubPackageManagers": true, "note": "a token the command does not declare is its handler's: Node answers, outside CI as in CI" },
         { "args": ["install", "--offline", "--frobnicate"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "interactive": true, "stubPackageManagers": true },
         { "args": ["install", "--offline", "--frobnicate"], "launcher": "node", "env": { "CI": "1", "COLUMNS": "80" }, "platform": "win32", "stubPackageManagers": true },
         { "args": ["install", "--offline", "--frobnicate"], "launcher": "node", "binary": "node", "env": { "CI": "1", "COLUMNS": "80", "NODE_ENV": "test" }, "stubPackageManagers": true },
@@ -3311,6 +3311,12 @@
         {"args": ["check", "--frobnicate"], "launcher": "node", "binary": "node", "env": {"CI": "1", "COLUMNS": "80", "NODE_ENV": "test"}},
         {"args": ["check", "--frobnicate"], "launcher": "node", "binary": "node", "env": {"CI": "1", "COLUMNS": "80", "HTTPS_PROXY": "http://proxy.test:3128"}, "note": "the registry requests would not go where fetch goes"},
         {"args": ["check", "--frobnicate"], "launcher": "node", "binary": "node", "env": {"COLUMNS": "80"}, "note": "not a CI run"},
-        {"args": ["check", "--frobnicate"], "launcher": "node", "env": {"CI": "1", "COLUMNS": "80"}, "interactive": true}
+        {"args": ["check", "--frobnicate"], "launcher": "node", "env": {"CI": "1", "COLUMNS": "80"}, "interactive": true},
+        {"args": ["i", "--offline"], "launcher": "native", "binary": "native", "env": {"COLUMNS": "80"}, "stubPackageManagers": true, "note": "outside CI at a root, the alias is no command the security plugin acts on: Node prints what it prints in CI but for the first-run warning"},
+        {"args": ["install", "--offline"], "launcher": "native", "binary": "node", "env": {"COLUMNS": "80"}, "stubPackageManagers": true, "note": "outside CI at a root, Node prints the security summary before the typed name"},
+        {"args": ["install", "--offline"], "launcher": "node", "binary": "node", "env": {"COLUMNS": "80", "VIS_SECURITY_WARNINGS": "1"}, "stubPackageManagers": true},
+        {"args": ["install", "--offline"], "launcher": "node", "env": {"COLUMNS": "80"}, "interactive": true, "stubPackageManagers": true},
+        {"args": ["i", "--offline"], "launcher": "node", "env": {"COLUMNS": "80"}, "platform": "win32", "stubPackageManagers": true},
+        {"args": ["i"], "launcher": "node", "binary": "node", "env": {"COLUMNS": "80"}, "stubPackageManagers": true, "note": "outside CI only a run with --offline has been compared with Node's: the lockfile check of any other asks the registry"}
     ]
 }

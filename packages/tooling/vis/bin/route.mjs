@@ -506,8 +506,11 @@ const TARGET_LATEST = "--target latest";
 // `install.rs`): a CI context with no terminal, no colour the binary cannot decide and none of the variables that change which installer Node
 // picks or what its output looks like. It stays in Node on Windows, where Node runs the package manager through a shell.
 // `allowedMarshall` names the `MARSHALL_*` variables the command reads itself; any other one changes what Node does before it installs.
-const installContextIsNative = (platform, environment, args, interactive, allowedMarshall = []) => {
-    if (platform === "win32" || interactive || !inCi(environment) || !pailOutputIsDecidable(environment, args)) {
+// `outsideCi` is set by the commands that are also answered outside CI (plan 025, decision 1b): the binary then decides what Node prints
+// there that it would not print in CI (`OutsideCi` in `native/cli/src/pm_run.rs`): at a monorepo root the security summary of `install`,
+// `add` and `update` as typed, and a config found outside a root. The first-run warning is the one difference it accepts.
+const installContextIsNative = (platform, environment, args, interactive, allowedMarshall = [], outsideCi = false) => {
+    if (platform === "win32" || interactive || !(outsideCi || inCi(environment)) || !pailOutputIsDecidable(environment, args)) {
         return false;
     }
 
@@ -529,12 +532,17 @@ const INSTALL_CHECK_VARIABLES = ["MARSHALL_DISABLE_MIN_RELEASE_AGE", "MARSHALL_D
 // everything, including the workspace root, the config, `package.json`, the lockfile and the `.npmrc`; this only skips
 // the extra process when it would delegate anyway.
 const installMayRunNatively = (platform, environment, args, interactive) => {
-    if (!installContextIsNative(platform, environment, args, interactive, INSTALL_CHECK_VARIABLES)) {
+    if (!installContextIsNative(platform, environment, args, interactive, INSTALL_CHECK_VARIABLES, true)) {
         return false;
     }
 
     if (args.includes("--offline")) {
         return true;
+    }
+
+    // Outside CI only a run with `--offline` has been compared with Node's (`plan` in `install.rs`): any other asks the registry.
+    if (!inCi(environment)) {
+        return false;
     }
 
     const writesLockfile = (args.includes("--no-frozen-lockfile") && !args.includes("--ci")) || args.includes("--lockfile-only");

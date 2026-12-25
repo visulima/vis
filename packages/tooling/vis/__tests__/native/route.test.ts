@@ -396,10 +396,21 @@ describe("launcher routing (bin/route.mjs)", () => {
             expect(routesToNative(["install", "--offline"], "linux", { ...ci, HTTPS_PROXY: "http://proxy.example.test:3128" }, "/work/app", false)).toBe(true);
         });
 
-        it("keeps a plain install in Node outside CI, on a terminal, on Windows and where output settings could change", () => {
+        it("sends an install that checks the lockfile to the binary in CI only, and one with --offline outside CI too", () => {
+            expect.assertions(4);
+
+            // Outside CI only a run with `--offline` has been compared with Node's (`plan` in `install.rs`): any other asks the registry.
+            expect(routesToNative(["install"], "linux", ci, "/work/app", false)).toBe(true);
+            expect(routesToNative(["install"], "linux", {}, "/work/app", false)).toBe(false);
+            expect(routesToNative(["i"], "linux", {}, "/work/app", false)).toBe(false);
+            expect(routesToNative(["i", "--offline"], "linux", {}, "/work/app", false)).toBe(true);
+        });
+
+        it("keeps a plain install in Node on a terminal, on Windows and where output settings could change, and sends --offline to the binary outside CI", () => {
             expect.assertions(5);
 
-            expect(routesToNative(["install"], "linux", {}, "/work/app", false)).toBe(false);
+            // Outside CI the binary decides what Node prints there that it would not print in CI (`OutsideCi` in `pm_run.rs`).
+            expect(routesToNative(["install", "--offline"], "linux", {}, "/work/app", false)).toBe(true);
             expect(routesToNative(["install"], "linux", ci, "/work/app", true)).toBe(false);
             expect(routesToNative(["install"], "win32", ci, "/work/app", false)).toBe(false);
             expect(routesToNative(["install"], "linux", { ...ci, MARSHALL_DISABLE_ALL: "1" }, "/work/app", false)).toBe(false);

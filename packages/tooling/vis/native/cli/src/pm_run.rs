@@ -56,10 +56,21 @@ impl Setup {
     }
 }
 
-/// The gates `info`, `update` and `check` share with the commands below: a unix platform, valid UTF-8 arguments, a CI context, a
-/// working directory that is no root or the only root, a config the native path can read, and a manager Node would
-/// pick the same way, with no `packageManager` pin anywhere (Node runs a pinned manager through Corepack, which these
-/// do not). `None` delegates.
+/// How a command that is also answered outside CI stands to what Node prints there (plan 025, decision 1b: native output
+/// without Node's notices; the one warning Node prints on stderr for a root with no config is left out).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OutsideCi {
+    /// The command was typed as a name the security-enforcement plugin acts on (`install`, `add`, `update`, not their
+    /// aliases `i` and `up`). Outside CI that plugin prints a summary of the security config before it, with an error
+    /// for the defaults `vis` merges into every config, at a monorepo root: text only Node writes, so such a run at a
+    /// root is Node's.
+    pub(crate) security_summary: bool,
+}
+
+/// The gates `info` shares with the commands below (`update` and `check` also run outside CI, see [`OutsideCi`]): a
+/// unix platform, valid UTF-8 arguments, a CI context, a working directory that is no root or the only root, a config
+/// the native path can read, and a manager Node would pick the same way, with no `packageManager` pin anywhere (Node
+/// runs a pinned manager through Corepack, which these do not). `None` delegates.
 pub(crate) fn setup(args: &[String], raw: &[OsString]) -> Option<Setup> {
     setup_allowing(args, raw, &[])
 }
@@ -67,23 +78,42 @@ pub(crate) fn setup(args: &[String], raw: &[OsString]) -> Option<Setup> {
 /// [`setup`], with the `MARSHALL_*` variables named in `allowed` left to the command to read (they change nothing
 /// the gates decide).
 pub(crate) fn setup_allowing(args: &[String], raw: &[OsString], allowed: &[String]) -> Option<Setup> {
-    gates(args, raw, allowed, false)
+    gates(args, raw, allowed, false, None)
 }
 
 /// [`setup`] for the commands that start the manager as Node does when a pin names it: through Corepack where
 /// `corepack` is on `PATH`, directly where it is not (see [`crate::pm_detect::start_for`]). The `MARSHALL_*` variables
 /// named in `allowed` are left to the command to read (they change nothing the gates decide).
 pub(crate) fn setup_through_corepack(args: &[String], raw: &[OsString], allowed: &[String]) -> Option<Setup> {
-    gates(args, raw, allowed, true)
+    gates(args, raw, allowed, true, None)
 }
 
-fn gates(args: &[String], raw: &[OsString], allowed: &[String], corepack: bool) -> Option<Setup> {
+/// [`setup`] for the commands that start the manager as Node does when a pin names it: through Corepack where
+/// `corepack` is on `PATH`, directly where it is not (see [`crate::pm_detect::start_for`]), and that are also answered
+/// outside CI (see [`OutsideCi`]). The `MARSHALL_*` variables named in `allowed` are left to the command to read (they
+/// change nothing the gates decide).
+pub(crate) fn setup_through_corepack_outside_ci(
+    args: &[String],
+    raw: &[OsString],
+    allowed: &[String],
+    outside: OutsideCi,
+) -> Option<Setup> {
+    gates(args, raw, allowed, true, Some(outside))
+}
+
+fn gates(
+    args: &[String],
+    raw: &[OsString],
+    allowed: &[String],
+    corepack: bool,
+    outside_ci: Option<OutsideCi>,
+) -> Option<Setup> {
     // Windows keeps the Node path: it runs the package manager through a shell there.
     if !cfg!(unix) || raw.iter().any(|argument| argument.to_str().is_none()) {
         return None;
     }
 
-    if !context_allows_native(allowed) {
+    if !context_allows_native(allowed, outside_ci.is_some()) {
         return None;
     }
 
@@ -107,6 +137,12 @@ fn gates(args: &[String], raw: &[OsString], allowed: &[String], corepack: bool) 
 
     if root == Root::Here && !config_allows_native(&cwd) {
         return None;
+    }
+
+    if let Some(outside) = outside_ci.filter(|_| !crate::node_context::in_ci()) {
+        if !outside_ci_allows_native(outside, &root, &cwd) {
+            return None;
+        }
     }
 
     let detected = detect_package_manager(&cwd.to_string_lossy(), Some(DetectPackageManagerOptions::default()));
@@ -223,11 +259,23 @@ pub(crate) fn read_command(path: &[&str], tokens: &[String], flags: &[NativeFlag
     Some(Read { filter: values.into_iter().map(str::to_owned).collect(), given, first_filter, parsed })
 }
 
-/// Whether the environment leaves Node's output and installer choice to what the native path knows.
-fn context_allows_native(allowed: &[String]) -> bool {
+/// Whether a run outside CI is one Node answers with what a CI run prints but for the one first-run warning (see
+/// [`OutsideCi`]).
+fn outside_ci_allows_native(outside: OutsideCi, root: &Root, cwd: &Path) -> bool {
+    match root {
+        // Node finds no workspace, so it loads no config and never reaches its first-run prompt; it only says that it
+        // ignores a config it finds, which a CI run says too and the native path does not.
+        Root::None => !vis_config::has_vis_config(cwd),
+        Root::Here => !outside.security_summary && crate::node_context::first_run_is_quiet(cwd),
+    }
+}
+
+/// Whether the environment leaves Node's output and installer choice to what the native path knows. `outside_ci` is set
+/// for a command that is also answered outside CI, which the caller then decides further ([`outside_ci_allows_native`]).
+fn context_allows_native(allowed: &[String], outside_ci: bool) -> bool {
     // The peer hint is pail output, coloured by `Layout::detect`. The package manager itself gets a
     // forced colour on a terminal, which the native path does not reproduce.
-    if !crate::node_context::in_ci() || io::stdout().is_terminal() || io::stderr().is_terminal() {
+    if !(outside_ci || crate::node_context::in_ci()) || io::stdout().is_terminal() || io::stderr().is_terminal() {
         return false;
     }
 
@@ -483,6 +531,40 @@ mod tests {
         // The resolver names npm for the global add of pnpm, which Node starts as it is.
         assert_eq!(setup("pnpm", true).command_line("npm".to_owned(), args()), ("npm".to_owned(), args()));
         assert_eq!(setup("pnpm", false).command_line("pnpm".to_owned(), args()), ("pnpm".to_owned(), args()));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = env::temp_dir().join(format!("vis-pm-run-{name}-{}", std::process::id()));
+
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        dir
+    }
+
+    #[test]
+    fn outside_ci_the_typed_command_is_node_s_at_a_root_and_the_alias_is_not() {
+        let dir = scratch("typed-or-alias");
+
+        // The security summary comes before the typed name at a monorepo root and before no alias.
+        assert!(!outside_ci_allows_native(OutsideCi { security_summary: true }, &Root::Here, &dir));
+        // With a config in the root Node's first-run check has nothing to say, whatever stdin is.
+        fs::write(dir.join("vis.config.ts"), "export default {};\n").unwrap();
+
+        assert!(outside_ci_allows_native(OutsideCi { security_summary: false }, &Root::Here, &dir));
+        assert!(!outside_ci_allows_native(OutsideCi { security_summary: true }, &Root::Here, &dir));
+    }
+
+    #[test]
+    fn outside_ci_a_config_found_where_node_finds_no_workspace_is_node_s() {
+        let dir = scratch("config-outside-root");
+
+        assert!(outside_ci_allows_native(OutsideCi { security_summary: true }, &Root::None, &dir));
+
+        fs::write(dir.join("vis.config.ts"), "export default {};\n").unwrap();
+
+        assert!(!outside_ci_allows_native(OutsideCi { security_summary: true }, &Root::None, &dir));
+        assert!(!outside_ci_allows_native(OutsideCi { security_summary: false }, &Root::None, &dir.join("below")));
     }
 
     #[test]

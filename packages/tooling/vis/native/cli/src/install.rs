@@ -8,15 +8,17 @@
 //!
 //! - flags: only the exact tokens below, each at most once, and no package names (those go to the
 //!   `add` pipeline);
-//! - the lockfile check: without `--offline` Node checks the lockfile against the release-age and trust policies
+//! - the lockfile check (outside CI a run without `--offline` is Node's): without `--offline` Node checks the lockfile against the release-age and trust policies
 //!   before and after the package manager (see `src/security/install-verification.ts`), which asks the registry and
 //!   may refuse the install. [`crate::install_check`] runs the same check for a pnpm lockfile and names what it hands
 //!   over; `MARSHALL_DISABLE_MIN_RELEASE_AGE` and `MARSHALL_DISABLE_PROVENANCE` each turn one of its policies off. With
 //!   the check on, only a frozen install is answered: `--no-frozen-lockfile` (without `--ci`) and `--lockfile-only` let
 //!   the manager write the lockfile, which Node checks again after the install, and that check is Node's;
 //! - `--ci`: the check, then `node_modules` removed, then a frozen install (with `--immutable-cache` for yarn berry);
-//! - context: CI, no terminal, a unix platform, and no environment that changes which
-//!   installer Node picks or what its plugins print; a `packageManager` pin that names the detected manager as
+//! - context: no terminal, a unix platform, and no environment that changes which
+//!   installer Node picks or what its plugins print; in CI, or outside it where Node prints what it prints in CI (see
+//!   [`OutsideCi`]: not at a monorepo root for the typed name `install`, and not where a config is found outside a
+//!   root); the one warning Node prints on stderr outside CI for a root with no config is left out; a `packageManager` pin that names the detected manager as
 //!   `name@x.y.z[+algorithm.hex]` is run as Node runs it, through `corepack <manager> ...` where `corepack` is on
 //!   `PATH` (see `pm_detect::start_for`), and any other pin is Node's;
 //! - workspace: the working directory is either where Node finds no monorepo root (it then loads no
@@ -42,7 +44,9 @@ use vis_core::resolve::{resolve_install, InstallOptions};
 
 use crate::install_check::{self, Check};
 use crate::pail::{Layout, Level};
-use crate::pm_run::{on_path, read_command, security_notices, setup_through_corepack, ManagerRun, NativeFlag, Root};
+use crate::pm_run::{
+    on_path, read_command, security_notices, setup_through_corepack_outside_ci, ManagerRun, NativeFlag, OutsideCi, Root,
+};
 use crate::process::{delegate_because, Kind};
 use crate::typosquat::{self, Scan};
 
@@ -321,8 +325,15 @@ fn has_peer_dependency_warnings(output: &[u8]) -> bool {
 /// The plan for this invocation, or `None` to delegate.
 fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
     let flags = parse(args)?;
+
+    // Outside CI only a run with `--offline` has been compared with Node's: the lockfile check of any other run asks the registry, which
+    // Node reads through the `.npmrc` of a root, and outside one asks `registry.npmjs.org`.
+    if !flags.offline && !crate::node_context::in_ci() {
+        return None;
+    }
+
     let allowed = install_check::VARIABLES.map(str::to_owned);
-    let setup = setup_through_corepack(args, raw, &allowed)?;
+    let setup = setup_through_corepack_outside_ci(args, raw, &allowed, OutsideCi { security_summary: !flags.alias })?;
 
     if typosquat_scan(&setup.cwd) != Scan::Clean {
         return None;
