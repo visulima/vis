@@ -119,6 +119,14 @@ pub fn run(full_args: &[String], raw_args: &[OsString]) -> ! {
     let verb = full_args.first().map_or("", String::as_str);
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 
+    let Some(notice) = crate::pm_run::config_notice(&cwd) else {
+        crate::process::delegate_because(
+            "whether Node says it ignores the `vis.config` of this directory is not read here",
+            crate::process::Kind::Parity,
+            raw_args,
+        );
+    };
+
     if matches!(verb, "link" | "dedupe") && ancestor_may_be_workspace_root(&cwd) {
         crate::process::delegate_because(
             "`link` or `dedupe` below a directory that may be a workspace root",
@@ -193,6 +201,9 @@ pub fn run(full_args: &[String], raw_args: &[OsString]) -> ! {
             raw_args,
         );
     }
+
+    // Every hand-over is behind us, so what Node's config loader says before the command goes out first.
+    crate::pm_run::print_config_notice(notice);
 
     let args = if full_args.len() > 1 { &full_args[1..] } else { &[] };
     let detected = detect_package_manager(

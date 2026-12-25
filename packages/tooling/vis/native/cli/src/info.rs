@@ -55,7 +55,7 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<ManagerRun> {
     }
 
     Some(ManagerRun {
-        notices: Vec::new(),
+        notices: setup.ignored_config.into_iter().collect(),
         args: resolved.args,
         bin: resolved.bin,
         cwd: setup.cwd.clone(),

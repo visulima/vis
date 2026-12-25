@@ -85,17 +85,30 @@ fn config_left_to_node(config: &crate::vis_config::ConfigState) -> Option<(&'sta
 
 /// Runs the subcommand and returns the exit status to adopt, or the failure to report.
 fn try_run(args: &[String], raw_args: &[OsString]) -> Result<i32, WrapperError> {
+    let cwd = env::current_dir().unwrap_or_else(|_| ".".into());
+
+    // Node's config loader speaks before the command, a missing subcommand included.
+    let Some(notice) = crate::pm_run::config_notice(&cwd) else {
+        crate::process::delegate_because(
+            "whether Node says it ignores the `vis.config` of this directory is not read here",
+            Kind::Parity,
+            raw_args,
+        );
+    };
+
     let Some(subcommand) = args.get(1).map(String::as_str) else {
+        crate::pm_run::print_config_notice(notice);
+
         return Err(WrapperError::usage("pm", USAGE));
     };
 
     let extra = args[2..].to_vec();
 
-    let cwd = env::current_dir().unwrap_or_else(|_| ".".into());
-
     if let Some((reason, kind)) = left_to_node(args, subcommand, &cwd) {
         crate::process::delegate_because(reason, kind, raw_args);
     }
+
+    crate::pm_run::print_config_notice(notice);
 
     let cwd = cwd.to_string_lossy().into_owned();
     let detected = detect_package_manager(&cwd, None);
