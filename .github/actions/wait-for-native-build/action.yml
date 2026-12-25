@@ -15,11 +15,28 @@ inputs:
     github-token:
         description: "Token for the check-run API calls (secrets.GITHUB_TOKEN)."
         required: true
+    check-name:
+        description: >-
+            Check run to wait for. The default gates on the whole matrix. A caller that
+            needs only one target's artifacts passes that leg's check run (for example
+            `Build native - x86_64-unknown-linux-gnu`), so a lost runner on another leg
+            does not fail it.
+        required: false
+        default: "Check Native Build"
+
+outputs:
+    run-id:
+        description: >-
+            Id of the Build Native run that the awaited check run belongs to. A commit can
+            have several runs (a push and a pull request on the same sha), so a caller that
+            downloads that run's artifacts uses this id instead of searching by commit.
+        value: "${{ steps.wait.outputs.run-id }}"
 
 runs:
     using: "composite"
     steps:
         - name: "Wait for Build Native workflow"
+          id: "wait"
           # Replaces lewagon/wait-on-check-action: its bundler Gemfile.lock pins
           # darwin-24/25 only, so macOS runners on darwin-23 fail bundle install.
           # Plain shell + gh api works on every runner without Ruby.
@@ -38,9 +55,10 @@ runs:
               GH_TOKEN: "${{ inputs.github-token }}"
               REF: "${{ inputs.ref }}"
               REPO: "${{ github.repository }}"
+              CHECK_NAME: "${{ inputs.check-name }}"
           run: |
               set -euo pipefail
-              check_name="Check Native Build"
+              check_name="$CHECK_NAME"
               deadline=$(( $(date +%s) + 4800 ))
               while :; do
                   # Transient HTTP 401s on secrets.GITHUB_TOKEN happen
@@ -48,9 +66,11 @@ runs:
                   # `set -e` would then kill the whole job before the next
                   # iteration can retry — swallow the exit so the loop
                   # keeps going.
+                  api_ok=true
                   if ! payload=$(gh api -X GET "repos/${REPO}/commits/${REF}/check-runs" -f check_name="$check_name" --jq '.check_runs[0] // empty' 2>&1); then
                       echo "Transient gh api error, retrying in 15s: $payload"
                       payload=""
+                      api_ok=false
                   fi
                   if [ -n "$payload" ]; then
                       status=$(printf '%s' "$payload" | jq -r '.status')
@@ -61,6 +81,9 @@ runs:
                           case "$conclusion" in
                               success)
                                   echo "Check '$check_name' completed: $conclusion"
+                                  # `details_url` is .../actions/runs/<run id>/job/<job id>.
+                                  run_id=$(jq -r '.details_url // ""' <<<"$payload" | sed -nE 's#.*/actions/runs/([0-9]+)/.*#\1#p')
+                                  echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
                                   exit 0
                                   ;;
                               *)
@@ -71,6 +94,17 @@ runs:
                       fi
                       echo "Check '$check_name' status=$status, waiting 15s..."
                   else
+                      # A single leg's check run exists only when its job started. If the gate
+                      # of the whole matrix has already completed (it runs `if: always()`) and
+                      # the leg still has no check run, the leg never ran, so fail now instead
+                      # of polling until the deadline.
+                      if [ "$api_ok" = true ] && [ "$check_name" != "Check Native Build" ]; then
+                          gate_status=$(gh api -X GET "repos/${REPO}/commits/${REF}/check-runs" -f check_name="Check Native Build" --jq '.check_runs[0].status // ""' 2>/dev/null || true)
+                          if [ "$gate_status" = "completed" ]; then
+                              echo "Check '$check_name' does not exist, but 'Check Native Build' has completed: that target was not built for this commit"
+                              exit 1
+                          fi
+                      fi
                       echo "Check '$check_name' not yet registered or token blip, waiting 15s..."
                   fi
                   if [ "$(date +%s)" -ge "$deadline" ]; then

@@ -13,15 +13,40 @@ inputs:
     github-token:
         description: "Token for the check-run / artifact API calls (secrets.GITHUB_TOKEN)."
         required: true
+    target:
+        description: >-
+            Build Native target whose bindings the caller needs (for example
+            `x86_64-unknown-linux-gnu`, the host of the `Test` job). When set, the action
+            waits only for that leg's check run and downloads only that target's
+            `bindings-*` artifacts, from the newest Build Native run of the commit that
+            has them, whatever that run concluded. A lost macOS runner then no longer
+            fails the caller, while the Build Native check itself still reports it.
+            Empty (the default) waits for the whole matrix and downloads from a
+            successful run, which the coverage baseline and CodSpeed rely on.
+        required: false
+        default: ""
 
 runs:
     using: "composite"
     steps:
         - name: "Wait for Build Native"
+          id: "wait"
           uses: "./.github/actions/wait-for-native-build"
           with:
               ref: "${{ inputs.ref }}"
               github-token: "${{ inputs.github-token }}"
+              check-name: "${{ inputs.target != '' && format('Build native - {0}', inputs.target) || 'Check Native Build' }}"
+
+        # An empty run id would leave the download without a commit or a run to use, and it could
+        # then pick the newest run of any commit. Fail instead of testing foreign bindings.
+        - name: "Require the Build Native run of the target"
+          if: "inputs.target != '' && steps.wait.outputs.run-id == ''"
+          shell: "bash"
+          env:
+              TARGET: "${{ inputs.target }}"
+          run: |
+              echo "::error::could not read the Build Native run id from the check run of $TARGET"
+              exit 1
 
         # Pull the host-matching binaries produced by build-native.yml so tests that require
         # a compiled native binding (e.g. @visulima/secret-scanner) can load it. Without this
@@ -37,8 +62,12 @@ runs:
           uses: "dawidd6/action-download-artifact@a92c7ae74cf1df8810783758581e485ac3aaa309" # v28
           with:
               workflow: "build-native.yml"
-              commit: "${{ inputs.ref }}"
-              name: "bindings-(.+)"
+              # Whole matrix: the newest successful run of the commit. One target: the very run whose
+              # check run was waited for above, whatever the rest of its matrix concluded (the two
+              # inputs are mutually exclusive, so the unused one is empty).
+              commit: "${{ inputs.target == '' && inputs.ref || '' }}"
+              run_id: "${{ inputs.target != '' && steps.wait.outputs.run-id || '' }}"
+              name: "${{ inputs.target != '' && format('^bindings-.+-{0}$', inputs.target) || 'bindings-(.+)' }}"
               name_is_regexp: true
               path: "${{ runner.temp }}/native-artifacts"
               if_no_artifact_found: "fail"
@@ -59,8 +88,12 @@ runs:
           uses: "dawidd6/action-download-artifact@a92c7ae74cf1df8810783758581e485ac3aaa309" # v28
           with:
               workflow: "build-native.yml"
-              commit: "${{ inputs.ref }}"
-              name: "bindings-(.+)"
+              # Whole matrix: the newest successful run of the commit. One target: the very run whose
+              # check run was waited for above, whatever the rest of its matrix concluded (the two
+              # inputs are mutually exclusive, so the unused one is empty).
+              commit: "${{ inputs.target == '' && inputs.ref || '' }}"
+              run_id: "${{ inputs.target != '' && steps.wait.outputs.run-id || '' }}"
+              name: "${{ inputs.target != '' && format('^bindings-.+-{0}$', inputs.target) || 'bindings-(.+)' }}"
               name_is_regexp: true
               path: "${{ runner.temp }}/native-artifacts"
               if_no_artifact_found: "fail"
