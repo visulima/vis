@@ -194,6 +194,7 @@ export const getFiles = async (options: {
  * Captures the unstaged delta for a list of paths as a git patch. The
  * resulting buffer can be re-applied with `git apply` after tasks run.
  * Returns `null` when there are no unstaged changes for any of the paths.
+ * `context` is the number of lines around each hunk (none by default).
  *
  * Splits `paths` into batches to stay under `ARG_MAX` on large staged
  * sets. Patch fragments from each batch concatenate cleanly because

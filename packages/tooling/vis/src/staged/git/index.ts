@@ -117,17 +117,17 @@ export class GitWorkflow {
     /** The unstaged hunks of the hidden files, without context lines. */
     private patch: Buffer | null = null;
 
-    /**
-     * The error of a restore that failed. The merge of a failed restore leaves conflict markers in the files, and a second
-     * attempt would merge into those, so the run reports the first failure again and touches nothing.
-     */
-    private restoreFailure: RestoreOriginalStateError | null = null;
-
     /** The same hunks with the lines around them, which pin each to its place by content. */
     private exactPatch: Buffer | null = null;
 
     /** The files `hideUnstagedChanges()` took the hunks out of. */
     private hiddenPaths: string[] = [];
+
+    /**
+     * The error of a restore that failed. The merge of a failed restore leaves conflict markers in the files, and a second
+     * attempt would merge into those, so the run reports the first failure again and touches nothing.
+     */
+    private restoreFailure: RestoreOriginalStateError | null = null;
 
     private backup: Backup | null = null;
 
@@ -310,9 +310,10 @@ export class GitWorkflow {
         const applyArguments: ReadonlyArray<string> = ["apply", "--whitespace=nowarn", "--recount", "--unidiff-zero"];
         const exact = exactPatch ?? patch;
 
-        // A rollback that was cut off may already have put the hidden hunks back with the rest of the working tree, and a hide that
-        // failed may not have taken them out; applying them again would duplicate them. They are there when the patch can be taken out again: the context
-        // lines make the check one of content, where a hunk of removed lines alone would be taken out of any file.
+        // A rollback that was cut off may already have put the hidden hunks back with the rest of the working tree, and a hide
+        // that failed may not have taken them out; applying them again would duplicate them. They are there when the patch can
+        // be taken out again: the context lines make the check one of content, where a hunk of removed lines alone would be
+        // taken out of any file.
         if (this.rollbackStarted || this.hideInFlight) {
             const alreadyThere = await git([...applyArguments, "--reverse", "--check"], { cwd: this.workTree, input: exact, lenient: true });
 
