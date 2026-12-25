@@ -1,12 +1,19 @@
-//! Putting the terminal back: raw mode and the hidden cursor, on every way out of a live widget.
+//! Putting the terminal back: raw mode, the hidden cursor and the alternate screen, on every way out of a live widget.
 //!
 //! A [`Session`] is the one place that knows what was changed. It is undone from three directions:
 //!
 //! - **Drop** (normal return, early `?`, and the unwind of a panic): raw mode off, cursor shown.
 //! - **Panic hook**: the same undo, run *before* the panic message is printed, so the message is not drawn in raw mode
-//!   (where `\n` does not return the carriage) and a `panic = "abort"` build restores too.
-//! - **Signals**: a handler for SIGINT, SIGTERM and SIGHUP (unix), or a console control handler (Windows), that undoes the
-//!   same state, then lets the default action end the process, so the shell still sees "killed by SIGINT".
+//!   (where `\n` does not return the carriage), not on an alternate screen that is thrown away, and a `panic = "abort"`
+//!   build restores too.
+//! - **Signals**: a handler for SIGINT, SIGTERM, SIGHUP and SIGQUIT (unix), or a console control handler (Windows), that
+//!   undoes the same state, then lets the default action end the process, so the shell still sees "killed by SIGINT".
+//!   A session may ask for [`Session::exit_with_status_on_interrupt`]: SIGINT and SIGTERM then end the process with that
+//!   status instead (Node's handler of the live `run` view calls `process.exit(1)`).
+//!
+//! The alternate screen is undone at most once: [`mark_alt_screen`] says it is on, and the first restore that finds the
+//! mark set writes `ESC [ ? 1049 l` (after the bytes that end a frame cut short, see `LEAVE_ALT_SCREEN`) and clears it. A
+//! second write would make a terminal restore the saved cursor again.
 //!
 //! Raw mode itself is crossterm's (it also holds the termios to go back to), but a signal handler may only call
 //! async-signal-safe functions and crossterm keeps its copy behind a mutex. The session therefore keeps its own snapshot
@@ -23,6 +30,12 @@ use super::Stream;
 
 /// `CSI ? 25 h`: show the cursor. Harmless when it is already shown.
 const SHOW_CURSOR: &[u8] = b"\x1b[?25h";
+
+/// What the restore writes to leave the alternate screen: `CAN` (which a terminal takes as the end of any escape sequence
+/// it is in the middle of: a frame cut short by a signal can stop inside one), `SGR 0` and the end of a synchronised
+/// block (so the rest of the session is not held back or coloured), then `CSI ? 1049 l` (leave the alternate screen and
+/// restore the cursor saved when it was entered).
+const LEAVE_ALT_SCREEN: &[u8] = b"\x18\x1b[0m\x1b[?2026l\x1b[?1049l";
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static HOOK: Once = Once::new();
@@ -59,6 +72,12 @@ impl Session {
         }
 
         Ok(Session { raw })
+    }
+
+    /// From now on SIGINT and SIGTERM (and a console Ctrl-C or close on Windows) end the process with `status` after the
+    /// restore, instead of with the signal itself. SIGHUP and SIGQUIT still end it by the signal.
+    pub fn exit_with_status_on_interrupt(&self, status: u8) {
+        platform::set_interrupt_status(Some(status));
     }
 }
 
@@ -100,6 +119,18 @@ pub fn mark_raw(on: bool) {
     platform::mark_raw(on);
 }
 
+/// Tells the restore that the alternate screen is on (`true`, just before `ESC [ ? 1049 h` is written) or that it was left
+/// by hand (`false`, once `ESC [ ? 1049 l` has been written), so that exactly one `ESC [ ? 1049 l` is ever written.
+pub fn mark_alt_screen(on: bool) {
+    platform::mark_alt_screen(on);
+}
+
+/// Runs `f` with the signals the session handles blocked (a signal that arrives meanwhile is delivered after): for the two
+/// steps that must not be split, writing the leave of the alternate screen and saying it was written.
+pub fn with_signals_blocked<T>(f: impl FnOnce() -> T) -> T {
+    platform::with_signals_blocked(f)
+}
+
 /// Whether the terminal is still attached (a closed terminal window is not).
 pub fn terminal_alive() -> bool {
     platform::terminal_alive()
@@ -121,7 +152,7 @@ mod platform {
     use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
     use std::time::{Duration, Instant};
 
-    use super::{Stream, SHOW_CURSOR};
+    use super::{Stream, LEAVE_ALT_SCREEN, SHOW_CURSOR};
 
     /// A static written once before it is published and read after (by a signal handler too).
     struct Cell<T>(UnsafeCell<MaybeUninit<T>>);
@@ -149,6 +180,18 @@ mod platform {
     /// Raw mode is on, so the terminal settings have something to be restored from. Writing them back otherwise would
     /// stop a background process (SIGTTOU) for nothing.
     static RAW: AtomicBool = AtomicBool::new(false);
+    /// The alternate screen is on and has not been left yet.
+    static ALT: AtomicBool = AtomicBool::new(false);
+    /// The status SIGINT and SIGTERM end the process with, or a negative number for "the signal's own".
+    static INTERRUPT_STATUS: AtomicI32 = AtomicI32::new(-1);
+
+    pub fn mark_alt_screen(on: bool) {
+        ALT.store(on, Ordering::Release);
+    }
+
+    pub fn set_interrupt_status(status: Option<u8>) {
+        INTERRUPT_STATUS.store(status.map_or(-1, i32::from), Ordering::Release);
+    }
 
     fn open_tty() -> io::Result<RawFd> {
         // SAFETY: a NUL-terminated path and plain flags; the result is checked.
@@ -180,6 +223,28 @@ mod platform {
 
     pub fn mark_raw(on: bool) {
         RAW.store(on, Ordering::Release);
+    }
+
+    pub fn with_signals_blocked<T>(f: impl FnOnce() -> T) -> T {
+        // SAFETY: a signal set filled and applied to this thread, and the old mask put back afterwards.
+        unsafe {
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            let mut old: libc::sigset_t = std::mem::zeroed();
+
+            libc::sigemptyset(&mut set);
+
+            for signal in SIGNALS {
+                libc::sigaddset(&mut set, signal);
+            }
+
+            libc::pthread_sigmask(libc::SIG_BLOCK, &set, &mut old);
+
+            let result = f();
+
+            libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut());
+
+            result
+        }
     }
 
     /// Whether the terminal is still there: a hung-up terminal fails `tcgetattr`.
@@ -262,6 +327,13 @@ mod platform {
     extern "C" fn handler(signal: c_int) {
         restore();
 
+        let status = INTERRUPT_STATUS.load(Ordering::Acquire);
+
+        if status >= 0 && (signal == libc::SIGINT || signal == libc::SIGTERM) {
+            // SAFETY: `_exit` is async-signal-safe and does not run the destructors a handler must not run.
+            unsafe { libc::_exit(status) };
+        }
+
         // SAFETY: both are async-signal-safe; the default disposition ends the process once the handler returns.
         unsafe {
             libc::signal(signal, libc::SIG_DFL);
@@ -269,7 +341,8 @@ mod platform {
         }
     }
 
-    /// Cursor shown, terminal settings back. Safe to call from a signal handler and more than once.
+    /// Alternate screen left (once), cursor shown, terminal settings back. Safe to call from a signal handler and more
+    /// than once.
     pub fn restore() {
         if !READY.load(Ordering::Acquire) {
             return;
@@ -280,6 +353,10 @@ mod platform {
 
         // SAFETY: `write` and `tcsetattr` are async-signal-safe; the termios cell was initialised before `READY`.
         unsafe {
+            if ALT.swap(false, Ordering::AcqRel) {
+                libc::write(stream, LEAVE_ALT_SCREEN.as_ptr().cast(), LEAVE_ALT_SCREEN.len());
+            }
+
             libc::write(stream, SHOW_CURSOR.as_ptr().cast(), SHOW_CURSOR.len());
 
             if RAW.load(Ordering::Acquire) {
@@ -297,6 +374,8 @@ mod platform {
         }
 
         READY.store(false, Ordering::Release);
+        ALT.store(false, Ordering::Release);
+        INTERRUPT_STATUS.store(-1, Ordering::Release);
 
         let tty = TTY.swap(-1, Ordering::AcqRel);
 
@@ -384,7 +463,7 @@ mod platform {
 #[cfg(windows)]
 mod platform {
     use std::io;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
     use windows_sys::core::BOOL;
     use windows_sys::Win32::System::Console::{
@@ -392,9 +471,11 @@ mod platform {
         STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
     };
 
-    use super::{Stream, SHOW_CURSOR};
+    use super::{Stream, LEAVE_ALT_SCREEN, SHOW_CURSOR};
 
     static READY: AtomicBool = AtomicBool::new(false);
+    static ALT: AtomicBool = AtomicBool::new(false);
+    static INTERRUPT_STATUS: AtomicI32 = AtomicI32::new(-1);
     static INPUT_MODE: AtomicU32 = AtomicU32::new(0);
     static STREAM: AtomicU32 = AtomicU32::new(STD_OUTPUT_HANDLE);
 
@@ -413,6 +494,18 @@ mod platform {
     }
 
     pub fn mark_raw(_on: bool) {}
+
+    pub fn with_signals_blocked<T>(f: impl FnOnce() -> T) -> T {
+        f()
+    }
+
+    pub fn mark_alt_screen(on: bool) {
+        ALT.store(on, Ordering::Release);
+    }
+
+    pub fn set_interrupt_status(status: Option<u8>) {
+        INTERRUPT_STATUS.store(status.map_or(-1, i32::from), Ordering::Release);
+    }
 
     pub fn arm(stream: Stream, _raw: bool) -> io::Result<()> {
         // SAFETY: as above; the handler is a plain `extern "system"` function that lives for the whole process.
@@ -449,6 +542,12 @@ mod platform {
     unsafe extern "system" fn handler(_event: u32) -> BOOL {
         restore();
 
+        let status = INTERRUPT_STATUS.load(Ordering::Acquire);
+
+        if status >= 0 {
+            std::process::exit(status);
+        }
+
         0
     }
 
@@ -462,6 +561,16 @@ mod platform {
             SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), INPUT_MODE.load(Ordering::Acquire));
 
             let mut written = 0_u32;
+
+            if ALT.swap(false, Ordering::AcqRel) {
+                WriteConsoleA(
+                    GetStdHandle(STREAM.load(Ordering::Acquire)),
+                    LEAVE_ALT_SCREEN.as_ptr().cast(),
+                    LEAVE_ALT_SCREEN.len() as u32,
+                    &mut written,
+                    std::ptr::null(),
+                );
+            }
 
             WriteConsoleA(
                 GetStdHandle(STREAM.load(Ordering::Acquire)),
@@ -477,5 +586,7 @@ mod platform {
         // SAFETY: removes the handler `arm` added.
         unsafe { SetConsoleCtrlHandler(Some(handler), 0) };
         READY.store(false, Ordering::Release);
+        ALT.store(false, Ordering::Release);
+        INTERRUPT_STATUS.store(-1, Ordering::Release);
     }
 }

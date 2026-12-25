@@ -1,17 +1,21 @@
-//! Inline terminal output on `ratatui` + `crossterm`: a one-line spinner and a y/N prompt.
+//! Terminal output on `ratatui` + `crossterm`: a one-line spinner and a y/N prompt (an inline spike), and the
+//! full-screen [`Screen`] the native `vis run` live view draws on.
 //!
-//! This is a spike, not a feature. It exists to prove the dependency (size, startup, Windows and musl builds) and
-//! the terminal-restore behaviour before the `run` live view is ported, and nothing in the binary calls it: it is
-//! used by its own tests and by `examples/tty_spike.rs`, which `tests/tty_pty.rs` drives through a pseudo-terminal.
+//! The spinner and the prompt are a spike, not a feature: they prove the dependency (size, startup, Windows and musl
+//! builds) and the terminal-restore behaviour, and nothing in the binary calls them; `examples/tty_spike.rs` drives
+//! them for `tests/tty_pty.rs`. The [`Screen`] is used by the binary (unix only, see `src/run/live/`) and driven by
+//! `examples/tty_screen.rs` for `tests/screen_pty.rs`.
 //!
-//! Rules the module holds to, and the live view will need too:
+//! Rules the module holds to, and the live view needs too:
 //!
-//! - **No screen takeover.** Everything is an inline viewport (`Viewport::Inline`): the rows below the cursor, no
-//!   alternate screen, no mouse capture.
+//! - **No screen takeover, except by a [`Screen`].** The spinner and the prompt are an inline viewport
+//!   (`Viewport::Inline`): the rows below the cursor, no alternate screen, no mouse capture. A [`Screen`] is the
+//!   alternate screen, entered and left as Node's renderer does (see `screen.rs`), with no mouse capture either.
 //! - **Terminal state is restored on every exit path.** [`restore::Session`] undoes raw mode and the hidden cursor on
 //!   drop, in a panic hook, and from a signal handler (SIGINT, SIGTERM, SIGHUP, SIGQUIT on unix; Ctrl-C, Ctrl-Break
 //!   and close on Windows) that restores, then lets the default action end the process, so the exit status is still
-//!   the signal's. Not covered: SIGTSTP (a suspended job keeps its cursor hidden until resumed) and SIGKILL.
+//!   the signal's (or, for a [`Screen`], SIGINT and SIGTERM end it with status 1, as Node's handler does). Not covered:
+//!   SIGTSTP (a suspended job keeps its cursor hidden until resumed) and SIGKILL.
 //! - **Not a terminal means plain text.** Output that is not a terminal, `TERM=dumb`, a background job, or (for the
 //!   spinner; Node's prompts do not look at it) `CI` set, gets no escape sequences and no animation: a spinner prints
 //!   its final line, a prompt reads a line from stdin.
@@ -23,15 +27,21 @@
 // A spike: the binary links none of this, so most of it is only reached from tests and the example.
 #![allow(dead_code, unused_imports)]
 
+mod ansi;
 mod backend;
 mod confirm;
+mod input;
 mod restore;
+mod screen;
 mod spinner;
 
 use std::io::{self, IsTerminal, Write};
 
+pub use ansi::AnsiBackend;
 pub use confirm::{confirm, parse_answer, Answer};
+pub use input::Key;
 pub use restore::Session;
+pub use screen::{Event, Screen};
 pub use spinner::Spinner;
 
 /// The standard stream a widget draws to. Node's spinner draws to stdout, its prompts to stderr.

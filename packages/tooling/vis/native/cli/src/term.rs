@@ -242,6 +242,18 @@ fn unicode_from(windows: bool, get: impl Fn(&str) -> Option<std::ffi::OsString>)
     }
 }
 
+/// The colour level the Node renderer finds for a process whose stdout is a terminal, from the environment (`None`: a case
+/// only Node can decide). The live view writes true colour and only draws where this is 3.
+#[cfg(unix)]
+pub(crate) fn terminal_stdout_colour_level() -> Option<u8> {
+    detect_level(
+        &|name| env::var_os(name).map(|value| value.to_string_lossy().into_owned()),
+        ColourFlags::default(),
+        true,
+        false,
+    )
+}
+
 /// The colour level `@visulima/is-ansi-color-supported` (0 none, 1 sixteen colours, 2 256, 3 true
 /// colour) reports for a process whose stdout is not a terminal, read from `get` (the environment): see
 /// [`detect_level`].

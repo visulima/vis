@@ -1,0 +1,287 @@
+//! The full-screen `Screen` of `src/tty/` (driven through `examples/tty_screen.rs`) against a real pseudo-terminal: the
+//! alternate screen is entered and left exactly once, and the terminal is what it was before after every way out (a quit
+//! key, SIGINT, SIGTERM, SIGHUP, SIGQUIT, a panic, a hang-up, with a resize in between).
+//!
+//! The pty and the terminal's part are played by `tests/support/pty_driver.py` (Python's `pty` module: std cannot open
+//! one, and `libc::openpty` would need `-lutil` on Linux); the tests skip, with a note, where `python3` is missing, and
+//! fail there when `CI` is set.
+
+#![cfg(unix)]
+
+#[path = "support/pty.rs"]
+mod pty;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+
+use pty::{assert_restored, run_driver, Run, Setup, Step};
+
+/// The example binary: Cargo builds it with `cargo test`, but not for `cargo test --test screen_pty` alone.
+fn example() -> PathBuf {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+
+    PATH.get_or_init(|| {
+        let profile = Path::new(env!("CARGO_BIN_EXE_vis")).parent().unwrap().to_owned();
+        let path = profile.join("examples").join(format!("tty_screen{}", std::env::consts::EXE_SUFFIX));
+
+        if !path.exists() {
+            let mut build = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+
+            build.args([
+                "build",
+                "--example",
+                "tty_screen",
+                "--manifest-path",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"),
+            ]);
+
+            if profile.file_name().is_some_and(|name| name == "release") {
+                build.arg("--release");
+            }
+
+            assert!(build.status().unwrap().success(), "building the tty_screen example failed");
+        }
+
+        path
+    })
+    .clone()
+}
+
+fn screen(mode: &str, setup: &Setup, steps: Vec<Step>) -> Option<Run> {
+    run_driver(setup, &[example().to_string_lossy().into_owned(), mode.to_owned()], steps)
+}
+
+const SIGHUP: i32 = -1;
+const SIGQUIT: i32 = -3;
+
+#[test]
+fn a_quit_key_leaves_the_alternate_screen_once_and_hands_back_a_cooked_terminal() {
+    let Some(run) =
+        screen("quit", &Setup::default(), vec![Step::wait("ready 80x24"), Step::snapshot("up"), Step::send("q")])
+    else {
+        return;
+    };
+
+    assert_eq!(run.status, 0);
+    assert_eq!(run.snapshots["up"]["alt_active"], true);
+    assert_eq!(run.snapshots["up"]["raw_mode"], true, "the view reads keys one at a time");
+    assert_eq!(run.title.as_deref(), Some("screen-example"));
+    assert_eq!(run.main, ["bye"], "the cooked terminal returns the carriage for the line the caller prints");
+    assert_restored(&run);
+
+    // The bytes Node's renderer writes: the title, the alternate screen, the cursor, then the colour queries, with the
+    // first synchronised frame straight after them.
+    let queries: String = ["10", "11", "12"]
+        .iter()
+        .map(|kind| format!("\x1b]{kind};?\x07"))
+        .chain((0..16).map(|index| format!("\x1b]4;{index};?\x07")))
+        .collect();
+
+    assert!(
+        run.terminal
+            .starts_with(&format!("\x1b]0;screen-example\x07\x1b[?1049h\x1b[1;1H\x1b[?25l{queries}\x1b[?2026h")),
+        "{:?}",
+        run.terminal
+    );
+
+    // And the way out: the cursor shown, the rows of the last frame erased, the screen left, the cursor shown once more.
+    let erase = "\x1b[2K\x1b[1A".repeat(23);
+
+    assert!(
+        run.terminal.contains(&format!("\x1b[?25h{erase}\x1b[2K\x1b[G\x1b[?25h\x1b[?1049l\x1b[?25hbye\r\n")),
+        "{:?}",
+        run.terminal
+    );
+}
+
+#[test]
+fn a_typed_ctrl_c_is_a_key_and_leaves_like_q() {
+    let Some(run) = screen("quit", &Setup::default(), vec![Step::wait("ready"), Step::send("\\x03")]) else { return };
+
+    assert_eq!(run.status, 0);
+    assert_eq!(run.main, ["bye"]);
+    assert_restored(&run);
+}
+
+#[test]
+fn sigint_and_sigterm_restore_the_terminal_and_end_with_status_one_and_the_others_by_the_signal() {
+    for (name, expected) in [("INT", 1), ("TERM", 1), ("HUP", SIGHUP), ("QUIT", SIGQUIT)] {
+        let Some(run) = screen("hang", &Setup::default(), vec![Step::wait("ready"), Step::signal(name)]) else {
+            return;
+        };
+
+        assert_eq!(run.status, expected, "{name}");
+        assert_eq!(run.snapshots.len(), 1, "{name}: only the 'during' note");
+        assert_restored(&run);
+    }
+}
+
+#[test]
+fn a_signal_in_a_burst_of_resizes_still_leaves_one_clean_exit() {
+    // A signal arrives while frames are being drawn: nothing may be written after the restore.
+    let steps = vec![
+        Step::wait("ready 80x24"),
+        Step::resize(30, 100),
+        Step::resize(24, 80),
+        Step::resize(40, 120),
+        Step::signal("TERM"),
+    ];
+    let Some(run) = screen("hang", &Setup::default(), steps) else { return };
+
+    assert_eq!(run.status, 1);
+    assert_restored(&run);
+
+    let left = run.terminal.rfind("\x1b[?1049l").unwrap();
+
+    assert_eq!(
+        &run.terminal[left..],
+        "\x1b[?1049l\x1b[?25h",
+        "nothing may follow the restore: {:?}",
+        &run.terminal[left.saturating_sub(80)..]
+    );
+    assert!(run.terminal[..left].ends_with("\x18\x1b[0m\x1b[?2026l"), "the restore ends a frame that was cut short");
+}
+
+#[test]
+fn a_panic_restores_the_terminal_before_its_message() {
+    let Some(run) = screen("panic", &Setup::default(), vec![]) else { return };
+
+    assert_eq!(run.status, 101);
+    assert!(run.main.iter().any(|line| line.contains("screen panic")), "{:?}", run.main);
+    assert_restored(&run);
+
+    let message = run.terminal.find("screen panic").unwrap();
+
+    assert!(
+        run.terminal[..message].contains("\x1b[?1049l"),
+        "the message must be on the normal screen: {:?}",
+        run.terminal
+    );
+}
+
+#[test]
+fn a_resize_draws_the_frame_again_at_the_new_size_inside_one_synchronised_block() {
+    let steps = vec![
+        Step::wait("ready 80x24"),
+        Step::resize(30, 100).then_wait("ready 100x30"),
+        Step::resize(20, 60).then_wait("ready 60x20"),
+        Step::snapshot("small"),
+        Step::send("q"),
+    ];
+    let Some(run) = screen("quit", &Setup::default(), steps) else { return };
+
+    assert_eq!(run.status, 0);
+    assert!(run.snapshots["small"]["screen"].as_str().unwrap().contains("ready 60x20"));
+    assert_restored(&run);
+
+    // Every frame is a block: the begin and end marks pair up, and a clear never stands outside one.
+    assert_eq!(run.terminal.matches("\x1b[?2026h").count(), run.terminal.matches("\x1b[?2026l").count());
+}
+
+#[test]
+fn replies_to_the_colour_queries_are_not_keys_however_they_arrive() {
+    // The driver answers the queries as a terminal does; then a late reply arrives whole, and others cut at several bytes.
+    let mut steps = vec![Step::wait("ready")];
+
+    for cut in [0, 1, 2, 5, 11, 20] {
+        steps.push(Step::osc_reply(cut));
+        steps.push(Step::sleep(0.1));
+    }
+
+    steps.push(Step::snapshot("after replies"));
+    steps.push(Step::send("x"));
+    steps.push(Step::wait("key Char('x')"));
+    steps.push(Step::send("q"));
+
+    let setup = Setup { answer_queries: true, ..Setup::default() };
+    let Some(run) = screen("echo", &setup, steps) else { return };
+
+    assert_eq!(run.status, 0);
+    assert!(
+        !run.snapshots["after replies"]["screen"].as_str().unwrap().contains("key "),
+        "a reply was taken for a key: {:?}",
+        run.snapshots["after replies"]
+    );
+    assert_restored(&run);
+}
+
+#[test]
+fn a_hung_up_terminal_ends_the_view_instead_of_spinning_on_it() {
+    // The kernel sends SIGHUP when the master closes; with SIGHUP ignored (a `nohup` run) the reads fail instead, and the
+    // view must end rather than wait for keys that cannot come.
+    let setup = Setup { ignore_hup: true, ..Setup::default() };
+    let Some(run) = screen("quit", &setup, vec![Step::wait("ready"), Step::close_master()]) else { return };
+
+    assert_eq!(run.status, 0, "it ends normally: {:?}", run.terminal);
+
+    // And with the default SIGHUP the signal handler restores and re-raises it.
+    let Some(run) = screen("quit", &Setup::default(), vec![Step::wait("ready"), Step::close_master()]) else {
+        return;
+    };
+
+    // Linux hangs up the foreground group too, macOS only the session leader: both ways the child is gone and clean.
+    assert!(run.status == SIGHUP || run.status == 0, "{}", run.status);
+}
+
+#[test]
+fn a_signal_while_frames_are_being_drawn_never_leaves_a_frame_behind_the_restore() {
+    // The view draws as fast as it can; a TERM or a HUP arrives at a different moment each time. Whatever was being written,
+    // the last thing on the terminal is the restore, and the terminal is clean.
+    for (index, name) in ["TERM", "INT", "HUP", "TERM", "QUIT", "INT"].into_iter().enumerate() {
+        let steps = vec![
+            Step::wait("ready 80x24"),
+            Step::wait_raw("\x1b[2;5H"),
+            Step::sleep(0.01 * index as f64),
+            Step::signal(name),
+        ];
+        let Some(run) = screen("spin", &Setup::default(), steps) else { return };
+        let expected = match name {
+            "HUP" => SIGHUP,
+            "QUIT" => SIGQUIT,
+            _ => 1,
+        };
+
+        assert_eq!(run.status, expected, "{name}");
+        assert_restored(&run);
+
+        let left = run.terminal.rfind("\x1b[?1049l").unwrap();
+
+        assert!(
+            run.terminal[left..] == *"\x1b[?1049l\x1b[?25h",
+            "{name}: nothing may follow the restore: {:?}",
+            &run.terminal[left..]
+        );
+        assert!(
+            run.terminal[..left].ends_with("\x18\x1b[0m\x1b[?2026l"),
+            "{name}: the restore ends a frame the signal may have cut short"
+        );
+    }
+}
+
+#[test]
+fn ctrl_c_still_leaves_after_a_string_that_never_ended() {
+    // `Alt-]` is `ESC ]`, which opens a string the terminal is expected to end; nothing does here. The view must not hang.
+    let steps = vec![Step::wait("ready"), Step::send("\\x1b]hello"), Step::sleep(0.1), Step::send("\\x03")];
+    let Some(run) = screen("quit", &Setup::default(), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_eq!(run.main, ["bye"]);
+    assert_restored(&run);
+}
+
+#[test]
+fn a_string_that_never_ended_is_given_up_on_and_keys_work_again() {
+    let steps = vec![
+        Step::wait("ready"),
+        Step::send("\\x1b]hello"),
+        Step::sleep(0.6),
+        Step::send("x"),
+        Step::wait("key Char('x')"),
+        Step::send("q"),
+    ];
+    let Some(run) = screen("echo", &Setup::default(), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+}
