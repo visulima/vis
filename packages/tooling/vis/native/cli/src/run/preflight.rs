@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::cache::dirs::default_task_cache_directory;
 use crate::cache::entries::{is_sweep_candidate, DEFAULT_MAX_CACHE_AGE};
-use crate::node_context::{cwd_is_pnpm_root, in_ci, quiet_streams_and_files};
+use crate::node_context::{cwd_is_pnpm_root, in_ci, quiet_streams_and_files, quiet_warnings_and_files};
 use crate::process::reason;
 use crate::term;
 use crate::toolchain::Pins;
@@ -110,16 +110,76 @@ fn setting() -> Option<Setting> {
     (!cfg!(windows) && !variable_set("CI") && !variable_set("CONTINUOUS_INTEGRATION")).then_some(Setting::OutsideCi)
 }
 
-/// The part of the context only the process knows: where the output goes, which variables are set,
-/// who started the binary. The workspace is looked at later. `None` means "Node answers".
-fn environment_look(args: &[String]) -> Option<(Look, Setting)> {
-    let setting = setting()?;
+/// A terminal that the live view will be drawn on, as the process found it.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(super) struct Terminal {
+    pub(super) columns: u16,
+    pub(super) rows: u16,
+}
 
-    if std::io::stdout().is_terminal() || std::io::stderr().is_terminal() {
-        return None;
+/// Whether `poll` accepts standard input (it rejects a few kinds of terminal descriptor with `POLLNVAL`).
+#[cfg(unix)]
+fn stdin_can_be_polled() -> bool {
+    let mut probe = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+
+    // SAFETY: one valid `pollfd`, no wait.
+    let ready = unsafe { libc::poll(&mut probe, 1, 0) };
+
+    ready >= 0 && probe.revents & libc::POLLNVAL == 0
+}
+
+/// The environment of a `run` on a terminal, up to the facts the live view was compared with (`TERM=xterm-256color`
+/// and true colour, as in `tests/run_tui/`), or `None` when Node answers: the reason is recorded.
+///
+/// `VIS_CLI_TEST` is required here, where for a piped run it sends the run to Node. It is the variable Node itself reads
+/// to print no tip, sponsor line, upgrade notice or MCP promo after a run; the native view writes none of them, so
+/// without it the output would differ from Node's, and the run is Node's.
+#[cfg(unix)]
+fn terminal_facts(setting: Setting) -> Option<Terminal> {
+    if setting != Setting::OutsideCi
+        || !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && std::io::stderr().is_terminal())
+    {
+        return decline(reason::RUN_TERMINAL_ENVIRONMENT);
     }
 
-    if NODE_ONLY_VARIABLES.iter().any(|name| variable_set(name)) {
+    if env::var_os("VIS_CLI_TEST").is_none_or(|value| value.is_empty()) {
+        return decline(reason::RUN_TERMINAL_NOTICES);
+    }
+
+    // The colour level Node's renderer finds (it writes the dialog background `#1e1e1e` as true colour only at level 3, and
+    // as a 256-colour or 16-colour code, or not at all, below it), the screen-reader mode that draws another view, and a
+    // standard input that cannot be polled (`/dev/tty` on some systems), which the key reader would block on.
+    let colour_terminal = env::var("TERM").is_ok_and(|term| term == "xterm-256color")
+        && crate::term::terminal_stdout_colour_level() == Some(3)
+        && !variable_set("NO_COLOR")
+        && !variable_set("FORCE_COLOR")
+        && !variable_set("NODE_DISABLE_COLORS")
+        && !variable_set("INK_SCREEN_READER")
+        && stdin_can_be_polled();
+
+    // The foreground job of a terminal it can open: a background one that touched the terminal would be stopped.
+    if !colour_terminal || !crate::tty::live_output(crate::tty::Stream::Stdout) {
+        return decline(reason::RUN_TERMINAL_ENVIRONMENT);
+    }
+
+    let (columns, rows) = ratatui::crossterm::terminal::size().ok()?;
+
+    Some(Terminal { columns, rows })
+}
+
+/// The part of the context only the process knows: where the output goes, which variables are set,
+/// who started the binary. The workspace is looked at later. `None` means "Node answers".
+fn environment_look(args: &[String]) -> Option<(Look, Setting, Option<Terminal>)> {
+    let setting = setting()?;
+    let on_terminal = std::io::stdout().is_terminal() || std::io::stderr().is_terminal();
+
+    #[cfg(unix)]
+    let terminal = if on_terminal { Some(terminal_facts(setting)?) } else { None };
+    #[cfg(not(unix))]
+    let terminal: Option<Terminal> = if on_terminal { return None } else { None };
+
+    // `VIS_CLI_TEST` is Node's own "print no notice" switch: a piped run leaves it to Node, a terminal run needs it.
+    if NODE_ONLY_VARIABLES.iter().any(|name| variable_set(name) && !(terminal.is_some() && *name == "VIS_CLI_TEST")) {
         return None;
     }
 
@@ -139,10 +199,10 @@ fn environment_look(args: &[String]) -> Option<(Look, Setting)> {
     // The renderer's colour follows the same detection as pail's: any level above 0 prints the same
     // sixteen-colour codes, `None` is a case only Node can decide. The run prints no pail header and so no pail
     // clock, which is the one thing `piped_colour_level` leaves to Node on Windows for; off Windows the two are the
-    // same call.
-    let colour = term::piped_stdout_colour_level(args)? > 0;
+    // same call. The live view of a terminal draws in colour whatever this says (its own gate is `terminal_facts`).
+    let colour = terminal.is_some() || term::piped_stdout_colour_level(args)? > 0;
 
-    Some((Look { colour, unicode: crate::term::unicode_symbols(), grouping: Grouping::detect() }, setting))
+    Some((Look { colour, unicode: crate::term::unicode_symbols(), grouping: Grouping::detect() }, setting, terminal))
 }
 
 thread_local! {
@@ -297,6 +357,8 @@ pub(super) fn make_service_registry(registry: Option<&Path>) -> bool {
 /// What the process and the working directory settle before any workspace file is read.
 pub(super) struct Gates {
     pub(super) look: Look,
+    /// The terminal the live view would be drawn on, for a run that is on one; `None` for a piped run.
+    pub(super) terminal: Option<Terminal>,
     pub(super) arch: &'static str,
     pub(super) platform: &'static str,
     /// `process.version` of the launcher that started the binary. A start without one asks the Node it would
@@ -317,7 +379,7 @@ pub(super) struct Gates {
 /// legacy task-runner directory or run history. The cache directory need not exist: a run of tasks that miss creates
 /// it, as Node does. `None` means "Node answers".
 pub(super) fn gates(args: &[String]) -> Option<Gates> {
-    let (look, setting) = environment_look(args)?;
+    let (look, setting, terminal) = environment_look(args)?;
     let (arch, platform) = node_environment()?;
     let launcher_version = match env::var_os("VIS_NODE_VERSION") {
         Some(_) => Some(launcher_node_version()?),
@@ -327,7 +389,10 @@ pub(super) fn gates(args: &[String]) -> Option<Gates> {
     // The root is the working directory, with no Deno file at or above it.
     let root = env::current_dir().ok()?;
 
-    if !cwd_is_pnpm_root(&root) || !quiet_streams_and_files(&root, &root) {
+    let quiet =
+        if terminal.is_some() { quiet_warnings_and_files(&root, &root) } else { quiet_streams_and_files(&root, &root) };
+
+    if !cwd_is_pnpm_root(&root) || !quiet {
         return None;
     }
 
@@ -381,5 +446,5 @@ pub(super) fn gates(args: &[String]) -> Option<Gates> {
         _ => None,
     };
 
-    Some(Gates { look, arch, platform, launcher_version, root, pins, cache, services, declared })
+    Some(Gates { look, terminal, arch, platform, launcher_version, root, pins, cache, services, declared })
 }

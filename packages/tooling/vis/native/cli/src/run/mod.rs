@@ -65,6 +65,8 @@ use crate::vis_config::DeclaredOutputs;
 pub(crate) mod child_env;
 mod duration;
 #[cfg(unix)]
+mod live;
+#[cfg(unix)]
 mod miss;
 #[cfg(unix)]
 mod output;
@@ -240,10 +242,38 @@ fn projects_are_independent(root: &Path) -> bool {
 
 /// Sets the size of the thread pool the parallel parts below run on. The first call wins; a pool that already exists
 /// (an earlier call, or `RAYON_NUM_THREADS` read by a library) is left as it is.
-fn size_thread_pool() {
+///
+/// On a terminal the workers block the signals the live view handles, so that a signal is always delivered to the thread
+/// that draws: its handler leaves the alternate screen, and a worker running it while the main thread was in the middle of
+/// a write would put the rest of that frame on the normal screen.
+fn size_thread_pool(on_terminal: bool) {
     let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get).min(MAX_THREADS);
+    let builder = rayon::ThreadPoolBuilder::new().num_threads(threads);
 
-    let _ = rayon::ThreadPoolBuilder::new().num_threads(threads).build_global();
+    #[cfg(unix)]
+    let builder = if on_terminal {
+        builder.start_handler(|_| {
+            // SAFETY: a signal set filled and applied to this thread only.
+            unsafe {
+                let mut set: libc::sigset_t = std::mem::zeroed();
+
+                libc::sigemptyset(&mut set);
+
+                for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT, libc::SIGWINCH, libc::SIGCONT]
+                {
+                    libc::sigaddset(&mut set, signal);
+                }
+
+                libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+            }
+        })
+    } else {
+        builder
+    };
+    #[cfg(not(unix))]
+    let _ = on_terminal;
+
+    let _ = builder.build_global();
 }
 
 /// The key of every task, in project order, computed side by side. `None` for a key that cannot be reproduced.
@@ -431,6 +461,9 @@ enum Decision {
     /// Not every task hits, or a flag asks for a run: the tasks that miss run.
     #[cfg(unix)]
     Miss(Box<miss::Plan>),
+    /// Every task hit and the run is on a terminal: the live view (`live.rs`) draws it, then the summary is written.
+    #[cfg(unix)]
+    View(Answer, Option<PathBuf>, Box<live::Plan>),
 }
 
 /// Reads the workspace, keys every task, and looks every key up. `None` means "Node answers".
@@ -447,7 +480,12 @@ fn attempt(args: &[String]) -> Option<Decision> {
 
     let gates = gates(args)?;
 
-    size_thread_pool();
+    // The view of a run that is not a run of hits, or that takes a flag, is a later slice.
+    if gates.terminal.is_some() && invocation.has_flags() {
+        return decline(reason::RUN_TERMINAL_RUN);
+    }
+
+    size_thread_pool(gates.terminal.is_some());
 
     let projects = projects(&gates.root, &target, gates.declared.as_ref())?;
     let keyer = TaskKeyer::new(gates.root.to_str()?, &target, &projects).ok()?;
@@ -470,6 +508,10 @@ fn attempt(args: &[String]) -> Option<Decision> {
     let answers_hits = !invocation.no_cache && (ids.len() == 1 || invocation.slots.is_none());
     let hits = if answers_hits && gates.cache.is_dir() { look_up_all(&keyer, &gates.cache) } else { None };
     let Some(mut hits) = hits else {
+        if gates.terminal.is_some() {
+            return decline(reason::RUN_TERMINAL_RUN);
+        }
+
         return plan_run(&gates, &invocation, &projects, &keyer, started, clock);
     };
 
@@ -503,11 +545,33 @@ fn attempt(args: &[String]) -> Option<Decision> {
         node_version: probed.node_version,
     };
 
-    if !answer.fits() {
+    // The view prints the times it measured whatever they are; the static renderer's lines fit only below a second.
+    if gates.terminal.is_none() && !answer.fits() {
         return None;
     }
 
+    // The view restores nothing: an entry that holds outputs is Node's, settled before `Restores::plan` takes the locks of
+    // the restores (which creates their directory).
+    #[cfg(unix)]
+    if gates.terminal.is_some()
+        && answer.tasks.iter().any(|task| {
+            let entry = gates.cache.join(&task.key.hash);
+
+            entry.join(OUTPUTS_ARCHIVE_FILE).exists() || entry.join(OUTPUTS_MANIFEST_FILE).exists()
+        })
+    {
+        return decline(reason::RUN_TERMINAL_RUN);
+    }
+
     let restores = Restores::plan(&gates, keyer.tasks(), &answer.tasks)?;
+
+    #[cfg(unix)]
+    if let Some(terminal) = &gates.terminal {
+        let directories: Vec<&str> = projects.iter().map(|project| project.root.as_str()).collect();
+        let plan = live::plan(&gates.root, terminal, &answer, &directories)?;
+
+        return Some(Decision::View(answer, gates.services, Box::new(plan)));
+    }
 
     Some(Decision::Hit(answer, gates.services, Box::new(restores)))
 }
@@ -642,6 +706,22 @@ fn leave_to_node(raw_args: &[OsString]) -> ! {
     crate::process::delegate_because(reason, crate::process::Kind::of(reason), raw_args)
 }
 
+/// The live view of a run of hits: the registry and the summary file as for any run of hits (there is nothing to restore,
+/// the plan declined those), then the view, then the end of the process. A terminal that cannot be taken over after
+/// all hands the run to Node, which repeats the registry and the summary file.
+#[cfg(unix)]
+fn view(answer: Answer, services: Option<PathBuf>, plan: live::Plan, raw_args: &[OsString]) -> ! {
+    if !make_service_registry(services.as_deref()) || write_summary(&answer).is_none() {
+        leave_to_node(raw_args);
+    }
+
+    match live::execute(plan, &answer) {
+        live::Outcome::Done => exit(0),
+        live::Outcome::Broken => exit(1),
+        live::Outcome::NotStarted => leave_to_node(raw_args),
+    }
+}
+
 /// Answers `vis run <target>` natively when every task hits or the run of the tasks that miss can be settled, or hands
 /// the whole invocation to
 /// Node.
@@ -651,6 +731,8 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
         Some(Decision::Hit(answer, services, restores)) => (answer, services, restores),
         #[cfg(unix)]
         Some(Decision::Miss(plan)) => miss::execute(*plan, raw_args),
+        #[cfg(unix)]
+        Some(Decision::View(answer, services, plan)) => view(answer, services, *plan, raw_args),
     };
 
     // The service registry Node makes on every run is made first, then the outputs are restored (the one step with an

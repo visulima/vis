@@ -164,6 +164,25 @@ pub(crate) mod reason {
     /// gap.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_MISS_NOT_WRITABLE: &str = "a cache or `.vis` directory the binary cannot write";
+    /// A `run` on a terminal without `VIS_CLI_TEST`: Node prints a tip, the sponsor line, an upgrade notice or an MCP
+    /// promo after the view (random or fetched over the network), which the native live view does not print. Until it
+    /// does, only a run that sets the variable Node itself reads to print none is answered. A parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_TERMINAL_NOTICES: &str = "a run on a terminal: Node prints a tip or notice after the view";
+    /// A `run` on a terminal whose environment the live view was not compared with (`TERM`, `COLORTERM`, `NO_COLOR`,
+    /// `FORCE_COLOR`, streams that are not all terminals, a process that is not the foreground job). A parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_TERMINAL_ENVIRONMENT: &str = "a run on a terminal the native live view was not compared with";
+    /// A `run` on a terminal that is not a run of hits only (a task that misses, a flag, outputs to restore): the live
+    /// view of tasks that run is a later slice. A parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_TERMINAL_RUN: &str = "a run on a terminal that is not only cache hits";
+    /// A `run` of hits on a terminal that the live view does not draw as Node does (a title or footer that wraps, a
+    /// list that scrolls, a terminal too small, an output with escape sequences, a window title it will not write, a
+    /// question Node asks first). A parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_TERMINAL_VIEW: &str =
+        "a run on a terminal that the native live view does not draw as Node does";
 }
 
 /// The reason a `vis.config` that `state` describes is handed to Node: `evaluated` (user JavaScript, `J`) when Node must
@@ -396,6 +415,10 @@ mod kind_tests {
             RUN_MISS_ENVIRONMENT => Kind::Parity,
             RUN_MISS_INPUT_PATHS => Kind::Parity,
             RUN_MISS_NOT_WRITABLE => Kind::Parity,
+            RUN_TERMINAL_NOTICES => Kind::Parity,
+            RUN_TERMINAL_ENVIRONMENT => Kind::Parity,
+            RUN_TERMINAL_RUN => Kind::Parity,
+            RUN_TERMINAL_VIEW => Kind::Parity,
         };
 
         for (name, text, kind) in table {

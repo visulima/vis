@@ -205,7 +205,7 @@ fn gitlab_section_key(id: &str) -> String {
 }
 
 /// `target <target> for project <name>` for one task, `... for <count> projects` for more.
-fn describe(target: &str, count: usize, first_id: &str) -> String {
+pub(super) fn describe(target: &str, count: usize, first_id: &str) -> String {
     if count == 1 {
         return format!("target {target} for project {}", first_id.trim_end_matches(&format!(":{target}")));
     }

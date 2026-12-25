@@ -279,7 +279,12 @@ fn quiet_environment_with(cwd: &Path, root: &Path, first_run: FirstRun) -> bool 
 /// [`quiet_environment`] without the CI requirement: a non-terminal stderr, no runtime warning about the colour variables,
 /// and no Deno file at or above `cwd` or `root`. The `run` answer asks this one, and the CI question itself.
 pub(crate) fn quiet_streams_and_files(cwd: &Path, root: &Path) -> bool {
-    if io::stderr().is_terminal() || crate::term::node_warns_about_colour() {
+    !io::stderr().is_terminal() && quiet_warnings_and_files(cwd, root)
+}
+
+/// [`quiet_streams_and_files`] without the question about stderr, for a run on a terminal (where it is one on purpose).
+pub(crate) fn quiet_warnings_and_files(cwd: &Path, root: &Path) -> bool {
+    if crate::term::node_warns_about_colour() {
         return false;
     }
 
