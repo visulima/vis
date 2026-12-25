@@ -29,7 +29,7 @@ const stubs = new StubDirectories();
  * Node CLI adds at startup show theirs, the root relative to the working directory). The launcher's own variables are left out: they say
  * which of the two sides started the manager.
  */
-const NAMES = `export -p | while IFS="=" read -r name rest; do case "$name" in export\\ VIS_LAUNCHER|export\\ VIS_VERSION|export\\ VIS_NODE|export\\ VIS_FALLBACK_ENTRY|export\\ __CF_USER_TEXT_ENCODING) ;; *) echo "$name" ;; esac; done > .env
+const NAMES = `export -p | while IFS="=" read -r name rest; do case "$name" in export\\ VIS_DECLINE_LOG|export\\ VIS_LAUNCHER|export\\ VIS_VERSION|export\\ VIS_NODE|export\\ VIS_FALLBACK_ENTRY|export\\ __CF_USER_TEXT_ENCODING) ;; *) echo "$name" ;; esac; done > .env
 echo "level=$CEREBRO_OUTPUT_LEVEL root=\${VIS_MONOREPO_ROOT#"$PWD"}" >> .env
 `;
 

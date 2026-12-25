@@ -40,8 +40,8 @@ if [ -p /dev/fd/0 ]; then stdin=pipe; elif [ -c /dev/fd/0 ]; then stdin=char; el
   for argument in "$@"; do echo "arg=$argument"; done
   echo "cwd=$(pwd)"
   echo "stdin=$stdin"
-  # The whole environment, but what the shell adds, what the cases steer the stub with, and what only the binary's own start sets.
-  env | grep -v -e '^PWD=' -e '^OLDPWD=' -e '^SHLVL=' -e '^_=' -e '^STUB_' -e '^VIS_LAUNCHER=' | sort | sed 's/^/env=/'
+  # The whole environment, but what the shell adds, what the cases steer the stub with, what only the binary's own start sets, and the decline census's log (CI sets it for the binary only).
+  env | grep -v -e '^PWD=' -e '^OLDPWD=' -e '^SHLVL=' -e '^_=' -e '^STUB_' -e '^VIS_DECLINE_LOG=' -e '^VIS_LAUNCHER=' | sort | sed 's/^/env=/'
   echo "---"
 } >> "$log"
 for last; do :; done
