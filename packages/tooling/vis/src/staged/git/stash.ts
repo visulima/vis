@@ -3,9 +3,9 @@ import { copyFileSync, existsSync, lstatSync, rmSync, statSync, unlinkSync, utim
 
 import { join } from "@visulima/path";
 
-import { GetBackupStashError } from "../errors";
+import { GetBackupStashError, GitError } from "../errors";
 import { getIntentToAddPaths } from "./diff";
-import { git, gitBytes, gitOut } from "./exec";
+import { getGitDirectory, git, gitBytes, gitOut } from "./exec";
 
 /**
  * Message prefix of every backup. A per-run suffix is appended at creation time so
@@ -272,10 +272,18 @@ const findStashShaByMessage = async (cwd: string, message: string): Promise<stri
  */
 export const createHideAllStash = async (cwd: string): Promise<string | null> => {
     const message = buildMessage();
-    const { exitCode, stdout } = await git(["stash", "push", "--keep-index", "--include-untracked", "--quiet", "-m", message], { cwd, lenient: true });
+    const { exitCode, stderr, stdout } = await git(["stash", "push", "--keep-index", "--include-untracked", "--quiet", "-m", message], { cwd, lenient: true });
 
     if (exitCode !== 0) {
-        return null;
+        // A stash that was made before the command failed holds the user's changes and is as good as one that was not reported
+        // as failed; otherwise nothing was hidden, and a run that went on as if it had would run the tasks over the unstaged edits.
+        const made = await findStashShaByMessage(cwd, message);
+
+        if (made !== null) {
+            return made;
+        }
+
+        throw new GitError(`Could not set the unstaged changes and untracked files aside (git stash push failed with exit code ${String(exitCode)}): ${stderr.trim()}`, stderr);
     }
 
     const note = stdout.trim();
@@ -422,8 +430,11 @@ export const applyBackup = async (cwd: string, backup: Backup | null, hooks: { r
         throw new GetBackupStashError(`Backup ${backup.sha} is no longer reachable — can't revert working tree.`);
     }
 
-    const { indexTree, worktreeTree } = await readBackupTrees(cwd, backup.sha);
+    await restoreTrees(cwd, await readBackupTrees(cwd, backup.sha), hooks);
+};
 
+/** Puts the index and the tracked working tree back to the two trees of a snapshot; the steps are those of {@link applyBackup}. */
+export const restoreTrees = async (cwd: string, { indexTree, worktreeTree }: Trees, hooks: { readonly beforeFirstChange?: () => void } = {}): Promise<void> => {
     const { stdout: added } = await gitBytes(["diff-index", "--cached", "--name-only", "--diff-filter=A", "-z", "--no-renames", worktreeTree, "--"], { cwd });
 
     hooks.beforeFirstChange?.();
@@ -469,7 +480,7 @@ export const applyBackup = async (cwd: string, backup: Backup | null, hooks: { r
  * left untouched so task-driven edits that we already re-staged
  * survive the restore.
  */
-export const popHideAllStash = async (cwd: string, sha: string | null): Promise<void> => {
+export const popHideAllStash = async (cwd: string, sha: string | null, gitDirectory?: string): Promise<void> => {
     if (sha === null) {
         return;
     }
@@ -478,11 +489,26 @@ export const popHideAllStash = async (cwd: string, sha: string | null): Promise<
         return;
     }
 
+    // `git stash apply` merges the stash into what the tasks left, and a merge that conflicts leaves markers in the files and
+    // conflict entries in the index. The state before it is taken first, so a failed apply can be undone.
+    const before = await snapshotTrees(cwd, gitDirectory ?? (await getGitDirectory(cwd)));
+
     // `pop` is apply-then-drop, and only the drop half needs a stack position.
     // Splitting it means the restore is pinned to our own commit. Throws on a
     // conflicting apply exactly as `git stash pop` did, leaving the entry in
     // place for the user to resolve.
-    await git(["stash", "apply", "--quiet", sha], { cwd });
+    try {
+        await git(["stash", "apply", "--quiet", sha], { cwd });
+    } catch (error) {
+        try {
+            await restoreTrees(cwd, before);
+        } catch {
+            // The stash entry is untouched, and so is the rest of what the user has; the caller says where it is.
+        }
+
+        throw error;
+    }
+
     await dropStashEntry(cwd, sha);
 };
 

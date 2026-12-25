@@ -162,6 +162,7 @@ mod tests {
             "--continue-on-error",
             "--fail-on-changes",
             "--force-kill",
+            "--hide-all",
             "--hide-unstaged",
             "--hide-partially-staged",
         ] {

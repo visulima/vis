@@ -147,6 +147,9 @@ export class GitWorkflow {
     /** True once the hide-all stash was applied and dropped again. */
     private hideAllPopped = false;
 
+    /** True once putting the hide-all stash back failed: the entry stays where it is, and a second try would only fail again. */
+    private hideAllPopFailed = false;
+
     /** Paths that were `git add -N`'d (intent-to-add) — removed from the index before stashing, restored after. */
     private intentToAddPaths: string[] = [];
 
@@ -414,6 +417,12 @@ export class GitWorkflow {
         this.revertApplied = true;
     }
 
+    /** Puts back everything the run set aside, so that a failure to do so fails the run: the hidden hunks and the `--hide-all` stash. */
+    public async restoreHidden(): Promise<void> {
+        await this.restoreUnstagedChanges();
+        await this.popHideAll();
+    }
+
     /**
      * What `runStaged` does when `prepare()` threw: the hunks it already hid, the files `--hide-all` stashed and the
      * intent-to-add markers it took out are put back, so that no way out of a failed preparation leaves the user's edits
@@ -430,8 +439,8 @@ export class GitWorkflow {
 
         try {
             await this.popHideAll();
-        } catch {
-            problems.push(`The files \`--hide-all\` set aside are still in the stash entry ${this.hideAllStashSha ?? ""}; see git stash list.`);
+        } catch (error) {
+            problems.push(error instanceof Error ? error.message : String(error));
         }
 
         await this.restoreIntentToAdd();
@@ -462,13 +471,11 @@ export class GitWorkflow {
         }
 
         // Always try to restore the hide-all stash, even on failure — the untracked files belong to the user, not to us.
-        if (this.hideAllStashSha !== null) {
-            try {
-                await this.popHideAll();
-            } catch {
-                // Pop conflicts are possible when tasks added files that collide with restored untracked ones.
-                // Leave the stash in place so the user can reconcile by hand.
-            }
+        // A failure is raised once the rest is done, and the stash entry stays where it is.
+        try {
+            await this.popHideAll();
+        } catch (error) {
+            restoreError ??= error;
         }
 
         // A run that ended before `applyModifications`, or while `--hide-all` kept the files away, has not marked them yet.
@@ -573,12 +580,23 @@ export class GitWorkflow {
 
     /** Pops the hide-all stash, once. */
     private async popHideAll(): Promise<void> {
-        if (this.hideAllStashSha === null || this.hideAllPopped) {
+        if (this.hideAllStashSha === null || this.hideAllPopped || this.hideAllPopFailed) {
             return;
         }
 
-        await popHideAllStash(this.workTree, this.hideAllStashSha);
-        this.hideAllPopped = true;
+        try {
+            await popHideAllStash(this.workTree, this.hideAllStashSha, this.gitDir);
+            this.hideAllPopped = true;
+        } catch (error) {
+            this.hideAllPopFailed = true;
+
+            throw new RestoreOriginalStateError(
+                `Could not put back the unstaged changes and untracked files that --hide-all set aside: ${error instanceof Error ? error.message : String(error)}\n`
+                + `They are still in the stash entry ${this.hideAllStashSha} (see git stash list). The working tree and the index are as the tasks left them. `
+                + `Put the entry back with: git stash apply ${this.hideAllStashSha}`,
+                { cause: error as Error },
+            );
+        }
     }
 
     /** The files whose unstaged changes `hideUnstagedChanges()` takes out of the working tree. */

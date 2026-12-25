@@ -1117,6 +1117,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         });
 
         it.each([
+            ["--hide-all, which only the programmatic API of Node reads", { args: [...QUIET, "--hide-all"] }],
             ["a binary file", { committed: { "a.txt": Buffer.from([97, 0, 10]) }, staged: { "a.txt": Buffer.from([97, 0, 98, 10]) }, unstaged: { "a.txt": Buffer.from([97, 0, 98, 99, 10]) } }],
             ["a file with Windows line endings", { staged: { "a.txt": "a\r\nb\r\n" }, unstaged: { "a.txt": "a\r\nb\r\nc\r\n" } }],
             ["a file in another encoding", { staged: { "a.txt": Buffer.from("a\nb \u00FC\n", "latin1") }, unstaged: { "a.txt": Buffer.from("a\nb \u00FC\nc\n", "latin1") } }],

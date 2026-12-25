@@ -221,6 +221,7 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
                 renderer.info({ message: "No staged files found." });
             }
 
+            await workflow.restoreHidden();
             finalSuccess = true;
 
             return { failedCommands: [], ranTasks: false, success: true };
@@ -232,7 +233,7 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
         if (candidateFiles.length === 0 && workflow.stagedFiles.length > 0) {
             renderer.info({ message: "Every staged file was excluded by the `ignore` list." });
             // What `prepare()` hid is put back now, so that a failure to do so fails the run.
-            await workflow.restoreUnstagedChanges();
+            await workflow.restoreHidden();
             finalSuccess = true;
 
             return { failedCommands: [], ranTasks: false, success: true };
@@ -258,7 +259,7 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
 
         if (patterns.length === 0) {
             renderer.info({ message: "No staged files matched any pattern." });
-            await workflow.restoreUnstagedChanges();
+            await workflow.restoreHidden();
             finalSuccess = true;
 
             return { failedCommands: [], ranTasks: false, success: true };
@@ -305,7 +306,7 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
             await workflow.revert();
         }
 
-        await workflow.restoreUnstagedChanges();
+        await workflow.restoreHidden();
 
         finalSuccess = runResult.success;
 
