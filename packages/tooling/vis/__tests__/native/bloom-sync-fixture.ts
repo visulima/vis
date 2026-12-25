@@ -92,7 +92,16 @@ export class BloomServer {
 
 export const sha256 = (bytes: Buffer | string): string => createHash("sha256").update(bytes).digest("hex");
 
-const gzipBase64 = (text: string): string => gzipSync(text).toString("base64");
+/** The OS byte of a gzip header the committed record holds. `gzipSync` writes the one of the platform's zlib (3 on Linux, 19 on macOS), which a fixture must not depend on. */
+const GZIP_OS_BYTE = 0x13;
+
+const gzipBase64 = (text: string): string => {
+    const stream = gzipSync(text);
+
+    stream[9] = GZIP_OS_BYTE;
+
+    return stream.toString("base64");
+};
 
 const deflateBase64 = (text: string): string => deflateSync(text).toString("base64");
 
