@@ -1096,10 +1096,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
                 base.root = warm("unmet", shape).root;
             }, 120_000);
 
-            it.for(unmet.map((entry) => [entry.name, entry] as const))("%s", ([name, entry], { skip }) => {
-                // The case puts `/usr/bin:/bin` on `PATH`, where a distribution's own nodejs package leaves a `node` for the run to find.
-                skip(entry.needsNoSystemNode === true && (existsSync("/usr/bin/node") || existsSync("/bin/node")), "a node in /usr/bin or /bin");
-
+            const leavesTheRunToNode = (name: string, entry: (typeof unmet)[number]): void => {
                 expect.assertions(6);
 
                 const root = fresh(base.root);
@@ -1126,7 +1123,22 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
 
                 expect(stats.cached).toBe(stats.total);
                 expect(entry.prints === false || /toolchain:/.test(node.stdout + node.stderr)).toBe(true);
-            }, 30_000);
+            };
+
+            // eslint-disable-next-line vitest/expect-expect -- the assertions are those of `leavesTheRunToNode`
+            it.each(unmet.filter((entry) => entry.needsNoSystemNode !== true).map((entry) => [entry.name, entry] as const))("%s", leavesTheRunToNode, 30_000);
+
+            // These cases put `/usr/bin:/bin` on `PATH`, where a distribution's own nodejs package leaves a `node` for the run to find.
+            // eslint-disable-next-line vitest/expect-expect -- the assertions are those of `leavesTheRunToNode`
+            it.skipIf(existsSync("/usr/bin/node") || existsSync("/bin/node"))(
+                "a pinned node that is not on PATH (needs no node in /usr/bin or /bin)",
+                () => {
+                    for (const entry of unmet.filter((candidate) => candidate.needsNoSystemNode === true)) {
+                        leavesTheRunToNode(entry.name, entry);
+                    }
+                },
+                30_000,
+            );
         });
 
         describe("a pin the binary does not read leaves the run to Node untouched", () => {

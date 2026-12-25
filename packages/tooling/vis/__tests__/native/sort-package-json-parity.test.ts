@@ -652,7 +652,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             ["symlink-free ordering", 'packages:\n  - "packages/*"\n', { "packages/_/package.json": pkg("_"), "packages/a/package.json": pkg("a"), "packages/b/package.json": pkg("b"), "packages/B/package.json": pkg("B") }],
             ["a flow-style list is read as the YAML parser reads it", 'packages: ["packages/*"]\n', { "packages/a/package.json": pkg("a") }],
             ["a flow-style list of quoted and plain entries", "packages: ['packages/*', libs/x, \"apps/*\"]\n", { "apps/p/package.json": pkg("p"), "libs/x/package.json": pkg("x"), "packages/a/package.json": pkg("a") }],
-            ["an empty flow-style list falls through to the manifest", 'packages: []\n', { "packages/a/package.json": pkg("a") }],
+            ["an empty flow-style list falls through to the manifest", "packages: []\n", { "packages/a/package.json": pkg("a") }],
             ["a project without a package.json is skipped", 'packages:\n  - "packages/*"\n', { "packages/a/project.json": "{}", "packages/b/package.json": pkg("b") }],
             ["the aube workspace file wins", 'packages:\n  - "packages/*"\n', { "aube-workspace.yaml": "packages:\n  - 'libs/*'\n", "libs/l/package.json": pkg("l"), "packages/a/package.json": pkg("a") }],
         ] as [string, string, Files][])("%s", (_name, yaml, extra) => {

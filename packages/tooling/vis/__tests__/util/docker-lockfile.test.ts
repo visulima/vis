@@ -603,6 +603,7 @@ describe("pruneLockfile (dispatcher)", () => {
  */
 const workspaceRoot = join(__dirname, "..", "..", "..", "..", "..");
 const repoLockfile = join(workspaceRoot, "pnpm-lock.yaml");
+
 /**
  * Parses a lockfile the way pnpm reads its own: a peer-suffix chain can make a snapshot key longer than the 1024 characters YAML allows an
  * implicit key, which pnpm writes all the same, so `yaml` reports that one error code and the parse goes on. Any other error still fails.
@@ -612,7 +613,7 @@ const parseLockfile = (text: string): unknown => {
     const errors = (document?.errors ?? []).filter((error) => error.code !== "KEY_OVER_1024_CHARS");
 
     if (errors.length > 0) {
-        throw errors[0];
+        throw new Error(errors.map((error) => error.message).join("\n"));
     }
 
     return document?.toJS();
