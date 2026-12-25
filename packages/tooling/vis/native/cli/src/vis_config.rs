@@ -252,41 +252,115 @@ pub(crate) enum RunConfig {
 /// warning with its process id on stderr for a typeless one); `.json` is not loaded at all.
 pub(crate) const RUN_CONFIG_EXTENSIONS: [&str; 3] = ["ts", "mts", "mjs"];
 
+/// What a terminal `vis run` reads from the keys the live view takes (`tui.autoExit`, `run.quietOnSuccess`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) struct LiveSettings {
+    /// The quit dialog opens by itself after a clean run and counts down from this many seconds; 0 is off
+    /// (`tui.autoExit`: `true` is 3, a number is itself, and `run.quietOnSuccess` makes it 3 when the key is absent).
+    pub(crate) auto_exit_seconds: u32,
+    /// `run.quietOnSuccess`: the exit summary does not repeat the output of the tasks.
+    pub(crate) quiet_on_success: bool,
+}
+
+/// The longest countdown taken: a whole number of seconds a dialog can show as it is.
+const MAX_AUTO_EXIT_SECONDS: u32 = 3600;
+
+/// `tui` and `run` of a literal config, when they hold nothing but the keys above in the shapes Node reads them in.
+/// `None` for anything else (another key, a value of another type, a fraction, a negative or enormous number).
+fn live_settings(tui: Option<&Value>, run: Option<&Value>) -> Option<LiveSettings> {
+    let only = |value: &Value, key: &str| -> Option<Option<Value>> {
+        let object = value.as_object()?;
+
+        object.keys().all(|name| name == key).then(|| object.get(key).cloned())
+    };
+    let quiet_on_success = match run {
+        None => false,
+        Some(run) => match only(run, "quietOnSuccess")? {
+            None => false,
+            Some(Value::Bool(flag)) => flag,
+            Some(_) => return None,
+        },
+    };
+    let configured = match tui {
+        None => None,
+        Some(tui) => match only(tui, "autoExit")? {
+            None => None,
+            Some(Value::Bool(true)) => Some(3),
+            Some(Value::Bool(false)) => Some(0),
+            Some(Value::Number(number)) => {
+                // A literal `2` may be read as a float: a whole number of seconds is what counts.
+                let seconds = number.as_u64().or_else(|| {
+                    number
+                        .as_f64()
+                        .filter(|seconds| seconds.fract() == 0.0 && *seconds >= 0.0)
+                        .map(|seconds| seconds as u64)
+                })?;
+
+                Some(u32::try_from(seconds).ok().filter(|seconds| *seconds <= MAX_AUTO_EXIT_SECONDS)?)
+            }
+            Some(_) => return None,
+        },
+    };
+
+    Some(LiveSettings {
+        auto_exit_seconds: configured.unwrap_or(if quiet_on_success { 3 } else { 0 }),
+        quiet_on_success,
+    })
+}
+
 /// The config a cached `vis run` at `root` has to deal with. Only a config in the root itself counts, and only one with
 /// an extension in [`RUN_CONFIG_EXTENSIONS`]: Node loads that one and no other, so a config above the root, a file of
 /// another name, and several files that would make the binary guess which one applies are Node's. The file is read as
 /// data (never evaluated), and one that is not a literal is user JavaScript.
+#[cfg(test)]
 pub(crate) fn read_for_cached_run(root: &Path) -> RunConfig {
+    read_run_config(root, false).0
+}
+
+/// [`read_for_cached_run`] for a run that is on a terminal (`terminal`), which also takes the keys the live view reads:
+/// `tui.autoExit` and `run.quietOnSuccess` (nothing else of `tui` and `run`).
+pub(crate) fn read_run_config(root: &Path, terminal: bool) -> (RunConfig, LiveSettings) {
     use crate::process::reason;
 
+    let declined = |reason| (RunConfig::Declined(reason), LiveSettings::default());
     let above = root.parent().is_some_and(has_vis_config);
 
     match config_file_in(root) {
-        None if above => RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT),
-        None => RunConfig::Absent,
-        Some(_) if above => RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT),
+        None if above => declined(reason::RUN_CONFIG_NOT_INERT),
+        None => (RunConfig::Absent, LiveSettings::default()),
+        Some(_) if above => declined(reason::RUN_CONFIG_NOT_INERT),
         Some(path)
             if !path
                 .extension()
                 .is_some_and(|extension| RUN_CONFIG_EXTENSIONS.iter().any(|name| extension == *name)) =>
         {
-            RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT)
+            declined(reason::RUN_CONFIG_NOT_INERT)
         }
         Some(path) => match read(root) {
             ConfigState::Static(Value::Object(mut keys)) => {
                 let tasks = keys.remove("tasks");
+                let live = if terminal {
+                    let (tui, run) = (keys.remove("tui"), keys.remove("run"));
+
+                    match live_settings(tui.as_ref(), run.as_ref()) {
+                        Some(live) => live,
+                        None => return declined(reason::RUN_CONFIG_NOT_INERT),
+                    }
+                } else {
+                    LiveSettings::default()
+                };
 
                 match (is_inert_for_cached_run(&keys), tasks) {
-                    (true, None) => RunConfig::Inert,
+                    (true, None) => (RunConfig::Inert, live),
                     (true, Some(tasks)) => match crate::config_workspace::declared_outputs(&path, &tasks) {
-                        Some(declared) => RunConfig::Outputs(declared),
-                        None => RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT),
+                        Some(declared) => (RunConfig::Outputs(declared), live),
+                        None => declined(reason::RUN_CONFIG_NOT_INERT),
                     },
-                    (false, _) => RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT),
+                    (false, _) => declined(reason::RUN_CONFIG_NOT_INERT),
                 }
             }
-            ConfigState::Static(_) | ConfigState::Absent => RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT),
-            ConfigState::Dynamic => RunConfig::Declined(reason::CONFIG_NODE_EVALUATES),
+            ConfigState::Static(_) | ConfigState::Absent => declined(reason::RUN_CONFIG_NOT_INERT),
+            ConfigState::Dynamic => declined(reason::CONFIG_NODE_EVALUATES),
         },
     }
 }
@@ -985,5 +1059,67 @@ mod tests {
         fs::write(root.join("vis.config.ts"), "export default {};").unwrap();
 
         assert_eq!(read_for_cached_run(&root), RunConfig::Declined(reason::RUN_CONFIG_NOT_INERT));
+    }
+
+    fn live(tui: Option<&str>, run: Option<&str>) -> Option<LiveSettings> {
+        let parse = |text: &str| serde_json::from_str::<Value>(text).expect("JSON");
+
+        live_settings(tui.map(parse).as_ref(), run.map(parse).as_ref())
+    }
+
+    #[test]
+    fn the_keys_the_live_view_reads_are_auto_exit_and_quiet_on_success_and_nothing_else() {
+        let settings = |auto_exit_seconds, quiet_on_success| Some(LiveSettings { auto_exit_seconds, quiet_on_success });
+
+        assert_eq!(live(None, None), settings(0, false));
+        assert_eq!(live(Some("{}"), Some("{}")), settings(0, false));
+        assert_eq!(live(Some(r#"{"autoExit": true}"#), None), settings(3, false));
+        assert_eq!(live(Some(r#"{"autoExit": false}"#), None), settings(0, false));
+        assert_eq!(live(Some(r#"{"autoExit": 2}"#), None), settings(2, false));
+        assert_eq!(live(Some(r#"{"autoExit": 2.0}"#), None), settings(2, false), "a whole number written as a float");
+        assert_eq!(live(Some(r#"{"autoExit": 0}"#), None), settings(0, false));
+        // Quiet on success closes a clean run after three seconds, unless `tui.autoExit` says otherwise.
+        assert_eq!(live(None, Some(r#"{"quietOnSuccess": true}"#)), settings(3, true));
+        assert_eq!(live(Some(r#"{"autoExit": 7}"#), Some(r#"{"quietOnSuccess": true}"#)), settings(7, true));
+        assert_eq!(live(Some(r#"{"autoExit": false}"#), Some(r#"{"quietOnSuccess": true}"#)), settings(0, true));
+        assert_eq!(live(None, Some(r#"{"quietOnSuccess": false}"#)), settings(0, false));
+
+        for (tui, run) in [
+            (Some(r#"{"autoExit": 1.5}"#), None),
+            (Some(r#"{"autoExit": -1}"#), None),
+            (Some(r#"{"autoExit": 3601}"#), None),
+            (Some(r#"{"autoExit": "3"}"#), None),
+            (Some(r#"{"autoExit": null}"#), None),
+            (Some(r#"{"autoExit": 1, "theme": "dark"}"#), None),
+            (Some(r#"[]"#), None),
+            (Some(r#""x""#), None),
+            (None, Some(r#"{"quietOnSuccess": 1}"#)),
+            (None, Some(r#"{"quietOnSuccess": true, "heartbeat": 0}"#)),
+            (None, Some(r#"{"heartbeat": 0}"#)),
+            (None, Some("true")),
+        ] {
+            assert_eq!(live(tui, run), None, "{tui:?} {run:?}");
+        }
+    }
+
+    #[test]
+    fn a_terminal_run_reads_tui_and_run_and_a_piped_run_does_not() {
+        let root = scratch("terminal-keys");
+
+        fs::write(
+            root.join("vis.config.mjs"),
+            "export default { defaultBase: 'main', tui: { autoExit: 2 }, run: { quietOnSuccess: true } };",
+        )
+        .expect("config");
+
+        let (config, live) = read_run_config(&root, true);
+
+        assert_eq!(config, RunConfig::Inert);
+        assert_eq!(live, LiveSettings { auto_exit_seconds: 2, quiet_on_success: true });
+        // Off a terminal the keys stay what they were: a setting that can change a cached run.
+        assert_eq!(read_for_cached_run(&root), RunConfig::Declined(crate::process::reason::RUN_CONFIG_NOT_INERT));
+
+        fs::write(root.join("vis.config.mjs"), "export default { tui: { autoExit: 'soon' } };").expect("config");
+        assert_eq!(read_run_config(&root, true).0, RunConfig::Declined(crate::process::reason::RUN_CONFIG_NOT_INERT));
     }
 }

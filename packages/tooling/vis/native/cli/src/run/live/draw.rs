@@ -20,7 +20,8 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
-use super::state::{Row, State};
+use super::state::{Phase, State};
+use crate::run::duration::format_ms;
 
 /// The smallest terminal the view draws (`MIN_VIEWPORT_WIDTH`, `MIN_VIEWPORT_HEIGHT` of the Node app).
 pub(super) const MIN_COLUMNS: u16 = 40;
@@ -41,12 +42,36 @@ const HELP_TEXT_WIDTH: usize = HELP_WIDTH as usize - 7;
 const ICON_BOX: u16 = 6;
 const DURATION_BOX: u16 = 12;
 
-/// The hints of a finished run when the selected task did not fail: key, label, and the spaces between them.
-const HINTS: [(&str, &str, usize); 6] = [
+/// A hint: key, label, and the spaces between them.
+type Hint = (&'static str, &'static str, usize);
+
+/// The hints of a run that is still going.
+const RUNNING_HINTS: [Hint; 6] = [
+    ("q", "QUIT", 1),
+    ("?", "HELP", 1),
+    // Node measures the two arrows as four columns and puts its one-column gap after that: three spaces are drawn.
+    ("\u{2191}\u{2193}", "NAV", 3),
+    ("/", "FILTER", 1),
+    ("F", "STATUS", 1),
+    ("\u{23ce}", "OUTPUT", 1),
+];
+
+/// The hints of a finished run when the selected task did not fail.
+const DONE_HINTS: [Hint; 6] = [
     ("q", "QUIT", 1),
     ("r", "RERUN", 1),
     ("?", "HELP", 1),
-    // Node measures the two arrows as four columns and puts its one-column gap after that: three spaces are drawn.
+    ("\u{2191}\u{2193}", "NAV", 3),
+    ("F", "FILTER", 1),
+    ("\u{23ce}", "OUTPUT", 1),
+];
+
+/// The same with `R RETRY` after `r RERUN`: shown while the selected task failed.
+const RETRY_HINTS: [Hint; 7] = [
+    ("q", "QUIT", 1),
+    ("r", "RERUN", 1),
+    ("R", "RETRY", 1),
+    ("?", "HELP", 1),
     ("\u{2191}\u{2193}", "NAV", 3),
     ("F", "FILTER", 1),
     ("\u{23ce}", "OUTPUT", 1),
@@ -55,6 +80,11 @@ const HINTS: [(&str, &str, usize); 6] = [
 const HINT_GAP: usize = 2;
 /// The widest label the status summary can add (`[running]`) and the space before it.
 const WIDEST_FILTER_LABEL: usize = "[running]".len() + 1;
+/// The spinner of the running rows (`<Spinner type="dots">`), a frame every 100 ms.
+pub(super) const SPINNER: [&str; 10] = [
+    "\u{280b}", "\u{2819}", "\u{2839}", "\u{2838}", "\u{283c}", "\u{2834}", "\u{2826}", "\u{2827}", "\u{2807}",
+    "\u{280f}",
+];
 
 /// How many terminal cells a text takes (ratatui's width: ambiguous characters count as one, as in Node's view).
 fn cell_width(text: &str) -> u16 {
@@ -69,10 +99,33 @@ fn hint_key() -> Style {
     Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD)
 }
 
-/// The summary's segments, left to right: `✓ <cached>`, `<total> total` and the status filter's label, with the gap of
-/// one column between them.
+/// The summary's segments, left to right, with the gap of one column between them: `✓ <succeeded>` (bold green),
+/// `✓ <cached>` (dim), `✗ <failed>` (bold red), `◷ <running>` (cyan), `<total> total` (dim) and the status filter's label.
+/// A count of zero is left out.
 fn summary_segments(state: &State) -> Vec<(String, Style)> {
-    let mut segments = vec![(format!("\u{2713} {}", state.cached), dim()), (format!("{} total", state.total), dim())];
+    let mut segments = Vec::new();
+
+    if state.succeeded() > 0 {
+        segments.push((
+            format!("\u{2713} {}", state.succeeded()),
+            Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
+        ));
+    }
+
+    if state.cached() > 0 {
+        segments.push((format!("\u{2713} {}", state.cached()), dim()));
+    }
+
+    if state.failed() > 0 {
+        segments
+            .push((format!("\u{2717} {}", state.failed()), Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)));
+    }
+
+    if state.running() > 0 {
+        segments.push((format!("\u{25f7} {}", state.running()), Style::new().fg(Color::Cyan)));
+    }
+
+    segments.push((format!("{} total", state.total()), dim()));
 
     if let Some(label) = state.status.label() {
         segments.push((label.to_owned(), Style::new().fg(Color::Yellow)));
@@ -81,15 +134,64 @@ fn summary_segments(state: &State) -> Vec<(String, Style)> {
     segments
 }
 
-/// The width of the status summary at the right of the footer when no status filter is on: `✓ <cached> <total> total`.
-fn summary_width(cached: usize, total: usize) -> usize {
+/// The width of the summary: its segments and the gaps between them.
+fn summary_width(segments: &[(String, Style)]) -> usize {
+    segments.iter().map(|(text, _)| text.chars().count()).sum::<usize>() + segments.len() - 1
+}
+
+/// The width of the status summary of a finished, fully cached run when no status filter is on: `✓ <cached> <total> total`.
+fn cached_summary_width(cached: usize, total: usize) -> usize {
     format!("\u{2713} {cached} {total} total").chars().count()
 }
 
+fn hint_width(hint: &Hint) -> usize {
+    hint.0.chars().count() + hint.2 + hint.1.chars().count()
+}
+
 /// The width of the hints with the gaps between them.
-fn hints_width() -> usize {
-    HINTS.iter().map(|(key, label, gap)| key.chars().count() + gap + label.chars().count()).sum::<usize>()
-        + HINT_GAP * (HINTS.len() - 1)
+fn hints_width(hints: &[Hint]) -> usize {
+    hints.iter().map(hint_width).sum::<usize>() + HINT_GAP * (hints.len() - 1)
+}
+
+/// The hints the footer shows now: while the run goes, once it is done, and with `R RETRY` while the selected task failed.
+fn hints_of(state: &State) -> Vec<Hint> {
+    if !state.done {
+        return RUNNING_HINTS.to_vec();
+    }
+
+    let selected = state.visible().get(state.selected).copied();
+
+    if selected.is_some_and(|index| state.rows[index].phase == Phase::Failure) {
+        RETRY_HINTS.to_vec()
+    } else {
+        DONE_HINTS.to_vec()
+    }
+}
+
+/// The lines the hints are laid out on (as indices into `hints`): a flex row with a gap of 2 that wraps, in the room the
+/// summary leaves (its width and one column of padding at each end, and the padding of the hints' own box).
+fn hint_lines(hints: &[Hint], summary: usize, columns: u16) -> Vec<Vec<usize>> {
+    let room = usize::from(columns).saturating_sub(summary + 2 + 2);
+    let mut lines: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut used = 0;
+
+    for (index, hint) in hints.iter().enumerate() {
+        let width = hint_width(hint);
+        let line = lines.last_mut().expect("a line");
+
+        if line.is_empty() {
+            line.push(index);
+            used = width;
+        } else if used + HINT_GAP + width <= room {
+            line.push(index);
+            used += HINT_GAP + width;
+        } else {
+            lines.push(vec![index]);
+            used = width;
+        }
+    }
+
+    lines
 }
 
 /// Whether the terminal is below what Node draws a list in: it shows only a notice.
@@ -97,27 +199,66 @@ pub(super) fn is_too_small(columns: u16, rows: u16) -> bool {
     columns < MIN_COLUMNS || rows < MIN_ROWS
 }
 
-/// Whether Node draws this run on one screen of `columns` x `rows` the way [`render`] does, whatever the person does with
-/// the keys that the view takes: the title on one row (`columns - 30` cells are left for it), the hints and the widest
-/// summary (with the status filter's label) on one row (one column of padding at each end of both), every task on its own
-/// row without a scrollbar even with the filter bar open, and a row that holds the longest id with a pin label after it.
-/// What no check can promise is a text in the filter bar wider than the panel. A terminal below the minimum fits: the
-/// notice does not depend on the run (the caller then asks the same of a usual size, which the terminal is expected to grow to).
-pub(super) fn fits(title: &str, rows_of_tasks: &[Row], cached: usize, total: usize, columns: u16, rows: u16) -> bool {
+/// Whether Node draws a finished, fully cached run on one screen of `columns` x `rows` the way [`render`] does, whatever
+/// the person does with the keys that the view takes: the title on one row (`columns - 30` cells are left for it), the
+/// hints and the widest summary (with the status filter's label) on one row (one column of padding at each end of both),
+/// every task on its own row without a scrollbar even with the filter bar open, and a row that holds the longest id with a pin
+/// label after it. What no check can promise is a text in the filter bar wider than the panel. A terminal below the
+/// minimum fits: the notice does not depend on the run (the caller then asks the same of a usual size, which the
+/// terminal is expected to grow to).
+pub(super) fn fits(state: &State, columns: u16, rows: u16) -> bool {
     if is_too_small(columns, rows) {
         return true;
     }
 
+    let title = state.title();
     let columns = usize::from(columns);
-    let longest_id = rows_of_tasks.iter().map(|row| row.id.chars().count()).max().unwrap_or(0);
+    let longest_id = state.rows.iter().map(|row| row.id.chars().count()).max().unwrap_or(0);
 
     rows >= MIN_LIST_ROWS
         && title.chars().count() + 30 <= columns
-        && hints_width() + summary_width(cached, total) + WIDEST_FILTER_LABEL + 4 <= columns
-        && rows_of_tasks.len() + 9 <= usize::from(rows)
+        && hints_width(&DONE_HINTS) + cached_summary_width(state.cached(), state.total()) + WIDEST_FILTER_LABEL + 4
+            <= columns
+        && state.rows.len() + 9 <= usize::from(rows)
         // the mark, the icon box, the id and a pin label, the two columns and the panel's frame and padding
         && longest_id + 4 + 31 <= columns
-        && rows_of_tasks.iter().all(|row| row.duration.chars().count() < usize::from(DURATION_BOX))
+        && state
+            .rows
+            .iter()
+            .all(|row| row.duration_ms.is_none_or(|took| format_ms(took).chars().count() < usize::from(DURATION_BOX)))
+}
+
+/// What [`fits`] asks of a run that executes tasks, which cannot know its durations or its end: the title is checked with
+/// a ten-character duration (the longest that keeps it on one row at 80 columns, and `Running ...` is shorter), the
+/// footer may wrap its hints onto as many lines as the widest summary and the longest set of hints need (the panel then
+/// loses those rows), and every task must have its own row beside the slots' panel, the filter bar and the footer in
+/// the worst case.
+pub(super) fn fits_run(state: &State, columns: u16, rows: u16) -> bool {
+    if is_too_small(columns, rows) {
+        return true;
+    }
+
+    let total = state.total();
+    let digits = total.to_string().len();
+    // The widest summary: every count that can show with `total` of them in all, a `total` and the longest label.
+    let counts = total.min(4);
+    let summary = counts * (2 + digits) + format!("{total} total").len() + "[running]".len() + (counts + 1);
+    let worst_lines = [&RUNNING_HINTS[..], &DONE_HINTS[..], &RETRY_HINTS[..]]
+        .iter()
+        .map(|hints| hint_lines(hints, summary, columns).len())
+        .max()
+        .unwrap_or(1);
+    let slots = state.settings.slots.min(total);
+    let parallel = if slots > 1 { slots + 3 } else { 0 };
+    let title = format!("Completed {} (xxxxxxxxxx)", state.description);
+    let longest_id = state.rows.iter().map(|row| row.id.chars().count()).max().unwrap_or(0);
+
+    // The panel: the borders, the header, the list with a row of padding each side, the filter bar's two rows, the
+    // slots' panel; and the footer: a rule and the lines of hints.
+    rows >= MIN_LIST_ROWS
+        && title.chars().count() + 30 <= usize::from(columns)
+        && total + 2 + 1 + 2 + parallel + 2 + 1 + footer_height(worst_lines) <= usize::from(rows)
+        && longest_id + 4 + 31 <= usize::from(columns)
 }
 
 /// Draws `state` over the whole of `area` (a buffer as large as the terminal). `seconds` is what the quit dialog shows
@@ -130,9 +271,14 @@ pub(super) fn render(state: &State, seconds: Option<u64>, area: Rect, buffer: &m
     }
 
     let (columns, rows) = (area.width, area.height);
+    let segments = summary_segments(state);
+    let hints = hints_of(state);
+    let lines = hint_lines(&hints, summary_width(&segments), columns);
 
-    panel(state, columns, rows, buffer);
-    footer(state, columns, rows, buffer);
+    // The footer is a rule and the lines of hints (a wrapped line is two blank rows below the one before it: the flex row's
+    // gap is for both axes); the panel takes the rest.
+    panel(state, columns, rows.saturating_sub(2 + footer_height(lines.len()) as u16), buffer);
+    footer(&segments, &hints, &lines, columns, rows, buffer);
 
     // Node builds the quit dialog before the help popup and paints in that order, so when both are open the popup is on top.
     if let Some(seconds) = seconds {
@@ -160,10 +306,82 @@ fn put_until(buffer: &mut Buffer, x: u16, y: u16, text: &str, style: Style, limi
     }
 }
 
-/// The task list panel: border, header row, blank row, one row per task, and the filter bar.
-fn panel(state: &State, columns: u16, rows: u16, buffer: &mut Buffer) {
-    let border = Style::new().fg(Color::Green);
-    let bottom = rows - 3;
+/// The colour of the task list panel's border: red when the run is over and a task failed, green when it is over and
+/// none did, white (the panel has the focus) while it goes.
+fn border_colour(state: &State) -> Color {
+    match (state.done, state.failed() > 0) {
+        (true, true) => Color::Red,
+        (true, false) => Color::Green,
+        (false, _) => Color::Gray,
+    }
+}
+
+/// One task's row (the selection mark, the icon in its box, the id and its pin label, the cache label and the
+/// duration), also the form of a running task in the slots' panel.
+fn task_row(state: &State, index: usize, selected: bool, y: u16, columns: u16, buffer: &mut Buffer) {
+    let row = &state.rows[index];
+    let icon = match row.phase {
+        Phase::Pending => ("  \u{b7}  ", Style::new().fg(Color::Indexed(8)).add_modifier(Modifier::BOLD)),
+        Phase::Running => ("", Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD)),
+        Phase::Success | Phase::Hit => ("  \u{2713}  ", Style::new().fg(Color::Green).add_modifier(Modifier::BOLD)),
+        Phase::Failure => ("  \u{2716}  ", Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)),
+    };
+
+    put(buffer, 2, y, if selected { ">" } else { " " }, Style::new());
+
+    if row.phase == Phase::Running {
+        put(buffer, 3, y, &format!("  {}  ", SPINNER[state.frame % SPINNER.len()]), icon.1);
+    } else {
+        put(buffer, 3, y, icon.0, icon.1);
+    }
+
+    put(
+        buffer,
+        3 + ICON_BOX,
+        y,
+        &row.id,
+        if selected { Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED) } else { Style::new() },
+    );
+
+    // `[1]` for the task in the first slot, else `[2]`.
+    let pin = if state.pins[0] == Some(index) {
+        Some(" [1]")
+    } else if state.pins[1] == Some(index) {
+        Some(" [2]")
+    } else {
+        None
+    };
+
+    if let Some(label) = pin {
+        put(buffer, 3 + ICON_BOX + cell_width(&row.id), y, label, dim());
+    }
+
+    // The boxes end 2 columns inside the border: 1 of border and 1 of padding.
+    let duration_end = columns - 2;
+    let cache_end = duration_end - DURATION_BOX;
+    let (cache, cache_style) = match row.phase {
+        Phase::Pending | Phase::Running => ("\u{2026}", dim()),
+        Phase::Hit => ("Local", Style::new()),
+        Phase::Success | Phase::Failure => ("\u{2014}", dim()),
+    };
+    let (duration, duration_style) = match row.phase {
+        Phase::Pending => ("\u{2026}".to_owned(), dim()),
+        Phase::Running => (format_ms(row.elapsed_ms), Style::new()),
+        _ => (row.duration_ms.map_or_else(|| "\u{2014}".to_owned(), format_ms), Style::new()),
+    };
+
+    // Node lays the em dash out as two columns wide (and draws it in one), so a right-aligned dash sits one column left of
+    // where a one-column text would end.
+    let laid_out = |text: &str| if text == "\u{2014}" { 2 } else { cell_width(text) };
+
+    put(buffer, cache_end - laid_out(cache), y, cache, cache_style);
+    put(buffer, duration_end - laid_out(&duration), y, &duration, duration_style);
+}
+
+/// The task list panel: border, header row, blank row, one row per task, the panel of the running slots, and the filter
+/// bar. `bottom` is the row of the lower border.
+fn panel(state: &State, columns: u16, bottom: u16, buffer: &mut Buffer) {
+    let border = Style::new().fg(border_colour(state));
 
     put(buffer, 0, 0, &format!("\u{250c}{}\u{2510}", "\u{2500}".repeat(usize::from(columns) - 2)), border);
     put(buffer, 0, bottom, &format!("\u{2514}{}\u{2518}", "\u{2500}".repeat(usize::from(columns) - 2)), border);
@@ -175,95 +393,129 @@ fn panel(state: &State, columns: u16, rows: u16, buffer: &mut Buffer) {
 
     // The header: the badge, the title, and the two column titles.
     put(buffer, 2, 1, " VIS ", Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED));
-    put(buffer, 7, 1, &format!(" {}", state.title), Style::new());
+    put(buffer, 7, 1, &format!(" {}", state.title()), Style::new());
     put(buffer, columns - 19, 1, "Cache", dim());
     put(buffer, columns - 10, 1, "Duration", dim());
 
     // The filter bar takes the last two rows inside the panel: a rule, and the prompt with the text and a cursor.
-    let list_end = if state.filter_active { bottom - 2 } else { bottom };
+    let list_end = if state.filter_active { bottom.saturating_sub(2) } else { bottom };
 
     if state.filter_active {
-        put(buffer, 1, bottom - 2, &"\u{2500}".repeat(usize::from(columns) - 2), Style::new().fg(Color::Indexed(8)));
-        put(buffer, 2, bottom - 1, "/ ", Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD));
+        put(
+            buffer,
+            1,
+            bottom.saturating_sub(2),
+            &"\u{2500}".repeat(usize::from(columns) - 2),
+            Style::new().fg(Color::Indexed(8)),
+        );
+        put(buffer, 2, bottom.saturating_sub(1), "/ ", Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD));
         // What is drawn is the text without its control characters (they take no cell).
         let shown: String = state.filter_text.chars().filter(|character| !character.is_control()).collect();
 
-        put_until(buffer, 4, bottom - 1, &shown, Style::new(), columns - 2);
+        put_until(buffer, 4, bottom.saturating_sub(1), &shown, Style::new(), columns - 2);
 
         let cursor = 4_u16.saturating_add(cell_width(&shown));
 
-        put_until(buffer, cursor, bottom - 1, " ", Style::new().add_modifier(Modifier::REVERSED), columns - 2);
+        put_until(
+            buffer,
+            cursor,
+            bottom.saturating_sub(1),
+            " ",
+            Style::new().add_modifier(Modifier::REVERSED),
+            columns - 2,
+        );
     }
 
-    let selected = state.visible().get(state.selected).copied();
+    let visible = state.visible();
+    let selected = visible.get(state.selected).copied();
 
-    for (position, &index) in state.visible().iter().enumerate() {
+    // The slots' panel (the rows that are running, and a `Waiting for task...` for a slot nothing fills) when there is
+    // more than one slot's worth of work: a rule, a blank row, a row per slot, a blank row.
+    let running: Vec<usize> =
+        visible.iter().copied().filter(|&index| state.rows[index].phase == Phase::Running).collect();
+    let pending = visible.iter().filter(|&&index| state.rows[index].phase == Phase::Pending).count();
+    let slots = state.settings.slots.min(running.len() + pending);
+    let parallel = if slots > 1 { slots as u16 + 3 } else { 0 };
+    let list_end = list_end.saturating_sub(parallel);
+
+    if parallel > 0 {
+        let top = list_end;
+
+        put(buffer, 1, top, &"\u{2500}".repeat(usize::from(columns) - 2), Style::new().fg(Color::Indexed(8)));
+
+        for slot in 0..slots {
+            let y = top + 2 + slot as u16;
+
+            match running.get(slot) {
+                Some(&index) => task_row(state, index, Some(index) == selected, y, columns, buffer),
+                None => {
+                    put(buffer, 2, y, " ", Style::new());
+                    put(buffer, 3, y, "  \u{b7}  ", Style::new().fg(Color::Indexed(8)).add_modifier(Modifier::BOLD));
+                    put(buffer, 3 + ICON_BOX, y, "Waiting for task...", dim());
+                }
+            }
+        }
+    }
+
+    for (position, &index) in visible.iter().enumerate() {
         let y = 3 + position as u16;
 
         if y >= list_end {
             break;
         }
 
-        let row = &state.rows[index];
-        let is_selected = Some(index) == selected;
-
-        put(buffer, 2, y, if is_selected { ">" } else { " " }, Style::new());
-        put(buffer, 3, y, "  \u{2713}  ", Style::new().fg(Color::Green).add_modifier(Modifier::BOLD));
-        put(
-            buffer,
-            3 + ICON_BOX,
-            y,
-            &row.id,
-            if is_selected { Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED) } else { Style::new() },
-        );
-
-        // `[1]` for the task in the first slot, else `[2]`.
-        let pin = if state.pins[0] == Some(index) {
-            Some(" [1]")
-        } else if state.pins[1] == Some(index) {
-            Some(" [2]")
-        } else {
-            None
-        };
-
-        if let Some(label) = pin {
-            put(buffer, 3 + ICON_BOX + cell_width(&row.id), y, label, dim());
-        }
-
-        // The boxes end 2 columns inside the border: 1 of border and 1 of padding.
-        let duration_end = columns - 2;
-        let cache_end = duration_end - DURATION_BOX;
-
-        put(buffer, cache_end - 5, y, "Local", Style::new());
-        put(buffer, duration_end - row.duration.chars().count() as u16, y, &row.duration, Style::new());
+        task_row(state, index, Some(index) == selected, y, columns, buffer);
     }
 }
 
-/// The separator, the hints and the status summary.
-fn footer(state: &State, columns: u16, rows: u16, buffer: &mut Buffer) {
-    put(buffer, 0, rows - 2, &"\u{2500}".repeat(usize::from(columns)), Style::new().fg(Color::Indexed(8)));
+/// The rows the lines of hints take: a row each, and two rows of gap between one line and the next.
+fn footer_height(lines: usize) -> usize {
+    lines + 2 * lines.saturating_sub(1)
+}
 
-    let y = rows - 1;
-    let mut x = 1_u16;
+/// The separator, the lines of hints and the status summary (on the first line).
+fn footer(
+    segments: &[(String, Style)],
+    hints: &[Hint],
+    lines: &[Vec<usize>],
+    columns: u16,
+    rows: u16,
+    buffer: &mut Buffer,
+) {
+    let first = rows.saturating_sub(footer_height(lines.len()) as u16);
 
-    for (index, (key, label, gap)) in HINTS.iter().enumerate() {
-        if index > 0 {
-            x += HINT_GAP as u16;
+    put(
+        buffer,
+        0,
+        first.saturating_sub(1),
+        &"\u{2500}".repeat(usize::from(columns)),
+        Style::new().fg(Color::Indexed(8)),
+    );
+
+    for (line, members) in lines.iter().enumerate() {
+        let y = first + 3 * line as u16;
+        let mut x = 1_u16;
+
+        for (position, &index) in members.iter().enumerate() {
+            let (key, label, gap) = hints[index];
+
+            if position > 0 {
+                x += HINT_GAP as u16;
+            }
+
+            put(buffer, x, y, key, hint_key());
+            x += key.chars().count() as u16 + gap as u16;
+            put(buffer, x, y, label, dim());
+            x += label.chars().count() as u16;
         }
-
-        put(buffer, x, y, key, hint_key());
-        x += key.chars().count() as u16 + *gap as u16;
-        put(buffer, x, y, label, dim());
-        x += label.chars().count() as u16;
     }
 
     // The segments, one space apart, ending one column inside the right edge.
-    let segments = summary_segments(state);
-    let width: usize = segments.iter().map(|(text, _)| text.chars().count()).sum::<usize>() + segments.len() - 1;
+    let width = summary_width(segments);
     let mut x = columns.saturating_sub(1 + width as u16);
 
     for (text, style) in segments {
-        put(buffer, x, y, &text, style);
+        put(buffer, x, first, text, *style);
         x += text.chars().count() as u16 + 1;
     }
 }
@@ -718,17 +970,37 @@ fn too_small(area: Rect, buffer: &mut Buffer) {
 mod tests {
     use super::*;
 
-    fn state(title_duration: &str) -> State {
-        let row = |id: &str, duration: &str| Row { id: id.to_owned(), duration: duration.to_owned() };
+    /// `42 s 821 ms` as milliseconds.
+    fn milliseconds(text: &str) -> u64 {
+        let mut words = text.split(' ');
+        let mut total = 0;
 
-        State::new(
-            format!("Completed target build for 4 projects ({title_duration})"),
-            vec![
-                row("app:build", "41 ms"),
-                row("core:build", "78 ms"),
-                row("docs:build", "83 ms"),
-                row("utils:build", "239 ms"),
+        while let (Some(count), Some(unit)) = (words.next(), words.next()) {
+            let count: u64 = count.parse().expect("a count");
+
+            total += count
+                * match unit {
+                    "ms" => 1,
+                    "s" => 1000,
+                    "m" => 60_000,
+                    other => panic!("unit {other}"),
+                };
+        }
+
+        total
+    }
+
+    fn state(title_duration: &str) -> State {
+        State::hits(
+            "target build for 4 projects".to_owned(),
+            &[
+                ("app:build".to_owned(), 41),
+                ("core:build".to_owned(), 78),
+                ("docs:build".to_owned(), 83),
+                ("utils:build".to_owned(), 239),
             ],
+            milliseconds(title_duration),
+            std::time::Instant::now(),
         )
     }
 
@@ -991,7 +1263,7 @@ mod tests {
         let fits_at = |title: &str, columns: u16, rows: u16| {
             let model = state(title);
 
-            fits(&model.title, &model.rows, model.cached, model.total, columns, rows)
+            fits(&model, columns, rows)
         };
 
         // The title has `columns - 30` cells: at 80 a ten-character duration fits and an eleven-character one wraps.
@@ -1028,7 +1300,7 @@ mod tests {
 
             model.rows[0].id = "a".repeat(id_length);
 
-            fits(&model.title, &model.rows, model.cached, model.total, columns, 24)
+            fits(&model, columns, 24)
         };
 
         // 80 columns: 1 mark + 6 icon + id + 4 pin + 8 + 12 cache and duration + 4 frame = id + 35.
@@ -1072,6 +1344,197 @@ mod tests {
 
                 let _ = draw(&model, quit, columns, rows);
             }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------- tasks that run
+
+    use super::super::state::{Row, Settings};
+
+    const SLOTS: Settings = Settings { slots: 3, auto_exit_seconds: 0 };
+
+    fn run_state(ids: &[&str]) -> State {
+        State::new(
+            format!("target build for {} projects", ids.len()),
+            ids.iter().map(|id| Row::pending(id)).collect(),
+            SLOTS,
+            std::time::Instant::now(),
+        )
+    }
+
+    fn screen(state: &State, columns: u16, rows: u16) -> Vec<String> {
+        let buffer = draw(state, None, columns, rows);
+
+        (0..rows).map(|y| row_text(&buffer, y)).collect()
+    }
+
+    #[test]
+    fn running_rows_show_the_spinner_and_the_time_pending_rows_a_dot_and_the_slots_panel_lists_the_running() {
+        let mut state = run_state(&["app:build", "core:build", "docs:build", "utils:build"]);
+        let begun = std::time::Instant::now();
+
+        state.start_tasks(&[0, 1, 2], begun);
+        state.tick(begun + std::time::Duration::from_millis(1234));
+        state.frame = 3;
+
+        let rows = screen(&state, 80, 24);
+
+        assert!(rows[1].contains("Running target build for 4 projects..."), "{}", rows[1]);
+        assert_eq!(
+            rows[3],
+            row_of(
+                80,
+                &[
+                    (0, "\u{2502}"),
+                    (2, ">"),
+                    (5, "\u{2838}"),
+                    (9, "app:build"),
+                    (65, "\u{2026}"),
+                    (68, "1 s 234 ms"),
+                    (79, "\u{2502}")
+                ]
+            ),
+            "{}",
+            rows[3]
+        );
+        assert!(
+            rows[6].contains("\u{b7}   utils:build") && rows[6].ends_with("\u{2026}           \u{2026} \u{2502}"),
+            "{}",
+            rows[6]
+        );
+
+        // The panel: a rule across, a blank row, the three slots, a blank row, the border.
+        assert_eq!(rows[15], format!("\u{2502}{}\u{2502}", "\u{2500}".repeat(78)));
+        assert!(
+            rows[17].contains("app:build") && rows[18].contains("core:build") && rows[19].contains("docs:build"),
+            "{rows:?}"
+        );
+        assert!(rows[17].contains('>') && !rows[18].contains('>'), "the selected row is marked in the panel too");
+        assert!(rows[21].starts_with('\u{2514}'));
+        assert!(rows[23].ends_with("\u{25f7} 3 4 total"), "{}", rows[23]);
+        assert!(rows[23].starts_with(" q QUIT  ? HELP  \u{2191}\u{2193}   NAV  / FILTER  F STATUS  \u{23ce} OUTPUT"));
+    }
+
+    #[test]
+    fn a_slot_with_nothing_to_run_waits_and_a_single_task_has_no_panel() {
+        let mut state = run_state(&["app:build", "core:build", "docs:build"]);
+        let begun = std::time::Instant::now();
+
+        state.start_tasks(&[0], begun);
+
+        // One running and two pending: still three slots' worth of work.
+        let rows = screen(&state, 80, 24);
+
+        assert!(
+            rows[17].contains("app:build")
+                && rows[18].contains("Waiting for task...")
+                && rows[19].contains("Waiting for task..."),
+            "{rows:?}"
+        );
+
+        // Nothing waits and one runs: its row above is all there is.
+        state.start_tasks(&[1, 2], begun);
+        state.end_task(1, Phase::Success, 5);
+        state.end_task(2, Phase::Success, 5);
+
+        let rows = screen(&state, 80, 24);
+
+        assert!(rows.iter().all(|row| !row.contains("Waiting for task...")));
+        assert!(!rows.iter().any(|row| row.starts_with("\u{2502}\u{2500}")), "{rows:?}");
+
+        let mut single = run_state(&["only:build"]);
+
+        single.start_tasks(&[0], begun);
+        assert!(screen(&single, 80, 24).iter().all(|row| !row.starts_with("\u{2502}\u{2500}")), "one task, no panel");
+    }
+
+    #[test]
+    fn the_border_is_white_while_the_run_goes_and_red_or_green_once_it_is_over() {
+        let mut state = run_state(&["a:build", "b:build"]);
+        let begun = std::time::Instant::now();
+        let border = |state: &State| draw(state, None, 80, 24)[(0, 0)].fg;
+
+        assert_eq!(border(&state), Color::Gray);
+
+        state.start_tasks(&[0, 1], begun);
+        state.end_task(0, Phase::Success, 5);
+        state.end_task(1, Phase::Failure, 5);
+        assert_eq!(border(&state), Color::Gray, "a failure alone does not turn it red");
+
+        state.mark_done(begun);
+        assert_eq!(border(&state), Color::Red);
+
+        let mut clean = run_state(&["a:build"]);
+
+        clean.start_tasks(&[0], begun);
+        clean.end_task(0, Phase::Success, 5);
+        clean.mark_done(begun);
+        assert_eq!(border(&clean), Color::Green);
+    }
+
+    #[test]
+    fn a_footer_that_does_not_fit_puts_the_hints_on_lines_two_rows_apart_and_the_summary_on_the_first() {
+        let mut state = run_state(&["a:build", "b:build", "c:build", "d:build"]);
+        let begun = std::time::Instant::now();
+
+        state.start_tasks(&[0, 1, 2], begun);
+        state.end_task(0, Phase::Success, 5);
+        state.end_task(1, Phase::Success, 5);
+        state.end_task(2, Phase::Failure, 5);
+        state.start_tasks(&[3], begun);
+        state.end_task(3, Phase::Success, 5);
+        state.mark_done(begun);
+        state.selected = 2;
+
+        let rows = screen(&state, 80, 24);
+
+        assert!(rows[19].chars().all(|c| c == '\u{2500}'), "the rule: {}", rows[19]);
+        assert_eq!(rows[20], " q QUIT  r RERUN  R RETRY  ? HELP  \u{2191}\u{2193}   NAV  F FILTER           \u{2713} 3 \u{2717} 1 4 total");
+        assert_eq!((rows[21].as_str(), rows[22].as_str()), ("", ""), "the flex row's gap is two rows");
+        assert_eq!(rows[23], " \u{23ce} OUTPUT");
+        assert!(rows[18].starts_with('\u{2514}'), "the panel's lower border: {}", rows[18]);
+
+        // The selection on a task that passed: no `R RETRY`, and the six hints fit on one line.
+        state.selected = 0;
+
+        let rows = screen(&state, 80, 24);
+
+        assert!(rows[23].starts_with(" q QUIT  r RERUN  ? HELP  \u{2191}\u{2193}   NAV  F FILTER  \u{23ce} OUTPUT "));
+        assert!(
+            rows[23].ends_with("  \u{2713} 3 \u{2717} 1 4 total") && rows[23].chars().count() == 79,
+            "{}",
+            rows[23]
+        );
+    }
+
+    #[test]
+    fn what_a_run_needs_of_the_screen_is_checked_before_it_starts() {
+        let state = run_state(&["app:build", "core:build", "docs:build", "utils:build"]);
+
+        assert!(fits_run(&state, 80, 24) && fits_run(&state, 120, 40) && fits_run(&state, 100, 30));
+        // The title with a ten-character duration, and the footer's lines, and the rows of the panel, the slots and the bar.
+        assert!(!fits_run(&state, 60, 24), "the title would wrap");
+        assert!(!fits_run(&state, 80, 20), "no room for the slots' panel, the filter bar and the footer's lines");
+        assert!(!fits_run(&state, 80, 13), "the help popup would be too short");
+        // Below the minimum Node shows a notice that does not depend on the run.
+        assert!(fits_run(&state, 30, 8));
+
+        let long = run_state(&[&"a".repeat(46)]);
+
+        assert!(fits_run(&long, 120, 40) && !fits_run(&long, 80, 24), "the row with a pin label must fit");
+    }
+
+    #[test]
+    fn a_frame_of_a_run_never_draws_outside_the_buffer_whatever_the_size() {
+        let mut state = run_state(&["a:build", "b:build", "c:build", "d:build"]);
+        let begun = std::time::Instant::now();
+
+        state.start_tasks(&[0, 1, 2], begun);
+        state.filter_active = true;
+        state.filter_text = "x".repeat(200);
+
+        for (columns, rows) in [(40, 10), (41, 12), (45, 13), (200, 11), (40, 50), (100, 10), (10, 3), (1, 1), (0, 0)] {
+            let _ = draw(&state, Some(2), columns, rows);
         }
     }
 }

@@ -73,37 +73,37 @@ use super::{probe_and_recheck, Answer, Finished, Status};
 const DEFAULT_SLOTS: usize = 3;
 
 /// One task of the run, settled before anything is printed or started.
-struct Planned {
-    script: String,
+pub(super) struct Planned {
+    pub(super) script: String,
     /// The project directory relative to the root, as the failure log names it.
-    project_root: String,
-    directory: PathBuf,
-    environment: std::collections::HashMap<String, String>,
+    pub(super) project_root: String,
+    pub(super) directory: PathBuf,
+    pub(super) environment: std::collections::HashMap<String, String>,
     /// The outputs the task declares, `{projectRoot}` and `{projectName}` expanded: what its entry stores once it
     /// ran. Every form was checked before the run began (see [`settle_outputs`]).
-    outputs: Vec<String>,
+    pub(super) outputs: Vec<String>,
     /// The entry the lookup of the plan found for a task of the first batch to start, `None` for a miss (or under
     /// `--no-cache`). A later task is looked up again when it starts.
-    entry: Option<CacheEntry>,
+    pub(super) entry: Option<CacheEntry>,
 }
 
 /// A run whose tasks do not all hit, settled before anything is printed or started.
 pub(super) struct Plan {
-    answer: Answer,
-    root: PathBuf,
-    cache: PathBuf,
+    pub(super) answer: Answer,
+    pub(super) root: PathBuf,
+    pub(super) cache: PathBuf,
     /// The tasks in project order, as [`Answer::tasks`] holds them before the run.
-    tasks: Vec<Planned>,
+    pub(super) tasks: Vec<Planned>,
     /// The order Node starts them in: by `id.localeCompare`, the projects depending on nothing.
-    start_order: Vec<usize>,
+    pub(super) start_order: Vec<usize>,
     /// Tasks in flight at once (`--parallel`, default 3).
-    slots: usize,
+    pub(super) slots: usize,
     /// What keys a task again when it starts after the first batch.
-    keyer: TaskKeyer,
-    no_cache: bool,
-    clock: Instant,
+    pub(super) keyer: TaskKeyer,
+    pub(super) no_cache: bool,
+    pub(super) clock: Instant,
     /// How long asking the pinned tools and Node took, which Node does before it starts the clock of the run.
-    probes: Duration,
+    pub(super) probes: Duration,
 }
 
 /// What [`prepare`] settles before any task is keyed, so a run it hands to Node costs no file of a project.
@@ -112,6 +112,13 @@ pub(super) struct Prepared {
     tasks: Vec<Planned>,
     start_order: Vec<usize>,
     slots: usize,
+}
+
+impl Prepared {
+    /// Tasks in flight at once.
+    pub(super) fn slots(&self) -> usize {
+        self.slots
+    }
 }
 
 /// What the attempt settled about the run before it decided not every task hits.
@@ -383,6 +390,7 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
             self_modified: Vec::new(),
             restore_skipped: None,
             restore_refused: None,
+            cacheable: true,
             started: now,
             ended: now,
             milliseconds: 0,
@@ -451,7 +459,7 @@ static INTERRUPTS: AtomicU32 = AtomicU32::new(0);
 static TERMINATIONS: AtomicU32 = AtomicU32::new(0);
 
 /// The first of them (`SIGINT` or `SIGTERM`), 0 before any: it decides how the task is stopped.
-static FIRST_SIGNAL: AtomicI32 = AtomicI32::new(0);
+pub(super) static FIRST_SIGNAL: AtomicI32 = AtomicI32::new(0);
 
 /// When the last SIGINT and SIGTERM arrived, in nanoseconds of the monotonic clock, 0 before any.
 static LAST_INTERRUPT: AtomicU64 = AtomicU64::new(0);
@@ -532,17 +540,17 @@ fn set_signal_handler(handler: libc::sighandler_t) -> bool {
 }
 
 /// Counts SIGINT and SIGTERM instead of letting them end the process.
-fn catch_signals() -> bool {
+pub(super) fn catch_signals() -> bool {
     set_signal_handler(count_signal as extern "C" fn(libc::c_int) as libc::sighandler_t)
 }
 
 /// Gives SIGINT and SIGTERM their default action back, past a copy of one already received.
-fn release_signals() {
+pub(super) fn release_signals() {
     set_signal_handler(end_on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t);
 }
 
 /// The SIGINTs and SIGTERMs received so far.
-fn signal_counts() -> (u32, u32) {
+pub(super) fn signal_counts() -> (u32, u32) {
     (INTERRUPTS.load(Ordering::SeqCst), TERMINATIONS.load(Ordering::SeqCst))
 }
 
@@ -634,7 +642,7 @@ fn encode_uri_component(text: &str) -> String {
 
 /// `.vis/last-failures/<id>.json` as `FailureLogLifeCycle` writes it (`JSON.stringify(entry, undefined, 2)` and a
 /// line break; `exitCode` and `runId` are undefined and left out). Best effort, like Node's.
-fn write_failure_log(root: &Path, planned: &Planned, task: &Finished, output: &[u16]) {
+pub(super) fn write_failure_log(root: &Path, planned: &Planned, task: &Finished, output: &[u16]) {
     let directory = root.join(".vis").join("last-failures");
     let text = format!(
         "{{\n  \"command\": {},\n  \"cwd\": {},\n  \"hash\": {},\n  \"status\": \"failure\",\n  \"taskId\": {},\n  \"terminalOutput\": {},\n  \"timestamp\": \"{}\"\n}}\n",
@@ -674,7 +682,7 @@ fn write_warning(error: &CacheWriteError) -> String {
 }
 
 /// `writeLastRunSummary`: `.vis` is made, then `last-summary.json` written; the message names the call that failed.
-fn write_summary(root: &Path, summary: &str) -> Result<(), String> {
+pub(super) fn write_summary(root: &Path, summary: &str) -> Result<(), String> {
     let directory = root.join(".vis");
     let file = directory.join("last-summary.json");
 
@@ -686,7 +694,7 @@ fn write_summary(root: &Path, summary: &str) -> Result<(), String> {
 /// Raises the soft limit of open files the way the Node runtime does at startup (`PlatformInit` in `src/node.cc`), so
 /// the task inherits the limit it would inherit from the Node CLI: the hard limit when there is one, else the highest
 /// value up to 2^20 the system takes, found by halving the range.
-fn raise_open_files_limit() {
+pub(super) fn raise_open_files_limit() {
     let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
 
     // SAFETY: `limit` is a valid `rlimit` for the call to fill in.
@@ -1682,6 +1690,7 @@ mod tests {
             self_modified: Vec::new(),
             restore_skipped: None,
             restore_refused: None,
+            cacheable: true,
             started: now,
             ended: now,
             milliseconds: 0,

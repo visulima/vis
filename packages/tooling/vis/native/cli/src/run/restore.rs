@@ -501,6 +501,7 @@ mod tests {
                 self_modified: Vec::new(),
                 restore_skipped: None,
                 restore_refused: None,
+                cacheable: true,
                 started: now,
                 ended: now,
                 milliseconds: 0,

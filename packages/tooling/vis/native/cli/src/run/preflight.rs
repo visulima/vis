@@ -15,7 +15,7 @@ use crate::node_context::{cwd_is_pnpm_root, in_ci, quiet_streams_and_files, quie
 use crate::process::reason;
 use crate::term;
 use crate::toolchain::Pins;
-use crate::vis_config::{read_for_cached_run, DeclaredOutputs, RunConfig};
+use crate::vis_config::{DeclaredOutputs, LiveSettings, RunConfig};
 
 use super::render::{Grouping, Look};
 
@@ -372,6 +372,9 @@ pub(super) struct Gates {
     /// The outputs the config's `tasks` block declares, by target; `None` for a config without one. A run with this
     /// set answers only when every task hits.
     pub(super) declared: Option<DeclaredOutputs>,
+    /// The keys of the config the live view reads; the defaults for a piped run.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(super) live: LiveSettings,
 }
 
 /// The checks `vis run` makes before it reads the workspace: the environment, a root that is the working directory with
@@ -397,10 +400,10 @@ pub(super) fn gates(args: &[String]) -> Option<Gates> {
     }
 
     // Windows is answered only without a config: what a config adds has not been compared with Node's there.
-    let config = match read_for_cached_run(&root) {
-        RunConfig::Declined(reason) => return decline(reason),
-        RunConfig::Inert | RunConfig::Outputs(_) if cfg!(windows) => return decline(reason::RUN_CONFIG_NOT_INERT),
-        config => config,
+    let (config, live) = match crate::vis_config::read_run_config(&root, terminal.is_some()) {
+        (RunConfig::Declined(reason), _) => return decline(reason),
+        (RunConfig::Inert | RunConfig::Outputs(_), _) if cfg!(windows) => return decline(reason::RUN_CONFIG_NOT_INERT),
+        found => found,
     };
 
     // Outside CI Node names a missing config in a notice, which no answer here reproduces.
@@ -446,5 +449,5 @@ pub(super) fn gates(args: &[String]) -> Option<Gates> {
         _ => None,
     };
 
-    Some(Gates { look, terminal, arch, platform, launcher_version, root, pins, cache, services, declared })
+    Some(Gates { look, terminal, arch, platform, launcher_version, root, pins, cache, services, declared, live })
 }

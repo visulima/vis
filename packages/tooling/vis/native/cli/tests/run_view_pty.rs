@@ -17,7 +17,7 @@ mod pty;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use pty::{assert_restored, run_driver, Run, Setup, Step};
+use pty::{assert_restored, process_alive, run_driver, Run, Setup, Step};
 
 const VIS: &str = env!("CARGO_BIN_EXE_vis");
 const DECLINED: i32 = 70;
@@ -30,6 +30,20 @@ struct Workspace {
 
 impl Drop for Workspace {
     fn drop(&mut self) {
+        // A test that failed halfway leaves its tasks running: whatever pid they wrote down goes with the workspace.
+        if let Ok(entries) = std::fs::read_dir(self.root.join(".probe")) {
+            for entry in entries.flatten() {
+                for pid in std::fs::read_to_string(entry.path())
+                    .unwrap_or_default()
+                    .lines()
+                    .filter_map(|line| line.trim().parse::<i32>().ok())
+                {
+                    // SAFETY: a signal to a process this test started (or one that is gone).
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                }
+            }
+        }
+
         let _ = std::fs::remove_dir_all(&self.base);
     }
 }
@@ -836,15 +850,7 @@ fn a_workspace_the_view_cannot_draw_as_node_does_is_handed_over() {
 }
 
 #[test]
-fn a_run_that_does_not_only_hit_is_handed_over_whatever_the_terminal() {
-    // No entry at all: every task misses.
-    let Some(workspace) = workspace("miss", false) else { return };
-    let before = effects(&workspace);
-    let Some(run) = view(&setup(&workspace), vec![Step::sleep(0.3)]) else { return };
-
-    assert_handed_over("tasks that miss", &workspace, &before, &run, NOT_ONLY_HITS);
-
-    // A flag the view does not take.
+fn a_flag_the_view_does_not_take_is_handed_over_whatever_the_terminal() {
     let Some(workspace) = workspace_with_cache("flag") else { return };
     let before = effects(&workspace);
     let Some(run) = run_driver(
@@ -894,4 +900,495 @@ fn a_run_off_a_terminal_still_prints_exactly_what_it_printed_before() {
     assert!(!stdout.contains("\x1b[?1049h") && !stdout.contains("\x1b]0;"), "{stdout:?}");
     assert!(stdout.contains("Successfully ran target build for 3 projects"), "{stdout}");
     assert!(stdout.contains("(3 read from cache)"), "{stdout}");
+}
+
+// ------------------------------------------------------------------------------------------------ tasks that run
+
+/// A workspace of three script projects (`app`, `core`, `docs`) whose `build` scripts are `scripts`, no cache entry. A task
+/// finds the workspace root in `$INIT_CWD`; the tests keep what a task wants to tell them under `.probe/` there.
+fn live_workspace(tag: &str, scripts: [&str; 3]) -> Option<Workspace> {
+    // Not the directory of another test's workspace of the same tag (the base is named after the process and the tag).
+    let workspace = workspace(&format!("live-{tag}"), false)?;
+
+    for (name, script) in ["app", "core", "docs"].into_iter().zip(scripts) {
+        write(
+            &workspace.root.join(format!("packages/{name}/package.json")),
+            &format!(
+                "{{ \"name\": \"{name}\", \"version\": \"1.0.0\", \"scripts\": {{ \"build\": {} }} }}\n",
+                serde_json::to_string(script).unwrap()
+            ),
+        );
+    }
+
+    std::fs::create_dir_all(workspace.root.join(".probe")).unwrap();
+
+    Some(workspace)
+}
+
+/// Every pid in `.probe/` (a task's shell and what it started): waits up to `seconds` for them all to be gone and says
+/// which are not.
+fn survivors(workspace: &Workspace, seconds: u64) -> Vec<i32> {
+    let mut pids: Vec<i32> = std::fs::read_dir(workspace.root.join(".probe"))
+        .unwrap()
+        .flatten()
+        .flat_map(|entry| {
+            std::fs::read_to_string(entry.path())
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| line.trim().parse::<i32>().ok())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+
+    pids.sort_unstable();
+    pids.dedup();
+
+    for _ in 0..seconds * 20 {
+        pids.retain(|&pid| process_alive(pid));
+
+        if pids.is_empty() {
+            break;
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    pids
+}
+
+/// A task that tells the test its pid and its child's, then waits for good.
+const LONG: &str =
+    "echo $$ >> \"$INIT_CWD/.probe/pids\"; echo started; sleep 300 & echo $! >> \"$INIT_CWD/.probe/pids\"; wait";
+
+fn summary_of(workspace: &Workspace) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(workspace.root.join(".vis/last-summary.json")).unwrap()).unwrap()
+}
+
+fn entries_in_cache(workspace: &Workspace) -> usize {
+    std::fs::read_dir(workspace.root.join("node_modules/.cache/vis"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| {
+                    entry.file_name().len() == 32
+                        && entry.file_name().to_string_lossy().chars().all(|c| c.is_ascii_hexdigit())
+                })
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+#[test]
+fn a_run_that_misses_runs_its_tasks_on_ptys_and_leaves_what_node_leaves_but_a_cache_entry() {
+    let Some(workspace) = live_workspace(
+        "ran",
+        [
+            "if [ -t 1 ]; then t=yes; fi; echo \"app: tty=$t term=$TERM color=$FORCE_COLOR\"; printf '\\033[32mgreen\\033[0m\\n'",
+            "echo core: done",
+            "echo docs: out; echo docs: err >&2; exit 3",
+        ],
+    ) else {
+        return;
+    };
+    let mut steps = vec![Step::wait("Completed"), Step::snapshot("view")];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    // Node exits 0 after `q` whatever the tasks did.
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+
+    let screen = text(&run, "view");
+
+    assert!(screen.contains("Completed target build for 3 projects ("), "{screen}");
+    assert!(screen.contains("✖   docs:build") && screen.contains("✓ 2 ✗ 1 3 total"), "{screen}");
+    assert!(screen.contains("R RETRY"), "the failed row is selected: {screen}");
+
+    let after = &run.terminal[run.terminal.rfind("\x1b[?1049l").unwrap()..];
+
+    assert!(after.contains("Ran target build for 3 projects"), "{after:?}");
+    assert!(
+        after.contains("\x1b[31m1\x1b[39m task failed:") && after.contains("\x1b[31m✖\x1b[39m  docs:build"),
+        "{after:?}"
+    );
+    assert!(after.contains("app: tty=yes term=xterm-256color color=1"), "the task ran on a terminal: {after:?}");
+    assert!(after.contains("\x1b[32mgreen\x1b[0m"), "colours stay in the output: {after:?}");
+    assert!(after.contains("docs: out\r\n     docs: err"), "the streams are one: {after:?}");
+
+    // The summary says what ran, and that nothing could be cached.
+    let summary = summary_of(&workspace);
+
+    assert_eq!(
+        summary["stats"],
+        serde_json::json!({ "cached": 0, "failed": 1, "skipped": 0, "succeeded": 2, "total": 3 })
+    );
+
+    for task in summary["tasks"].as_array().unwrap() {
+        assert_eq!(task["cacheable"], false, "{task}");
+        assert_eq!(task["cacheStatus"], "MISS");
+    }
+
+    assert!(summary["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|task| task["taskId"] == "docs:build" && task["exitCode"] == 3));
+
+    // The failure with its output is logged, and no cache entry is written.
+    let log: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(workspace.root.join(".vis/last-failures/docs%3Abuild.json")).unwrap(),
+    )
+    .unwrap();
+
+    assert!(log["terminalOutput"].as_str().unwrap().contains("docs: err"), "{log}");
+    assert!(!workspace.root.join(".vis/last-failures/app%3Abuild.json").exists());
+    assert_eq!(entries_in_cache(&workspace), 0, "a terminal run never writes the cache");
+}
+
+#[test]
+fn a_second_terminal_run_runs_the_tasks_again_because_the_first_stored_nothing() {
+    let counted = |name: &str| format!("echo x >> \"$INIT_CWD/.probe/runs-{name}\"; echo ran");
+    let Some(workspace) = live_workspace("again", [&counted("app"), &counted("core"), &counted("docs")]) else {
+        return;
+    };
+
+    for _ in 0..2 {
+        let mut steps = vec![Step::wait("Completed")];
+
+        steps.extend(quit_steps());
+
+        let Some(run) = view(&setup(&workspace), steps) else { return };
+
+        assert_eq!(run.status, 0);
+        assert_restored(&run);
+    }
+
+    for name in ["app", "core", "docs"] {
+        let runs = std::fs::read_to_string(workspace.root.join(format!(".probe/runs-{name}"))).unwrap_or_default();
+
+        assert_eq!(runs.lines().count(), 2, "{name} ran once per run");
+    }
+
+    assert_eq!(entries_in_cache(&workspace), 0);
+}
+
+#[test]
+fn tasks_that_hit_are_replayed_beside_the_one_that_runs() {
+    let Some(workspace) = workspace("mixed", true) else { return };
+
+    // One project changes: its key is another, so it runs while the other two hit.
+    write(&workspace.root.join("packages/core/src/index.ts"), "export const changed = true;\n");
+
+    let mut steps = vec![Step::wait("Completed"), Step::snapshot("view")];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+
+    let screen = text(&run, "view");
+
+    assert!(
+        row(&run, "view", "app:build").contains("Local") && row(&run, "view", "docs:build").contains("Local"),
+        "{screen}"
+    );
+    assert!(row(&run, "view", "core:build").contains('—'), "{screen}");
+    assert!(screen.contains("✓ 1 ✓ 2 3 total"), "{screen}");
+
+    let after = &run.terminal[run.terminal.rfind("\x1b[?1049l").unwrap()..];
+
+    assert!(after.contains("vis run app:build\x1b[2m   [local cache]"), "{after:?}");
+    assert!(after.contains("3 tasks completed\x1b[2m (2 read from cache)"), "{after:?}");
+
+    let summary = summary_of(&workspace);
+
+    assert_eq!(summary["stats"]["cached"], 2);
+    assert_eq!(summary["stats"]["succeeded"], 1);
+}
+
+#[test]
+fn ctrl_c_as_a_key_stops_every_task_prints_the_summary_and_the_run_ends_by_itself_with_nothing_left_behind() {
+    let Some(workspace) = live_workspace("ctrl-c", [LONG, LONG, LONG]) else { return };
+    let steps = vec![Step::wait("Running target build"), Step::sleep(1.0), Step::send("\\x03")];
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 0, "Node exits 0 after Ctrl-C: {:?}", run.terminal);
+    assert_restored(&run);
+
+    for name in ["app", "core", "docs"] {
+        assert!(
+            run.terminal.contains(&format!("\x1b[38;5;8m?\x1b[39m  vis run {name}:build\x1b[2m   [skipped]\x1b[22m")),
+            "{name}: {:?}",
+            run.terminal
+        );
+    }
+
+    assert!(
+        run.terminal.contains("Successfully ran target build for 3 projects")
+            && run.terminal.contains("0 tasks completed")
+    );
+    assert_eq!(survivors(&workspace, 3), Vec::<i32>::new(), "no process of a task survives");
+
+    // The tasks ended by SIGTERM (143) and the run wrote its summary once they had.
+    let summary = summary_of(&workspace);
+
+    for task in summary["tasks"].as_array().unwrap() {
+        assert_eq!(task["exitCode"], 143, "{task}");
+    }
+
+    assert_eq!(summary["stats"]["failed"], 3);
+    assert!(
+        workspace.root.join(".vis/last-failures/app%3Abuild.json").is_file(),
+        "a killed task that printed is logged"
+    );
+}
+
+#[test]
+fn q_then_q_while_tasks_run_is_the_same_exit_as_ctrl_c() {
+    let Some(workspace) = live_workspace("q-q", [LONG, LONG, LONG]) else { return };
+    let mut steps = vec![Step::wait("Running target build"), Step::sleep(1.0)];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert_eq!(run.terminal.matches("[skipped]").count(), 3, "{:?}", run.terminal);
+    assert_eq!(survivors(&workspace, 3), Vec::<i32>::new());
+}
+
+#[test]
+fn tasks_that_were_waiting_for_a_slot_still_start_after_the_view_is_gone() {
+    // The first three tasks end when told to; the fourth is waiting for a slot and runs after Ctrl-C, as in Node.
+    let Some(workspace) = live_workspace("pending", [LONG, LONG, LONG]) else { return };
+
+    write(
+        &workspace.root.join("packages/zeta/package.json"),
+        "{ \"name\": \"zeta\", \"version\": \"1.0.0\", \"scripts\": { \"build\": \"echo late >> \\\"$INIT_CWD/.probe/late\\\"\" } }\n",
+    );
+
+    let steps = vec![Step::wait("Running target build"), Step::sleep(1.0), Step::send("\\x03")];
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert_eq!(
+        std::fs::read_to_string(workspace.root.join(".probe/late")).unwrap_or_default().lines().count(),
+        1,
+        "the waiting task ran once the slots were free"
+    );
+    assert_eq!(survivors(&workspace, 3), Vec::<i32>::new());
+}
+
+#[test]
+fn a_signal_to_the_process_restores_the_terminal_and_leaves_no_process_of_any_task() {
+    for (name, expected) in [("INT", 1), ("TERM", 1), ("HUP", -1), ("QUIT", -3)] {
+        let Some(workspace) = live_workspace(&format!("signal-{name}"), [LONG, LONG, LONG]) else { return };
+        let steps = vec![Step::wait("Running target build"), Step::sleep(1.0), Step::signal(name)];
+        let Some(run) = view(&setup(&workspace), steps) else { return };
+
+        assert_eq!(run.status, expected, "{name}: {:?}", run.terminal);
+        assert_restored(&run);
+        assert!(!run.terminal.contains("Successfully ran"), "{name}: no summary after a signal");
+        assert!(!workspace.root.join(".vis/last-summary.json").exists(), "{name}: no summary file either");
+        assert_eq!(survivors(&workspace, 4), Vec::<i32>::new(), "{name}: a task process survived");
+    }
+}
+
+#[test]
+fn a_task_that_ignores_sigterm_does_not_outlive_a_signal_to_the_process() {
+    let trapped = "trap '' TERM; echo $$ >> \"$INIT_CWD/.probe/pids\"; while :; do sleep 1; done";
+    let Some(workspace) = live_workspace("trap", [trapped, trapped, LONG]) else { return };
+    let steps = vec![Step::wait("Running target build"), Step::sleep(1.0), Step::signal("TERM")];
+    let began = std::time::Instant::now();
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert_eq!(survivors(&workspace, 2), Vec::<i32>::new(), "SIGKILL followed the SIGTERM that was ignored");
+    assert!(began.elapsed() < std::time::Duration::from_secs(20));
+}
+
+#[test]
+fn a_signal_after_the_view_is_gone_aborts_the_tasks_that_still_run_as_the_runner_does() {
+    // The task ignores SIGTERM, so the key's termination does not end it, and the run goes on without a view; a SIGINT then
+    // aborts it (its process group is killed once the runner's grace has passed) and the process ends with the summary
+    // left unwritten.
+    let trapped = "trap '' TERM; echo $$ >> \"$INIT_CWD/.probe/pids\"; while :; do sleep 1; done";
+    let Some(workspace) = live_workspace("headless-signal", [trapped, "echo core: done", "echo docs: done"]) else {
+        return;
+    };
+    let steps = vec![
+        Step::wait("Running target build"),
+        Step::sleep(1.0),
+        Step::send("\\x03"),
+        Step::wait("Successfully ran"),
+        Step::sleep(0.5),
+        Step::signal("INT"),
+    ];
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert_eq!(survivors(&workspace, 8), Vec::<i32>::new());
+    assert!(!workspace.root.join(".vis/last-summary.json").exists(), "a run a signal stopped writes no summary");
+}
+
+#[test]
+fn what_a_task_writes_to_its_terminal_never_reaches_the_view_and_a_burst_does_not_stall_it() {
+    // Escape sequences that would take the screen over if they were passed on, a long line and a long stream.
+    let escapes = "printf '\\033[?1049h\\033[2J\\033[?1000h\\033[?25l\\033]0;hijacked\\007visible\\n\\033[?1049l'";
+    let burst = "head -c 600000 /dev/zero | tr '\\0' x; echo; yes abcdefghijklmnopqrstuvwxyz | head -c 2400000; echo end-of-burst";
+    let Some(workspace) = live_workspace("escapes", [escapes, burst, "echo docs: done"]) else { return };
+    let mut steps = vec![Step::wait("Completed"), Step::snapshot("view")];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", &run.terminal[run.terminal.len().saturating_sub(300)..]);
+    assert_restored(&run);
+    assert_eq!(run.title.as_deref(), Some("view-fixture"), "the window title is the view's");
+    assert!(!run.terminal.contains("\x1b]0;hijacked"), "{:?}", run.terminal.find("hijacked"));
+
+    let after = &run.terminal[run.terminal.rfind("\x1b[?1049l").unwrap()..];
+
+    assert!(after.contains("end-of-burst"), "the end of the burst was kept");
+    assert!(
+        !after.contains("\x1b[?1000h") && !after.contains("\x1b[?1049h"),
+        "no sequence of the task's reaches the terminal"
+    );
+}
+
+#[test]
+fn a_task_that_ends_just_as_the_view_closes_never_breaks_the_exit() {
+    // The race between a task's end and the view's: each delay puts the key at another moment of a short task's life.
+    for delay in [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4] {
+        let quick = "echo $$ >> \"$INIT_CWD/.probe/pids\"; sleep 0.25; echo done";
+        let Some(workspace) = live_workspace("race", [quick, quick, quick]) else { return };
+        let steps = vec![Step::wait("Running target build"), Step::sleep(delay), Step::send("\\x03")];
+        let Some(run) = view(&setup(&workspace), steps) else { return };
+
+        assert_eq!(run.status, 0, "{delay}: {:?}", run.terminal);
+        assert_restored(&run);
+        assert_eq!(
+            run.terminal.matches("Successfully ran").count() + run.terminal.matches("Ran target").count(),
+            1,
+            "{delay}"
+        );
+        assert_eq!(survivors(&workspace, 3), Vec::<i32>::new(), "{delay}");
+    }
+}
+
+#[test]
+fn the_pty_of_the_selected_running_task_takes_the_size_of_the_terminal_less_four_rows_when_it_changes() {
+    let watcher = "trap 'stty size >> \"$INIT_CWD/.probe/sizes\"' WINCH; stty size >> \"$INIT_CWD/.probe/sizes\"; \
+                   echo $$ >> \"$INIT_CWD/.probe/pids\"; while :; do sleep 0.1; done";
+    let Some(workspace) = live_workspace("winch", [watcher, "echo core: done", "echo docs: done"]) else { return };
+    let steps = vec![
+        Step::wait("Running target build"),
+        Step::sleep(0.8),
+        Step::resize(30, 100),
+        Step::sleep(0.8),
+        Step::send("\\x03"),
+    ];
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+
+    // The task starts at the whole terminal's size (24 rows, 80 columns), and is resized to the panel's after the resize:
+    // 100 columns and 26 rows.
+    let sizes = std::fs::read_to_string(workspace.root.join(".probe/sizes")).unwrap_or_default();
+
+    assert!(sizes.lines().next() == Some("24 80"), "{sizes:?}");
+    assert!(sizes.lines().any(|line| line == "26 100"), "{sizes:?}");
+}
+
+#[test]
+fn a_signal_after_the_view_is_gone_does_not_wait_for_tasks_that_never_started() {
+    // Three tasks that ignore the key's SIGTERM keep every slot, so the fourth waits; a SIGINT then ends the run without it.
+    let trapped = "trap '' TERM; echo $$ >> \"$INIT_CWD/.probe/pids\"; while :; do sleep 1; done";
+    let Some(workspace) = live_workspace("headless-queue", [trapped, trapped, trapped]) else { return };
+
+    write(
+        &workspace.root.join("packages/zeta/package.json"),
+        "{ \"name\": \"zeta\", \"version\": \"1.0.0\", \"scripts\": { \"build\": \"echo late >> \\\"$INIT_CWD/.probe/late\\\"\" } }\n",
+    );
+
+    let steps = vec![
+        Step::wait("Running target build"),
+        Step::sleep(1.0),
+        Step::send("\\x03"),
+        Step::wait("Successfully ran"),
+        Step::sleep(0.5),
+        Step::signal("INT"),
+    ];
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert_eq!(survivors(&workspace, 8), Vec::<i32>::new());
+    assert!(!workspace.root.join(".probe/late").exists(), "the waiting task never started");
+    assert!(!workspace.root.join(".vis/last-summary.json").exists());
+}
+
+#[test]
+fn a_process_that_ignores_sigterm_in_the_group_of_a_task_that_dies_of_it_is_still_killed() {
+    // The shell dies of SIGTERM at once; what it started in its group does not.
+    let nested = "sh -c 'trap \"\" TERM; echo $$ >> \"$INIT_CWD/.probe/pids\"; while :; do sleep 1; done' & wait";
+    let Some(workspace) = live_workspace("nested", [nested, "echo core: done", "echo docs: done"]) else { return };
+    let steps = vec![Step::wait("Running target build"), Step::sleep(1.0), Step::signal("TERM")];
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert_eq!(survivors(&workspace, 3), Vec::<i32>::new(), "SIGKILL reached what the group still held");
+}
+
+#[test]
+fn a_run_of_hits_whose_config_asks_for_auto_exit_or_quiet_output_is_handed_over() {
+    for (label, config) in [
+        ("tui.autoExit", "export default { defaultBase: \"main\", tui: { autoExit: 2 } };\n"),
+        ("run.quietOnSuccess", "export default { defaultBase: \"main\", run: { quietOnSuccess: true } };\n"),
+    ] {
+        let Some(workspace) = workspace("hits-config", true) else { return };
+
+        write(&workspace.root.join("vis.config.mjs"), config);
+
+        let before = effects(&workspace);
+        let Some(run) = view(&setup(&workspace), vec![Step::sleep(0.3)]) else { return };
+
+        assert_handed_over(label, &workspace, &before, &run, NOT_DRAWN_LIKE_NODE);
+    }
+}
+
+#[test]
+fn a_run_that_runs_tasks_reads_auto_exit_and_quiet_output_from_the_config() {
+    let Some(workspace) = live_workspace("config-keys", ["echo app: out", "echo core: out", "echo docs: out"]) else {
+        return;
+    };
+
+    write(
+        &workspace.root.join("vis.config.mjs"),
+        "export default { defaultBase: \"main\", tui: { autoExit: 2 }, run: { quietOnSuccess: true } };\n",
+    );
+
+    // The view closes by itself after two seconds, and the output of the tasks is not repeated.
+    let Some(run) = view(&setup(&workspace), vec![Step::wait("Exiting in 2"), Step::wait("Exiting in 1")]) else {
+        return;
+    };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+
+    let after = &run.terminal[run.terminal.rfind("\x1b[?1049l").unwrap()..];
+
+    assert!(after.contains("3 tasks completed"), "{after:?}");
+    assert!(!after.contains("app: out"), "quiet leaves the output out: {after:?}");
 }

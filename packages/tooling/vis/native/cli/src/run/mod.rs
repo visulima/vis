@@ -1,5 +1,6 @@
 //! Native `vis run <target>` for a run in which every task is a local cache hit, and for a run whose tasks do not all
-//! hit, which runs the ones that miss (`miss.rs`).
+//! hit, which runs the ones that miss (`miss.rs`). On a terminal both are drawn by the live view (`live/`), which runs the
+//! tasks that miss on ptys.
 //!
 //! Everything else is Node's. The native attempt reads the workspace, then keys each task and looks its key up in
 //! the cache (the tasks side by side, a task's key reading only its own project's files and the global inputs) **before
@@ -205,6 +206,9 @@ struct Finished {
     /// Why a task that hit the cache had its outputs left as they were: the restore was refused because a link above an
     /// output leaves the workspace. The hit is replayed all the same.
     restore_refused: Option<String>,
+    /// Whether the task could have been cached (`task.cache !== false`). A task the terminal run executes is not: the
+    /// executor turns the cache off for a task on a pty after the lookup, so its entry is never written.
+    cacheable: bool,
     started: SystemTime,
     ended: SystemTime,
     milliseconds: u64,
@@ -315,6 +319,7 @@ fn look_up_all(keyer: &TaskKeyer, cache: &Path) -> Option<Vec<Finished>> {
                 self_modified: Vec::new(),
                 restore_skipped: None,
                 restore_refused: None,
+                cacheable: true,
                 started: lookup_started,
                 ended: SystemTime::now(),
                 milliseconds: lookup_clock.elapsed().as_millis() as u64,
@@ -464,6 +469,9 @@ enum Decision {
     /// Every task hit and the run is on a terminal: the live view (`live.rs`) draws it, then the summary is written.
     #[cfg(unix)]
     View(Answer, Option<PathBuf>, Box<live::Plan>),
+    /// Tasks that miss and the run is on a terminal: the live view runs them on ptys.
+    #[cfg(unix)]
+    Live(Box<live::Plan>),
 }
 
 /// Reads the workspace, keys every task, and looks every key up. `None` means "Node answers".
@@ -480,7 +488,7 @@ fn attempt(args: &[String]) -> Option<Decision> {
 
     let gates = gates(args)?;
 
-    // The view of a run that is not a run of hits, or that takes a flag, is a later slice.
+    // The view of a run that takes a flag is a later slice.
     if gates.terminal.is_some() && invocation.has_flags() {
         return decline(reason::RUN_TERMINAL_RUN);
     }
@@ -509,11 +517,20 @@ fn attempt(args: &[String]) -> Option<Decision> {
     let hits = if answers_hits && gates.cache.is_dir() { look_up_all(&keyer, &gates.cache) } else { None };
     let Some(mut hits) = hits else {
         if gates.terminal.is_some() {
+            #[cfg(unix)]
+            return plan_live(&gates, &invocation, &projects, &keyer, started, clock);
+            #[cfg(not(unix))]
             return decline(reason::RUN_TERMINAL_RUN);
         }
 
         return plan_run(&gates, &invocation, &projects, &keyer, started, clock);
     };
+
+    // A run of hits that the config asks to close by itself or to be quiet: the view of such a run (a dialog that is open from
+    // the start, an exit summary without the outputs) was never compared with Node's. Nothing has been written yet.
+    if gates.terminal.is_some() && gates.live != crate::vis_config::LiveSettings::default() {
+        return decline(reason::RUN_TERMINAL_VIEW);
+    }
 
     // Node starts the tasks of a project that depends on others first, so a run of several tasks over projects that
     // depend on each other starts, and prints, them in an order this module does not reproduce (it prints in project
@@ -666,6 +683,49 @@ fn plan_run(
     miss::plan(context).map(|plan| Decision::Miss(Box::new(plan)))
 }
 
+/// The run of the tasks of `keyer` on a terminal when they do not all hit: the live view runs the ones that miss on ptys
+/// and replays the others. Every reason to hand the run to Node is settled before the service registry or the terminal is
+/// touched: the shapes `plan_run` answers (tasks that depend on nothing), a layout the view draws as Node does, and a
+/// config whose `tui` and `run` keys are the two it reads.
+#[cfg(unix)]
+fn plan_live(
+    gates: &Gates,
+    invocation: &Invocation<'_>,
+    projects: &[RunProject],
+    keyer: &TaskKeyer,
+    started: SystemTime,
+    clock: Instant,
+) -> Option<Decision> {
+    let terminal = gates.terminal.as_ref()?;
+
+    // Node starts a task whose project others depend on first, and lets no dependent of a failed task run.
+    if keyer.tasks().len() > 1 && !projects_are_independent(&gates.root) {
+        return decline(reason::RUN_MISS_DEPENDENCIES);
+    }
+
+    let prepared = miss::prepare(gates, keyer, None, false)?;
+    let tasks = classify_all(keyer, &gates.cache, false)?;
+    let ids: Vec<&str> = keyer.tasks().iter().map(|task| task.id.as_str()).collect();
+    let directories: Vec<&str> = projects.iter().map(|project| project.root.as_str()).collect();
+    let checked =
+        live::check_run(&gates.root, terminal, invocation.target, &ids, prepared.slots(), &gates.live, &directories)?;
+    let context = miss::Context {
+        gates,
+        target: invocation.target,
+        projects,
+        keyer,
+        prepared,
+        tasks,
+        no_cache: false,
+        // A terminal run stores nothing, so the forms of the outputs it would store do not matter.
+        has_glob: false,
+        started,
+        clock,
+    };
+
+    miss::plan(context).map(|plan| Decision::Live(Box::new(live::Plan::run(checked, plan))))
+}
+
 #[cfg(not(unix))]
 fn plan_run(
     _gates: &Gates,
@@ -722,6 +782,18 @@ fn view(answer: Answer, services: Option<PathBuf>, plan: live::Plan, raw_args: &
     }
 }
 
+/// The live view of a run that executes tasks: the registry was made and the cache directory settled by the plan, the
+/// terminal is taken over and the tasks start. The view ends the process itself; a terminal that cannot be taken over after
+/// all hands the run to Node, which repeats the registry.
+#[cfg(unix)]
+fn live_run(plan: live::Plan, raw_args: &[OsString]) -> ! {
+    match live::execute_run(plan) {
+        live::Outcome::Done => exit(0),
+        live::Outcome::Broken => exit(1),
+        live::Outcome::NotStarted => leave_to_node(raw_args),
+    }
+}
+
 /// Answers `vis run <target>` natively when every task hits or the run of the tasks that miss can be settled, or hands
 /// the whole invocation to
 /// Node.
@@ -733,6 +805,8 @@ pub fn run(args: &[String], raw_args: &[OsString]) -> ! {
         Some(Decision::Miss(plan)) => miss::execute(*plan, raw_args),
         #[cfg(unix)]
         Some(Decision::View(answer, services, plan)) => view(answer, services, *plan, raw_args),
+        #[cfg(unix)]
+        Some(Decision::Live(plan)) => live_run(*plan, raw_args),
     };
 
     // The service registry Node makes on every run is made first, then the outputs are restored (the one step with an

@@ -32,11 +32,46 @@ pub(super) const COUNTDOWN: Duration = Duration::from_secs(3);
 /// The quit dialog ignores keys this long after it opened (the `q` that opened it can reach it too).
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(200);
 
-/// One task row. A cache hit: the cache column says `Local` and the icon is a green tick.
+/// Where a task is: the statuses of Node's rows (`pending`, `running`, and the results `success`, `failure` and
+/// `local-cache`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Phase {
+    Pending,
+    Running,
+    Success,
+    Failure,
+    /// Its entry was in the cache (`local-cache`): the cache column says `Local`.
+    Hit,
+}
+
+impl Phase {
+    /// A task that has a result.
+    pub(super) fn is_finished(self) -> bool {
+        !matches!(self, Phase::Pending | Phase::Running)
+    }
+}
+
+/// One task row.
 pub(super) struct Row {
     pub(super) id: String,
-    /// `formatMs` of how long the task took.
-    pub(super) duration: String,
+    pub(super) phase: Phase,
+    /// How long the task took, once it has a result (`res.endTime - res.startTime`).
+    pub(super) duration_ms: Option<u64>,
+    /// When it started running, and how long that was at the last tick (`elapsed` of the row, which the store refreshes
+    /// every 100 ms: a frame shows the value of the last tick, not of the moment it is drawn).
+    pub(super) started: Option<Instant>,
+    pub(super) elapsed_ms: u64,
+}
+
+impl Row {
+    pub(super) fn pending(id: &str) -> Row {
+        Row { id: id.to_owned(), phase: Phase::Pending, duration_ms: None, started: None, elapsed_ms: 0 }
+    }
+
+    /// A task that was a cache hit and took `milliseconds`.
+    pub(super) fn hit(id: &str, milliseconds: u64) -> Row {
+        Row { phase: Phase::Hit, duration_ms: Some(milliseconds), ..Row::pending(id) }
+    }
 }
 
 /// `statusFilter` of the store: the `F` key cycles through these.
@@ -69,10 +104,15 @@ impl Status {
         }
     }
 
-    /// Whether a row that is a cache hit passes this filter: `passed` and `all` show it, the others do not (a hit is not
-    /// failed, and is neither running nor pending).
-    fn shows_a_hit(self) -> bool {
-        matches!(self, Status::All | Status::Passed)
+    /// Whether a row in this phase passes the filter: `running` takes the tasks that are not over, `passed` the ones that
+    /// succeeded or hit the cache.
+    fn shows(self, phase: Phase) -> bool {
+        match self {
+            Status::All => true,
+            Status::Failed => phase == Phase::Failure,
+            Status::Running => matches!(phase, Phase::Running | Phase::Pending),
+            Status::Passed => matches!(phase, Phase::Success | Phase::Hit),
+        }
     }
 }
 
@@ -105,14 +145,26 @@ pub(super) struct Seen {
     selected: usize,
 }
 
+/// What the run is configured with that the view shows or acts on.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Settings {
+    /// Tasks in flight at once (`--parallel`, default 3): the parallel-slot panel shows this many.
+    pub(super) slots: usize,
+    /// `tui.autoExit` as seconds: the quit dialog opens by itself after a clean run and counts down from this (0: it does not).
+    pub(super) auto_exit_seconds: u32,
+}
+
 /// The state of the view.
 pub(super) struct State {
-    /// `Completed target build for 4 projects (217 ms)`.
-    pub(super) title: String,
+    /// `target build for 4 projects`: what the title says the run is.
+    pub(super) description: String,
     pub(super) rows: Vec<Row>,
-    /// Tasks read from the cache (all of them: this view draws only runs of hits).
-    pub(super) cached: usize,
-    pub(super) total: usize,
+    pub(super) settings: Settings,
+    /// When the store was made (`startTime`): the exit summary's `Took` and the title's duration run from it.
+    pub(super) started: Instant,
+    /// All tasks have ended (`done`), and how long the run took when they did (`endTime - startTime`).
+    pub(super) done: bool,
+    pub(super) end_ms: u64,
     /// Position in the rows that pass the filters.
     pub(super) selected: usize,
     /// The task pinned to each of the two output slots, by row index.
@@ -127,17 +179,20 @@ pub(super) struct State {
     pub(super) quit: Option<Instant>,
     /// The terminal is below the minimum size: the notice is all there is, and the dialogs are not mounted.
     small: bool,
+    /// Which frame of the spinner the running rows show.
+    pub(super) frame: usize,
 }
 
 impl State {
-    pub(super) fn new(title: String, rows: Vec<Row>) -> State {
-        let count = rows.len();
-
+    /// A run that has not started: `rows` as they are (pending, normally).
+    pub(super) fn new(description: String, rows: Vec<Row>, settings: Settings, now: Instant) -> State {
         State {
-            title,
+            description,
             rows,
-            cached: count,
-            total: count,
+            settings,
+            started: now,
+            done: false,
+            end_ms: 0,
             selected: 0,
             pins: [None, None],
             status: Status::All,
@@ -146,6 +201,110 @@ impl State {
             help: None,
             quit: None,
             small: false,
+            frame: 0,
+        }
+    }
+
+    /// A run of cache hits that is over: `(id, how long the lookup took)` for each task, and how long the run took.
+    pub(super) fn hits(description: String, tasks: &[(String, u64)], milliseconds: u64, now: Instant) -> State {
+        let rows = tasks.iter().map(|(id, took)| Row::hit(id, *took)).collect();
+        let mut state = State::new(description, rows, Settings { slots: 3, auto_exit_seconds: 0 }, now);
+
+        state.done = true;
+        state.end_ms = milliseconds;
+
+        state
+    }
+
+    /// `Running target build for 4 projects...` while tasks run, `Completed ... (1 s 20 ms)` once they are over.
+    pub(super) fn title(&self) -> String {
+        if self.done {
+            format!("Completed {} ({})", self.description, super::super::duration::format_ms(self.end_ms))
+        } else {
+            format!("Running {}...", self.description)
+        }
+    }
+
+    fn count(&self, phase: Phase) -> usize {
+        self.rows.iter().filter(|row| row.phase == phase).count()
+    }
+
+    pub(super) fn succeeded(&self) -> usize {
+        self.count(Phase::Success)
+    }
+
+    pub(super) fn cached(&self) -> usize {
+        self.count(Phase::Hit)
+    }
+
+    pub(super) fn failed(&self) -> usize {
+        self.count(Phase::Failure)
+    }
+
+    pub(super) fn running(&self) -> usize {
+        self.count(Phase::Running)
+    }
+
+    pub(super) fn total(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// `startTasks`: the rows start running, with an elapsed time of 0.
+    pub(super) fn start_tasks(&mut self, indices: &[usize], now: Instant) {
+        for &index in indices {
+            let row = &mut self.rows[index];
+
+            row.phase = Phase::Running;
+            row.started = Some(now);
+            row.elapsed_ms = 0;
+        }
+    }
+
+    /// `endTasks` for one task: its result, and the selection goes to the first failed row when this one failed.
+    pub(super) fn end_task(&mut self, index: usize, phase: Phase, duration_ms: u64) {
+        let row = &mut self.rows[index];
+
+        row.phase = phase;
+        row.duration_ms = Some(duration_ms);
+        row.started = None;
+
+        if phase == Phase::Failure {
+            if let Some(first) = self.rows.iter().position(|row| row.phase == Phase::Failure) {
+                self.selected = first;
+            }
+        }
+    }
+
+    /// The store's 100 ms tick: every running row takes the time since it started. Whether anything changed.
+    pub(super) fn tick(&mut self, now: Instant) -> bool {
+        let mut changed = false;
+
+        for row in &mut self.rows {
+            if let (Phase::Running, Some(started)) = (row.phase, row.started) {
+                row.elapsed_ms = now.saturating_duration_since(started).as_millis() as u64;
+                changed = true;
+            }
+        }
+
+        changed
+    }
+
+    /// `markDone`: every task has a result. A clean run with auto-exit on opens the quit dialog by itself.
+    pub(super) fn mark_done(&mut self, now: Instant) {
+        self.done = true;
+        self.end_ms = now.saturating_duration_since(self.started).as_millis() as u64;
+
+        if self.settings.auto_exit_seconds > 0 && self.failed() == 0 && self.quit.is_none() {
+            self.quit = Some(now);
+        }
+    }
+
+    /// How long the quit dialog counts down from (`autoExitSeconds || 3`).
+    pub(super) fn countdown(&self) -> Duration {
+        if self.settings.auto_exit_seconds > 0 {
+            Duration::from_secs(u64::from(self.settings.auto_exit_seconds))
+        } else {
+            COUNTDOWN
         }
     }
 
@@ -155,7 +314,7 @@ impl State {
 
         (0..self.rows.len())
             .filter(|&index| {
-                self.status.shows_a_hit()
+                self.status.shows(self.rows[index].phase)
                     && lower.as_ref().is_none_or(|needle| self.rows[index].id.to_lowercase().contains(needle.as_str()))
             })
             .collect()
@@ -165,7 +324,7 @@ impl State {
     pub(super) fn seconds_left(&self, now: Instant) -> Option<u64> {
         self.quit
             .filter(|_| !self.small)
-            .map(|opened| COUNTDOWN.as_secs().saturating_sub(now.saturating_duration_since(opened).as_secs()))
+            .map(|opened| self.countdown().as_secs().saturating_sub(now.saturating_duration_since(opened).as_secs()))
     }
 
     /// The terminal is (or is no longer) below the minimum size. Going below unmounts the dialogs; coming back mounts
@@ -352,11 +511,13 @@ mod tests {
     use super::*;
 
     fn fresh() -> State {
-        let row = |id: &str| Row { id: id.to_owned(), duration: "5 ms".to_owned() };
+        let task = |id: &str| (id.to_owned(), 5);
 
-        State::new(
-            "Completed target build for 4 projects (5 ms)".to_owned(),
-            vec![row("app:build"), row("core:build"), row("docs:build"), row("utils:build")],
+        State::hits(
+            "target build for 4 projects".to_owned(),
+            &[task("app:build"), task("core:build"), task("docs:build"), task("utils:build")],
+            5,
+            Instant::now(),
         )
     }
 
@@ -498,7 +659,7 @@ mod tests {
         assert!(state.quit.is_some());
 
         // Not text: the arrows, tab, paging, control and alt keys.
-        let mut state = State::new(String::new(), vec![Row { id: "a".into(), duration: String::new() }]);
+        let mut state = State::hits(String::new(), &[("a".to_owned(), 0)], 0, Instant::now());
 
         press(&mut state, &text("/"));
 
@@ -712,5 +873,123 @@ mod tests {
         }
 
         assert_eq!((state.selected, state.status, state.help, state.quit), (0, Status::All, None, None));
+    }
+
+    fn running(ids: &[&str], settings: Settings) -> State {
+        State::new("target build".to_owned(), ids.iter().map(|id| Row::pending(id)).collect(), settings, Instant::now())
+    }
+
+    const THREE_SLOTS: Settings = Settings { slots: 3, auto_exit_seconds: 0 };
+
+    #[test]
+    fn a_task_starts_with_no_time_and_a_tick_gives_every_running_row_the_time_since_it_started() {
+        let begun = Instant::now();
+        let mut state = running(&["a", "b", "c"], THREE_SLOTS);
+
+        state.start_tasks(&[0, 1], begun);
+        assert_eq!((state.rows[0].phase, state.rows[0].elapsed_ms), (Phase::Running, 0));
+        assert_eq!(state.rows[2].phase, Phase::Pending);
+        assert_eq!((state.running(), state.total()), (2, 3));
+
+        assert!(state.tick(begun + Duration::from_millis(250)));
+        assert_eq!((state.rows[0].elapsed_ms, state.rows[1].elapsed_ms, state.rows[2].elapsed_ms), (250, 250, 0));
+
+        state.end_task(0, Phase::Success, 260);
+        assert!(state.tick(begun + Duration::from_millis(400)));
+        assert_eq!((state.rows[0].elapsed_ms, state.rows[1].elapsed_ms), (250, 400), "a finished row keeps its time");
+        assert_eq!((state.succeeded(), state.running()), (1, 1));
+
+        state.end_task(1, Phase::Success, 410);
+        assert!(!state.tick(begun + Duration::from_millis(500)), "nothing runs: nothing changes");
+    }
+
+    #[test]
+    fn a_failure_puts_the_selection_on_the_first_failed_row_of_all_the_rows_filters_or_not() {
+        let mut state = running(&["a", "b", "c", "d"], THREE_SLOTS);
+
+        state.start_tasks(&[0, 1, 2], Instant::now());
+        state.selected = 2;
+        state.end_task(2, Phase::Failure, 5);
+        assert_eq!(state.selected, 2);
+        state.end_task(0, Phase::Success, 5);
+        assert_eq!(state.selected, 2, "a success moves nothing");
+        state.end_task(1, Phase::Failure, 5);
+        assert_eq!(state.selected, 1, "the first failure of the list, as `findIndex` finds it");
+
+        // The index is one of the full list: with the filter on the position it names is another row (Node's quirk).
+        state.status = Status::Failed;
+        state.start_tasks(&[3], Instant::now());
+        state.end_task(3, Phase::Failure, 5);
+        assert_eq!((state.selected, state.visible()), (1, vec![1, 2, 3]));
+    }
+
+    #[test]
+    fn the_status_filters_take_the_rows_node_takes() {
+        let mut state = running(&["pending", "running", "success", "failure", "hit"], THREE_SLOTS);
+
+        state.start_tasks(&[1, 2, 3, 4], Instant::now());
+        state.end_task(2, Phase::Success, 1);
+        state.end_task(3, Phase::Failure, 1);
+        state.end_task(4, Phase::Hit, 1);
+
+        for (status, expected) in [
+            (Status::All, vec![0, 1, 2, 3, 4]),
+            (Status::Failed, vec![3]),
+            (Status::Running, vec![0, 1]),
+            (Status::Passed, vec![2, 4]),
+        ] {
+            state.status = status;
+            assert_eq!(state.visible(), expected, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn the_title_says_running_until_every_task_is_over_and_then_how_long_it_took() {
+        let mut state = running(&["a"], THREE_SLOTS);
+        let begun = state.started;
+
+        assert_eq!(state.title(), "Running target build...");
+
+        state.mark_done(begun + Duration::from_millis(1234));
+        assert!(state.done);
+        assert_eq!(state.title(), "Completed target build (1 s 234 ms)");
+    }
+
+    #[test]
+    fn a_clean_run_with_auto_exit_opens_the_dialog_by_itself_and_counts_down_from_the_setting() {
+        let begun = Instant::now();
+        let mut state = running(&["a", "b"], Settings { slots: 3, auto_exit_seconds: 5 });
+
+        state.start_tasks(&[0, 1], begun);
+        state.end_task(0, Phase::Success, 1);
+        state.end_task(1, Phase::Success, 1);
+        state.mark_done(begun + Duration::from_millis(100));
+
+        let opened = begun + Duration::from_millis(100);
+
+        assert_eq!(state.quit, Some(opened));
+        assert_eq!(state.seconds_left(opened), Some(5));
+        assert_eq!(state.seconds_left(opened + Duration::from_millis(4999)), Some(1));
+        assert_eq!(state.seconds_left(opened + Duration::from_secs(5)), Some(0));
+
+        // A failure keeps the view open; the dialog a person opens counts from the same setting.
+        let mut failed = running(&["a"], Settings { slots: 3, auto_exit_seconds: 5 });
+
+        failed.start_tasks(&[0], begun);
+        failed.end_task(0, Phase::Failure, 1);
+        failed.mark_done(begun);
+        assert_eq!(failed.quit, None);
+        failed.press_all(&[Key::text("q")], begun, 5);
+        assert_eq!(failed.seconds_left(begun), Some(5));
+
+        // No setting: nothing opens by itself, and the countdown is three seconds.
+        let mut plain = running(&["a"], THREE_SLOTS);
+
+        plain.start_tasks(&[0], begun);
+        plain.end_task(0, Phase::Success, 1);
+        plain.mark_done(begun);
+        assert_eq!(plain.quit, None);
+        plain.press_all(&[Key::text("q")], begun, 5);
+        assert_eq!(plain.seconds_left(begun), Some(3));
     }
 }

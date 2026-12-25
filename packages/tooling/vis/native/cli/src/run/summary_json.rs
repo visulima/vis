@@ -106,7 +106,7 @@ impl Answer {
 
         let (project, _) = hit.key.id.rsplit_once(':').unwrap_or((&hit.key.id, ""));
 
-        let mut fields = vec![("cacheable", Json::Bool(true))];
+        let mut fields = vec![("cacheable", Json::Bool(hit.cacheable))];
 
         // `getCacheSkipReason`: the entry of a task that changed its own inputs was not written.
         if !hit.self_modified.is_empty() {

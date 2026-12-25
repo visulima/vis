@@ -173,11 +173,12 @@ pub(crate) mod reason {
     /// `FORCE_COLOR`, streams that are not all terminals, a process that is not the foreground job). A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_TERMINAL_ENVIRONMENT: &str = "a run on a terminal the native live view was not compared with";
-    /// A `run` on a terminal that is not a run of hits only (a task that misses, a flag, outputs to restore): the live
-    /// view of tasks that run is a later slice. A parity gap.
+    /// A `run` on a terminal that the live view does not run (a flag, a hit that holds outputs to restore): the views of
+    /// `--parallel` and `--no-cache`, and of outputs, are later slices. A parity gap. (The text is the one the decline log
+    /// and the tests have spelled since slice 1, when only a run of hits was answered.)
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_TERMINAL_RUN: &str = "a run on a terminal that is not only cache hits";
-    /// A `run` of hits on a terminal that the live view does not draw as Node does (a title or footer that wraps, a
+    /// A run on a terminal that the live view does not draw as Node does (a title or footer that wraps, a
     /// list that scrolls, a terminal too small, an output with escape sequences, a window title it will not write, a
     /// question Node asks first). A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]

@@ -1,42 +1,60 @@
-//! The terminal live view of `vis run`, for the one run it draws so far: every task a cache hit.
+//! The terminal live view of `vis run`: a run that is all cache hits, and a run that executes tasks.
 //!
 //! On a terminal Node draws a full-screen view (`src/tui/`, a React renderer on the alternate screen) and prints the
 //! summary of the run after it closes. This module is the native rebuild of that view, held to the pty replay of
 //! `tests/run_tui/` (see `docs/run-tui-rebuild.md`): the same bytes where the replay compares bytes, the same screens
-//! (text and style) where it compares those. It draws a finished, fully cached run: the task list with its selection,
-//! pins, status filter and text filter bar, the footer, the help popup and the quit dialog; `q` opens the dialog, `q` again
-//! (or the three seconds running out) closes the view, and the exit summary follows on the normal screen.
+//! (text and style) where it compares those. It draws the task list with its selection, pins, status filter and text
+//! filter bar, the rows' live states (a spinner and the time so far for a running task, a tick, a cross, `Local`), the
+//! panel of the running slots, the footer with the counts, the help popup and the quit dialog; `q` opens the dialog, `q`
+//! again (or the countdown running out) closes the view, and the exit summary follows on the normal screen.
+//!
+//! **A run that executes tasks** ([`Plan::run`], [`execute_run`]) runs each on a pty through the same runner Node uses
+//! (`exec.rs`), schedules them as Node does (`sched.rs`) and leaves what Node leaves: the failure logs, the run summary,
+//! and no cache entry (see `sched.rs`). Leaving the view while tasks still go (`q q`, Ctrl-C, the countdown) stops the
+//! running tasks with SIGTERM, prints the summary as the rows stood, and then goes on like Node does: tasks that were
+//! waiting for a slot still start, and the process exits when they are done. A signal sent to the process stops the tasks
+//! and ends it with status 1, with nothing more printed.
 //!
 //! **What is not here.** The keys that belong to the output panel and to running tasks (`Enter` and `Tab` for the split
-//! view, `r` and `R`, `i`) are taken where Node takes them and do nothing yet (slices 3, 4 and 6), so the view only runs
+//! view, `r` and `R`, `i`) are taken where Node takes them and do nothing yet (slices 4 and 6), so the view only runs
 //! when a person cannot have asked for them: see the gate in `preflight.rs`. Whatever the view does not draw as Node
-//! does is decided *before* it starts, by [`plan`], and hands the run to Node with nothing written. A resize after the
-//! start draws the same frame at the new size, which differs from Node's where its layout wraps (the title, the footer)
-//! or scrolls; those are the resize slice's rows.
+//! does is decided *before* it starts, by [`plan`] and [`Plan::run`], and hands the run to Node with nothing written. A
+//! resize after the start draws the same frame at the new size, which differs from Node's where its layout wraps (the
+//! title, the footer's rule for the title) or scrolls; those are the resize slice's rows.
 //!
-//! The order of effects for an answered run: the service registry, `.vis/last-summary.json` (Node writes it when the
-//! runner ends, before the view waits for a key), then the terminal.
+//! The order of effects for an answered run of hits: the service registry, `.vis/last-summary.json` (Node writes it
+//! when the runner ends, before the view waits for a key), then the terminal. For a run that executes tasks: the service
+//! registry, the terminal, the tasks, the summary when the last one ends.
 
 mod draw;
+mod exec;
+mod sched;
 mod state;
 mod summary;
+mod termbuf;
 
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::process::reason;
-use crate::tty::{Event, Screen};
+use crate::tty::{children, Event, Screen};
+use crate::vis_config::LiveSettings;
 
-use super::duration::format_ms;
+use super::miss;
 use super::preflight::{decline, Terminal};
 use super::render::describe;
 use super::{print_order_matches_node, Answer, Status};
-use draw::{fits, help_box, is_too_small, render};
-use state::{Flow, Row, State};
+use draw::{fits, fits_run, help_box, is_too_small, render};
+use exec::Executor;
+use sched::Sched;
+use state::{Flow, Row, Settings, State};
 
 /// A string in a package manifest that makes Node ask a question on a terminal before the run (the offer to alias the
 /// vite client, `src/preflight/vite-client-override.ts`).
 const VITE_CLIENT: &str = "@voidzero-dev/vite-task-client";
+
+/// How often the running rows' times and the spinner move (the store's tick).
+const TICK: Duration = Duration::from_millis(100);
 
 /// A run the view will draw: the first frame's model and the window title.
 pub(super) struct Plan {
@@ -45,6 +63,10 @@ pub(super) struct Plan {
     /// The terminal is below the minimum size when the view starts: it shows the notice, and Node asks for the colours
     /// only once something else is drawn.
     started_small: bool,
+    /// What the run executes; `None` for a run of cache hits, which is over before the view starts.
+    sched: Option<Box<Sched>>,
+    /// `run.quietOnSuccess`: the exit summary leaves out the tasks' output.
+    quiet: bool,
 }
 
 /// How a started view ended.
@@ -53,7 +75,7 @@ pub(super) enum Outcome {
     Done,
     /// The terminal could not be drawn on (a write failed) after the view started: it was left, nothing more was printed.
     Broken,
-    /// The terminal could not be taken over (nothing was drawn).
+    /// The terminal could not be taken over (nothing was drawn, nothing started).
     NotStarted,
 }
 
@@ -82,8 +104,25 @@ fn asks_about_vite_client(root: &Path, directories: &[&str]) -> bool {
         )
 }
 
-/// Decides whether the view draws this answer exactly as Node does, with every reason to say no checked before
-/// anything is written or started. `None` hands the run to Node.
+/// What the entry checks of both kinds of run settle: the window title, and that the screen is big enough for exactly
+/// this layout (every check that needs no knowledge of how the run goes).
+fn common_checks(root: &Path, terminal: &Terminal, directories: &[&str]) -> Option<Option<String>> {
+    let Some(title) = window_title(root) else { return decline(reason::RUN_TERMINAL_VIEW) };
+
+    if asks_about_vite_client(root, directories) {
+        return decline(reason::RUN_TERMINAL_VIEW);
+    }
+
+    // A terminal that reports no size at all is one Node asks something else for (and draws at 80x24).
+    if terminal.columns == 0 || terminal.rows == 0 {
+        return decline(reason::RUN_TERMINAL_VIEW);
+    }
+
+    Some(title)
+}
+
+/// Decides whether the view draws this answer (every task a hit) exactly as Node does, with every reason to say no checked
+/// before anything is written or started. `None` hands the run to Node.
 pub(super) fn plan(root: &Path, terminal: &Terminal, answer: &Answer, directories: &[&str]) -> Option<Plan> {
     let ids: Vec<&str> = answer.tasks.iter().map(|task| task.key.id.as_str()).collect();
 
@@ -108,44 +147,93 @@ pub(super) fn plan(root: &Path, terminal: &Terminal, answer: &Answer, directorie
         return decline(reason::RUN_TERMINAL_RUN);
     }
 
-    let Some(title) = window_title(root) else { return decline(reason::RUN_TERMINAL_VIEW) };
+    let title = common_checks(root, terminal, directories)?;
+    let tasks: Vec<(String, u64)> = answer.tasks.iter().map(|task| (task.key.id.clone(), task.milliseconds)).collect();
+    let state = State::hits(describe(&answer.target, ids.len(), ids[0]), &tasks, answer.milliseconds, Instant::now());
 
-    if asks_about_vite_client(root, directories) {
-        return decline(reason::RUN_TERMINAL_VIEW);
-    }
-
-    let state = State::new(
-        format!("Completed {} ({})", describe(&answer.target, ids.len(), ids[0]), format_ms(answer.milliseconds)),
-        answer
-            .tasks
-            .iter()
-            .map(|task| Row { id: task.key.id.clone(), duration: format_ms(task.milliseconds) })
-            .collect(),
-    );
-
-    // A terminal that reports no size at all is one Node asks something else for (and draws at 80x24).
-    if terminal.columns == 0 || terminal.rows == 0 {
-        return decline(reason::RUN_TERMINAL_VIEW);
-    }
-
-    if !fits(&state.title, &state.rows, state.cached, state.total, terminal.columns, terminal.rows) {
+    if !fits(&state, terminal.columns, terminal.rows) {
         return decline(reason::RUN_TERMINAL_VIEW);
     }
 
     // A terminal below the minimum is waiting to be grown: to a size this run must fit, as the usual one.
-    if is_too_small(terminal.columns, terminal.rows)
-        && !fits(&state.title, &state.rows, state.cached, state.total, 80, 24)
-    {
+    if is_too_small(terminal.columns, terminal.rows) && !fits(&state, 80, 24) {
         return decline(reason::RUN_TERMINAL_VIEW);
     }
 
     // The summary's lines wrap at the width of the terminal when the view ends, which only a terminal that is on screen
     // at its size can promise: one below the minimum shows a notice and is waiting to be resized.
-    if !is_too_small(terminal.columns, terminal.rows) && summary::widest_line(answer) > usize::from(terminal.columns) {
+    if !is_too_small(terminal.columns, terminal.rows)
+        && summary::widest_line(&state.description, &ids) > usize::from(terminal.columns)
+    {
         return decline(reason::RUN_TERMINAL_VIEW);
     }
 
-    Some(Plan { state, title, started_small: is_too_small(terminal.columns, terminal.rows) })
+    Some(Plan { state, title, started_small: is_too_small(terminal.columns, terminal.rows), sched: None, quiet: false })
+}
+
+/// What the entry checks of a run that executes tasks settled, before the tasks are keyed for good: the first frame and the
+/// window title. Nothing has been written or started.
+pub(super) struct Checked {
+    state: State,
+    title: Option<String>,
+    started_small: bool,
+    quiet: bool,
+}
+
+/// The entry checks of a run that executes the tasks with these `ids` (in the order the rows are listed), `slots` at a
+/// time: the layout Node draws must be the layout this module draws, whatever the tasks do. `None` hands the run to Node.
+pub(super) fn check_run(
+    root: &Path,
+    terminal: &Terminal,
+    target: &str,
+    ids: &[&str],
+    slots: usize,
+    settings: &LiveSettings,
+    directories: &[&str],
+) -> Option<Checked> {
+    if ids.is_empty() || !print_order_matches_node(ids) {
+        return decline(reason::RUN_TERMINAL_VIEW);
+    }
+
+    let title = common_checks(root, terminal, directories)?;
+    let description = describe(target, ids.len(), ids[0]);
+    let state = State::new(
+        description,
+        ids.iter().map(|id| Row::pending(id)).collect(),
+        Settings { slots, auto_exit_seconds: settings.auto_exit_seconds },
+        Instant::now(),
+    );
+
+    if !fits_run(&state, terminal.columns, terminal.rows) {
+        return decline(reason::RUN_TERMINAL_VIEW);
+    }
+
+    // A terminal below the minimum is waiting to be grown: to a size this run must fit, as the usual one.
+    if is_too_small(terminal.columns, terminal.rows) && !fits_run(&state, 80, 24) {
+        return decline(reason::RUN_TERMINAL_VIEW);
+    }
+
+    if !is_too_small(terminal.columns, terminal.rows)
+        && summary::widest_line(&state.description, ids) > usize::from(terminal.columns)
+    {
+        return decline(reason::RUN_TERMINAL_VIEW);
+    }
+
+    Some(Checked {
+        state,
+        title,
+        started_small: is_too_small(terminal.columns, terminal.rows),
+        quiet: settings.quiet_on_success,
+    })
+}
+
+impl Plan {
+    /// The view of a run that executes the tasks of `plan` (settled by `miss::plan`).
+    pub(super) fn run(checked: Checked, plan: miss::Plan) -> Plan {
+        let Checked { state, title, started_small, quiet } = checked;
+
+        Plan { state, title, started_small, sched: Some(Box::new(Sched::new(plan))), quiet }
+    }
 }
 
 /// Whether the terminal is below the size Node draws a list in now.
@@ -153,15 +241,83 @@ fn is_small(screen: &Screen) -> bool {
     screen.size().is_ok_and(|size| is_too_small(size.width, size.height))
 }
 
-/// Runs the view until the person closes it, then writes the summary on the normal screen.
+/// What the quit dialog needs the loop to wake for: when its number is due to change.
+fn dialog_timeout(state: &State) -> Option<Duration> {
+    state.quit.map(|opened| {
+        let elapsed = opened.elapsed();
+
+        Duration::from_secs(elapsed.as_secs() + 1).saturating_sub(elapsed) + Duration::from_millis(1)
+    })
+}
+
+/// Draws the frame when it is due: below the minimum size only the notice, the colour queries with the first frame that
+/// is more than that. `false` when the terminal could not be drawn on.
+struct Painter {
+    asked: bool,
+    shown: Option<u64>,
+    redraw: bool,
+    clear: bool,
+}
+
+impl Painter {
+    fn new(started_small: bool) -> Painter {
+        // Node asks for the colours when it first draws more than the notice (see `Screen::enter`).
+        Painter { asked: !started_small, shown: None, redraw: true, clear: false }
+    }
+
+    /// The seconds the quit dialog shows now (a change of it is a reason to draw).
+    fn note_seconds(&mut self, seconds: Option<u64>) {
+        if seconds != self.shown {
+            self.shown = seconds;
+            self.redraw = true;
+        }
+    }
+
+    fn paint(&mut self, screen: &mut Screen, state: &State) -> bool {
+        if !self.redraw {
+            return true;
+        }
+
+        if self.clear {
+            let _ = screen.clear();
+            self.clear = false;
+        }
+
+        if !self.asked && !is_small(screen) {
+            self.asked = true;
+
+            if screen.ask_colours().is_err() {
+                return false;
+            }
+        }
+
+        if screen.draw(|frame| render(state, self.shown, frame.area(), frame.buffer_mut())).is_err() {
+            return false;
+        }
+
+        self.redraw = false;
+
+        true
+    }
+
+    fn event(&mut self, event: &Event, keys: &mut Vec<crate::tty::Key>, closed: &mut bool) {
+        match event {
+            Event::Closed => *closed = true,
+            Event::Resize => self.redraw = true,
+            Event::Redraw => {
+                self.redraw = true;
+                self.clear = true;
+            }
+            Event::Key(key) => keys.push(key.clone()),
+        }
+    }
+}
+
+/// Runs the view of a run of hits until the person closes it, then writes the summary on the normal screen.
 pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
-    let Plan { mut state, title, started_small } = plan;
-    // Node asks for the colours when it first draws more than the notice (see `Screen::enter`).
+    let Plan { mut state, title, started_small, .. } = plan;
     let Ok(mut screen) = Screen::enter(title.as_deref(), !started_small) else { return Outcome::NotStarted };
-    let mut asked = !started_small;
-    let mut shown: Option<u64> = None;
-    let mut redraw = true;
-    let mut clear = false;
+    let mut painter = Painter::new(started_small);
     let mut broken = false;
 
     loop {
@@ -174,58 +330,23 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
             break;
         }
 
-        if seconds != shown {
-            shown = seconds;
-            redraw = true;
+        painter.note_seconds(seconds);
+
+        if !painter.paint(&mut screen, &state) {
+            broken = true;
+
+            break;
         }
-
-        if redraw {
-            if clear {
-                let _ = screen.clear();
-                clear = false;
-            }
-
-            if !asked && !is_small(&screen) {
-                asked = true;
-
-                if screen.ask_colours().is_err() {
-                    broken = true;
-
-                    break;
-                }
-            }
-
-            if screen.draw(|frame| render(&state, shown, frame.area(), frame.buffer_mut())).is_err() {
-                broken = true;
-
-                break;
-            }
-
-            redraw = false;
-        }
-
-        // Wake when the dialog's number is due to change.
-        let timeout = state.quit.map(|opened| {
-            let elapsed = opened.elapsed();
-
-            Duration::from_secs(elapsed.as_secs() + 1).saturating_sub(elapsed) + Duration::from_millis(1)
-        });
 
         // The keys of one read are handled together, each against the state the read started from.
         let mut keys = Vec::new();
-        let mut leave = false;
+        let mut closed = false;
 
-        for event in screen.wait(timeout) {
-            match event {
-                Event::Closed => leave = true,
-                Event::Resize => redraw = true,
-                Event::Redraw => {
-                    redraw = true;
-                    clear = true;
-                }
-                Event::Key(key) => keys.push(key),
-            }
+        for event in screen.wait(dialog_timeout(&state)) {
+            painter.event(&event, &mut keys, &mut closed);
         }
+
+        let mut leave = closed;
 
         if !keys.is_empty() {
             state.set_small(is_small(&screen), Instant::now());
@@ -234,7 +355,7 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
             let help_max = screen.size().map_or(0, |size| help_box(size.width, size.height).max_scroll());
 
             leave |= state.press_all(&keys, Instant::now(), help_max) == Flow::Leave;
-            redraw = true;
+            painter.redraw = true;
         }
 
         if leave {
@@ -249,13 +370,227 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
         return Outcome::Broken;
     }
 
-    {
-        use std::io::Write;
+    let outputs: Vec<String> = answer.tasks.iter().map(|task| task.terminal_output.clone()).collect();
 
-        let mut stdout = std::io::stdout().lock();
-
-        let _ = stdout.write_all(summary::exit_summary(answer, took).as_bytes()).and_then(|()| stdout.flush());
-    }
+    write_summary_text(&summary::exit_summary(&state, &outputs, took, false));
 
     Outcome::Done
+}
+
+fn write_summary_text(text: &str) {
+    use std::io::Write;
+
+    let mut stdout = std::io::stdout().lock();
+
+    let _ = stdout.write_all(text.as_bytes()).and_then(|()| stdout.flush());
+}
+
+/// What Node prints on stderr about a run summary it could not write.
+fn write_error_text(text: Option<String>) {
+    use std::io::Write;
+
+    if let Some(text) = text {
+        let _ = std::io::stderr().write_all(text.as_bytes());
+    }
+}
+
+/// Which task's output the view shows and the size of the terminal: what Node resizes a running pty for when either changes.
+fn output_target(state: &State, screen: &Screen) -> (Option<usize>, u16, u16) {
+    let row = state.pins[0].or_else(|| state.visible().get(state.selected).copied());
+    let (columns, rows) = screen.size().map_or((80, 24), |size| (size.width, size.height));
+
+    (row, columns, rows)
+}
+
+/// Runs the view of a run that executes tasks: the tasks start as soon as the terminal is taken over, and the view is
+/// left as the person asks. Ends the process itself once it has started the tasks.
+pub(super) fn execute_run(plan: Plan) -> Outcome {
+    let Plan { mut state, title, started_small, sched, quiet } = plan;
+    let Some(mut sched) = sched else { return Outcome::NotStarted };
+    let Some(executor) = Executor::spawn() else { return Outcome::NotStarted };
+    let Ok(mut screen) = Screen::enter(title.as_deref(), !started_small) else { return Outcome::NotStarted };
+
+    screen.wake_on(executor.wake_fd());
+    // The store's `startTime`: what `Took` and the title's duration run from.
+    state.started = Instant::now();
+    miss::raise_open_files_limit();
+
+    let mut painter = Painter::new(started_small);
+    let mut next_tick = Instant::now() + TICK;
+    let mut synced = output_target(&state, &screen);
+    let mut broken = false;
+    let mut abandoned = false;
+
+    loop {
+        let now = Instant::now();
+
+        state.set_small(is_small(&screen), now);
+
+        if executor.is_dead() {
+            broken = true;
+
+            break;
+        }
+
+        // Take what has ended since the last look, then start what the free slots allow. (The wake-up pipe is emptied
+        // first: a message sent after this look wakes the next wait.)
+        executor.drain();
+
+        let received = sched.receive(&mut state, &executor);
+        let started = sched.schedule(&mut state, &executor, now);
+
+        if received || started {
+            painter.redraw = true;
+        }
+
+        if sched.is_over() && !state.done {
+            sched.finish();
+            state.mark_done(now);
+            painter.redraw = true;
+        }
+
+        if now >= next_tick {
+            while next_tick <= now {
+                next_tick += TICK;
+            }
+
+            state.frame = (now.saturating_duration_since(state.started).as_millis() / TICK.as_millis()) as usize;
+
+            if state.tick(now) {
+                painter.redraw = true;
+            }
+        }
+
+        let seconds = state.seconds_left(now);
+
+        if seconds == Some(0) {
+            break;
+        }
+
+        painter.note_seconds(seconds);
+
+        if !painter.paint(&mut screen, &state) {
+            broken = true;
+
+            break;
+        }
+
+        let tick = (state.running() > 0)
+            .then(|| next_tick.saturating_duration_since(Instant::now()) + Duration::from_millis(1));
+        let timeout = match (dialog_timeout(&state), tick) {
+            (Some(dialog), Some(tick)) => Some(dialog.min(tick)),
+            (dialog, tick) => dialog.or(tick),
+        };
+        let mut keys = Vec::new();
+        let mut closed = false;
+
+        for event in screen.wait(timeout) {
+            painter.event(&event, &mut keys, &mut closed);
+        }
+
+        if closed {
+            abandoned = true;
+
+            break;
+        }
+
+        let mut leave = false;
+
+        if !keys.is_empty() {
+            state.set_small(is_small(&screen), Instant::now());
+
+            let help_max = screen.size().map_or(0, |size| help_box(size.width, size.height).max_scroll());
+
+            leave = state.press_all(&keys, Instant::now(), help_max) == Flow::Leave;
+            painter.redraw = true;
+        }
+
+        // The pty of the task whose output the view would show takes the panel's size when the task or the terminal changes.
+        let target = output_target(&state, &screen);
+
+        if target != synced {
+            synced = target;
+
+            if let (Some(row), columns, rows) = target {
+                sched.resize(row, columns, rows.saturating_sub(4).max(1));
+            }
+        }
+
+        if leave {
+            break;
+        }
+    }
+
+    if broken || abandoned {
+        // The terminal cannot be used (a failed write, or it is gone): nothing is printed, nothing is left running.
+        let _ = screen.leave();
+
+        children::terminate_all();
+        std::process::exit(1);
+    }
+
+    // A task whose process has started since the last look must be asked to stop too.
+    executor.drain();
+    sched.receive(&mut state, &executor);
+
+    // The exit summary shows the rows as they stand now: tasks that are still going are skipped in it.
+    let took = state.started.elapsed().as_millis() as u64;
+    let text = summary::exit_summary(&state, &sched.outputs, took, quiet);
+
+    sched.terminate_running();
+
+    // The handlers of the view go with the screen and the ones for the tail of the run come in: no signal is let through
+    // between them.
+    let mut tail = None;
+    let left = crate::tty::with_signals_blocked(|| {
+        let left = screen.leave();
+
+        miss::catch_signals();
+        tail = Some(children::SweepOnSignal::install());
+
+        left
+    });
+
+    if left.is_err() {
+        children::terminate_all();
+        std::process::exit(1);
+    }
+
+    write_summary_text(&text);
+    write_error_text(sched.take_summary_error());
+
+    finish_headless(&mut sched, &mut state, &executor);
+    write_error_text(sched.take_summary_error());
+
+    drop(tail);
+    miss::release_signals();
+    std::process::exit(0)
+}
+
+/// What Node's run does once the view is gone: the tasks that were waiting for a slot still start, the ones that end are
+/// recorded, and the process ends when the last one has (with the summary written, unless a signal stopped the run). A
+/// SIGINT or SIGTERM aborts what runs and starts nothing more, as the runner of the Node run does.
+fn finish_headless(sched: &mut Sched, state: &mut State, executor: &Executor) {
+    loop {
+        if miss::signal_counts() != (0, 0) && !sched.aborted {
+            sched.abort(miss::FIRST_SIGNAL.load(std::sync::atomic::Ordering::SeqCst) == libc::SIGINT);
+        }
+
+        executor.drain();
+        sched.receive(state, executor);
+        sched.schedule(state, executor, Instant::now());
+
+        if sched.is_over() {
+            break;
+        }
+
+        if executor.is_dead() {
+            children::terminate_all();
+            std::process::exit(1);
+        }
+
+        executor.wait(Duration::from_millis(10));
+    }
+
+    sched.finish();
 }
