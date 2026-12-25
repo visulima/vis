@@ -113,6 +113,7 @@ impl Layout {
     /// [`Self::block_fitting`] for a message of the toolchain report: it may also hold the em dash (`\u{2014}`), the box drawing line
     /// (`\u{2500}`), the check mark (`\u{2713}`), the ballot X (`\u{2717}`) and the warning sign (`\u{26a0}`). pail measures the dash, the
     /// arrow and the warning sign (a text symbol that is an emoji, like the gear) as two columns and the other three as one.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn block_report(self, level: Level, message: &str) -> Option<String> {
         self.fitting_with(
             level,
@@ -304,6 +305,7 @@ fn display_width(token: &str) -> usize {
 
 /// The display width of a token of the toolchain report: the symbols [`display_width`] knows, the em dash and the warning sign are
 /// two columns wide, the box line, the check mark and the ballot X one.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn display_width_report(token: &str) -> usize {
     token
         .chars()

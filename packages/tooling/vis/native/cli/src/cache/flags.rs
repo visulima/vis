@@ -152,6 +152,7 @@ fn names(token: &str, name: &str) -> bool {
 }
 
 /// `--name=value` as `("--name", Some("value"))`, and a token without `=` as itself.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn split(token: &str) -> (&str, Option<&str>) {
     match token.split_once('=') {
         Some((name, value)) => (name, Some(value)),
@@ -161,6 +162,7 @@ pub(crate) fn split(token: &str) -> (&str, Option<&str>) {
 
 /// Reads the value of a flag into `slot`: the inline one, else the next token. `None` for a shape cerebro interprets:
 /// a missing, empty or dash-led value, and a flag given twice (an array there).
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn take_value<'a>(
     slot: &mut Option<&'a str>,
     inline: Option<&'a str>,

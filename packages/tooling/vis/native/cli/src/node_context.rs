@@ -74,6 +74,7 @@ pub(crate) fn context_is_native() -> bool {
 }
 
 /// [`context_is_native`] for a command that is also answered outside CI (see [`FirstRun`]).
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn context_is_native_with(first_run: FirstRun) -> bool {
     context_decline_with(first_run).is_none()
 }
@@ -342,6 +343,7 @@ pub(crate) enum FirstRun {
     /// stop at a prompt.
     Checked,
     /// The command is on the skip list of Node's first-run check (`implode`): nothing is printed or asked outside CI either.
+    #[cfg_attr(not(unix), allow(dead_code))]
     Skipped,
 }
 
