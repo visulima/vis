@@ -9,12 +9,26 @@ are what they were before the child ran.
 Options (JSON, argv[1]): command, cwd, env, clean_env (the child gets `env` and nothing else), size [rows, columns], steps,
 answer_queries, ignore_hup, tty (which of stdin, stdout, stderr are the terminal; the others are closed, or files).
 Steps: {wait: text on the current screen, wait_raw: text in the raw output after the last step, send: keys (escapes as
-\\xNN), send_split: keys written one part at a time, `gap` seconds apart, osc_reply: the colour replies a terminal sends, cut at `osc_cut` bytes, signal: name, resize: [rows, columns],
+\\xNN), send_split: keys written one part at a time, each once the child has read the one before, osc_reply: the colour replies a terminal sends, cut at `osc_cut` bytes, signal: name, resize: [rows, columns],
 sleep: seconds, close_master: true, snapshot: name, then_wait: text on the screen once the step's actions are done,
 timeout: seconds}.
 """
 
 import codecs, fcntl, json, os, pty, re, select, signal, struct, subprocess, sys, tempfile, termios, time
+
+
+def read_by_child(limit):
+    """Returns once the bytes just written to the pty have been read by the child (or after `limit` seconds): the input queue
+    of the slave is seen to hold them and then to be empty again. Spins: a sleep is what this exists to avoid."""
+    start = time.monotonic()
+    seen = False
+    while time.monotonic() - start < limit:
+        pending = struct.unpack("i", fcntl.ioctl(slave, termios.FIONREAD, b"\0\0\0\0"))[0]
+        if pending:
+            seen = True
+        elif seen or time.monotonic() - start > 0.005:
+            return
+        time.sleep(0)
 
 
 class Term:
@@ -298,12 +312,13 @@ for step in options["steps"]:
         os.write(master, unescape(step["send"]))
     if "send_split" in step:
         # Separate writes with a gap that is well inside the wait a lone ESC gets before it is the Esc key.
-        # What the parts really got between them is reported: a descheduled driver can take longer than the wait.
+        # The next part goes out as soon as the child has read the one before, not after a sleep: a sleep can last tens of
+        # milliseconds on a loaded or coalescing-timer host. What the parts really got between them is reported all the same.
         written = []
         for part in step["send_split"]:
             written.append(time.monotonic())
             os.write(master, unescape(part))
-            time.sleep(step.get("gap", 0.004))
+            read_by_child(0.05)
         split_gaps.extend(round((later - earlier) * 1000, 1) for earlier, later in zip(written, written[1:]))
     if "osc_reply" in step:
         data = replies(b"\x1b]10;?\x07\x1b]11;?\x07\x1b]4;5;?\x07")
