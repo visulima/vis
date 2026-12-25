@@ -612,11 +612,12 @@ const checkMayRunNatively = (platform, environment, args, cwd, interactive, hold
     && networkEnvironmentIsPlain(environment);
 
 // The marshall check asks the registry and other services, which needs the environment to lead `fetch` and the binary's
-// client to the same servers the same way; `--no-marshall-check` makes no request.
+// client to the same servers the same way; `--no-marshall-check` makes no request. Outside CI only that run has been compared with
+// Node's (`plan` in `add.rs`): at a root the typed `add` is Node's there, and outside one Node asks `registry.npmjs.org`.
 const addMayRunNatively = (platform, environment, args, interactive) =>
-    installContextIsNative(platform, environment, args, interactive, ADD_MARSHALL_VARIABLES)
+    installContextIsNative(platform, environment, args, interactive, ADD_MARSHALL_VARIABLES, true)
     && addColourIsPlain(environment)
-    && (args.includes("--no-marshall-check") || networkEnvironmentIsPlain(environment));
+    && (args.includes("--no-marshall-check") || (inCi(environment) && networkEnvironmentIsPlain(environment)));
 
 // The flags `vis update` takes natively (`parse` in `update.rs`): each at most once, none of them with a value except
 // `--filter`, `--format` and `--target`. The preview and `--no-catalog` are required, so the catalog and ecosystem

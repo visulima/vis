@@ -575,17 +575,25 @@ describe("launcher routing (bin/route.mjs)", () => {
             expect(routesToNative(["add", "react", flag], "linux", { ...ci, HTTPS_PROXY: "http://proxy.test:3128" }, "/work/app", false)).toBe(true);
         });
 
-        it("keeps the add in Node outside CI, on a terminal, on Windows and where output settings could change", () => {
+        it("keeps the add in Node on a terminal, on Windows and where output settings could change, and sends it to the binary outside CI", () => {
             expect.assertions(6);
 
             const add = ["add", "react", flag];
 
-            expect(routesToNative(add, "linux", {}, "/work/app", false)).toBe(false);
+            expect(routesToNative(add, "linux", {}, "/work/app", false)).toBe(true);
             expect(routesToNative(add, "linux", ci, "/work/app", true)).toBe(false);
             expect(routesToNative(add, "win32", ci, "/work/app", false)).toBe(false);
             expect(routesToNative(add, "linux", { ...ci, GITHUB_ACTIONS: "true" }, "/work/app", false)).toBe(false);
             expect(routesToNative(add, "linux", { ...ci, MARSHALL_DISABLE_ALL: "1" }, "/work/app", false)).toBe(false);
             expect(routesToNative(add, "linux", { ...ci, VIS_INSTALLER: "npm" }, "/work/app", false)).toBe(false);
+        });
+
+        it("sends the add that runs the marshall check to the binary in CI only", () => {
+            expect.assertions(3);
+
+            expect(routesToNative(["add", "react"], "linux", ci, "/work/app", false)).toBe(true);
+            expect(routesToNative(["add", "react"], "linux", {}, "/work/app", false)).toBe(false);
+            expect(routesToNative(["add", "react", flag], "linux", {}, "/work/app", false)).toBe(true);
         });
     });
 

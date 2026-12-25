@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
 import { corepackStubSource } from "./corepack-stub";
+import { hasPython, runWithTerminalStdin } from "./stdin-terminal";
 
 /**
  * `vis add --no-marshall-check` exists twice: the Node handler (`src/commands/add/handler.ts`,
@@ -88,6 +89,7 @@ const stubSource = (name: string): string =>
         'if [ -n "$STUB_ENV" ]; then env | grep -E "^(CEREBRO_|VIS_MONOREPO_ROOT)" | sort >> "$STUB_LOG"; fi',
         'if [ -n "$STUB_STDERR" ]; then echo "$STUB_STDERR" >&2; fi',
         'if [ -n "$STUB_STDOUT" ]; then echo "$STUB_STDOUT"; fi',
+        'if [ -n "$STUB_KILL" ]; then kill -"$STUB_KILL" $$; fi',
         'if [ -n "$STUB_STDIN" ]; then cat >> "$STUB_LOG"; fi',
         'exit "${STUB_EXIT:-0}"',
         "",
@@ -198,6 +200,16 @@ const both = (setup: Setup, args: string[], extra: Record<string, string> = {}):
 };
 
 const FLAG = "--no-marshall-check";
+
+/** What Node prints on stderr, outside CI, for a workspace root that has no `vis.config` (`config-loader.ts`); the binary leaves it out. */
+const FIRST_RUN_WARNING = "No vis.config.ts found. Run 'vis init' to create one with best-practice security defaults.\n";
+
+/**
+ * What Node prints outside CI, or in it too, that the binary does not: the summary of the security config that comes before `install`, `add`
+ * and `update` at a monorepo root (outside CI only), and the notice about a config found where Node finds no workspace. A run whose Node
+ * output holds one of them must be handed to Node.
+ */
+const NODE_ONLY_OUTPUT = ["security.policies.installScripts.strict", "No workspace found, so vis is ignoring"];
 
 /** A stub `corepack` that logs its arguments, working directory and environment as the package-manager stubs log theirs. */
 const addCorepack = (setup: Setup): void => {
@@ -420,8 +432,7 @@ const DELEGATED_CASES: DelegatedCase[] = [
         ["add", "react", "", FLAG],
         ["i", "react", FLAG],
     ].map((args) => { return { args, fixture: "pnpm-single", label: `vis ${args.join(" ")}` }; }),
-    // Contexts: outside CI, colour, Node's output settings, the environment that picks the installer.
-    { args: ["add", "react", FLAG], ci: false, fixture: "pnpm-single", label: "outside CI" },
+    // Contexts: colour, Node's output settings, the environment that picks the installer.
     ...[
         { FORCE_COLOR: "1" },
         { GITHUB_ACTIONS: "true" },
@@ -533,6 +544,155 @@ describe.skipIf(!ready)("vis add: native vs Node", () => {
         // Delegated before the manager runs: a delegation after it ran would add twice.
         expect(native.stdout).toContain(marker);
         expect(native.log).toBe("");
+    });
+
+    /**
+     * Outside CI, with no terminal on stdout and stderr (plan 025, decision 1b): Node prints what it prints in CI, plus the first-run
+     * warning for a root with no config (which the binary leaves out), plus, at a monorepo root, the security summary (an error block for
+     * the defaults `vis` merges into every config), which the binary hands to Node. Every case of the CI matrix runs again with `CI` unset:
+     * the native side must hand the run to Node, before the manager starts, exactly where Node printed text of its own, and otherwise
+     * print what Node printed but for the first-run warning, with the same manager, arguments, working directory, environment and exit code
+     * (the log has them).
+     */
+    describe("outside CI", () => {
+        const answered = (native: Run, node: Run): void => {
+            expect(native.stdout).not.toContain(marker);
+            expect(native).toStrictEqual({ ...node, stderr: node.stderr.replace(FIRST_RUN_WARNING, "") });
+        };
+
+        const handedOver = (native: Run): void => {
+            expect(native.stdout).toContain(marker);
+            expect(native.log).toBe("");
+        };
+
+        it.each(PARITY_CASES.map((parity) => [`${parity.fixture}: ${parity.label ?? `vis ${parity.args.join(" ")}`}`, parity] as const))("%s", (_label: string, parity: ParityCase) => {
+            expect.assertions(3);
+
+            const setup = project(parity.fixture, parity.files);
+
+            if (parity.corepack !== undefined) {
+                addCorepack(setup);
+            }
+
+            const node = runNode(setup, parity.args, parity.env, false);
+            const native = runNative(setup, parity.args, parity.env, false);
+
+            expect(node.log).toMatch(parity.corepack === "used" ? /^corepack:(npm|pnpm|yarn) /m : /^(bun|npm|pnpm|yarn):/m);
+
+            if (NODE_ONLY_OUTPUT.some((text) => node.stderr.includes(text))) {
+                handedOver(native);
+
+                return;
+            }
+
+            answered(native, node);
+        });
+
+        // Where Node finds no monorepo root it loads no config and runs no plugin, so outside CI it prints what it prints in CI.
+        it.each(["pnpm-single", "pnpm-bare", "npm-single", "yarn-single", "bun-single"].flatMap((fixture) => SHAPES.map((args) => [fixture, args] as const)))("%s: answers `vis %j` where Node finds no root", (fixture: string, args: string[]) => {
+            expect.assertions(4);
+
+            const setup = project(fixture);
+            const node = runNode(setup, args, {}, false);
+            const native = runNative(setup, args, {}, false);
+
+            answered(native, node);
+            expect(node.stderr).not.toContain("No vis.config.ts found");
+            expect(node.log).toMatch(/^(bun|npm|pnpm|yarn):/m);
+        });
+
+        it.each(["npm-single", "pnpm-single", "pnpm-bare"])("%s: leaves the same files behind as Node, in the project and in HOME", (fixture: string) => {
+            expect.assertions(2);
+
+            // Each side in a project and a home of its own, so one cannot see what the other wrote.
+            const tree = (setup: Setup): string[] => [...readdirSync(dirname(setup.cwd), { recursive: true }).map(String)].filter((path) => !path.startsWith("bin")).toSorted();
+            const nodeSide = project(fixture);
+            const nativeSide = project(fixture);
+            const before = tree(nodeSide);
+
+            runNode(nodeSide, ["add", "react", FLAG], {}, false);
+            runNative(nativeSide, ["add", "react", FLAG], {}, false);
+
+            expect(tree(nativeSide)).toStrictEqual(tree(nodeSide));
+            expect(tree(nodeSide)).toStrictEqual(before);
+        });
+
+        // A manager that ends on a signal ends the run with status 1 (Node reports a child without an exit code as 1).
+        it.each([["TERM"], ["KILL"], ["INT"]])("ends as Node does when the manager is killed by SIG%s", (signal: string) => {
+            expect.assertions(3);
+
+            const setup = project("pnpm-single");
+            const node = runNode(setup, ["add", "react", FLAG], { STUB_KILL: signal }, false);
+            const native = runNative(setup, ["add", "react", FLAG], { STUB_KILL: signal }, false);
+
+            answered(native, node);
+            expect(node.status).toBe(1);
+        });
+
+        it.each(["pnpm-root", "npm-root", "yarn-root", "yarn-berry-root"])("%s: hands `vis add` to Node at a monorepo root", (fixture: string) => {
+            expect.assertions(4);
+
+            const setup = project(fixture);
+            const node = runNode(setup, ["add", "react", FLAG], {}, false);
+
+            expect(node.stderr).toContain("security.policies.installScripts.strict");
+            expect(node.log).toMatch(/^(npm|pnpm|yarn):/m);
+            handedOver(runNative(setup, ["add", "react", FLAG], {}, false));
+        });
+
+        // The marshall check is the only shape of `add` not compared with Node's outside CI (see `plan` in `add.rs`): it stays in Node there.
+        it.each([["add", "react"], ["add", "react", "--no-socket-check"], ["add", "-D", "react", "lodash"]])("hands `vis %j`, which runs the marshall check, to Node before the manager runs", (...args: string[]) => {
+            expect.assertions(2);
+
+            const native = runNative(project("pnpm-single"), args, {}, false);
+
+            expect(native.stdout).toContain(marker);
+            expect(native.log).toBe("");
+        });
+
+        // A config where Node finds no workspace is a notice of Node's, which the binary does not print.
+        it("hands a config outside a root to Node", () => {
+            expect.assertions(4);
+
+            const setup = project("pnpm-single", { "vis.config.ts": "export default {};\n" });
+            const node = runNode(setup, ["add", "react", FLAG], {}, false);
+
+            expect(node.stderr).toContain("No workspace found, so vis is ignoring");
+            handedOver(runNative(setup, ["add", "react", FLAG], {}, false));
+            expect(node.log).toMatch(/^pnpm:/m);
+        });
+
+        // Colour outside CI is decided by more variables than in it (`CI` ends the search there): the binary answers only where no colour is on.
+        it.each([{ FORCE_COLOR: "1" }, { GITHUB_ACTIONS: "true" }, { TERM: "xterm-256color" }, { COLORTERM: "truecolor" }, { TERM_PROGRAM: "iTerm.app" }, { CLICOLOR_FORCE: "1" }, { NO_COLOR: "1" }, { TERM: "dumb" }])("in %j it answers as Node does or hands over", (env: Record<string, string>) => {
+            expect.assertions(3);
+
+            const setup = project("pnpm-single");
+            const node = runNode(setup, ["add", "react", FLAG], env, false);
+            const native = runNative(setup, ["add", "react", FLAG], env, false);
+
+            expect(node.log).toMatch(/^pnpm:/m);
+
+            if (native.stdout.includes(marker)) {
+                expect(native.log).toBe("");
+                expect(native.status).toBe(99);
+
+                return;
+            }
+
+            answered(native, node);
+        });
+
+        // A terminal on stdin: Node never asks where it finds no root, so the binary answers there.
+        it.skipIf(!hasPython)("answers where there is no root with a terminal on stdin", () => {
+            expect.assertions(2);
+
+            const setup = project("pnpm-single");
+            const nativeEnvironment = { ...withoutUnset(environment(setup, {}, false)), STUB_LOG: join(scratch, "tty.log"), VIS_FALLBACK_ENTRY: join(scratch, "no-such-entry.js"), VIS_NODE: join(setup.bindir, "node"), VIS_VERSION: version };
+            const answer = runWithTerminalStdin([nativeBinary, "add", "react", FLAG], setup.cwd, nativeEnvironment);
+
+            expect(answer.stdout).not.toContain(marker);
+            expect(readFileSync(join(scratch, "tty.log"), "utf8")).toContain("pnpm:add react --ignore-scripts");
+        });
     });
 
     it("prints the security line of each manager's enforcement in a monorepo root, and none outside one", () => {

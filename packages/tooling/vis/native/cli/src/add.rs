@@ -14,7 +14,7 @@
 //!   `security` or `install` key, which `requires_node` already covers (the marshalls, the Socket.dev check and every
 //!   other provider are configured there, so none is on); a `packageManager` pin is run through Corepack as for
 //!   `install`;
-//! - the marshall check, unless `--no-marshall-check` skips it: see [`crate::marshall_check`]. A run in which a marshall
+//! - the marshall check, unless `--no-marshall-check` skips it (outside CI a run without that flag is Node's): see [`crate::marshall_check`]. A run in which a marshall
 //!   finds something (Node then prints a table and may prompt), or this binary cannot tell, is Node's. Of the
 //!   `MARSHALL_*` variables only the `MARSHALL_DISABLE_*` of the marshalls the check runs are read; any other one
 //!   switches off the typosquat scan or the security notice, which Node decides.
@@ -30,7 +30,8 @@ use vis_core::resolve::{resolve_add, AddOptions};
 
 use crate::inspect::commit;
 use crate::pm_run::{
-    on_path, read_command, security_notices, setup_through_corepack, term_is_plain, ManagerRun, NativeFlag, Root,
+    on_path, read_command, security_notices, setup_through_corepack_outside_ci, term_is_plain, ManagerRun, NativeFlag,
+    OutsideCi, Root,
 };
 use crate::typosquat;
 
@@ -108,9 +109,20 @@ struct Plan {
 fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
     let flags = parse(args)?;
 
+    // Outside CI only a run without the marshall check has been compared with Node's: at a root the typed `add` is Node's
+    // there, and outside one Node reads no `.npmrc` and asks `registry.npmjs.org`, which no capture can stand in for.
+    if !flags.no_marshall_check && !crate::node_context::in_ci() {
+        return None;
+    }
+
     // The `MARSHALL_DISABLE_*` variables of the marshalls the check runs are its own to read; any other `MARSHALL_*`
     // variable changes what Node does before it installs.
-    let setup = setup_through_corepack(args, raw, &crate::marshall_check::disable_variables())?;
+    let setup = setup_through_corepack_outside_ci(
+        args,
+        raw,
+        &crate::marshall_check::disable_variables(),
+        OutsideCi { security_summary: true },
+    )?;
 
     // Its output has only been compared with Node's where no colour is on and `TERM` leaves the terminal unknown.
     if setup.layout.colour || !term_is_plain() {

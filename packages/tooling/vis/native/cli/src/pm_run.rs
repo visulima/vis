@@ -82,13 +82,6 @@ pub(crate) fn setup_allowing(args: &[String], raw: &[OsString], allowed: &[Strin
 }
 
 /// [`setup`] for the commands that start the manager as Node does when a pin names it: through Corepack where
-/// `corepack` is on `PATH`, directly where it is not (see [`crate::pm_detect::start_for`]). The `MARSHALL_*` variables
-/// named in `allowed` are left to the command to read (they change nothing the gates decide).
-pub(crate) fn setup_through_corepack(args: &[String], raw: &[OsString], allowed: &[String]) -> Option<Setup> {
-    gates(args, raw, allowed, true, None)
-}
-
-/// [`setup`] for the commands that start the manager as Node does when a pin names it: through Corepack where
 /// `corepack` is on `PATH`, directly where it is not (see [`crate::pm_detect::start_for`]), and that are also answered
 /// outside CI (see [`OutsideCi`]). The `MARSHALL_*` variables named in `allowed` are left to the command to read (they
 /// change nothing the gates decide).
