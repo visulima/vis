@@ -803,6 +803,34 @@ pub(super) fn capture_patch(git: &Git, paths: &[String], context: usize) -> Resu
     Ok(Some(patch))
 }
 
+/// `threeWayApply`: the hunks merged three ways into the working tree. `git apply --3way` implies `--index`: it merges
+/// against the entries of the index and writes the result back to it, which would stage the unstaged edit (and leave
+/// conflict entries behind when the merge fails). It runs on a private copy of the index instead, so the real one stays
+/// what the tasks left there. The copy is told what the working tree holds for the hidden files first, because the merge
+/// needs the two to match and a failed task may have changed a file without staging it.
+pub(super) fn three_way_apply(git: &Git, git_directory: &Path, hidden: &[String], patch: &[u8]) -> Option<Output> {
+    let copy = private_index(git, git_directory).ok()?;
+    let env: [(&str, &OsStr); 1] = [("GIT_INDEX_FILE", copy.path.as_os_str())];
+
+    if !hidden.is_empty() {
+        let refreshed = git.run_with(
+            &["update-index", "--add", "--remove", "--ignore-skip-worktree-entries", "-z", "--stdin"],
+            Some(nul_terminated(hidden).as_bytes()),
+            &env,
+        )?;
+
+        if refreshed.code != 0 {
+            return Some(refreshed);
+        }
+    }
+
+    let mut args = APPLY.to_vec();
+
+    args.push("--3way");
+
+    git.run_with(&args, Some(patch), &env)
+}
+
 /// `hasInsertionOnlyHunk`: whether a patch holds a hunk that only inserts lines (`@@ -5,0 +6,2 @@`). With no line to find,
 /// git places such a hunk by its line number alone, so it is only as right as the numbering of the file it is applied to.
 pub(super) fn has_insertion_only_hunk(patch: &[u8]) -> bool {

@@ -1058,6 +1058,39 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             expect(contentOf(native, "a.txt")).toBe("a1\nb\nd\ne\nT\n");
         });
 
+        it("merges the hunks three ways without staging them, as Node does", () => {
+            expect.hasAssertions();
+
+            // The task makes the same change to line 3 as the user did, so that hunk no longer applies as it is and the merge takes over.
+            const native = parity({
+                args: QUIET,
+                committed: { "a.txt": "a\nb\nc\nd\ne\nf\n" },
+                config: `{ "*.txt": "${sh(String.raw`printf \"a1\\nb\\nc1\\nd\\ne\\nf\\n\" > \"$1\"`)}" }`,
+                staged: { "a.txt": "a1\nb\nc\nd\ne\nf\n" },
+                unstaged: { "a.txt": "a1\nb\nc1\nd\ne\nf\ng\n" },
+            });
+
+            expect(native.status).toBe(0);
+            expect(contentOf(native, "a.txt")).toBe("a1\nb\nc1\nd\ne\nf\ng\n");
+            // The line the user wrote is not in the index: the file differs from it.
+            expect(native.porcelain).toBe("MM a.txt\n");
+        });
+
+        it("leaves no conflict in the index when the merge of the hunks fails, as Node does", () => {
+            expect.hasAssertions();
+
+            const native = parity({
+                args: QUIET,
+                config: `{ "*.txt": "${sh(String.raw`printf \"a\\nZ\\n\" > \"$1\"`)}" }`,
+                staged: { "a.txt": "a\nb\n" },
+                unstaged: { "a.txt": "a\nB\n" },
+            });
+
+            expect(native.status).toBe(1);
+            expect(native.index).not.toMatch(/ [123]\ta\.txt/);
+            expect(native.refs).not.toBe("");
+        });
+
         it.each([
             ["a binary file", { committed: { "a.txt": Buffer.from([97, 0, 10]) }, staged: { "a.txt": Buffer.from([97, 0, 98, 10]) }, unstaged: { "a.txt": Buffer.from([97, 0, 98, 99, 10]) } }],
             ["a file with Windows line endings", { staged: { "a.txt": "a\r\nb\r\n" }, unstaged: { "a.txt": "a\r\nb\r\nc\r\n" } }],

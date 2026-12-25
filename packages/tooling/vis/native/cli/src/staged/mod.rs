@@ -415,6 +415,9 @@ struct Run<'a> {
     exact_patch: Option<Vec<u8>>,
     /// The tree of the index as the tasks start, when a hidden hunk only inserts lines (empty otherwise, or before the tasks).
     pre_task_tree: String,
+    /// The message of a restore that failed. The merge of a failed restore leaves conflict markers in the files, and a
+    /// second attempt would merge into those, so the run reports the first failure again and touches nothing.
+    restore_failure: Option<String>,
     /// True once the hidden hunks were put back.
     patch_applied: bool,
     /// True once the index was refreshed after the tasks: from then on the tree differs from the backup on purpose.
@@ -477,6 +480,11 @@ impl Run<'_> {
     /// to do once a rollback has restored the tree from the backup, which holds them.
     fn restore_unstaged(&mut self) -> Result<(), Failure> {
         let Some(patch) = self.patch.clone().filter(|_| !self.revert_applied) else { return Ok(()) };
+
+        if let Some(message) = &self.restore_failure {
+            return Err(Failure { message: message.clone() });
+        }
+
         let exact = self.exact_patch.clone().unwrap_or_else(|| patch.clone());
 
         self.patch_applied = true;
@@ -514,7 +522,7 @@ impl Run<'_> {
 
         three_way.push("--3way");
 
-        let second = self.git.run(&three_way, Some(&exact));
+        let second = git::three_way_apply(&self.git, &self.plan.git_directory, &self.plan.hidden, &exact);
 
         if second.as_ref().is_some_and(|output| output.code == 0) {
             self.patch = None;
@@ -534,11 +542,13 @@ impl Run<'_> {
         };
         let described = self.backup.as_ref().map(git::describe_backup).unwrap_or_default();
 
-        Err(Failure {
-            message: format!(
-                "Failed to re-apply unstaged changes after running tasks. Original changes remain in the backup. {described}\nFirst attempt: {first_error}\nSecond attempt: {detail}"
-            ),
-        })
+        let message = format!(
+            "Failed to re-apply unstaged changes after running tasks. Original changes remain in the backup. {described}\nFirst attempt: {first_error}\nSecond attempt: {detail}"
+        );
+
+        self.restore_failure = Some(message.clone());
+
+        Err(Failure { message })
     }
 
     /// Whether no task added or removed a line of a hidden file, so a line number from before the tasks still names the
@@ -825,6 +835,7 @@ fn execute(plan: &Plan) -> i32 {
         patch: None,
         exact_patch: None,
         pre_task_tree: String::new(),
+        restore_failure: None,
         patch_applied: false,
         modifications_applied: false,
         rollback_started: Cell::new(false),

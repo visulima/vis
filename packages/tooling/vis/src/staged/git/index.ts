@@ -24,7 +24,7 @@ import {
 } from "./diff";
 import { assertGitVersion, getGitDirectory, getWorkTree, git, headTreeSha, isGitRepo, writeIndexTree } from "./exec";
 import type { Backup } from "./stash";
-import { applyBackup, createBackup, createHideAllStash, describeBackup, dropBackup, popHideAllStash, readBackupTrees, snapshotTrees } from "./stash";
+import { applyBackup, createBackup, createHideAllStash, describeBackup, dropBackup, popHideAllStash, readBackupTrees, snapshotTrees, withPrivateIndex } from "./stash";
 
 /**
  * The files git keeps in its directory while an operation is half done. A run must leave them as it found them:
@@ -113,6 +113,12 @@ export class GitWorkflow {
 
     /** The unstaged hunks of the hidden files, without context lines. */
     private patch: Buffer | null = null;
+
+    /**
+     * The error of a restore that failed. The merge of a failed restore leaves conflict markers in the files, and a second
+     * attempt would merge into those, so the run reports the first failure again and touches nothing.
+     */
+    private restoreFailure: RestoreOriginalStateError | null = null;
 
     /** The same hunks with the lines around them, which pin each to its place by content. */
     private exactPatch: Buffer | null = null;
@@ -287,6 +293,10 @@ export class GitWorkflow {
             return;
         }
 
+        if (this.restoreFailure !== null) {
+            throw this.restoreFailure;
+        }
+
         const { exactPatch, patch } = this;
 
         this.patchApplied = true;
@@ -329,11 +339,13 @@ export class GitWorkflow {
         } catch (error) {
             const detail = error instanceof GitError && error.stderr ? error.stderr : String(error);
 
-            throw new RestoreOriginalStateError(
+            this.restoreFailure = new RestoreOriginalStateError(
                 `Failed to re-apply unstaged changes after running tasks. Original changes remain in the backup. ${this.backup === null ? "" : describeBackup(this.backup)}\n`
                 + `First attempt: ${firstError ?? "(no stderr)"}\nSecond attempt: ${detail}`,
                 { cause: error as Error },
             );
+
+            throw this.restoreFailure;
         }
 
         this.patch = null;
@@ -511,9 +523,25 @@ export class GitWorkflow {
         }
     }
 
-    /** The hunks merged three ways into the working tree. */
+    /**
+     * The hunks merged three ways into the working tree. `git apply --3way` implies `--index`: it merges against the
+     * entries of the index and writes the result back to it, which would stage the unstaged edit (and leave conflict entries
+     * behind when the merge fails). It runs on a private copy of the index instead, so the real one stays what the tasks left
+     * there. The copy is told what the working tree holds for the hidden files first, because the merge needs the two to match
+     * and a failed task may have changed a file without staging it.
+     */
     private async threeWayApply(applyArguments: ReadonlyArray<string>, patch: Buffer): Promise<void> {
-        await git([...applyArguments, "--3way"], { cwd: this.workTree, input: patch });
+        await withPrivateIndex(this.workTree, this.gitDir, async (env) => {
+            if (this.hiddenPaths.length > 0) {
+                await git(["update-index", "--add", "--remove", "--ignore-skip-worktree-entries", "-z", "--stdin"], {
+                    cwd: this.workTree,
+                    env,
+                    input: `${this.hiddenPaths.join("\u0000")}\u0000`,
+                });
+            }
+
+            await git([...applyArguments, "--3way"], { cwd: this.workTree, env, input: patch });
+        });
     }
 
     /** The files whose unstaged changes `hideUnstagedChanges()` takes out of the working tree. */

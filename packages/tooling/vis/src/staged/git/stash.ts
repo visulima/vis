@@ -115,7 +115,7 @@ const headCommit = async (cwd: string): Promise<string | null> => {
  * index file, and then compares content instead of trusting size and time. A fresh copy would be newer than every
  * entry, so an edit made in the same second as the last `git add`, with the same size, would look clean.
  */
-const withPrivateIndex = async <T>(cwd: string, gitDirectory: string, callback: (environment: Record<string, string>) => Promise<T>): Promise<T> => {
+export const withPrivateIndex = async <T>(cwd: string, gitDirectory: string, callback: (environment: Record<string, string>) => Promise<T>): Promise<T> => {
     const live = await gitOut(["rev-parse", "--path-format=absolute", "--git-path", "index"], { cwd });
     const copy = join(gitDirectory, `vis-staged-${buildRunId()}.index`);
 
