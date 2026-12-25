@@ -4,6 +4,7 @@ import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync
 import { tmpdir } from "node:os";
 import { delimiter, join, relative } from "node:path";
 
+import { nativeTarget } from "../../bin/resolve-binary.mjs";
 import type { PrekCase } from "../../scripts/hook-migrate-prek-corpus";
 import { contentOf, DEFAULT_FILE, PREK_STUBS } from "../../scripts/hook-migrate-prek-corpus";
 import { ISOLATED_GIT } from "./hook-git-harness";
@@ -134,8 +135,12 @@ const hooksPathOf = (root: string): string | null => {
 /** The binding-package slug the committed record was made on: the dispatcher script bakes in the platform's slug (`nativeTarget`), which a hash must not depend on. */
 const RECORDED_TARGET = "darwin-arm64";
 
+const hostTarget = nativeTarget();
+
+// Only this host's own slug is read as the recorded one, so a binary that bakes in any other slug still differs from the record.
 // Read as latin1 so a file that is not UTF-8 text goes through byte for byte.
-const forTheRecordedPlatform = (content: Buffer): Buffer => Buffer.from(content.toString("latin1").replaceAll(/vis-binding-[\da-z-]+/g, `vis-binding-${RECORDED_TARGET}`), "latin1");
+const forTheRecordedPlatform = (content: Buffer): Buffer =>
+    hostTarget === undefined ? content : Buffer.from(content.toString("latin1").replaceAll(`vis-binding-${hostTarget}/`, `vis-binding-${RECORDED_TARGET}/`), "latin1");
 
 const recorded = (name: string, file: RecordedFile & { content: Buffer }, input: Buffer): RecordedFile => {
     if (file.content.equals(input) && input.length > 0) {
