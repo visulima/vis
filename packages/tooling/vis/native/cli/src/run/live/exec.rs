@@ -267,10 +267,12 @@ async fn run_task(start: Start, messages: std_mpsc::Sender<Message>, shared: Arc
     let mut buffer = TerminalBuffer::new(MAX_UNITS);
     let mut pid = None;
     let run = runner.run(sink, control);
-    let mut tick = tokio::time::interval(PUBLISH);
+    // Armed by the first output after a hand-over: the text goes out at most every `PUBLISH`, and a task that is quiet costs nothing.
+    let timer = tokio::time::sleep(PUBLISH);
+    let mut armed = false;
     let mut dirty = false;
 
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    tokio::pin!(timer);
     tokio::pin!(run);
 
     let result = loop {
@@ -279,8 +281,15 @@ async fn run_task(start: Start, messages: std_mpsc::Sender<Message>, shared: Arc
             Some(mut batch) = stream.next_batch(BATCH) => {
                 feed(std::mem::take(&mut batch.events), &mut buffer, &mut pid, &messages, index);
                 dirty = true;
+
+                if !armed {
+                    timer.as_mut().reset(tokio::time::Instant::now() + PUBLISH);
+                    armed = true;
+                }
             }
-            _ = tick.tick() => {
+            () = &mut timer, if armed => {
+                armed = false;
+
                 if dirty {
                     if let Some(Ok(mut slot)) = shared.texts.get(index).map(Mutex::lock) {
                         *slot = Some(text_of(&buffer));

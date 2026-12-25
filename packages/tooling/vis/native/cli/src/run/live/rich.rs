@@ -46,6 +46,11 @@ fn char_width(character: char) -> u16 {
     u16::try_from(Span::raw(&*character.encode_utf8(&mut buffer)).width()).unwrap_or(0)
 }
 
+/// How many cells a cluster of characters is painted in (at least one).
+fn cluster_width(text: &str) -> u16 {
+    u16::try_from(Span::raw(text).width()).unwrap_or(2).max(1)
+}
+
 /// `\s` of a JavaScript regular expression.
 fn is_space(character: char) -> bool {
     matches!(
@@ -195,7 +200,8 @@ pub(super) fn parse(text: &str) -> Vec<Line> {
 fn parse_line(source: &str) -> Line {
     let mut cells: Line = Vec::new();
     let mut pen = Pen::default();
-    let mut column = 0_u16;
+    let mut column = 0_usize;
+    let mut after_joiner = false;
     let mut characters = source.chars().peekable();
 
     while let Some(character) = characters.next() {
@@ -266,19 +272,45 @@ fn parse_line(source: &str) -> Line {
             continue;
         }
 
-        let width = char_width(character);
+        // An emoji sequence is one cell: the joiner and what follows it, a skin tone, the emoji presentation selector and
+        // the marks that follow a character all become part of the cell before them (Node measures the sequence as one emoji).
+        let joined = std::mem::take(&mut after_joiner) || ('\u{1f3fb}'..='\u{1f3ff}').contains(&character);
 
-        if width == 0 {
-            // A mark joins the cell before it; one with nothing to join is left out.
+        if character == '\u{200d}' {
             if let Some(previous) = cells.last_mut() {
                 previous.text.push(character);
-                previous.layout += layout_width(character);
+                after_joiner = true;
             }
 
             continue;
         }
 
-        column = column.saturating_add(width);
+        let width = char_width(character);
+
+        if joined || width == 0 || character == '\u{fe0f}' {
+            if let Some(previous) = cells.last_mut() {
+                let before = previous.width;
+                let first = previous.text.chars().next().unwrap_or(' ');
+
+                // The sequence is one emoji, two columns wide: after a joiner or a skin tone, with the selector on a character that
+                // is not ASCII, and a keycap (a digit, `#` or `*` with the enclosing mark).
+                let keycap = character == '\u{20e3}' && matches!(first, '0'..='9' | '#' | '*');
+                let emoji = joined || (character == '\u{fe0f}' && !first.is_ascii()) || keycap;
+
+                previous.text.push(character);
+                previous.layout = if emoji {
+                    previous.layout.max(2)
+                } else {
+                    previous.layout.saturating_add(layout_width(character))
+                };
+                previous.width = cluster_width(&previous.text);
+                column += usize::from(previous.width.saturating_sub(before));
+            }
+
+            continue;
+        }
+
+        column += usize::from(width);
         cells.push(Cell { text: character.to_string(), width, layout: layout_width(character), style: pen.style() });
     }
 
@@ -427,7 +459,24 @@ pub(super) fn wrap(lines: &[Line], width: usize) -> Vec<Line> {
         return lines.to_vec();
     }
 
-    lines.iter().flat_map(|line| wrap_line(line, width)).collect()
+    // Node wraps only text that does not fit: it measures the widest line with every character as wide as it is painted (an
+    // em dash is one cell), and when that is within the room the lines are drawn as they are, blank last row included. The wrap
+    // itself counts an em dash as two, so a line that is just as wide as the room can be one that the wrap would have cut.
+    let natural =
+        lines.iter().map(|line| line.iter().map(|cell| usize::from(cell.width)).sum::<usize>()).max().unwrap_or(0);
+
+    if natural <= width {
+        return lines.to_vec();
+    }
+
+    let mut rows: Vec<Line> = lines.iter().flat_map(|line| wrap_line(line, width)).collect();
+
+    // `wrapText` takes the last line break off what it wrapped.
+    if lines.len() > 1 && lines.last().is_some_and(Vec::is_empty) && rows.last().is_some_and(Vec::is_empty) {
+        rows.pop();
+    }
+
+    rows
 }
 
 /// A plain text wrapped to `width` cells, as the rows' text (the header of the compact list measures and draws its two texts so).
@@ -493,8 +542,8 @@ mod tests {
         assert_eq!(rows("ab\tc", 80), ["ab      c"]);
     }
 
-    /// 700 texts (colours, wide characters, marks, long words, runs of spaces) at widths 1 to 40, rendered by Node's own `Text`
-    /// in a box of that width: the rows it draws, trailing spaces dropped.
+    /// 700 texts (colours, wide characters, marks, long words, runs of spaces) at widths 4 to 40, rendered by Node's own `Text`
+    /// in a bordered box of that width: every row it draws (blank ones at the end too), trailing spaces dropped.
     #[test]
     fn the_wrap_gives_the_rows_node_draws() {
         #[derive(serde::Deserialize)]
@@ -512,20 +561,11 @@ mod tests {
         let mut wrong = Vec::new();
 
         for (index, case) in cases.iter().enumerate() {
-            let mut rows: Vec<String> = wrap(&parse(&case.text), case.width)
+            let rows: Vec<String> = wrap(&parse(&case.text), case.width)
                 .iter()
                 .map(|row| row.iter().map(|cell| cell.text.as_str()).collect::<String>().trim_end().to_owned())
                 .collect();
-            let mut expected = case.rows.clone();
-
-            // The renderer's string has no blank rows at its end.
-            while rows.last().is_some_and(String::is_empty) {
-                rows.pop();
-            }
-
-            while expected.last().is_some_and(String::is_empty) {
-                expected.pop();
-            }
+            let expected = case.rows.clone();
 
             if rows != expected {
                 wrong.push(format!(

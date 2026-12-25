@@ -247,7 +247,8 @@ pub(super) fn draw(state: &State, area: Rect, focused: bool, buffer: &mut Buffer
         let mut x = area.x + 3;
 
         for run in runs {
-            put_until(buffer, x, y, &run.text, run.style, limit);
+            // A run replaces the style of the cells it is drawn over, as a task's text does on a screen of its own.
+            put_until(buffer, x, y, &run.text, Style::reset().patch(run.style), limit);
             x += run.width;
         }
     }

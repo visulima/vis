@@ -256,7 +256,18 @@ fn prepare(state: &mut State, screen: &Screen) {
     let (columns, rows) = screen.size().map_or((80, 24), |size| (size.width, size.height));
 
     state.set_split(split_fits(state, columns, rows));
-    state.sync_output(output_size(state, columns, rows));
+
+    // The panel's width depends on whether its scroll view draws a bar, and the bar on how the text wraps at that width (the layout
+    // engine settles it in the same frame): ask again until the answer stays, as many times as it can change.
+    for _ in 0..3 {
+        let bar = state.pane.as_ref().is_some_and(|pane| pane.has_bar());
+
+        state.sync_output(output_size(state, columns, rows));
+
+        if state.pane.as_ref().is_some_and(|pane| pane.has_bar()) == bar {
+            break;
+        }
+    }
 }
 
 /// What the quit dialog needs the loop to wake for: when its number is due to change.

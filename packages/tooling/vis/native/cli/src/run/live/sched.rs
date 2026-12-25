@@ -175,25 +175,25 @@ impl Sched {
     pub(super) fn receive(&mut self, state: &mut State, executor: &Executor) -> bool {
         let mut changed = false;
 
-        // The text a running task handed over for the panel (taken before the messages: a task's end brings its final text,
-        // which must not be overwritten by an older one).
-        for (row, alive) in self.alive.iter().enumerate() {
-            if !alive {
-                continue;
-            }
-
-            if let Some(text) = executor.take_text(row) {
-                state.set_output(row, text);
-                changed = true;
-            }
-        }
-
         while let Ok(message) = executor.messages.try_recv() {
             changed = true;
 
             match message {
                 Message::Started { index } => self.alive[index] = true,
                 Message::Ended { index, code, output } => self.finish_run(state, index, code, &output),
+            }
+        }
+
+        // The text a running task handed over for the panel. Taken after the messages: a task that ended in this look is not
+        // alive any more (its final text came with its end, and an older one must not replace it), and one that started and
+        // printed since the last look has its text now, not a tick late.
+        for (row, alive) in self.alive.iter().enumerate() {
+            if !alive {
+                continue;
+            }
+
+            if let Some(text) = executor.take_text(row) {
+                changed |= state.set_output(row, text);
             }
         }
 

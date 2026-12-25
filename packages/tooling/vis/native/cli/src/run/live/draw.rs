@@ -323,7 +323,18 @@ pub(super) fn split_fits(state: &State, columns: u16, rows: u16) -> bool {
         .max()
         .unwrap_or(1);
 
-    total + 2 + header + 2 + parallel + 2 + 1 + footer_height(lines) <= usize::from(rows)
+    // A row is the mark, the icon's box, the id and a pin label inside the panel's border and padding; the slots' panel adds the
+    // `Waiting for task...` row while the run goes. Node wraps and shrinks a row that does not fit, which is not drawn.
+    let with_bar = wanted
+        + ((f32::from(columns) - wanted - (f32::from(columns) + 1.0)) / (wanted + f32::from(columns) + 1.0)) * wanted;
+    let narrowest = wanted.min(with_bar).round() as usize;
+    let longest_id = state.rows.iter().map(|row| row.id.chars().count()).max().unwrap_or(0);
+    let room = narrowest.saturating_sub(3 + usize::from(ICON_BOX) + 2);
+    let waiting = if parallel > 0 && !state.done { "Waiting for task...".len() } else { 0 };
+
+    longest_id + 4 <= room
+        && waiting <= room
+        && total + 2 + header + 2 + parallel + 2 + 1 + footer_height(lines) <= usize::from(rows)
 }
 
 /// Whether Node draws a finished, fully cached run on one screen of `columns` x `rows` the way [`render`] does, whatever
@@ -550,12 +561,16 @@ fn task_row(state: &State, index: usize, selected: bool, y: u16, frame: Frame, b
         put(buffer, 3, y, icon.0, icon.1);
     }
 
-    put(
+    // The compact list is as wide as the room beside the output panel; `split_fits` keeps it from being narrower than a row.
+    let limit = if frame.compact { columns.saturating_sub(2) } else { buffer.area.width };
+
+    put_until(
         buffer,
         3 + ICON_BOX,
         y,
         &row.id,
         if selected { Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED) } else { Style::new() },
+        limit,
     );
 
     // `[1]` for the task in the first slot, else `[2]`.
@@ -568,7 +583,7 @@ fn task_row(state: &State, index: usize, selected: bool, y: u16, frame: Frame, b
     };
 
     if let Some(label) = pin {
-        put(buffer, 3 + ICON_BOX + cell_width(&row.id), y, label, dim());
+        put_until(buffer, 3 + ICON_BOX + cell_width(&row.id), y, label, dim(), limit);
     }
 
     if frame.compact {
@@ -1912,5 +1927,93 @@ mod tests {
             wrong.len(),
             wrong.iter().take(5).cloned().collect::<Vec<_>>().join("\n")
         );
+    }
+
+    /// A running run with `core` printing, in the split view or fullscreen, drawn at a size.
+    fn panel_state(view: View, focus: Focus) -> State {
+        let mut state = run_state(&["app:build", "core:build", "docs:build", "utils:build"]);
+        let text: String = (1..=120)
+            .map(|n| format!("core: \u{1b}[32mline\u{1b}[0m {n:03} \u{2014} \u{65e5}\u{672c}\u{8a9e}\n"))
+            .collect();
+
+        state.start_tasks(&[0, 1, 2], std::time::Instant::now());
+        state.end_task(2, Phase::Success, 5);
+        state.set_output(1, text);
+        state.selected = 1;
+        state.view = view;
+        state.focus = focus;
+
+        state
+    }
+
+    #[test]
+    fn the_split_and_the_fullscreen_frames_are_drawn_at_every_size_without_leaving_the_buffer() {
+        for view in [View::Split, View::Fullscreen] {
+            for focus in [Focus::Output, Focus::Tasks] {
+                for columns in (40..=170).step_by(3) {
+                    for rows in (10..=48).step_by(3) {
+                        let mut state = panel_state(view, focus);
+
+                        state.sync_output(output_size(&state, columns, rows));
+                        state.filter_active = rows % 2 == 0;
+                        state.sync_output(output_size(&state, columns, rows));
+
+                        // Nothing panics and every cell is inside the buffer: `Buffer::empty` has no other room.
+                        let buffer = draw(&state, None, columns, rows);
+
+                        assert_eq!(buffer.area, Rect::new(0, 0, columns, rows));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_output_panel_is_a_heavy_bordered_box_with_the_task_the_hint_and_the_text() {
+        let mut state = panel_state(View::Split, Focus::Output);
+
+        state.sync_output(output_size(&state, 120, 40));
+        // The app puts the window back at the top right after it mounted the panel.
+        state.pane.as_mut().expect("mounted").scroll_to_top();
+
+        let rows = screen(&state, 120, 40);
+
+        assert!(rows[0].starts_with("\u{250c}"), "{}", rows[0]);
+        assert!(rows[0].contains("\u{250f} \u{2022} core:build \u{2501}"), "{}", rows[0]);
+        assert!(rows[0].ends_with(" 0 ms \u{2513}"), "{}", rows[0]);
+        assert!(rows[2].contains("\u{2503}  core: line 001 \u{2014} "), "{}", rows[2]);
+        assert!(rows[37].contains("\u{2517} \u{23ce} FULLSCREEN  i INPUT  f FOLLOW \u{2501}"), "{}", rows[37]);
+        assert!(
+            rows[2].ends_with("\u{2588}\u{2503}"),
+            "the scrollbar is in the last column inside the border: {}",
+            rows[2]
+        );
+
+        // Unfocused, the border is light and the hint says how to get in.
+        state.focus = Focus::Tasks;
+
+        let rows = screen(&state, 120, 40);
+
+        assert!(rows[0].contains("\u{250c} \u{2022} core:build"), "{}", rows[0]);
+        assert!(rows[37].contains("<tab> or <enter> to focus"), "{}", rows[37]);
+    }
+
+    #[test]
+    fn the_split_view_needs_room_for_the_widest_row_and_while_the_run_goes_for_the_waiting_row() {
+        let mut state = run_state(&["app:build", "core:build", "docs:build", "utils:build"]);
+
+        assert!(split_fits(&state, 120, 40));
+        assert!(!split_fits(&state, 99, 40), "the stacked layout is a later slice's");
+        assert!(!split_fits(&state, 120, 14), "the compact list would have to scroll");
+        // The list is 28 columns wide at 100: its slots' panel's `Waiting for task...` row does not fit, so Node wraps it.
+        assert!(!split_fits(&state, 100, 40));
+        assert!(split_fits(&state, 107, 40));
+
+        state.done = true;
+        assert!(split_fits(&state, 100, 40), "a finished run has no slots' panel");
+
+        let long = run_state(&["@visulima/storybook-addon-docs:build", "@visulima/task-runner-client:build"]);
+
+        assert!(!split_fits(&long, 120, 40), "an id this long does not fit beside the panel");
     }
 }

@@ -405,11 +405,16 @@ impl State {
     }
 
     /// The terminal buffer of `row` now holds `text` (Node's `setOutput`, or the output a finished task leaves).
-    pub(super) fn set_output(&mut self, row: usize, text: String) {
-        if self.texts[row] != text {
-            self.texts[row] = text;
-            self.versions[row] += 1;
+    pub(super) fn set_output(&mut self, row: usize, text: String) -> bool {
+        if self.texts[row] == text {
+            return false;
         }
+
+        self.texts[row] = text;
+        self.versions[row] += 1;
+
+        // Only the panel on screen has anything to redraw.
+        self.view != View::List && self.output_row() == Some(row)
     }
 
     /// The output panel shows the text of a task (a scroll view is mounted), as against the waiting message of a task that has
@@ -447,7 +452,6 @@ impl State {
         };
 
         let viewport = usize::from(height.saturating_sub(4));
-        let fresh = self.pane.is_none();
         let version = self.versions[row];
         let current = self.shown.as_ref().is_some_and(|shown| {
             shown.row == row && shown.version == version && shown.panel_width == width && shown.viewport == viewport
@@ -463,15 +467,13 @@ impl State {
         let follow = self.auto_scroll;
         let pane = self.pane.get_or_insert_with(Pane::default);
 
-        if fresh {
-            pane.viewport = viewport;
-        }
+        // The window's height is known before the content's change is looked at (a resize changes both).
+        pane.viewport = viewport;
 
         if content != pane.content {
             pane.content_changed(content, follow);
         }
 
-        pane.viewport = viewport;
         pane.scroll_to(pane.offset);
 
         if let Some(offset) = self.restore.take() {
@@ -666,8 +668,9 @@ impl State {
 
         if seen.view == View::Fullscreen {
             if name == Name::Escape {
-                // Back to the split view: the panel is mounted anew, and the app puts the window back where it was.
-                self.view = View::Split;
+                // Back to the split view: the panel is mounted anew, and the app puts the window back where it was. A terminal that
+                // has shrunk since has no room for it (the stacked layout is a later slice's): the list is what is left.
+                self.view = if self.split { View::Split } else { View::List };
                 self.pane = None;
                 self.restore = Some(self.saved_output);
             } else {
@@ -1442,5 +1445,33 @@ mod tests {
         press(&mut state, &Key::named(Name::Return));
         press(&mut state, &text("i"));
         assert_eq!((state.view, state.focus), (View::Split, Focus::Output));
+    }
+
+    #[test]
+    fn escape_in_fullscreen_goes_back_to_the_list_when_the_terminal_has_no_room_for_the_split_view() {
+        let mut state = with_output();
+
+        open(&mut state);
+        press(&mut state, &Key::named(Name::Return));
+        state.set_split(false);
+        press(&mut state, &Key::named(Name::Escape));
+        assert_eq!(state.view, View::List);
+    }
+
+    #[test]
+    fn output_that_ends_in_a_line_break_shows_its_blank_row_unless_it_wraps() {
+        let mut state = with_output();
+
+        state.set_output(1, "short\n".to_owned());
+        open(&mut state);
+        assert_eq!(state.pane.as_ref().map(|pane| pane.content), Some(2));
+
+        state.set_output(1, format!("{}\n", "x".repeat(200)));
+        frame(&mut state);
+        assert_eq!(
+            state.pane.as_ref().map(|pane| pane.content),
+            Some(3),
+            "the 200 columns wrap into three rows, with no blank one"
+        );
     }
 }
