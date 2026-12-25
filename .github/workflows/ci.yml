@@ -10,17 +10,24 @@ on: # yamllint disable-line rule:truthy
             - "main"
             - "next"
 
+# A newer push to a branch or pull request supersedes the run of the older commit, as in
+# build-native.yml, whose native build the older run would otherwise wait for in vain.
+concurrency:
+    group: "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+    cancel-in-progress: true
+
 permissions:
     actions: "read" # dawidd6 lists build-native.yml runs and downloads their artifacts
-    checks: "read" # wait-for-native-build polls the Check Native Build check run
+    checks: "read" # wait-for-native-build polls the Build native check run of the host target
     contents: "read"
 
 jobs:
     # build-native.yml runs on its own for every push and pull request. The test job
-    # waits for its check run on this commit and downloads the host-matching bindings,
-    # because the secret-scanner, task-runner, tui and vis suites load a compiled binding.
-    # This job runs on Linux, so it needs only the Linux bindings: pull requests into `next`
-    # that do not touch macOS code do not build the darwin targets (see build-native.yml).
+    # waits for the check run of its own target (x86_64-unknown-linux-gnu) on this commit and
+    # downloads that target's bindings, because the secret-scanner, task-runner, tui and vis
+    # suites load a compiled binding. It does not wait for the rest of the matrix: a macOS
+    # runner that never starts fails the Build Native run (and its own check, which still gates
+    # releases), but it must not stop these tests, which never load a darwin binding.
     test:
         name: "Test"
         runs-on: "ubuntu-24.04"
@@ -61,6 +68,7 @@ jobs:
               with:
                   ref: "${{ github.event.pull_request.head.sha || github.sha }}"
                   github-token: "${{ secrets.GITHUB_TOKEN }}"
+                  target: "x86_64-unknown-linux-gnu"
 
             - name: "Derive appropriate SHAs for base and head for `nx affected` commands"
               id: "setSHAs"
