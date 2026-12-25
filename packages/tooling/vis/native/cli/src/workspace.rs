@@ -701,15 +701,14 @@ mod tests {
 
     #[test]
     fn a_flow_list_of_strings_is_read_as_the_parser_reads_it() {
-        let read = |text: &str| yaml_packages_as_parsed(text);
         let strings = |entries: &[&str]| Some(entries.iter().map(|entry| (*entry).to_owned()).collect::<Vec<_>>());
 
-        assert_eq!(read("packages: [\"a/*\", 'b', c/**]\n"), strings(&["a/*", "b", "c/**"]));
-        assert_eq!(read("packages: [\"a/*\"]\r\nother: 1\r\n"), strings(&["a/*"]));
-        assert_eq!(read("\"packages\": [a]\n"), strings(&["a"]));
-        assert_eq!(read("packages: []\n"), strings(&[]));
-        assert_eq!(read("name: x\n"), strings(&[]));
-        assert_eq!(read("packages:\n  - a/*\n  - b\n"), strings(&["a/*", "b"]));
+        assert_eq!(yaml_packages_as_parsed("packages: [\"a/*\", 'b', c/**]\n"), strings(&["a/*", "b", "c/**"]));
+        assert_eq!(yaml_packages_as_parsed("packages: [\"a/*\"]\r\nother: 1\r\n"), strings(&["a/*"]));
+        assert_eq!(yaml_packages_as_parsed("\"packages\": [a]\n"), strings(&["a"]));
+        assert_eq!(yaml_packages_as_parsed("packages: []\n"), strings(&[]));
+        assert_eq!(yaml_packages_as_parsed("name: x\n"), strings(&[]));
+        assert_eq!(yaml_packages_as_parsed("packages:\n  - a/*\n  - b\n"), strings(&["a/*", "b"]));
     }
 
     #[test]
