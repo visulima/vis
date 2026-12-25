@@ -1068,7 +1068,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         // The same workspaces with a tool that does not meet the pin, is missing, or cannot report: Node may print or
         // install, so the binary hands the run over before anything is printed or written.
         // `prints: false` is a case in which Node itself stays quiet (it falls back to the Node that runs it), and still goes to Node here.
-        const unmet: { env: (directory: string) => Record<string, string>; name: string; pin: Omit<PinCase, "name" | "versions">; prints?: boolean; tools: Record<string, string | undefined> }[] = [
+        const unmet: { env: (directory: string) => Record<string, string>; name: string; needsNoSystemNode?: boolean; pin: Omit<PinCase, "name" | "versions">; prints?: boolean; tools: Record<string, string | undefined> }[] = [
             { env: (d) => environmentWith(d), name: "pnpm older than the pin", pin: { manifest: { packageManager: "pnpm@10.4.1" } }, tools: toolsAt({ node: "v22.1.0", pnpm: "9.1.0" }) },
             { env: (d) => environmentWith(d), name: "pnpm newer than an exact pin", pin: { manifest: { packageManager: "pnpm@10.4.1" } }, tools: toolsAt({ node: "v22.1.0", pnpm: "10.5.0" }) },
             { env: (d) => environmentWith(d), name: "a pin prefix that is not a prefix of the version", pin: { manifest: { packageManager: "pnpm@10.4" } }, tools: toolsAt({ node: "v22.1.0", pnpm: "10.40.0" }) },
@@ -1085,8 +1085,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             { env: (d) => environmentWith(d), name: "a pinned tool that is too slow", pin: { manifest: { packageManager: "pnpm@10.4.1" } }, tools: { ...toolsAt({ node: "v22.1.0" }), pnpm: "sleep 4; echo 10.4.1" } },
             { env: (d) => environmentWith(d), name: "node that fails while pinned", pin: { manifest: { engines: { node: ">=20" } } }, prints: false, tools: { node: "exit 1" } },
             { env: (d) => baseEnvironment({ PATH: d, ...MANAGER }), name: "a pinned pnpm that is not on PATH", pin: { manifest: { packageManager: "pnpm@10.4.1" } }, tools: toolsAt({ node: "v22.1.0" }) },
-            // Needs a host with no `node` in `/usr/bin` or `/bin` (a distribution's own nodejs package puts one there, and the run then finds it).
-            ...(existsSync("/usr/bin/node") || existsSync("/bin/node") ? [] : [{ env: (d: string) => baseEnvironment({ PATH: `${d}:/usr/bin:/bin`, ...MANAGER }), name: "a pinned node that is not on PATH", pin: { manifest: { engines: { node: ">=20" } } }, prints: false, tools: {} }]),
+            { env: (d) => baseEnvironment({ PATH: `${d}:/usr/bin:/bin`, ...MANAGER }), name: "a pinned node that is not on PATH", needsNoSystemNode: true, pin: { manifest: { engines: { node: ">=20" } } }, prints: false, tools: {} },
         ];
 
         describe("a pin that is not met leaves the run to Node untouched", () => {
@@ -1097,7 +1096,10 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
                 base.root = warm("unmet", shape).root;
             }, 120_000);
 
-            it.each(unmet.map((entry) => [entry.name, entry] as const))("%s", (name, entry) => {
+            it.for(unmet.map((entry) => [entry.name, entry] as const))("%s", ([name, entry], { skip }) => {
+                // The case puts `/usr/bin:/bin` on `PATH`, where a distribution's own nodejs package leaves a `node` for the run to find.
+                skip(entry.needsNoSystemNode === true && (existsSync("/usr/bin/node") || existsSync("/bin/node")), "a node in /usr/bin or /bin");
+
                 expect.assertions(6);
 
                 const root = fresh(base.root);

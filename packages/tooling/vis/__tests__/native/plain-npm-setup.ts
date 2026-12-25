@@ -4,7 +4,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 
 /**
  * The native `vis run` rules out npm's `script-shell` setting only for an npm it can read: the first `npm` on `PATH` has to be a link to
- * npm's own `npm-cli.js`. A version manager that wraps `npm` in a script (mise's wrapper, which reshims after a global install) is one it
+ * npm's own `npm-cli.js`. An `npm` that is a wrapper script (one that reshims after a global install, say) is one it
  * cannot read, so every run goes to Node, and the tests of the native answer see a hand-over where CI, with a plain npm, sees none.
  *
  * Where the first `npm` is no such link and the npm that ships with the Node running the tests is there, the `PATH` of the tests starts
