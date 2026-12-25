@@ -1,0 +1,37 @@
+import React from "react";
+import { renderToString } from "@visulima/tui";
+import { Box } from "@visulima/tui/components/box";
+import { Text } from "@visulima/tui/components/text";
+import fs from "node:fs";
+const h = React.createElement;
+let seed = 12345;
+const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+const words = ["a", "bb", "ccc", "hello", "world", "compiling", "src/very/long/path/to/some/module.ts", "x".repeat(30), "日本語", "テキスト", "é", "😀", "ok✓", "done", "│", "—", "…", "12345", "(281 ms)", "ERROR:", "  "];
+const seps = [" ", " ", " ", "  ", "   ", ""];
+const sgr = ["\u001b[31m", "\u001b[0m", "\u001b[1m", "\u001b[22m", "\u001b[38;5;208m", "\u001b[7m"];
+const cases = [];
+for (let i = 0; i < 700; i++) {
+  const lineCount = 1 + rnd(4);
+  const lines = [];
+  for (let l = 0; l < lineCount; l++) {
+    const n = rnd(9);
+    let line = "";
+    for (let k = 0; k < n; k++) {
+      if (rnd(7) === 0) line += sgr[rnd(sgr.length)];
+      line += words[rnd(words.length)] + seps[rnd(seps.length)];
+    }
+    lines.push(line);
+  }
+  let text = lines.join("\n");
+  if (rnd(4) === 0) text += "\n";
+  cases.push({ text, width: 4 + rnd(37) });
+}
+const strip = (s) => s.replace(/\u001b\[[0-9;]*m/g, "");
+const out = [];
+for (const c of cases) {
+  const rendered = renderToString(h(Box, { flexDirection: "column", width: c.width }, h(Text, null, c.text)), { columns: c.width + 2 });
+  const rows = strip(rendered).split("\n").map((r) => r.trimEnd());
+  out.push({ text: c.text, width: c.width, rows });
+}
+fs.writeFileSync(process.argv[2], JSON.stringify(out));
+console.log("cases", out.length);

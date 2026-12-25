@@ -1,0 +1,119 @@
+{
+    "name": "waiting-output-native",
+    "description": "A task that has printed nothing yet (`utils` waits for a slot) shows `Waiting for task output…` and no scroll view, and the list panel keeps the width it wants; moving the selection in the list shows another task, and the waiting task's output appears when it starts printing.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "sizes": [
+        "120x40",
+        "100x30"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "select-utils",
+            "send": "jjj"
+        },
+        {
+            "name": "open-waiting",
+            "send": "<Enter>",
+            "wait": "Waiting for task output"
+        },
+        {
+            "name": "tab-to-list",
+            "send": "<Tab>"
+        },
+        {
+            "name": "list-k-docs",
+            "send": "k"
+        },
+        {
+            "name": "list-j-utils",
+            "send": "j"
+        },
+        {
+            "name": "fullscreen-waiting",
+            "send": "<Tab><Enter>",
+            "wait": "BACK"
+        },
+        {
+            "name": "back",
+            "send": "<Esc>",
+            "wait": "full screen|FOLLOW"
+        },
+        {
+            "name": "release",
+            "release": [
+                "docs",
+                "app",
+                "core",
+                "utils"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

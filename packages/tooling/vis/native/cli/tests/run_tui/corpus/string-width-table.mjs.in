@@ -1,0 +1,24 @@
+import React from "react";
+import { renderToString } from "@visulima/tui";
+import { Box } from "@visulima/tui/components/box";
+import { Text } from "@visulima/tui/components/text";
+import { getStringWidth } from "@visulima/string";
+const h = React.createElement;
+const show = (t, w = 20) => console.log(JSON.stringify(t), JSON.stringify(renderToString(h(Box, { width: w }, h(Text, null, t)), { columns: w })));
+show("a — b"); show("a…b"); show("a│b"); show("a█b"); show("a•b"); show("x😀y"); show("x日y"); show("e\u0301x");
+// table of widths != 1 (and != 0 for controls) for BMP
+const ranges = [];
+let start = null, cur = null;
+const nat = (c) => getStringWidth(String.fromCodePoint(c));
+for (let c = 0x20; c < 0x40000; c++) {
+  if (c >= 0xd800 && c < 0xe000) continue;
+  const w = nat(c);
+  if (w !== 1) {
+    if (cur === w && start !== null && ranges.at(-1)[1] === c - 1) ranges.at(-1)[1] = c; else ranges.push([c, c, w]);
+    cur = w; start = c;
+  } else { cur = null; }
+}
+const out = ranges.filter(([a, b, w]) => w !== 0 || true);
+console.log(out.length);
+import fs from "node:fs";
+fs.writeFileSync(process.argv[2], JSON.stringify(out));

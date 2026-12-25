@@ -1,0 +1,119 @@
+{
+    "name": "failing-task-output-native",
+    "description": "`failing-task` on independent tasks, with the steps that open the output panel: `docs` fails while the others run, Enter opens its output (red border, the stack lines of its stderr), Enter again goes fullscreen, Esc walks back, Tab Esc returns to the list.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "err": "docs: error: page `guide.md` has a broken link to `/missing`"
+            },
+            {
+                "err": "  at render (docs/render.js:41:9)"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "exit": 1
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "sizes": [
+        "120x40"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "failed",
+            "release": [
+                "docs"
+            ],
+            "wait": "✖.*docs:build"
+        },
+        {
+            "name": "open-output",
+            "send": "<Enter>",
+            "wait": "full screen"
+        },
+        {
+            "name": "fullscreen",
+            "send": "<Enter>",
+            "wait": "BACK"
+        },
+        {
+            "name": "back-to-split",
+            "send": "<Esc>",
+            "wait": "full screen"
+        },
+        {
+            "name": "back-to-list",
+            "send": "<Tab><Esc>",
+            "wait": "OUTPUT"
+        },
+        {
+            "name": "finish",
+            "release": [
+                "core",
+                "utils",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

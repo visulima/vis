@@ -1,0 +1,173 @@
+{
+    "name": "output-cached",
+    "description": "The output panel on a cached run: Enter opens the output of the selected task (done: no follow hint, `<enter> full screen` on the border, the done footer without Esc or Tab), Tab moves the keys, Enter goes fullscreen (`Esc BACK`, `^u ^d PAGE`), Esc walks back to the list; `j` in the list changes the task shown.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "120x40"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "ready",
+            "wait": "Completed"
+        },
+        {
+            "name": "open",
+            "send": "<Enter>",
+            "wait": "full screen"
+        },
+        {
+            "name": "scroll",
+            "send": "jk<PgDn><Home><End>"
+        },
+        {
+            "name": "tab-to-list",
+            "send": "<Tab>"
+        },
+        {
+            "name": "list-j",
+            "send": "j"
+        },
+        {
+            "name": "list-j-j",
+            "send": "<Down>"
+        },
+        {
+            "name": "pin-1",
+            "send": "1"
+        },
+        {
+            "name": "list-k-pin-wins",
+            "send": "k"
+        },
+        {
+            "name": "clear-pin",
+            "send": "0"
+        },
+        {
+            "name": "tab-to-output",
+            "send": "<Tab>"
+        },
+        {
+            "name": "fullscreen",
+            "send": "<Enter>",
+            "wait": "BACK"
+        },
+        {
+            "name": "fullscreen-keys",
+            "send": "j<C-d><C-u>f"
+        },
+        {
+            "name": "esc-to-split",
+            "send": "<Esc>",
+            "wait": "full screen"
+        },
+        {
+            "name": "esc-focus-list",
+            "send": "<Esc>"
+        },
+        {
+            "name": "esc-to-list",
+            "send": "<Esc>",
+            "wait": "OUTPUT"
+        },
+        {
+            "name": "split-with-list-focus",
+            "send": "<Enter><Tab>",
+            "wait": "to focus"
+        },
+        {
+            "name": "filter-bar-in-split",
+            "send": "/co",
+            "wait": "/ co"
+        },
+        {
+            "name": "status-filter-empty",
+            "send": "<Esc>FF",
+            "wait": "\\[running\\]"
+        },
+        {
+            "name": "empty-output-panel",
+            "send": "<Enter>"
+        },
+        {
+            "name": "q-quit",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "cancel",
+            "send": "x",
+            "wait_not": "Exiting in"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

@@ -1,0 +1,196 @@
+{
+    "name": "output-keys-native",
+    "description": "The keys of the output panel and what Node does with them: Ctrl-K and Ctrl-J scroll like k and j, a plain d or u does nothing, Alt-j scrolls, `jj` in one read is one input that nothing acts on while `j` and Down in one read scroll twice, `f` toggles follow and a second `f` jumps to the bottom, Tab moves the keys to the list where j changes the task whose output is shown (a task with no output yet shows a waiting message), a pin decides the task shown.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "lines": 80,
+                "prefix": "core: line"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "sizes": [
+        "120x40"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "ready",
+            "release": [
+                "utils",
+                "docs"
+            ],
+            "wait": "✓.*utils:build",
+            "sleep": 0.3
+        },
+        {
+            "name": "open",
+            "send": "j<Enter>",
+            "wait": "line 00[1-3]"
+        },
+        {
+            "name": "ctrl-j-scrolls-down",
+            "send": "<C-j>"
+        },
+        {
+            "name": "ctrl-k-scrolls-up",
+            "send": "<C-k>"
+        },
+        {
+            "name": "plain-d-and-u-do-nothing",
+            "send": "du"
+        },
+        {
+            "name": "alt-j-scrolls-down",
+            "send": "<M-j>"
+        },
+        {
+            "name": "jj-in-one-read-is-text",
+            "send_together": "jj"
+        },
+        {
+            "name": "j-and-down-in-one-read-scroll-twice",
+            "send_together": "j<Down>"
+        },
+        {
+            "name": "f-resumes-and-jumps-to-bottom",
+            "send": "f",
+            "wait_not": "PAUSED"
+        },
+        {
+            "name": "f-pauses",
+            "send": "f",
+            "wait": "PAUSED"
+        },
+        {
+            "name": "home",
+            "send": "<Home>"
+        },
+        {
+            "name": "end-resumes",
+            "send": "<End>",
+            "wait_not": "PAUSED"
+        },
+        {
+            "name": "tab-to-list",
+            "send": "<Tab>"
+        },
+        {
+            "name": "list-j-shows-docs",
+            "send": "j"
+        },
+        {
+            "name": "list-j-shows-utils",
+            "send": "j"
+        },
+        {
+            "name": "list-k-k-shows-app",
+            "send": "kkk"
+        },
+        {
+            "name": "pin-app",
+            "send": "1"
+        },
+        {
+            "name": "list-j-pin-wins",
+            "send": "j"
+        },
+        {
+            "name": "clear-pin",
+            "send": "0"
+        },
+        {
+            "name": "esc-to-list",
+            "send": "<Esc>",
+            "wait": "OUTPUT"
+        },
+        {
+            "name": "finish",
+            "release": [
+                "core",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "open-done-output",
+            "send": "<Enter>",
+            "wait": "full screen"
+        },
+        {
+            "name": "done-keys",
+            "send": "j"
+        },
+        {
+            "name": "done-fullscreen",
+            "send": "<Enter>",
+            "wait": "BACK"
+        },
+        {
+            "name": "done-fullscreen-f",
+            "send": "f"
+        },
+        {
+            "name": "done-fullscreen-end",
+            "send": "<End>"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

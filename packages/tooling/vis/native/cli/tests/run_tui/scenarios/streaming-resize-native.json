@@ -1,0 +1,123 @@
+{
+    "name": "streaming-resize-native",
+    "description": "`streaming-resize` without its resize steps, on independent tasks: a task streams output into the split view (follow mode: the view opens on the top of output that already overflows, later output does not move it), `f` pauses and resumes follow.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "lines": 40,
+                "prefix": "core: chunk A"
+            },
+            {
+                "wait": "core-1"
+            },
+            {
+                "lines": 40,
+                "prefix": "core: chunk B"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "sizes": [
+        "120x40"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "open-core",
+            "send": "j<Enter>",
+            "wait": "chunk A 001",
+            "release": [
+                "utils",
+                "docs"
+            ],
+            "sleep": 0.5
+        },
+        {
+            "name": "more-output",
+            "release": [
+                "core-1"
+            ],
+            "sleep": 0.5
+        },
+        {
+            "name": "pause-follow",
+            "send": "f<Up><Up><Up>",
+            "wait": "PAUSED"
+        },
+        {
+            "name": "resume-follow",
+            "send": "f",
+            "wait": "FOLLOW"
+        },
+        {
+            "name": "finish",
+            "release": [
+                "core",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

@@ -1,0 +1,101 @@
+{
+    "name": "split-width-cached",
+    "description": "The side-by-side layout at the widths where the list panel's width, the header's wrap and the badge change, on a cached run: Enter opens the split view; the list's header wraps at the width the layout engine gives it.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "100x30",
+        "104x30",
+        "107x30",
+        "121x30",
+        "128x30",
+        "142x30",
+        "200x30",
+        "160x50"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "ready",
+            "wait": "Completed"
+        },
+        {
+            "name": "split",
+            "send": "<Enter>",
+            "wait": "full screen"
+        },
+        {
+            "name": "fullscreen",
+            "send": "<Enter>",
+            "wait": "BACK"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}
