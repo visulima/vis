@@ -1,8 +1,9 @@
 # Native `vis run` live view: rebuilding the terminal TUI on ratatui
 
-Status: slices 1 and 2 of the rebuild are in the binary (section 10, "Slice 1: what landed" and "Slice 2: what landed"): a
-fully cached `run` on a terminal is drawn natively, with the list keys, the filters, the help popup and the too-small
-notice, and only when `VIS_CLI_TEST` is set (below, section 8). Everything else on a terminal is Node's. The capture
+Status: slices 1 to 3 of the rebuild are in the binary (section 10, "Slice 1/2/3: what landed"): a `run` on a terminal
+whose tasks are all cache hits, or that executes the ones that miss on ptys, is drawn natively, with the list keys, the
+filters, the help popup, the too-small notice, the live rows, the parallel-slot panel, the failure state, `auto-exit`,
+`quiet-on-success` and Ctrl-C, and only when `VIS_CLI_TEST` is set (below, section 8). Everything else on a terminal is Node's. The capture
 harness and the reference captures are in `native/cli/tests/run_tui/` (see its README for how to use them).
 
 ## 1. Scope
@@ -60,9 +61,17 @@ others are noted.
 | `terminal-too-small-cached-sizes` | the notice one column or row short of the minimum, and how it wraps                                                                    | 39x24 100x9 40x9 39x9 20x5 28x24 |
 | `terminal-too-small-cached-dialogs` | the dialogs behind the notice: a quit dialog and a scrolled popup are not mounted below the minimum size                    | 30x8                     |
 | `keys-cached`            | keys in one read (`send_together`), Ctrl and Alt letters, named keys with no use, a space and Tab in the filter bar                            | 80x24                    |
+| `success-stays-open-native` | `success-stays-open` on independent tasks (a literal config, no `--no-preflight`): `app`, `core`, `docs` run, `utils` waits for a slot        | 80x24 120x40             |
+| `failing-task-native`    | `failing-task` up to the steps before the output panel: `docs` fails while the others run, the rest finish, the exit summary lists the failure | 80x24 120x40             |
+| `ctrl-c-key-native`      | `ctrl-c-key` with `utils` released from the start (see section 12, finding 24)                                                                 | 80x24 120x40             |
+| `ctrl-c-signal-native`   | `ctrl-c-signal`                                                                                                                                | 120x40                   |
+| `auto-exit-native`, `auto-exit-failed-stays-native`, `quiet-on-success-native` | the three config scenarios with the config as a literal `tui` / `run` key                                | 80x24 120x40, 120x40, 120x40 |
 
 The scenarios `navigation`, `filter`, `help` and `terminal-too-small` run tasks (gates, a computed config, `--no-preflight`),
-which the native `run` answers from slice 3 on. Slice 2 holds the list views to their **cached twins** (`<name>-cached`: the
+which the native `run` does not read (a computed config, `dependsOn`, `--no-preflight`): they stay the references for what
+only they reach. Slice 3 holds the runs that execute tasks to **`-native` twins** (`<name>-native`, above: the same plans on
+the `cached-view` fixture, independent projects and a literal config; the steps that open the output panel are slice 4's and
+are left out). Slice 2 holds the list views to their **cached twins** (`<name>-cached`: the
 `cached-view` fixture, the steps of the original that a cached run can reach under the same names, and probes for the rules
 measured below). The originals stay the references for the states with running and failed tasks.
 
@@ -154,7 +163,7 @@ and `1`, `2`, `7` as Node does, and the `?2026` block per frame.
   then the hint row. A hint is the key in bold white and the label dim (SGR 2); two spaces between hints. The status
   summary is right-aligned on the same row. When hints and summary do not fit the footer **wraps onto a second row**
   (80x24 for most states, 60x20 always): the hints break between hints, the summary stays on the first row, e.g.
-  `q QUIT  Esc BACK  ↑↓   SCROLL  i INPUT  ⏎ FULLSCREEN  ✓ 2 ◷ 1 4 total` over `Tab PANEL  ? HELP`. The hint sets
+  `q QUIT  Esc BACK  ↑↓   SCROLL  i INPUT  ⏎ FULLSCREEN  ✓ 2 ◷ 1 4 total` over `Tab PANEL  ? HELP`, the second line **two blank rows below** the first (the flex row's `gap` is a row gap too; `failing-task-native` at 80x24, finding 27). The hint sets
   seen in the captures, each exact:
 
     | state                                | hints                                                                                            |
@@ -295,7 +304,7 @@ Keys (source, confirmed by the `navigation`, `filter`, `help`, `quit-dialog`, `s
 | output, task running | `i`                             | interactive mode: every key goes to the task's pty; `Esc` leaves, and is never forwarded                                             |
 
 The paging keys do nothing in the task list (finding 5), and while the `/` bar is open `q`, `?`, `r` and `R` are still
-handled globally (finding 2). **Native today** (slice 2): `Ctrl-C`, `?` and the popup's keys, `q` and the quit dialog, `F`, `j` `k` and
+handled globally (finding 2). **Native today** (slice 2; slice 3 changes nothing here but what `q`, `Ctrl-C` and the countdown do to running tasks): `Ctrl-C`, `?` and the popup's keys, `q` and the quit dialog, `F`, `j` `k` and
 the arrows, `/` and the bar, `1` `2` `0`, `Esc` in the bar and the popup. Taken where Node takes them and with no effect yet: `r`, `R`
 (slice 6), `Enter` and `Tab` (the split view, slice 4), `i` (slice 6).
 
@@ -307,7 +316,7 @@ so on, whatever mode the task asked for; Ctrl-letters as control bytes) and writ
 | piece                                                        | native today                                                                                                                                                                              | for the live view                                                                       |
 | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | workspace, graph, task keys, cache lookup                    | yes (`src/run/mod.rs`): a run whose tasks all hit the cache                                                                                                                               | enough for slice 1                                                                      |
-| running tasks that miss                                      | yes (`src/run/miss.rs`) through `task_runner_core::ConcurrentRunner`, one runner per task, `pty_size: None`                                                                               | needs `StdinMode::Pty` and a size                                                       |
+| running tasks that miss                                      | yes (`src/run/miss.rs`) through `task_runner_core::ConcurrentRunner`, one runner per task, `pty_size: None`; the live view runs them on ptys (`src/run/live/exec.rs`, slice 3)           | done in slice 3: `StdinMode::Pty` and the terminal's size                               |
 | a pty for a task                                             | **in the core already**: `task-runner/native/core/src/concurrent/pty.rs` (`portable-pty` 0.9; `mac_pty.rs`; `win_pty.rs` for ConPTY), `ProcessEvent::Stdout` carries raw chunks for a pty | nothing new to write, wire it                                                           |
 | write to a task / resize its pty / kill / abort              | `ControlMessage::{Write, Resize, Kill, Abort}` in the core                                                                                                                                | wire them to the input reader and SIGWINCH                                              |
 | terminal state of a task's output                            | no                                                                                                                                                                                        | a vt100-style emulator, or port `TerminalBuffer` (section 6.3)                          |
@@ -376,8 +385,18 @@ written; the captures' emulator would have shown palette 8 as that hex, and the 
   The restore leaves the alternate screen (once: a flag says whether it is on, and the first restore clears it) after
   the bytes that end a frame cut short by the signal (`CAN`, `SGR 0`, `?2026l`), then shows the cursor. SIGINT and
   SIGTERM then `_exit(1)`. Node's own handler also erases the last frame's rows **on the normal screen** after leaving
-  (`ctrl-c-signal` raw bytes; finding 17); the native view does not copy that, so `ctrl-c-signal` will differ at
-  the `envelope` level in slice 3 by exactly that.
+  (`ctrl-c-signal` raw bytes; finding 17); the native view does not copy that, so `ctrl-c-signal` differs at
+  the `envelope` level by exactly that (slice 3: `envelope.tail_before_leave`, below).
+  **Slice 3 adds the tasks to every one of these paths** (`src/tty/children.rs`): the process group of each task that
+  has started is recorded, and the handler of SIGINT, SIGTERM, SIGHUP and SIGQUIT and the panic hook stop the recorded
+  groups before the process ends and before it writes anything to the terminal (a terminal that has stopped reading would
+  hold the restore up for good): SIGTERM at once (Node sends it once), SIGKILL after 1.5 s to a group that is still there,
+  which Node does not (it leaves such a task running); the sweep keeps the groups it began with, so a background process
+  of a task that died of the SIGTERM is still found. A panic on a thread other than the one that draws (the runtime that
+  runs the tasks, a reader of a pty) does the same, lets a frame that is being written finish, lets none begin, and ends
+  the process with status 101. A second signal while the first is handled waits for it
+  (the handler blocks the four signals and a first-entrant guard returns for a late copy), and a task whose start
+  raced the sweep is killed by whoever records it.
 - **SIGTSTP / SIGCONT** (Ctrl-Z): the spike does not handle them. Node does not either (the process is stopped with the
   alternate screen on, and on `fg` the terminal still shows the last frame until the next draw). Parity is to do nothing special; on
   SIGCONT redraw fully (it costs nothing and avoids a stale frame). Not captured; decide in review.
@@ -408,8 +427,10 @@ written; the captures' emulator would have shown palette 8 as that hex, and the 
 - **Persistent tasks, services and the dock**, **`--dry-run` and graph output**, **interactive pickers**: Node, until
   their own slices. A run that has any of them hands over before any side effect.
 - **Every config key the native `vis_config.rs` cannot read as data** (`INERT_RUN_KEYS` is the existing allow-list).
-  Hand-over rules for terminal runs are the existing ones plus: `tui.*`, `run.outputStyle`, `run.quietOnSuccess` are read natively
-  only when slice 6 has them (`autoExit` and `quietOnSuccess` captured).
+  Hand-over rules for terminal runs are the existing ones plus: `run.outputStyle` and every other key of `tui` and `run` are Node's;
+  `tui.autoExit` (a boolean, or a whole number of seconds up to 3600) and `run.quietOnSuccess` (a boolean) are read from a literal
+  config since slice 3 (`vis_config::read_run_config`, terminal runs only: off a terminal they still send the run to Node), for a run
+  that executes tasks; a run of cache hits with either key is still Node's (that view was never compared).
 
 ## 9. Exit and the exit summary
 
@@ -450,7 +471,7 @@ Estimates are for one person who knows the code, in working days including tests
 | --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------- |
 | 1   | **Cached run, static frame (landed).** The terminal path of the native `run` (answered only with `VIS_CLI_TEST` set) for a run whose tasks are all cache hits: alternate screen, title, the list panel, header, footer, status summary, quit dialog, `q`, exit summary; no pty and no execution | the view for the `cached-view` scenario     | `cached-view`: `screen`+`style`+`envelope`, 80x24 and 120x40                                                                | 7 to 9  |
 | 2   | **Navigation in the list (landed).** `j/k`/arrows, selection, filter bar and status filter, help dialog, too-small screen, pins                                                                                                                                                                 | the key table's list rows                   | `help`, `filter`, `terminal-too-small`, the list part of `navigation`, on their cached twins (section 10, "Slice 2")        | 4 to 5  |
-| 3   | Task execution on ptys with live status: spinner, `⠋` rows, durations, parallel-slot panel, failure state, exit summary for failures, Ctrl-C                                                                                                                                                    | the miss path (`miss.rs`) wired to the view | `success-stays-open`, `failing-task`, `ctrl-c-*`, `auto-exit*`, `quiet-on-success`                                          | 6 to 8  |
+| 3   | **Task execution on ptys with live status (landed):** spinner, `⠋` rows, durations, parallel-slot panel, failure state, exit summary for failures, Ctrl-C                                                                                                                                                    | the miss path (`miss.rs`) wired to the view | their `-native` twins (section 10, "Slice 3")                                                                              | 6 to 8  |
 | 4   | Split and fullscreen output: panels, borders, titles, scrollbar, scrolling keys, follow, task output through the emulator                                                                                                                                                                       | 6.3                                         | `navigation`, `streaming-resize` (without resize), output parts of `failing-task`                                           | 8 to 10 |
 | 5   | Resize and SIGWINCH, pty `Resize`, vertical layout, the title wrap rule                                                                                                                                                                                                                         | section 7                                   | `streaming-resize`, resize steps in `terminal-too-small`                                                                    | 3 to 4  |
 | 6   | Interactive input `i`, stdin passthrough; `r` rerun, `R` retry                                                                                                                                                                                                                                  | the input model's last rows                 | `stdin-interactive`, `rerun-retry`, `cached-rerun` rerun step                                                               | 5 to 6  |
@@ -614,6 +635,108 @@ as above (section 4).
 **Cost** (macOS arm64 release build of this change against `origin/next` at `8e1a27b8`, built the same way): the binary grows by 33,088 bytes (15,657,280 to
 15,690,368); no new dependency. `ratatui` was linked already; the input parser and the help text are the code.
 
+### Slice 3: what landed
+
+**Result.** The seven `-native` twins (section 2) replayed against the native binary compare **exact** at `envelope`, `screen`
+and `style` (every step's wait matched) at every size they have, with one planned difference:
+
+| scenario (twin)                    | sizes                | steps compared                                                      | result                                                         |
+| ---------------------------------- | -------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `success-stays-open-native`        | 80x24, 120x40        | all 7 (running, two done, dialogs, stay, confirm-quit)              | exact                                                          |
+| `failing-task-native`              | 80x24, 120x40        | all 4 (running, failed, finish, dialog + confirm-quit)              | exact                                                          |
+| `ctrl-c-key-native`                | 80x24, 120x40        | both                                                                | exact                                                          |
+| `ctrl-c-signal-native`             | 120x40               | both                                                                | `screen` and `style` exact; `envelope.tail_before_leave` differs |
+| `auto-exit-native`                 | 80x24, 120x40        | both                                                                | exact                                                          |
+| `auto-exit-failed-stays-native`    | 120x40               | all 4                                                               | exact                                                          |
+| `quiet-on-success-native`          | 120x40               | both                                                                | exact                                                          |
+
+Exact means what the compare says: the head bytes, the bytes before leaving the alternate screen, a hash of what is written
+after it (the exit summary, durations normalised), every row of every step's screen, every style run, the exit status, the title,
+the queries and the cursor. **Time-tolerant**, by the harness' own normalisation and not by a looser rule: a duration (`<D>`, rows
+and the `Took` and title text, with the blanks next to it dropped), a spinner glyph (one glyph for all), and the `Exiting in N`
+countdown, which is only compared where the scenario waits for it. Nothing else was loosened. The steps of the originals that open the
+output panel (`failing-task`: `open-output`, `fullscreen`, `back-to-split`, `back-to-list`) are slice 4's: the twin leaves them out
+and the originals stay the references for them.
+
+**The one envelope difference** (finding 17, as planned): after SIGINT or SIGTERM Node writes, before its `?1049l`, the erase of the
+last frame's rows (`ESC [ 2 K ESC [ 1 A` for each row, `ESC [ G`, `ESC [ ? 25 h`) and, after it, erases them again on the normal screen;
+the native handler writes `CAN`, `ESC [ 0 m`, `ESC [ ? 2026 l`, `ESC [ ? 1049 l`, `ESC [ ? 25 h` and nothing else. `compare --level
+envelope` says `envelope.tail_before_leave differs`; `after_leave_sha256` and the head are equal. The owner rules whether to copy the erase
+(it clears rows of the user's own scrollback on the normal screen).
+
+**Which runs are native now.** Everything slice 1 answers, and a run (`vis run <target>`, no flag) on a terminal that executes tasks:
+
+- one or more tasks miss; the others hit, and a hit holds no outputs to restore (an entry with outputs is Node's, as beside a miss on a
+  plain run). Hits are replayed as they start, and a task that starts after the first batch is keyed and looked up again, as Node does;
+- the projects depend on none of the others, the task ids are in collation order along the project order (the rows are listed by id),
+  `--parallel` and `--no-cache` are not given (both stay Node's);
+- the config is a literal whose keys are inert for a run, plus at most `tui.autoExit` and `run.quietOnSuccess` (section 8; a run of
+  hits only, with either key, is Node's);
+- the screen holds the layout for the worst case of the run (`fits_run`): the title with a ten-character duration, every task a row beside the
+  slots' panel, the filter bar and the widest footer, and the exit summary's widest line.
+
+Everything else on a terminal still goes to Node **before the terminal is touched and before a task starts** (the service registry and the cache
+directory are made first, as Node makes them on every run): tasks that depend on each other, a flag, outputs to restore, a computed config,
+another `tui` or `run` key, a layout the view does not draw. The reason is in the decline log.
+
+**What the view does.** The title says `Running ...` until every task has a result and `Completed ... (<time>)` after; each row is pending (`·`
+bold gray, `…` and `…`), running (a spinner frame every 100 ms in bold white, `…`, the time since it started as of the last 100 ms tick), a
+success or a failure (`—`, the duration) or a hit (`Local`); the border is white while the run goes and red or green once it is over; the
+panel of the running slots (a rule, the running tasks, `Waiting for task...` for a slot nothing fills) shows while more than one slot's worth of
+work is left; the selection jumps to the first failed row when a task fails; the footer has the running hints while the run goes and the done
+hints after it (with `R RETRY` while the selected row failed), the summary `✓ n` (green), `✓ n` (dim, hits), `✗ n`, `◷ n`, `n total`, and it wraps
+its hints onto lines two rows apart when they do not fit beside the summary. `tui.autoExit` opens the quit dialog by itself after a clean run and
+counts down from its seconds (the dialog `q` opens counts from them too); `run.quietOnSuccess` does the same with three seconds and leaves the tasks'
+output out of the exit summary. The exit summary is Node's `printExitSummary`: the rows as they stood when the view closed (a row still going is `?
+[skipped]` in gray), the banner (`Successfully ran` while no task failed, even if rows are skipped; `Ran` with the failed tasks in row order otherwise), then
+each task's output, successes first.
+
+**What a task gets and leaves** (compared with a Node run in the same workspace, by a probe task that wrote its environment, directory, terminal size
+and open-file limit): the environment, directory, size and limit equal Node's (the differences are the ones of the harness, not of the pty layer: the
+variables the launcher sets, and `SHELL`, below). Each task is on a pty of the terminal's size with `TERM=xterm-256color` and `FORCE_COLOR=1`, through
+the runner Node uses; its output is played through a port of `TerminalBuffer` (`termbuf.rs`; 400 cases from Node's own class are in
+`tests/fixtures/terminal_buffer_corpus.json` and must come out equal). **No cache entry is written** (finding 10: tested by a second run that runs
+the tasks again and a cache directory with no entry), `.vis/last-summary.json` says `cacheable: false` for the tasks that ran and is written when the last
+task ends (before the view is left), `.vis/last-failures/<id>.json` is written as a failed task with output ends, and the exit status is **0** after `q`
+whatever failed (finding 14; the compare checks it).
+
+**Ctrl-C, `q q` and the countdown while tasks run** take one path (finding 24): the running tasks that have a process get SIGTERM, the summary
+prints, and the process goes on without a view: waiting tasks still start, and it ends, status 0, when none is left, after writing the summary. A
+SIGINT or SIGTERM sent then aborts the tasks that run (the runner's abort, SIGKILL after its 5 s; SIGINT reports them as success), starts none and
+writes no summary, as Node's runner does (source, not probed in Node). A signal sent to the process during the view stops every task group (above) and
+ends it with status 1 and nothing printed.
+
+**Restore and orphans, proved on a real pty** (`tests/screen_pty.rs`, `tests/run_view_pty.rs`): the terminal is as it was, the alternate screen left once and the
+cursor shown after a quit, Ctrl-C, `q q`, SIGINT, SIGTERM, SIGHUP, SIGQUIT, a panic, a resize, a task that writes `?1049h`, a clear, mouse and title
+sequences (none reaches the terminal; the exit summary shows their text), a task that prints 2.4 MB of lines and a 600 KB line (more makes a loaded machine slow: the debug build moves a megabyte or two a second through a pty), and a task that ends at the moment the view
+closes (eight delays between 0 and 0.4 s); and **no process of any task survives** any of them (every pid a task wrote down, and its background child, is
+gone; a task that ignores SIGTERM is killed, 1.5 s after it by the handler and by the runner's own abort in the tail; the example `tty_screen child` does the same
+for the module alone).
+
+**Accepted differences** (besides the envelope tail above): `r`, `R`, `Enter`, `Tab` and `i` are taken and do nothing yet (slices 4 and 6); the title and
+list wrap rules of 60 columns and the 11-character duration at 80 (a run of 10 to 59 seconds with a millisecond part: the done title wraps in Node, the
+check measures a ten-character one) are slice 5's, so a view that reaches them draws a clipped frame; a hit found only when a later task starts, whose entry
+holds outputs, is run where Node restores the outputs and replays it; Node's pty child has `SHELL` from the user database when the environment has none and
+the native child has none; a group still alive 1.5 s after SIGTERM is killed (Node leaves it); the `SweepOnSignal` handlers for SIGHUP and SIGQUIT in the
+tail kill the groups and die by the signal (Node dies by it and leaves them); `Closed` (the terminal is gone) stops the tasks and exits 1 where Node's
+fate is whatever its stdin does. The `Took` and the title's duration are measured from the start of the view's store, as Node does (finding 1).
+
+**Surprises worth knowing.**
+
+- The runs the twins replay need two variables the harness' fixed environment does not have: `VIS_VERSION` (the native task environment needs a version
+  to pass on) and, on macOS, `__CF_USER_TEXT_ENCODING=0x<uid in hex>:0x0:0x0`; both go through the `env` wrapper
+  (`tests/run_tui/README.md`). Without them the run is declined with `an environment the binary cannot hand a task the way Node does`.
+- The em dash in the cache column is laid out two cells wide and drawn in one (finding 26); a done row's `—` is one column left of a running row's `…`.
+- The flex `gap` of the hints applies to rows too (finding 27): the wrapped line of an 80-column footer is two blank rows below the first.
+- A scheduler that takes the messages after it starts the next batch waits a whole tick for a slot it could have used; the loop takes first, starts second.
+- A test workspace named like another test's wipes its directory: the new tests carry a `live-` tag.
+
+**Cost** (macOS arm64 release build of this change against the build of `origin/next` at `ad60caf8` in the same tree, built the same way): the
+binary grows by 115,952 bytes (15,690,368 to 15,806,320; no new dependency: the runner, `portable-pty` and `ratatui` were linked); `vis --version`
+takes 2.7 ± 0.2 ms against 2.6 ± 0.2 ms (`hyperfine -N`, 200 runs), noise. Linux, musl and Windows were not measured; `src/tty/` type-checks for
+`x86_64-pc-windows-gnu`, `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-gnu` (a scratch crate that includes it), `src/run/live/` is unix-only and the
+whole crate cannot be cross-checked here (it needs a C cross compiler for its dependencies): **unverified off macOS**.
+
 ### First slice that lands with a visible pty diff
 
 Slice 1, held to the `cached-view` scenario: a run whose tasks are all cache hits (a plain run fills the cache first, as in
@@ -748,6 +871,18 @@ Each was seen in the captures (the scenario and step are given) unless it says "
 22. **`Space` types a space into the filter bar and `Tab` types nothing**, and the text of one read (a paste) is typed whole.
 23. **Below the minimum size an open quit dialog neither counts down nor takes keys, and an open popup loses its scroll** (source: the app
     returns the notice before it builds the dialogs): `q` at 30x8 does nothing visible and the dialog appears, from 3, when the terminal grows.
+24. **Leaving the view with a task still going does not stop the run** (`ctrl-c-key-native`, probed): the running tasks get SIGTERM and the summary prints,
+    but the orchestrator carries on: tasks waiting for a slot start after the view is gone, the killed tasks end `143` (failures), `.vis/last-failures` and
+    `.vis/last-summary.json` are written at the end, and the process exits 0. A waiting task that blocks keeps the process alive for ever: the shell
+    does not come back after Ctrl-C. Native reproduces the observable behaviour (see "Slice 3"); the owner may want the first rather than the second fixed in Node.
+25. **In the list view the pty of the selected running task is resized** to `columns x (rows - 4)` whenever the selection, the pins or the terminal size
+    change (`vis-task-runner-app.tsx`: the effect that is meant for the output panel has no view-mode condition), so a task gets SIGWINCH from a keypress in the list.
+    Native does the same (`the_pty_of_the_selected_running_task...`).
+26. **The em dash is laid out two columns wide and drawn one**: in the cache column a finished row's `—` is one column left of a running row's `…`.
+27. **The footer's `gap={2}` is a row gap too**: a wrapped line of hints is two blank rows below the first, not directly under it.
+28. **A task that ran in the view says `cacheable: false` in the run summary** (finding 10's other half), and no self-modified-input check runs for it.
+29. **The pty child of Node has `SHELL`** from the user database when the environment has none (the runner's `portable-pty`); the same environment through a
+    native task has none. Real terminals set it, so only a bare environment sees it.
 
 ## 13. Binary and dependency implications
 
