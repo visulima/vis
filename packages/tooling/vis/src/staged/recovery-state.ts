@@ -1,8 +1,8 @@
-import { closeSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Backup } from "./git/stash";
-import { describeBackup } from "./git/stash";
+import { buildRunId, describeBackup } from "./git/stash";
 
 /**
  * The record of a run that has a backup: written before the run touches a file, removed when the backup is dropped.
@@ -63,12 +63,10 @@ const LISTED_PATHS = 10;
 export const recoveryStatePath = (gitDirectory: string, ref: string): string => join(gitDirectory, `${STATE_PREFIX}${ref.slice(ref.lastIndexOf("/") + 1)}${STATE_SUFFIX}`);
 
 /**
- * Writes the state atomically: a temporary file in the same directory, flushed, then renamed over the final name, so a
- * reader never sees half a file. `at` names the file when it is not the one the backup ref gives. Throws on any failure
- * and leaves no temporary file behind.
+ * Writes `content` to `path` atomically: a temporary file in the same directory, flushed, then renamed over the final
+ * name, so a reader never sees half a file. Throws on any failure and leaves no temporary file behind.
  */
-export const writeRecoveryState = (gitDirectory: string, state: RecoveryState, at?: string): string => {
-    const path = at ?? recoveryStatePath(gitDirectory, state.backupRef);
+const writeAtomically = (path: string, content: Buffer | string, beforeRename?: () => void): void => {
     const temporary = `${path}${TEMPORARY_SUFFIX}`;
 
     try {
@@ -77,18 +75,29 @@ export const writeRecoveryState = (gitDirectory: string, state: RecoveryState, a
 
         try {
             // Every byte: `writeSync` may write less than it is given.
-            writeFileSync(descriptor, `${JSON.stringify(state, undefined, 2)}\n`);
+            writeFileSync(descriptor, content);
             fsyncSync(descriptor);
         } finally {
             closeSync(descriptor);
         }
 
+        beforeRename?.();
         renameSync(temporary, path);
     } catch (error) {
         rmSync(temporary, { force: true });
 
         throw error;
     }
+};
+
+/**
+ * Writes the state atomically (see `writeAtomically`). `at` names the file when it is not the one the backup ref gives.
+ * Throws on any failure and leaves no temporary file behind.
+ */
+export const writeRecoveryState = (gitDirectory: string, state: RecoveryState, at?: string): string => {
+    const path = at ?? recoveryStatePath(gitDirectory, state.backupRef);
+
+    writeAtomically(path, `${JSON.stringify(state, undefined, 2)}\n`);
 
     return path;
 };
@@ -97,6 +106,79 @@ export const writeRecoveryState = (gitDirectory: string, state: RecoveryState, a
 export const removeRecoveryState = (path: string): void => {
     rmSync(path, { force: true });
 };
+
+/**
+ * The unstaged changes of a run that makes no backup (`--no-stash`, `--diff`), written before the run takes them out of
+ * the working tree: with no backup the hunks would exist only in memory, and a restore that fails (a conflict, a
+ * process that is interrupted) would lose them. The file is a patch, named like the state files (`vis-staged.state-&lt;id>.patch`,
+ * so it sits where they do and is found by the same look at the git directory) and written the same way. The run
+ * deletes it once the hunks are back in the files; a run that does not leave it, and the next run that holds the lock
+ * reports it. The native `vis staged` never hides a hunk without a backup, and hands a run to Node when this file is there.
+ */
+const PATCH_SUFFIX = ".patch";
+
+/** Writes `patch` to a new file of the git directory and returns its path. A file that is already there is never replaced. */
+export const writeHiddenPatch = (gitDirectory: string, patch: Buffer): string => {
+    const path = join(gitDirectory, `${STATE_PREFIX}${buildRunId()}${PATCH_SUFFIX}`);
+
+    writeAtomically(path, patch, () => {
+        if (existsSync(path)) {
+            throw new Error(`${path} exists already`);
+        }
+    });
+
+    return path;
+};
+
+/** Removes the file `writeHiddenPatch` made. A file that is already gone is fine. */
+export const removeHiddenPatch = (path: string): void => {
+    rmSync(path, { force: true });
+};
+
+/**
+ * The patch files of runs that did not put their hunks back, by name. Call it only while holding the run lock of the
+ * worktree, like `findLeftovers`: any file that is there then belongs to a run that is gone. Nothing is deleted but the
+ * half-written temporary files of such runs: the rename comes before the first hunk is taken out of a file.
+ */
+export const findHiddenPatches = (gitDirectory: string): string[] => {
+    const paths: string[] = [];
+
+    for (const name of [...readdirSync(gitDirectory)].sort()) {
+        if (!name.startsWith(STATE_PREFIX)) {
+            continue;
+        }
+
+        if (name.endsWith(`${PATCH_SUFFIX}${TEMPORARY_SUFFIX}`)) {
+            rmSync(join(gitDirectory, name), { force: true });
+        } else if (name.endsWith(PATCH_SUFFIX)) {
+            paths.push(join(gitDirectory, name));
+        }
+    }
+
+    return paths;
+};
+
+/** A path as a shell reads it back: plain when it is made of safe characters, else in single quotes. */
+export const shellQuote = (path: string): string => (/^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", String.raw`'\''`)}'`);
+
+/** The command that puts the hunks of a patch file back into the working tree. */
+export const applyHiddenPatchCommand = (workTree: string, path: string): string => `git -C ${shellQuote(workTree)} apply --whitespace=nowarn --recount ${shellQuote(path)}`;
+
+/** What to do when the command cannot put every hunk back: a task changed the same lines, or a file already has its hunks. */
+const applyAdvice = (workTree: string, path: string): string =>
+    "If git refuses a hunk because a task changed the same lines, add --reject to the command: it puts back what it can and writes the rest to a .rej file next to each file. "
+    + `If it refuses the whole patch because one file already has its hunks back, leave that file out with --exclude=<path>. The patch is at ${shellQuote(path)}; read it to put a hunk back by hand (${workTree}).`;
+
+/** What a run that could not put its hunks back tells the user: where they are, how to put them back, how to get rid of the file. */
+export const describeKeptPatch = (workTree: string, path: string): string =>
+    `The unstaged changes it took out of the working tree are kept in ${path}. Put them back with: ${applyHiddenPatchCommand(workTree, path)} `
+    + `${applyAdvice(workTree, path)} Delete the file with: rm ${shellQuote(path)}`;
+
+/** The report of a patch file a run left, which this run did not touch. */
+export const describeHiddenPatch = (workTree: string, path: string): string =>
+    `A previous \`vis staged\` run in this worktree made no backup (--no-stash or --diff), took the unstaged changes out of your files and did not put them back. They are kept in ${path}. `
+    + `If they are not in your files, put them back with: ${applyHiddenPatchCommand(workTree, path)} ${applyAdvice(workTree, path)} `
+    + `This run left the file as it is. Delete it once they are back, or when you do not need them, with: rm ${shellQuote(path)}`;
 
 export interface Leftover {
     readonly path: string;
@@ -233,9 +315,6 @@ export const findLeftovers = (gitDirectory: string): Leftover[] => {
 
     return [...leftovers.filter((leftover) => leftover.state !== undefined).toSorted((a, b) => started(b) - started(a) || (a.path < b.path ? 1 : a.path > b.path ? -1 : 0)), ...leftovers.filter((leftover) => leftover.state === undefined)];
 };
-
-/** A path as a shell reads it back: plain when it is made of safe characters, else in single quotes. */
-const shellQuote = (path: string): string => (/^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", String.raw`'\''`)}'`);
 
 const listPaths = (paths: ReadonlyArray<string>): string => {
     const shown = paths.slice(0, LISTED_PATHS).join(", ");

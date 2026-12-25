@@ -21,7 +21,7 @@ const STASH_MESSAGE_PREFIX = "vis_staged_automatic_backup";
 /** The namespace of the backup refs. `refs/worktree/` is per worktree: no other checkout sees it and `git stash list` never lists it. */
 const BACKUP_REF_PREFIX = "refs/worktree/vis-staged";
 
-const buildRunId = (): string => `${process.pid}-${Date.now()}-${randomBytes(3).toString("hex")}`;
+export const buildRunId = (): string => `${process.pid}-${Date.now()}-${randomBytes(3).toString("hex")}`;
 
 const buildMessage = (): string => `${STASH_MESSAGE_PREFIX}-${buildRunId()}`;
 

@@ -5,7 +5,7 @@ import { join, relative as relativePath } from "@visulima/path";
 
 import { GitError, RestoreOriginalStateError } from "../errors";
 import type { RecoveryState } from "../recovery-state";
-import { removeRecoveryState, STATE_VERSION, writeRecoveryState } from "../recovery-state";
+import { describeKeptPatch, removeHiddenPatch, removeRecoveryState, shellQuote, STATE_VERSION, writeHiddenPatch, writeRecoveryState } from "../recovery-state";
 import type { RunOptions } from "../types";
 import {
     capturePatch,
@@ -23,7 +23,7 @@ import {
     splitPatchByFile,
     updateIndexAgain,
 } from "./diff";
-import { assertGitVersion, getGitDirectory, getWorkTree, git, headTreeSha, isGitRepo, writeIndexTree } from "./exec";
+import { assertGitVersion, getGitDirectory, getWorkTree, git, gitBytes, headTreeSha, isGitRepo, writeIndexTree } from "./exec";
 import type { Backup } from "./stash";
 import { applyBackup, createBackup, createHideAllStash, describeBackup, dropBackup, popHideAllStash, readBackupTrees, snapshotTrees, withPrivateIndex } from "./stash";
 
@@ -35,6 +35,13 @@ const MID_OPERATION_FILES = ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "CHERRY_PI
 
 /** The lines of context around each hunk of the patch that places the hidden hunks by content. */
 const EXACT_PATCH_CONTEXT = 3;
+
+/** The unstaged hunks of one hidden file, without context lines and with it (see `GitWorkflow.hiddenParts`). */
+interface HiddenPart {
+    readonly exact: Buffer;
+    readonly numbered: Buffer;
+    readonly path: string;
+}
 
 interface MergeFile {
     readonly body: Buffer | null;
@@ -84,6 +91,9 @@ export class GitWorkflow {
     /** Writes the recovery state; replaceable for tests. */
     public writeRecoveryState: (gitDirectory: string, state: RecoveryState) => string = writeRecoveryState;
 
+    /** Writes the patch of the hidden hunks when there is no backup to hold them; replaceable for tests. */
+    public writeHiddenPatch: (gitDirectory: string, patch: Buffer) => string = writeHiddenPatch;
+
     /** A line to show once the cleanup is done, when the state file could not be removed with the backup. */
     public cleanupWarning: string | undefined;
 
@@ -97,6 +107,13 @@ export class GitWorkflow {
 
     /** True once `applyModifications()` has refreshed the index after the tasks: from then on the tree differs from the backup on purpose. */
     private modificationsApplied = false;
+
+    /**
+     * The file that holds the hidden hunks of a run without a backup, from before they are taken out of the working tree
+     * until they are back. It is the only copy of them outside the files themselves, so it is deleted only after a restore
+     * that git reported as done, and kept (and named in the error) when the restore fails.
+     */
+    private hiddenPatchPath: string | null = null;
 
     /** What the state file holds, kept to rewrite it when a task group is added. */
     private recorded: RecoveryState | null = null;
@@ -123,6 +140,9 @@ export class GitWorkflow {
 
     /** The files `hideUnstagedChanges()` took the hunks out of. */
     private hiddenPaths: string[] = [];
+
+    /** Without a backup: the hunks of each hidden file on its own, to tell after a cut-off hide which files still hold theirs. */
+    private hiddenParts: HiddenPart[] = [];
 
     /**
      * The error of a restore that failed. The merge of a failed restore leaves conflict markers in the files, and a second
@@ -209,10 +229,10 @@ export class GitWorkflow {
             // The record follows the backup and comes before the first change: the intent-to-add removal, the hide and every task.
             await this.recordState();
         } else if (this.partiallyStaged.length > 0) {
-            // Without a backup, a failed re-apply of the captured patch leaves the user with no recovery route.
+            // Without a backup the hunks rest in a patch file of the git directory, from before they leave the files until they are back.
             this.warnings.push(
-                "Running with --no-stash on partially-staged files — unstaged deltas will be captured to a patch, "
-                + "but if re-applying the patch fails after tasks run the changes cannot be recovered.",
+                "Running with --no-stash on partially-staged files — unstaged changes are written to a patch file in the git directory before they are taken out of the working tree, "
+                + "and kept there (the error names it) if putting them back after the tasks fails.",
             );
         }
 
@@ -316,13 +336,28 @@ export class GitWorkflow {
         // file has its hunks when its patch can be taken out again: the context lines make the check one of content, where a
         // hunk of removed lines alone would be taken out of any file. It is made file by file, so that a file that still
         // needs its hunks does not hide that the others have them.
-        if (this.rollbackStarted || this.hideInFlight) {
+        if (this.backup === null && this.hideInFlight && this.hiddenParts.length > 0) {
+            // With no backup the patch file is the only other copy of the hunks, and it is deleted once they are back: a guess that
+            // they are back (a patch of lines identical to others can be taken out of a file that never had it) would lose them.
+            // Nothing has run yet, so a file holds its hunks when git still sees them as the difference to the index, and has
+            // them hidden when it sees none; anything else is not a state this can vouch for.
+            const stillHidden = await this.hiddenPartsStillHidden();
+
+            if (stillHidden.length === 0) {
+                this.settleHidden();
+
+                return;
+            }
+
+            patch = Buffer.concat(stillHidden.map((part) => part.numbered));
+            exactPatch = Buffer.concat(stillHidden.map((part) => part.exact));
+        } else if (this.rollbackStarted || this.hideInFlight) {
             const numbered = splitPatchByFile(patch);
             const exactParts = exactPatch === null ? [] : splitPatchByFile(exactPatch);
             const wanted: number[] = [];
 
             for (const [index, part] of exactParts.entries()) {
-                const alreadyThere = await git([...anchoredArguments, "--reverse", "--check"], { cwd: this.workTree, input: part, lenient: true });
+                const alreadyThere = await gitBytes([...anchoredArguments, "--reverse", "--check"], { cwd: this.workTree, input: part, lenient: true });
 
                 if (alreadyThere.exitCode !== 0) {
                     wanted.push(index);
@@ -330,8 +365,7 @@ export class GitWorkflow {
             }
 
             if (wanted.length === 0 && exactParts.length > 0) {
-                this.patch = null;
-                this.exactPatch = null;
+                this.settleHidden();
 
                 return;
             }
@@ -351,10 +385,9 @@ export class GitWorkflow {
         let firstError: string | undefined;
 
         try {
-            await git(numberArguments, { cwd: this.workTree, input: byNumber ? patch : exact });
+            await gitBytes(numberArguments, { cwd: this.workTree, input: byNumber ? patch : exact });
 
-            this.patch = null;
-            this.exactPatch = null;
+            this.settleHidden();
 
             return;
         } catch (error) {
@@ -366,8 +399,13 @@ export class GitWorkflow {
         } catch (error) {
             const detail = error instanceof GitError && error.stderr ? error.stderr : String(error);
 
+            // With a backup the hunks are in it; without one they are in the patch file `hideUnstagedChanges()` wrote, which stays.
+            const kept = this.backup === null
+                ? this.hiddenPatchPath === null ? "" : describeKeptPatch(this.workTree, this.hiddenPatchPath)
+                : `Original changes remain in the backup. ${describeBackup(this.backup)}`;
+
             this.restoreFailure = new RestoreOriginalStateError(
-                `Failed to re-apply unstaged changes after running tasks. Original changes remain in the backup. ${this.backup === null ? "" : describeBackup(this.backup)}\n`
+                `Failed to re-apply unstaged changes after running tasks. ${kept}\n`
                 + `First attempt: ${firstError ?? "(no stderr)"}\nSecond attempt: ${detail}`,
                 { cause: error as Error },
             );
@@ -375,8 +413,7 @@ export class GitWorkflow {
             throw this.restoreFailure;
         }
 
-        this.patch = null;
-        this.exactPatch = null;
+        this.settleHidden();
     }
 
     /**
@@ -565,6 +602,38 @@ export class GitWorkflow {
         }
     }
 
+    /**
+     * After a hide that failed, without a backup: the files whose hunks are still hidden, found by looking at each file's difference
+     * to the index. An empty difference is a file that was taken out; the difference the hide captured, byte for byte, is a file that
+     * still holds its hunks (and needs nothing); any other difference is a file this cannot vouch for, and the restore fails with the
+     * patch file kept.
+     */
+    private async hiddenPartsStillHidden(): Promise<HiddenPart[]> {
+        const hidden: HiddenPart[] = [];
+
+        try {
+            for (const part of this.hiddenParts) {
+                const now = await capturePatch([part.path], { context: EXACT_PATCH_CONTEXT, cwd: this.workTree });
+
+                if (now === null) {
+                    hidden.push(part);
+                } else if (!now.equals(part.exact)) {
+                    throw new Error(`${part.path} is neither as the hide found it nor as it left it`);
+                }
+            }
+        } catch (error) {
+            this.restoreFailure = new RestoreOriginalStateError(
+                `Cannot tell which unstaged changes are back in your files after the step that sets them aside failed (${error instanceof Error ? error.message : String(error)}). ${
+                    this.hiddenPatchPath === null ? "" : describeKeptPatch(this.workTree, this.hiddenPatchPath)}`,
+                { cause: error as Error },
+            );
+
+            throw this.restoreFailure;
+        }
+
+        return hidden;
+    }
+
     /** True when no task added or removed a line of a hidden file, so a line number from before the tasks still names the same place. */
     private async tasksKeptLineNumbering(): Promise<boolean> {
         // The tree of the index is written once the preparation is done: without it no task has run.
@@ -611,7 +680,7 @@ export class GitWorkflow {
                     });
                 }
 
-                await git([...applyArguments, "--3way"], { cwd: this.workTree, env, input: patch });
+                await gitBytes([...applyArguments, "--3way"], { cwd: this.workTree, env, input: patch });
             });
         } catch (error) {
             for (const [target, body] of before) {
@@ -640,6 +709,30 @@ export class GitWorkflow {
                 + `Put the entry back with: git stash apply ${this.hideAllStashSha}`,
                 { cause: error as Error },
             );
+        }
+    }
+
+    /**
+     * The hidden hunks are back in the files: forget them, and delete the patch file that held them when there was no backup.
+     * A file that cannot be deleted is one warning; it stays, and the next run reports it.
+     */
+    private settleHidden(): void {
+        this.patch = null;
+        this.exactPatch = null;
+
+        const path = this.hiddenPatchPath;
+
+        if (path === null) {
+            return;
+        }
+
+        this.hiddenPatchPath = null;
+
+        try {
+            removeHiddenPatch(path);
+        } catch (error) {
+            this.cleanupWarning = `The unstaged changes are back in your files, but ${path} that held them could not be deleted (${error instanceof Error ? error.message : String(error)}); `
+                + `the next run will report it. Do not apply it: delete it with: rm ${shellQuote(path)}`;
         }
     }
 
@@ -711,6 +804,34 @@ export class GitWorkflow {
         }
 
         const exactPatch = await capturePatch(candidatesRelative, { context: EXACT_PATCH_CONTEXT, cwd: this.workTree });
+
+        // A run with a backup has the hunks in it. A run without one (`--no-stash`, `--diff`) would hold them only in memory,
+        // and a restore that fails, or a process that is cut off, would lose them: they are written to the git directory
+        // first, and when that cannot be done nothing is taken out of the files.
+        if (this.backup === null) {
+            if (exactPatch === null) {
+                throw new GitError("Cannot keep the unstaged changes safe before setting them aside, so nothing was changed.");
+            }
+
+            const parts: HiddenPart[] = [];
+
+            for (const path of candidatesRelative) {
+                const numbered = await capturePatch([path], { cwd: this.workTree });
+                const exact = await capturePatch([path], { context: EXACT_PATCH_CONTEXT, cwd: this.workTree });
+
+                if (numbered !== null && exact !== null) {
+                    parts.push({ exact, numbered, path });
+                }
+            }
+
+            this.hiddenParts = parts;
+
+            try {
+                this.hiddenPatchPath = this.writeHiddenPatch(this.gitDir, exactPatch);
+            } catch (error) {
+                throw new GitError(`Cannot write the unstaged changes to ${this.gitDir} before setting them aside, so nothing was changed (${error instanceof Error ? error.message : String(error)}).`, undefined, { cause: error as Error });
+            }
+        }
 
         // Only the checkout changes the files: a failure before it leaves nothing to put back.
         this.patch = patch;

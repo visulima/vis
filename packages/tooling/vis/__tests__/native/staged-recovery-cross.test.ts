@@ -339,6 +339,41 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         expect(Harness.normalize(node.stderr, root)).toContain(report);
     });
 
+    it.each([
+        ["a run on the index", ["--quiet"]],
+        ["a run on a range", ARGS],
+    ])("a patch file left by a Node run without a backup goes to Node untouched, and Node reports it and keeps it: %s", async (_name, args) => {
+        expect.hasAssertions();
+
+        const root = repository(true);
+        // A run without a backup (`--no-stash`) that hid the unstaged hunk and died before it put the hunk back.
+        const workflow = new GitWorkflow({ cwd: root, hidePartiallyStaged: true, stash: false });
+
+        await workflow.prepare();
+
+        const [name, ...others] = stateNames(root);
+        const patch = join(root, ".git", name ?? "");
+        const kept = readFileSync(patch);
+
+        expect(others).toStrictEqual([]);
+        expect(name).toMatch(/\.patch$/);
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("a\nb\n");
+
+        const before = view(root, { status: null, stderr: "", stdout: "" });
+        const declined = harness.runNative(args, root, PINNED);
+
+        expect(declined.status, `stdout: ${declined.stdout}`).toBe(70);
+        expect(view(root, { status: null, stderr: "", stdout: "" }), "the binary declined before it wrote anything").toStrictEqual(before);
+
+        const node = harness.runNode(args, root, PINNED);
+
+        expect(node.status).toBe(0);
+        expect(node.stderr).toContain(patch);
+        expect(node.stderr).toContain("did not put them back");
+        expect(readFileSync(patch).equals(kept), "the file is neither overwritten nor deleted").toBe(true);
+        expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("a\nb\n");
+    });
+
     it("a leftover with a task of its run still alive goes to Node too when it could restore something: the task may be gone by the time the binary got to it", async () => {
         expect.hasAssertions();
 

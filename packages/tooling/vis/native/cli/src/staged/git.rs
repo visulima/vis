@@ -781,6 +781,7 @@ pub(super) fn capture_patch(git: &Git, paths: &[String], context: usize) -> Resu
             unified.as_str(),
             "--no-color",
             "--no-ext-diff",
+            "--no-textconv",
             "--src-prefix=a/",
             "--dst-prefix=b/",
             "--patch",

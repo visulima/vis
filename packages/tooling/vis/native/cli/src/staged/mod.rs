@@ -44,6 +44,11 @@
 //! goes to Node untouched, as the binary reads the repository before it recovers anything, and the hunks would leave
 //! a partially staged file whose shape it has not looked at.
 //!
+//! A run without a backup (`--no-stash`, `--diff`) that hides a hunk keeps it in a patch file of the git directory until
+//! the hunk is back in its file, which only Node does: this path never hides a hunk without a backup (the run goes to
+//! Node, see above), so it has no such window of its own. A run that finds a patch file like that in the git directory
+//! while it holds the lock goes to Node untouched, which reports the file ([`state::has_hidden_patch`]).
+//!
 //! A SIGINT, SIGTERM or SIGHUP cancels the run as it does in Node ([`cancel`]): the warning line, the signal sent to the
 //! whole process group of every task, then the usual failure path (the rollback of `--revert`, the cleanup and the
 //! hint about the backup) once the groups are gone, and exit status 1. A second signal ends every group with SIGKILL
@@ -290,6 +295,12 @@ fn prepare(args: &[String], why: &mut Handover) -> Option<Plan> {
         }
         run_lock::Attempt::Unsupported(reason) => (None, Some(run_lock::unsupported_warning(&lock_path, &reason))),
     };
+
+    // A patch file of unstaged changes that a run without a backup did not put back is reported by every run that holds the
+    // lock, and the binary does not know how: Node answers, before anything has changed.
+    if lock.is_some() && state::has_hidden_patch(&git_directory) {
+        return None;
+    }
 
     // No commit yet: `git stash create` and `git diff HEAD` fail.
     if git.run(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], None)?.code != 0 {

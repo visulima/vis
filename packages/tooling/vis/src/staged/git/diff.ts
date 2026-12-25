@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import { isAbsolute, join, relative as relativePath, resolve } from "@visulima/path";
 
-import { getWorkTree, git } from "./exec";
+import { getWorkTree, git, gitBytes } from "./exec";
 
 const DEFAULT_DIFF_FILTER = "ACMR";
 
@@ -209,17 +209,20 @@ export const capturePatch = async (paths: ReadonlyArray<string>, options: { read
         return null;
     }
 
-    const fragments: string[] = [];
+    const fragments: Buffer[] = [];
 
     for (let start = 0; start < paths.length; start += PATH_BATCH_SIZE) {
         const batch = paths.slice(start, start + PATH_BATCH_SIZE);
-        const { stdout } = await git(
+        // Bytes, and no textconv: the patch is the copy of what the user wrote, and a file in another encoding does not survive a
+        // trip through a string, nor does the converted text a textconv driver shows in place of the file.
+        const { stdout } = await gitBytes(
             [
                 "diff",
                 "--binary",
                 `--unified=${String(options.context ?? 0)}`,
                 "--no-color",
                 "--no-ext-diff",
+                "--no-textconv",
                 "--src-prefix=a/",
                 "--dst-prefix=b/",
                 "--patch",
@@ -239,10 +242,9 @@ export const capturePatch = async (paths: ReadonlyArray<string>, options: { read
         return null;
     }
 
-    const combined = fragments.join("");
-    const normalized = combined.endsWith("\n") ? combined : `${combined}\n`;
+    const combined = Buffer.concat(fragments);
 
-    return Buffer.from(normalized, "utf8");
+    return combined.at(-1) === 0x0A ? combined : Buffer.concat([combined, Buffer.from("\n")]);
 };
 
 /** The patch of each file in a patch made of several: every fragment starts with its own `diff --git` header. */

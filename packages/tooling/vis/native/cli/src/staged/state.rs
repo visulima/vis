@@ -22,6 +22,8 @@ pub(super) const VERSION: i64 = 1;
 const PREFIX: &str = "vis-staged.state-";
 const SUFFIX: &str = ".json";
 const TEMPORARY_SUFFIX: &str = ".tmp";
+/// The suffix of the patch file a Node run without a backup writes before it hides a hunk (`src/staged/recovery-state.ts`).
+const PATCH_SUFFIX: &str = ".patch";
 
 /// How many paths a report names before it says how many more there are.
 const LISTED_PATHS: usize = 10;
@@ -237,6 +239,19 @@ pub(super) fn find_leftovers(git_directory: &Path) -> std::io::Result<Vec<Leftov
     });
 
     Ok(leftovers)
+}
+
+/// Whether the git directory holds a patch file of unstaged changes that a run without a backup (`--no-stash`, `--diff`:
+/// Node's, because this path never hides a hunk without a backup) did not put back, or the half-written file of one. Such a
+/// file is reported by every run that holds the lock and is never touched by this one, so a run that finds one goes to
+/// Node, which reports it (and sweeps the half-written file) before it changes anything.
+pub(super) fn has_hidden_patch(git_directory: &Path) -> bool {
+    fs::read_dir(git_directory).is_ok_and(|entries| {
+        entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok()).any(|name| {
+            name.starts_with(PREFIX)
+                && (name.ends_with(PATCH_SUFFIX) || name.ends_with(&format!("{PATCH_SUFFIX}{TEMPORARY_SUFFIX}")))
+        })
+    })
 }
 
 /// A path as a shell reads it back: plain when it is made of safe characters, else in single quotes.
@@ -639,6 +654,30 @@ mod tests {
         assert_eq!(found[1].content, Content::Corrupt);
         assert!(!git_directory.join("vis-staged.state-1-1-aaaaaa.json.tmp").exists());
         assert!(git_directory.join("vis-staged.state-1-1-aaaaaa.json").exists(), "a corrupt state is never deleted");
+
+        let _ = fs::remove_dir_all(&git_directory);
+    }
+
+    #[test]
+    fn a_patch_file_of_a_run_without_a_backup_is_told_from_every_other_file() {
+        let git_directory = directory("patch");
+
+        write(&git_directory, &sample()).unwrap();
+        fs::write(git_directory.join("vis-staged.lock"), "").unwrap();
+        fs::write(git_directory.join("a.patch"), "").unwrap();
+        assert!(
+            !has_hidden_patch(&git_directory),
+            "a state, the lock and a patch that is not ours are no leftover patch"
+        );
+
+        fs::write(git_directory.join("vis-staged.state-1-1-aaaaaa.patch.tmp"), "").unwrap();
+        assert!(has_hidden_patch(&git_directory));
+        fs::remove_file(git_directory.join("vis-staged.state-1-1-aaaaaa.patch.tmp")).unwrap();
+
+        fs::write(git_directory.join("vis-staged.state-1-1-aaaaaa.patch"), "").unwrap();
+        assert!(has_hidden_patch(&git_directory));
+        assert!(!has_hidden_patch(&git_directory.join("missing")));
+        assert_eq!(find_leftovers(&git_directory).unwrap().len(), 1, "the state is found, the patch is not one");
 
         let _ = fs::remove_dir_all(&git_directory);
     }

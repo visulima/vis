@@ -1624,10 +1624,10 @@ describe("runStaged — integration", () => {
         expect(sh(["status", "--porcelain=v1"], root)).toBe("MM a.txt");
         expect(backupRefs(root)).toBe("");
     });
-    it("fails the run and keeps the backup when the hidden edit cannot be put back after an early return", async () => {
-        expect.assertions(4);
+    it("puts the hidden edit of a file in another encoding back byte for byte after an early return, and drops the backup", async () => {
+        expect.assertions(3);
 
-        // A file in another encoding: git hands the patch over as text, and the bytes of the edit do not survive the trip.
+        // A file in another encoding: the patch is handed over as bytes, so the edit survives the trip.
         const edit = Buffer.from("edit \u00FC\n", "latin1");
 
         writeFileSync(join(root, "a.txt"), Buffer.from("base \u00FC\n", "latin1"));
@@ -1638,13 +1638,9 @@ describe("runStaged — integration", () => {
         writeFileSync(join(root, "a.txt"), edit);
 
         const result = await runStaged({ config: { "*.nomatch": { task: () => {}, title: "noop" } }, cwd: root, stash: true });
-        const [reference] = backupRefs(root).split("\n");
-        const backedUp = execFileSync("git", ["cat-file", "blob", `${reference ?? ""}:a.txt`], { cwd: root });
 
-        expect(result.success).toBe(false);
-        expect(reference).toMatch(/^refs\/worktree\/vis-staged\//);
-        // The edit is in the backup, byte for byte, and the run did not drop it.
-        expect(backedUp.equals(edit)).toBe(true);
-        expect(readFileSync(join(root, "a.txt")).equals(edit)).toBe(false);
+        expect(result.success).toBe(true);
+        expect(readFileSync(join(root, "a.txt")).equals(edit)).toBe(true);
+        expect(backupRefs(root)).toBe("");
     });
 });

@@ -9,7 +9,7 @@ import { mergeIncomingNotice } from "./git/diff";
 import { findGitDirectory, getWorkTree } from "./git/exec";
 import { applyIgnore } from "./match";
 import { livingGroups, recoverLeftover } from "./recover";
-import { describeLeftover, findLeftovers } from "./recovery-state";
+import { describeHiddenPatch, describeLeftover, findHiddenPatches, findLeftovers } from "./recovery-state";
 import { pickRenderer } from "./renderer";
 import type { RunLock } from "./run-lock";
 import { acquireRunLock } from "./run-lock";
@@ -100,6 +100,17 @@ const recoverLeftovers = async (cwd: string, gitDirectory: string, renderer: Ren
         for (const path of leftover.state.hiddenPaths) {
             claimed.add(path);
         }
+    }
+
+    // A run without a backup (`--no-stash`, `--diff`) that did not put its hunks back left them in a patch file. It is
+    // reported, every run, until the user deletes it: it is never put back from here, overwritten or deleted. Edits of the
+    // user are missing from their files, so it is an error line, which a `--quiet` run (a commit hook) prints too.
+    try {
+        for (const path of findHiddenPatches(gitDirectory)) {
+            renderer.error({ message: describeHiddenPatch(workTree, path) });
+        }
+    } catch (error) {
+        renderer.warn({ message: `Cannot look for patch files of unstaged changes in ${gitDirectory} (${error instanceof Error ? error.message : String(error)}).` });
     }
 };
 
@@ -356,6 +367,10 @@ export const runStaged = async (options: RunOptions = {}): Promise<RunResult> =>
             // `prepare()` threw: no cleanup runs, but what it had already hidden is put back, and a backup it wrote is still there.
             for (const message of await workflow.rescueAfterFailedPrepare()) {
                 renderer.error({ message });
+            }
+
+            if (workflow.cleanupWarning !== undefined) {
+                renderer.warn({ message: workflow.cleanupWarning });
             }
 
             const hint = workflow.recoveryHint();
