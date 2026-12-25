@@ -703,10 +703,21 @@ export class GitWorkflow {
         } catch (error) {
             this.hideAllPopFailed = true;
 
+            const reason = error instanceof Error ? error.message : String(error);
+            const sha = this.hideAllStashSha;
+
+            // `--revert` restores the tracked files and the index from the backup, which holds the unstaged changes the stash
+            // holds too: the stash no longer applies on top of them, and applying it by hand would fail the same way.
             throw new RestoreOriginalStateError(
-                `Could not put back the unstaged changes and untracked files that --hide-all set aside: ${error instanceof Error ? error.message : String(error)}\n`
-                + `They are still in the stash entry ${this.hideAllStashSha} (see git stash list). The working tree and the index are as the tasks left them. `
-                + `Put the entry back with: git stash apply ${this.hideAllStashSha}`,
+                this.revertApplied
+                    ? `The stash entry ${sha} that --hide-all made was not applied: ${reason}\n`
+                    + `--revert had already put your tracked files and the index back from the backup, and the entry does not apply on top of them. The entry is kept, not dropped (see git stash list): `
+                    + `it holds the same unstaged changes and the untracked files that were set aside. Check git status for your untracked files; `
+                    + `if one is missing, list them with: git ls-tree -r --name-only ${sha}^3 and restore one with: git restore --source=${sha}^3 --worktree -- <path>. `
+                    + "Drop the entry with git stash drop stash@{n} once you have everything."
+                    : `Could not put back the unstaged changes and untracked files that --hide-all set aside: ${reason}\n`
+                        + `They are still in the stash entry ${sha} (see git stash list). The working tree and the index are as the tasks left them. `
+                        + `Put the entry back with: git stash apply ${sha}`,
                 { cause: error as Error },
             );
         }
