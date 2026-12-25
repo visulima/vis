@@ -362,3 +362,19 @@ write(
     pre=[{"argv": ["run", "build"]}],
     sizes=["80x24", "120x40"],
 )
+
+write(
+    "cached-view-sizes",
+    "`cached-view` at sizes that decide the layout rules the native view holds to: odd sizes (the dialog's half rounds up), the narrowest width at which the title stays on one row, the shortest height that holds the dialog, and a wide terminal with 100 or more columns.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        *QUIT,
+    ],
+    argv=["run", "build"],
+    static_config='export default { defaultBase: "main" };\n',
+    installed=True,
+    independent=True,
+    plans=GATED,
+    pre=[{"argv": ["run", "build"]}],
+    sizes=["79x24", "81x25", "101x23", "80x12"],
+)
