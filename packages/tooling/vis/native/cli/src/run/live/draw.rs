@@ -20,12 +20,17 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
+use super::outpanel;
+use super::pane::{Focus, View};
+use super::rich;
 use super::state::{Phase, State};
 use crate::run::duration::format_ms;
 
 /// The smallest terminal the view draws (`MIN_VIEWPORT_WIDTH`, `MIN_VIEWPORT_HEIGHT` of the Node app).
 pub(super) const MIN_COLUMNS: u16 = 40;
 pub(super) const MIN_ROWS: u16 = 10;
+/// The split view's panels go side by side from this many columns (below it Node stacks them: a later slice).
+pub(super) const SPLIT_MIN_COLUMNS: u16 = 100;
 
 /// The fewest rows the view starts on: the help popup then has three rows of text (at two Node's scrolling shows other
 /// rows than the top ones, which is not reproduced), and the quit dialog its nine.
@@ -76,6 +81,46 @@ const RETRY_HINTS: [Hint; 7] = [
     ("F", "FILTER", 1),
     ("\u{23ce}", "OUTPUT", 1),
 ];
+/// The hints of the split view while the list has the focus, of its output panel, and of the fullscreen panel, as the widest
+/// of each (a task that runs shows `i INPUT`).
+const SPLIT_LIST_HINTS: [Hint; 7] = [
+    ("q", "QUIT", 1),
+    ("?", "HELP", 1),
+    ("\u{2191}\u{2193}", "NAV", 3),
+    ("/", "FILTER", 1),
+    ("F", "STATUS", 1),
+    ("\u{23ce}", "FULLSCREEN", 1),
+    ("Tab", "PANEL", 1),
+];
+const SPLIT_OUTPUT_HINTS: [Hint; 7] = [
+    ("q", "QUIT", 1),
+    ("Esc", "BACK", 1),
+    ("\u{2191}\u{2193}", "SCROLL", 3),
+    ("i", "INPUT", 1),
+    ("\u{23ce}", "FULLSCREEN", 1),
+    ("Tab", "PANEL", 1),
+    ("?", "HELP", 1),
+];
+const FULLSCREEN_HINTS: [Hint; 5] =
+    [("Esc", "BACK", 1), ("\u{2191}\u{2193}", "SCROLL", 3), ("^u ^d", "PAGE", 1), ("i", "INPUT", 1), ("q", "QUIT", 1)];
+/// The hints of a finished run in the split view (`FULLSCREEN` where the list view says `OUTPUT`), with and without `R RETRY`.
+const DONE_SPLIT_HINTS: [Hint; 6] = [
+    ("q", "QUIT", 1),
+    ("r", "RERUN", 1),
+    ("?", "HELP", 1),
+    ("\u{2191}\u{2193}", "NAV", 3),
+    ("F", "FILTER", 1),
+    ("\u{23ce}", "FULLSCREEN", 1),
+];
+const RETRY_SPLIT_HINTS: [Hint; 7] = [
+    ("q", "QUIT", 1),
+    ("r", "RERUN", 1),
+    ("R", "RETRY", 1),
+    ("?", "HELP", 1),
+    ("\u{2191}\u{2193}", "NAV", 3),
+    ("F", "FILTER", 1),
+    ("\u{23ce}", "FULLSCREEN", 1),
+];
 /// The columns between two hints.
 const HINT_GAP: usize = 2;
 /// The widest label the status summary can add (`[running]`) and the space before it.
@@ -87,11 +132,11 @@ pub(super) const SPINNER: [&str; 10] = [
 ];
 
 /// How many terminal cells a text takes (ratatui's width: ambiguous characters count as one, as in Node's view).
-fn cell_width(text: &str) -> u16 {
+pub(super) fn cell_width(text: &str) -> u16 {
     u16::try_from(Span::raw(text).width()).unwrap_or(u16::MAX)
 }
 
-fn dim() -> Style {
+pub(super) fn dim() -> Style {
     Style::new().add_modifier(Modifier::DIM)
 }
 
@@ -153,19 +198,63 @@ fn hints_width(hints: &[Hint]) -> usize {
     hints.iter().map(hint_width).sum::<usize>() + HINT_GAP * (hints.len() - 1)
 }
 
-/// The hints the footer shows now: while the run goes, once it is done, and with `R RETRY` while the selected task failed.
+/// The hints the footer shows now (the order of the branches is Node's: fullscreen, a finished run, the split view's output
+/// panel, the rest): `R RETRY` while the selected task failed, `i INPUT` while the task of an output panel runs.
 fn hints_of(state: &State) -> Vec<Hint> {
-    if !state.done {
-        return RUNNING_HINTS.to_vec();
+    let running_output = state.output_row().is_some_and(|row| state.rows[row].phase == Phase::Running);
+    let enter = if state.view == View::List { "OUTPUT" } else { "FULLSCREEN" };
+
+    if state.view == View::Fullscreen {
+        let mut hints: Vec<Hint> = vec![("Esc", "BACK", 1), ("\u{2191}\u{2193}", "SCROLL", 3), ("^u ^d", "PAGE", 1)];
+
+        if running_output {
+            hints.push(("i", "INPUT", 1));
+        }
+
+        hints.push(("q", "QUIT", 1));
+
+        return hints;
     }
 
-    let selected = state.visible().get(state.selected).copied();
+    if state.done {
+        let selected = state.visible().get(state.selected).copied();
+        let mut hints: Vec<Hint> = vec![("q", "QUIT", 1), ("r", "RERUN", 1)];
 
-    if selected.is_some_and(|index| state.rows[index].phase == Phase::Failure) {
-        RETRY_HINTS.to_vec()
-    } else {
-        DONE_HINTS.to_vec()
+        if selected.is_some_and(|index| state.rows[index].phase == Phase::Failure) {
+            hints.push(("R", "RETRY", 1));
+        }
+
+        hints.extend([("?", "HELP", 1), ("\u{2191}\u{2193}", "NAV", 3), ("F", "FILTER", 1), ("\u{23ce}", enter, 1)]);
+
+        return hints;
     }
+
+    if state.view == View::Split && state.focus == Focus::Output {
+        let mut hints: Vec<Hint> = vec![("q", "QUIT", 1), ("Esc", "BACK", 1), ("\u{2191}\u{2193}", "SCROLL", 3)];
+
+        if running_output {
+            hints.push(("i", "INPUT", 1));
+        }
+
+        hints.extend([("\u{23ce}", "FULLSCREEN", 1), ("Tab", "PANEL", 1), ("?", "HELP", 1)]);
+
+        return hints;
+    }
+
+    let mut hints: Vec<Hint> = vec![
+        ("q", "QUIT", 1),
+        ("?", "HELP", 1),
+        ("\u{2191}\u{2193}", "NAV", 3),
+        ("/", "FILTER", 1),
+        ("F", "STATUS", 1),
+        ("\u{23ce}", enter, 1),
+    ];
+
+    if state.view == View::Split {
+        hints.push(("Tab", "PANEL", 1));
+    }
+
+    hints
 }
 
 /// The lines the hints are laid out on (as indices into `hints`): a flex row with a gap of 2 that wraps, in the room the
@@ -197,6 +286,44 @@ fn hint_lines(hints: &[Hint], summary: usize, columns: u16) -> Vec<Vec<usize>> {
 /// Whether the terminal is below what Node draws a list in: it shows only a notice.
 pub(super) fn is_too_small(columns: u16, rows: u16) -> bool {
     columns < MIN_COLUMNS || rows < MIN_ROWS
+}
+
+/// Whether the split view of this run fits a terminal of `columns` x `rows` the way the view draws it: side by side (from 100
+/// columns), and with a room for every task's row in the compact list under a header that wraps (its worst case: the widest
+/// title it will have, the slots' panel, the filter bar and the widest footer). The entry checks do not ask this: a run that
+/// does not fit it is drawn all the same, and `Enter` does nothing (the stacked layout and a scrolling list are later slices).
+pub(super) fn split_fits(state: &State, columns: u16, rows: u16) -> bool {
+    if columns < SPLIT_MIN_COLUMNS || is_too_small(columns, rows) {
+        return false;
+    }
+
+    let total = state.total();
+    let digits = total.to_string().len();
+    let counts = total.min(4);
+    let summary = counts * (2 + digits) + format!("{total} total").len() + "[running]".len() + (counts + 1);
+    let lines = [
+        &SPLIT_LIST_HINTS[..],
+        &SPLIT_OUTPUT_HINTS[..],
+        &FULLSCREEN_HINTS[..],
+        &DONE_SPLIT_HINTS[..],
+        &RETRY_SPLIT_HINTS[..],
+    ]
+    .iter()
+    .map(|hints| hint_lines(hints, summary, columns).len())
+    .max()
+    .unwrap_or(1);
+    let slots = state.settings.slots.min(total);
+    let parallel = if slots > 1 { slots + 3 } else { 0 };
+    // The panel's width with the output panel showing text (shrunk) and with its message (as wanted).
+    let wanted = (f32::from(columns) * 0.4).floor();
+    let shrunk = wanted + (-wanted / (wanted + f32::from(columns))) * wanted;
+    let header = [format!("Completed {} (xxxxxxxxxx)", state.description), format!("Running {}...", state.description)]
+        .iter()
+        .flat_map(|title| [wanted, shrunk].map(|panel| usize::from(compact_header(panel, title).1)))
+        .max()
+        .unwrap_or(1);
+
+    total + 2 + header + 2 + parallel + 2 + 1 + footer_height(lines) <= usize::from(rows)
 }
 
 /// Whether Node draws a finished, fully cached run on one screen of `columns` x `rows` the way [`render`] does, whatever
@@ -261,6 +388,51 @@ pub(super) fn fits_run(state: &State, columns: u16, rows: u16) -> bool {
         && longest_id + 4 + 31 <= usize::from(columns)
 }
 
+/// The width of the task list panel beside the output panel, before it is put on the cell grid: `floor(columns * 0.4)` wide,
+/// and shrunk in proportion to the output panel's basis when the two together are wider than the terminal. A panel that shows
+/// text has the terminal's width as its basis, and one more when it draws a scrollbar (measured: `docs/run-tui-rebuild.md`,
+/// section 3.2); the waiting message and the empty panel are as wide as their text, so nothing shrinks. In the single
+/// precision the layout engine computes in.
+fn list_basis(state: &State, columns: u16) -> f32 {
+    let wanted = (f32::from(columns) * 0.4).floor();
+    let bar = state.pane.as_ref().is_some_and(|pane| pane.has_bar());
+    let other = if state.panel_shows_text() { f32::from(columns) + f32::from(u8::from(bar)) } else { 36.0 };
+
+    if wanted + other <= f32::from(columns) {
+        wanted
+    } else {
+        wanted + ((f32::from(columns) - wanted - other) / (wanted + other)) * wanted
+    }
+}
+
+/// The width of the task list panel beside the output panel, in cells.
+pub(super) fn list_width(state: &State, columns: u16) -> u16 {
+    (list_basis(state, columns).round() as u16).min(columns)
+}
+
+/// The rows from the top of the screen to the row of the panels' lower border, and the lines the hints are on.
+fn body(state: &State, columns: u16, rows: u16) -> (u16, Vec<Vec<usize>>) {
+    let segments = summary_segments(state);
+    let lines = hint_lines(&hints_of(state), summary_width(&segments), columns);
+
+    (rows.saturating_sub(2 + footer_height(lines.len()) as u16), lines)
+}
+
+/// The size of the output panel's box on a terminal of this size, when the view shows one: what the scroll view measures.
+pub(super) fn output_size(state: &State, columns: u16, rows: u16) -> Option<(u16, u16)> {
+    if is_too_small(columns, rows) {
+        return None;
+    }
+
+    let (bottom, _) = body(state, columns, rows);
+
+    match state.view {
+        View::List => None,
+        View::Split => Some((columns.saturating_sub(list_width(state, columns)), bottom + 1)),
+        View::Fullscreen => Some((columns, bottom + 1)),
+    }
+}
+
 /// Draws `state` over the whole of `area` (a buffer as large as the terminal). `seconds` is what the quit dialog shows
 /// while it is open.
 pub(super) fn render(state: &State, seconds: Option<u64>, area: Rect, buffer: &mut Buffer) {
@@ -276,8 +448,34 @@ pub(super) fn render(state: &State, seconds: Option<u64>, area: Rect, buffer: &m
     let lines = hint_lines(&hints, summary_width(&segments), columns);
 
     // The footer is a rule and the lines of hints (a wrapped line is two blank rows below the one before it: the flex row's
-    // gap is for both axes); the panel takes the rest.
-    panel(state, columns, rows.saturating_sub(2 + footer_height(lines.len()) as u16), buffer);
+    // gap is for both axes); the panels take the rest.
+    let bottom = rows.saturating_sub(2 + footer_height(lines.len()) as u16);
+
+    match state.view {
+        View::List => panel(
+            state,
+            Frame { width: columns, basis: f32::from(columns), bottom, compact: false, focused: true },
+            buffer,
+        ),
+        View::Split => {
+            let list = list_width(state, columns);
+
+            panel(
+                state,
+                Frame {
+                    width: list,
+                    basis: list_basis(state, columns),
+                    bottom,
+                    compact: true,
+                    focused: state.focus == Focus::Tasks,
+                },
+                buffer,
+            );
+            outpanel::draw(state, Rect::new(list, 0, columns - list, bottom + 1), state.focus == Focus::Output, buffer);
+        }
+        View::Fullscreen => outpanel::draw(state, Rect::new(0, 0, columns, bottom + 1), true, buffer),
+    }
+
     footer(&segments, &hints, &lines, columns, rows, buffer);
 
     // Node builds the quit dialog before the help popup and paints in that order, so when both are open the popup is on top.
@@ -291,14 +489,14 @@ pub(super) fn render(state: &State, seconds: Option<u64>, area: Rect, buffer: &m
 }
 
 /// Writes `text` at a cell; what lies outside the buffer is clipped.
-fn put(buffer: &mut Buffer, x: u16, y: u16, text: &str, style: Style) {
+pub(super) fn put(buffer: &mut Buffer, x: u16, y: u16, text: &str, style: Style) {
     if x < buffer.area.width && y < buffer.area.height {
         buffer.set_string(x, y, text, style);
     }
 }
 
 /// Writes `text` at a cell, up to the column `limit` (exclusive).
-fn put_until(buffer: &mut Buffer, x: u16, y: u16, text: &str, style: Style, limit: u16) {
+pub(super) fn put_until(buffer: &mut Buffer, x: u16, y: u16, text: &str, style: Style, limit: u16) {
     let limit = limit.min(buffer.area.width);
 
     if x < limit && y < buffer.area.height {
@@ -306,19 +504,33 @@ fn put_until(buffer: &mut Buffer, x: u16, y: u16, text: &str, style: Style, limi
     }
 }
 
+/// What `panel` draws into: the panel's width (the terminal's in the list view, narrower beside the output panel), the width the
+/// layout engine gave it before the cell grid (the compact header's layout depends on it), the row of its lower border, whether it is the compact list of the
+/// split view (no cache and duration columns, a header that wraps) and whether it has the focus.
+#[derive(Clone, Copy)]
+struct Frame {
+    width: u16,
+    basis: f32,
+    bottom: u16,
+    compact: bool,
+    focused: bool,
+}
+
 /// The colour of the task list panel's border: red when the run is over and a task failed, green when it is over and
-/// none did, white (the panel has the focus) while it goes.
-fn border_colour(state: &State) -> Color {
+/// none did, white while it goes and the panel has the focus, gray when it has not.
+fn border_colour(state: &State, focused: bool) -> Color {
     match (state.done, state.failed() > 0) {
         (true, true) => Color::Red,
         (true, false) => Color::Green,
-        (false, _) => Color::Gray,
+        (false, _) if focused => Color::Gray,
+        (false, _) => Color::DarkGray,
     }
 }
 
 /// One task's row (the selection mark, the icon in its box, the id and its pin label, the cache label and the
 /// duration), also the form of a running task in the slots' panel.
-fn task_row(state: &State, index: usize, selected: bool, y: u16, columns: u16, buffer: &mut Buffer) {
+fn task_row(state: &State, index: usize, selected: bool, y: u16, frame: Frame, buffer: &mut Buffer) {
+    let columns = frame.width;
     let row = &state.rows[index];
     let icon = match row.phase {
         Phase::Pending => ("  \u{b7}  ", Style::new().fg(Color::Indexed(8)).add_modifier(Modifier::BOLD)),
@@ -326,6 +538,9 @@ fn task_row(state: &State, index: usize, selected: bool, y: u16, columns: u16, b
         Phase::Success | Phase::Hit => ("  \u{2713}  ", Style::new().fg(Color::Green).add_modifier(Modifier::BOLD)),
         Phase::Failure => ("  \u{2716}  ", Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)),
     };
+
+    // Only the panel that has the focus marks its selection.
+    let selected = selected && frame.focused;
 
     put(buffer, 2, y, if selected { ">" } else { " " }, Style::new());
 
@@ -356,6 +571,10 @@ fn task_row(state: &State, index: usize, selected: bool, y: u16, columns: u16, b
         put(buffer, 3 + ICON_BOX + cell_width(&row.id), y, label, dim());
     }
 
+    if frame.compact {
+        return;
+    }
+
     // The boxes end 2 columns inside the border: 1 of border and 1 of padding.
     let duration_end = columns - 2;
     let cache_end = duration_end - DURATION_BOX;
@@ -378,24 +597,117 @@ fn task_row(state: &State, index: usize, selected: bool, y: u16, columns: u16, b
     put(buffer, duration_end - laid_out(&duration), y, &duration, duration_style);
 }
 
-/// The task list panel: border, header row, blank row, one row per task, the panel of the running slots, and the filter
-/// bar. `bottom` is the row of the lower border.
-fn panel(state: &State, columns: u16, bottom: u16, buffer: &mut Buffer) {
-    let border = Style::new().fg(border_colour(state));
+/// What the layout engine does with a coordinate on the pixel grid: a value within a ten-thousandth of a whole number is that
+/// number, a text box's left edge goes down, and its right edge up when the box has a fractional width and down when it has not.
+fn grid(value: f32, ceil: bool, floor: bool) -> f32 {
+    let fraction = value % 1.0;
 
-    put(buffer, 0, 0, &format!("\u{250c}{}\u{2510}", "\u{2500}".repeat(usize::from(columns) - 2)), border);
-    put(buffer, 0, bottom, &format!("\u{2514}{}\u{2518}", "\u{2500}".repeat(usize::from(columns) - 2)), border);
+    if fraction.abs() < 0.0001 {
+        value - fraction
+    } else if (fraction - 1.0).abs() < 0.0001 {
+        value - fraction + 1.0
+    } else if ceil {
+        value.ceil()
+    } else if floor {
+        value.floor()
+    } else {
+        value.round()
+    }
+}
+
+/// A text's width in cells and how many rows it takes in a box `available` cells wide (`measureTextNode`): the text as it is
+/// when it fits, else its wrap at the whole cells that are there.
+fn measure(text: &str, available: f32) -> (f32, usize) {
+    let natural = f32::from(cell_width(text));
+
+    if natural <= available {
+        return (natural, 1);
+    }
+
+    let rows = rich::wrap_plain(text, available.floor().max(0.0) as usize);
+
+    (rows.iter().map(|row| f32::from(cell_width(row))).fold(0.0, f32::max), rows.len())
+}
+
+/// The header of the compact task list: the ` VIS ` badge and the title (with the space before it) in a row of two text boxes
+/// that share the panel's width. Both shrink in proportion to what they measure when they do not fit, the boxes are put on
+/// the cell grid (so a badge can lose its last column to the title's first, and a title box can reach into the padding), and
+/// each text wraps in its box. Returns the rows to draw, as `(column, row, text)` with the badge first, and the height.
+pub(super) fn compact_header(panel: f32, title: &str) -> (Vec<(u16, u16, String, bool)>, u16) {
+    let room = panel - 4.0;
+    let badge = " VIS ";
+    let text = format!(" {title}");
+    let (badge_basis, _) = measure(badge, room);
+    let (text_basis, _) = measure(&text, room);
+    let (mut badge_size, mut text_size) = (badge_basis, text_basis);
+    let total = badge_size + text_size;
+
+    if total > room {
+        let share = (room - total) / total;
+
+        badge_size = badge_basis + share * badge_basis;
+        text_size = text_basis + share * text_basis;
+    }
+
+    let badge_right = 1.0 + badge_size;
+    let text_right = badge_right + text_size;
+    let place = |left: f32, right: f32, size: f32| {
+        let fractional = (size % 1.0).abs() >= 0.0001 && ((size % 1.0) - 1.0).abs() >= 0.0001;
+
+        (grid(left, false, true) as u16, grid(right, fractional, !fractional) as u16)
+    };
+    let (badge_left, badge_end) = place(1.0, badge_right, badge_size);
+    let (text_left, text_end) = place(badge_right, text_right, text_size);
+    let height = measure(badge, badge_size).1.max(measure(&text, text_size).1) as u16;
+    let mut items = Vec::new();
+
+    for (row, line) in
+        rich::wrap_plain(badge, usize::from(badge_end.saturating_sub(badge_left))).into_iter().enumerate()
+    {
+        items.push((badge_left, row as u16, line, true));
+    }
+
+    for (row, line) in rich::wrap_plain(&text, usize::from(text_end.saturating_sub(text_left))).into_iter().enumerate()
+    {
+        items.push((text_left, row as u16, line, false));
+    }
+
+    (items, height)
+}
+
+/// The task list panel: border, header row, blank row, one row per task, the panel of the running slots, and the filter
+/// bar. `frame.bottom` is the row of the lower border.
+fn panel(state: &State, frame: Frame, buffer: &mut Buffer) {
+    let Frame { width, basis, bottom, compact, focused } = frame;
+    let border = Style::new().fg(border_colour(state, focused));
+
+    put(buffer, 0, 0, &format!("\u{250c}{}\u{2510}", "\u{2500}".repeat(usize::from(width) - 2)), border);
+    put(buffer, 0, bottom, &format!("\u{2514}{}\u{2518}", "\u{2500}".repeat(usize::from(width) - 2)), border);
 
     for y in 1..bottom {
         put(buffer, 0, y, "\u{2502}", border);
-        put(buffer, columns - 1, y, "\u{2502}", border);
+        put(buffer, width - 1, y, "\u{2502}", border);
     }
 
-    // The header: the badge, the title, and the two column titles.
-    put(buffer, 2, 1, " VIS ", Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED));
-    put(buffer, 7, 1, &format!(" {}", state.title()), Style::new());
-    put(buffer, columns - 19, 1, "Cache", dim());
-    put(buffer, columns - 10, 1, "Duration", dim());
+    // The header: the badge, the title, and the two column titles (the compact list has the title only, and it wraps).
+    let mut header = 1;
+
+    if compact {
+        let (items, height) = compact_header(basis, &state.title());
+        let badge = Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED);
+
+        for (x, row, text, is_badge) in items {
+            // The title is drawn over the badge's last column when their boxes overlap: it replaces the cell's style, not patches it.
+            put_until(buffer, 1 + x, 1 + row, &text, if is_badge { badge } else { Style::reset() }, width - 1);
+        }
+
+        header = height.max(1);
+    } else {
+        put(buffer, 2, 1, " VIS ", Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED));
+        put(buffer, 7, 1, &format!(" {}", state.title()), Style::new());
+        put(buffer, width - 19, 1, "Cache", dim());
+        put(buffer, width - 10, 1, "Duration", dim());
+    }
 
     // The filter bar takes the last two rows inside the panel: a rule, and the prompt with the text and a cursor.
     let list_end = if state.filter_active { bottom.saturating_sub(2) } else { bottom };
@@ -405,14 +717,14 @@ fn panel(state: &State, columns: u16, bottom: u16, buffer: &mut Buffer) {
             buffer,
             1,
             bottom.saturating_sub(2),
-            &"\u{2500}".repeat(usize::from(columns) - 2),
+            &"\u{2500}".repeat(usize::from(width) - 2),
             Style::new().fg(Color::Indexed(8)),
         );
         put(buffer, 2, bottom.saturating_sub(1), "/ ", Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD));
         // What is drawn is the text without its control characters (they take no cell).
         let shown: String = state.filter_text.chars().filter(|character| !character.is_control()).collect();
 
-        put_until(buffer, 4, bottom.saturating_sub(1), &shown, Style::new(), columns - 2);
+        put_until(buffer, 4, bottom.saturating_sub(1), &shown, Style::new(), width - 2);
 
         let cursor = 4_u16.saturating_add(cell_width(&shown));
 
@@ -422,7 +734,7 @@ fn panel(state: &State, columns: u16, bottom: u16, buffer: &mut Buffer) {
             bottom.saturating_sub(1),
             " ",
             Style::new().add_modifier(Modifier::REVERSED),
-            columns - 2,
+            width - 2,
         );
     }
 
@@ -441,13 +753,13 @@ fn panel(state: &State, columns: u16, bottom: u16, buffer: &mut Buffer) {
     if parallel > 0 {
         let top = list_end;
 
-        put(buffer, 1, top, &"\u{2500}".repeat(usize::from(columns) - 2), Style::new().fg(Color::Indexed(8)));
+        put(buffer, 1, top, &"\u{2500}".repeat(usize::from(width) - 2), Style::new().fg(Color::Indexed(8)));
 
         for slot in 0..slots {
             let y = top + 2 + slot as u16;
 
             match running.get(slot) {
-                Some(&index) => task_row(state, index, Some(index) == selected, y, columns, buffer),
+                Some(&index) => task_row(state, index, Some(index) == selected, y, frame, buffer),
                 None => {
                     put(buffer, 2, y, " ", Style::new());
                     put(buffer, 3, y, "  \u{b7}  ", Style::new().fg(Color::Indexed(8)).add_modifier(Modifier::BOLD));
@@ -457,14 +769,15 @@ fn panel(state: &State, columns: u16, bottom: u16, buffer: &mut Buffer) {
         }
     }
 
+    // The rows start under the header and its blank row (a header that wraps pushes them down).
     for (position, &index) in visible.iter().enumerate() {
-        let y = 3 + position as u16;
+        let y = 2 + header + position as u16;
 
         if y >= list_end {
             break;
         }
 
-        task_row(state, index, Some(index) == selected, y, columns, buffer);
+        task_row(state, index, Some(index) == selected, y, frame, buffer);
     }
 }
 
@@ -1536,5 +1849,68 @@ mod tests {
         for (columns, rows) in [(40, 10), (41, 12), (45, 13), (200, 11), (40, 50), (100, 10), (10, 3), (1, 1), (0, 0)] {
             let _ = draw(&state, Some(2), columns, rows);
         }
+    }
+
+    /// The header of the compact list at every width from 100 to 200 columns and seven titles (running, and done with durations
+    /// of 4 to 11 characters), as Node's own layout draws it: the rows between the borders, trailing spaces dropped.
+    #[test]
+    fn the_compact_header_is_laid_out_as_node_lays_it_out() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            columns: u16,
+            title: String,
+            width: usize,
+            rows: Vec<String>,
+        }
+
+        let cases: Vec<Case> = serde_json::from_str(include_str!("../../../tests/fixtures/compact_header_corpus.json"))
+            .expect("the corpus");
+
+        assert_eq!(cases.len(), 707);
+
+        let mut wrong = Vec::new();
+
+        for case in &cases {
+            // The output panel shows text (a scroll view without a bar): the terminal's width is its basis.
+            let wanted = (f32::from(case.columns) * 0.4).floor();
+            let panel = wanted
+                + ((f32::from(case.columns) - wanted - f32::from(case.columns)) / (wanted + f32::from(case.columns)))
+                    * wanted;
+            let (items, height) = compact_header(panel, &case.title);
+            let mut rows: Vec<Vec<char>> = vec![vec![' '; case.width.saturating_sub(2)]; usize::from(height)];
+
+            for (x, row, text, _) in items {
+                // `x` counts from the first column inside the border.
+                for (offset, character) in text.chars().enumerate() {
+                    if let Some(cell) =
+                        rows.get_mut(usize::from(row)).and_then(|line| line.get_mut(usize::from(x) + offset))
+                    {
+                        *cell = character;
+                    }
+                }
+            }
+
+            let rows: Vec<String> =
+                rows.into_iter().map(|row| row.into_iter().collect::<String>().trim_end().to_owned()).collect();
+
+            if rows != case.rows || usize::from(panel.round() as u16) != case.width {
+                wrong.push(format!(
+                    "{} columns, {:?}\n  node {:?} ({} wide)\n  here {:?} ({})",
+                    case.columns,
+                    case.title,
+                    case.rows,
+                    case.width,
+                    rows,
+                    panel.round()
+                ));
+            }
+        }
+
+        assert!(
+            wrong.is_empty(),
+            "{} of 707 differ:\n{}",
+            wrong.len(),
+            wrong.iter().take(5).cloned().collect::<Vec<_>>().join("\n")
+        );
     }
 }

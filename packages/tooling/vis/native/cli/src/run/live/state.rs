@@ -24,10 +24,14 @@
 
 use std::time::{Duration, Instant};
 
+use super::pane::{self, Focus, Pane, Shown, View};
 use crate::tty::{Key, Name};
 
 /// The quit dialog counts down from this.
 pub(super) const COUNTDOWN: Duration = Duration::from_secs(3);
+
+/// `PgUp`, `PgDn`, `Ctrl-U` and `Ctrl-D` scroll the output panel by this many rows.
+const PAGE: i64 = 12;
 
 /// The quit dialog ignores keys this long after it opened (the `q` that opened it can reach it too).
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(200);
@@ -143,6 +147,11 @@ pub(super) struct Seen {
     /// The rows that pass the filters, and the position of the selection in them.
     visible: Vec<usize>,
     selected: usize,
+    view: View,
+    focus: Focus,
+    auto_scroll: bool,
+    /// The task whose output the panel shows is running (`i` is its key then).
+    output_running: bool,
 }
 
 /// What the run is configured with that the view shows or acts on.
@@ -181,11 +190,30 @@ pub(super) struct State {
     small: bool,
     /// Which frame of the spinner the running rows show.
     pub(super) frame: usize,
+    /// The list alone, the list and the output panel, or the output panel alone, and which panel of the split has the keys.
+    pub(super) view: View,
+    pub(super) focus: Focus,
+    /// `autoScroll` of the app: the output panel follows new output (`f` toggles it, scrolling by hand turns it off).
+    pub(super) auto_scroll: bool,
+    /// The terminal has the room the split view is drawn for (`draw::split_fits`).
+    split: bool,
+    /// What each task printed so far, as its terminal buffer holds it, and how often that changed.
+    texts: Vec<String>,
+    versions: Vec<u64>,
+    /// The scroll view of the output panel while it is mounted, and the rows it shows.
+    pub(super) pane: Option<Pane>,
+    pub(super) shown: Option<Shown>,
+    /// `splitOutput` of the app: where the window was when the panel went fullscreen.
+    saved_output: usize,
+    /// A `scrollTo` the app made right after it mounted the panel (it runs on the next tick, so after the first measurement).
+    restore: Option<usize>,
 }
 
 impl State {
     /// A run that has not started: `rows` as they are (pending, normally).
     pub(super) fn new(description: String, rows: Vec<Row>, settings: Settings, now: Instant) -> State {
+        let count = rows.len();
+
         State {
             description,
             rows,
@@ -202,6 +230,16 @@ impl State {
             quit: None,
             small: false,
             frame: 0,
+            view: View::List,
+            focus: Focus::Tasks,
+            auto_scroll: true,
+            split: false,
+            texts: vec![String::new(); count],
+            versions: vec![0; count],
+            pane: None,
+            shown: None,
+            saved_output: 0,
+            restore: None,
         }
     }
 
@@ -356,6 +394,139 @@ impl State {
         });
     }
 
+    /// The row whose output the panel shows: the task pinned to the first slot, else the selected one (`outputTaskId`).
+    pub(super) fn output_row(&self) -> Option<usize> {
+        self.pins[0].or_else(|| self.visible().get(self.selected).copied())
+    }
+
+    /// What `row` printed so far, as its terminal buffer holds it.
+    pub(super) fn text(&self, row: usize) -> &str {
+        &self.texts[row]
+    }
+
+    /// The terminal buffer of `row` now holds `text` (Node's `setOutput`, or the output a finished task leaves).
+    pub(super) fn set_output(&mut self, row: usize, text: String) {
+        if self.texts[row] != text {
+            self.texts[row] = text;
+            self.versions[row] += 1;
+        }
+    }
+
+    /// The output panel shows the text of a task (a scroll view is mounted), as against the waiting message of a task that has
+    /// printed nothing and the empty panel of a list with no row: the layout of the split view depends on it.
+    pub(super) fn panel_shows_text(&self) -> bool {
+        self.view != View::List
+            && self.output_row().is_some_and(|row| {
+                !(self.texts[row].is_empty() && matches!(self.rows[row].phase, Phase::Pending | Phase::Running))
+            })
+    }
+
+    /// The terminal has the room the split view is drawn for (the side-by-side layout, from 100 columns).
+    pub(super) fn set_split(&mut self, split: bool) {
+        self.split = split;
+    }
+
+    /// Mounts, lays out and measures the output panel the way the app and its scroll view do between two frames. `panel` is the
+    /// size of the panel's box (`None` when no panel is on screen: the list view, or a terminal below the minimum size).
+    pub(super) fn sync_output(&mut self, panel: Option<(u16, u16)>) {
+        let row = if self.view == View::List { None } else { self.output_row() };
+        // A task with no output yet shows a waiting message, and its scroll view is not mounted.
+        let mounted = match (row, panel) {
+            (Some(row), Some(_)) => {
+                !(self.texts[row].is_empty() && matches!(self.rows[row].phase, Phase::Pending | Phase::Running))
+            }
+            _ => false,
+        };
+
+        let (Some(row), Some((width, height)), true) = (row, panel, mounted) else {
+            self.pane = None;
+            self.shown = None;
+            self.restore = None;
+
+            return;
+        };
+
+        let viewport = usize::from(height.saturating_sub(4));
+        let fresh = self.pane.is_none();
+        let version = self.versions[row];
+        let current = self.shown.as_ref().is_some_and(|shown| {
+            shown.row == row && shown.version == version && shown.panel_width == width && shown.viewport == viewport
+        });
+
+        if !current {
+            let rows = pane::layout(&self.texts[row], width, viewport);
+
+            self.shown = Some(Shown { row, version, panel_width: width, viewport, rows });
+        }
+
+        let content = self.shown.as_ref().map_or(0, |shown| shown.rows.len());
+        let follow = self.auto_scroll;
+        let pane = self.pane.get_or_insert_with(Pane::default);
+
+        if fresh {
+            pane.viewport = viewport;
+        }
+
+        if content != pane.content {
+            pane.content_changed(content, follow);
+        }
+
+        pane.viewport = viewport;
+        pane.scroll_to(pane.offset);
+
+        if let Some(offset) = self.restore.take() {
+            pane.scroll_to(offset);
+        }
+    }
+
+    /// The keys of the output panel (`f`, the scrolling keys): whether `key` was one of them.
+    fn scroll_keys(&mut self, seen: &Seen, key: &Key) -> bool {
+        let input = key.input.as_str();
+        let name = key.name;
+        let by = |state: &mut State, rows: i64| {
+            state.auto_scroll = false;
+
+            if let Some(pane) = &mut state.pane {
+                pane.scroll_by(rows);
+            }
+        };
+
+        if input == "f" {
+            // The toggle reads the state of the last frame; what it does to the window is live.
+            let enable = !seen.auto_scroll;
+
+            self.auto_scroll = enable;
+
+            if let (true, Some(pane)) = (enable, &mut self.pane) {
+                pane.scroll_to_bottom();
+            }
+        } else if name == Name::Down || input == "j" {
+            by(self, 1);
+        } else if name == Name::Up || input == "k" {
+            by(self, -1);
+        } else if name == Name::PageDown || (key.ctrl && input == "d") {
+            by(self, PAGE);
+        } else if name == Name::PageUp || (key.ctrl && input == "u") {
+            by(self, -PAGE);
+        } else if name == Name::Home {
+            self.auto_scroll = false;
+
+            if let Some(pane) = &mut self.pane {
+                pane.scroll_to_top();
+            }
+        } else if name == Name::End {
+            self.auto_scroll = true;
+
+            if let Some(pane) = &mut self.pane {
+                pane.scroll_to_bottom();
+            }
+        } else {
+            return false;
+        }
+
+        true
+    }
+
     /// What the handlers of the next read will see.
     fn seen(&self) -> Seen {
         Seen {
@@ -367,6 +538,10 @@ impl State {
             status: self.status,
             visible: self.visible(),
             selected: self.selected,
+            view: self.view,
+            focus: self.focus,
+            auto_scroll: self.auto_scroll,
+            output_running: self.output_row().is_some_and(|row| self.rows[row].phase == Phase::Running),
         }
     }
 
@@ -482,13 +657,78 @@ impl State {
             return Flow::Stay;
         }
 
-        // The list view. (`i`, `Tab` and `Enter` are the output panel's: a later slice.)
+        // `i` starts the interactive mode while the task of an output view runs: a later slice, so the key is taken and nothing happens.
+        let in_output = seen.view == View::Fullscreen || (seen.view == View::Split && seen.focus == Focus::Output);
+
+        if input == "i" && seen.output_running && in_output {
+            return Flow::Stay;
+        }
+
+        if seen.view == View::Fullscreen {
+            if name == Name::Escape {
+                // Back to the split view: the panel is mounted anew, and the app puts the window back where it was.
+                self.view = View::Split;
+                self.pane = None;
+                self.restore = Some(self.saved_output);
+            } else {
+                self.scroll_keys(seen, key);
+            }
+
+            return Flow::Stay;
+        }
+
+        if seen.view == View::Split {
+            if name == Name::Tab {
+                self.focus = if seen.focus == Focus::Tasks { Focus::Output } else { Focus::Tasks };
+
+                return Flow::Stay;
+            }
+
+            if seen.focus == Focus::Output {
+                if name == Name::Escape {
+                    self.focus = Focus::Tasks;
+                } else if name == Name::Return {
+                    self.saved_output = self.pane.as_ref().map_or(0, |pane| pane.offset);
+                    self.view = View::Fullscreen;
+                    self.pane = None;
+                } else {
+                    self.scroll_keys(seen, key);
+                }
+
+                return Flow::Stay;
+            }
+
+            if name == Name::Escape {
+                self.view = View::List;
+                self.pane = None;
+
+                return Flow::Stay;
+            }
+
+            if name == Name::Return {
+                self.focus = Focus::Output;
+
+                return Flow::Stay;
+            }
+        }
+
+        // The list: in the list view, and in the split view while the list has the focus.
         let last = seen.visible.len().saturating_sub(1);
 
         if name == Name::Down || input == "j" {
             self.selected = (seen.selected + 1).min(last);
         } else if name == Name::Up || input == "k" {
             self.selected = seen.selected.saturating_sub(1);
+        } else if name == Name::Return && seen.view == View::List {
+            // The split view needs the room to lay the panels side by side; a narrower terminal keeps the list (a later slice).
+            if self.split {
+                self.auto_scroll = true;
+                self.saved_output = 0;
+                self.view = View::Split;
+                self.focus = Focus::Output;
+                self.pane = None;
+                self.restore = Some(0);
+            }
         } else if input == "/" {
             if !self.filter_active {
                 self.filter_active = true;
@@ -991,5 +1231,216 @@ mod tests {
         assert_eq!(plain.quit, None);
         plain.press_all(&[Key::text("q")], begun, 5);
         assert_eq!(plain.seconds_left(begun), Some(3));
+    }
+
+    /// A finished run of four tasks on a wide terminal, `core` with eighty lines of output and the others with one.
+    fn with_output() -> State {
+        let mut state = fresh();
+        let long: String = (1..=80).map(|n| format!("core: line {n:03}\n")).collect();
+
+        state.set_split(true);
+        state.set_output(0, "app: done\n".to_owned());
+        state.set_output(1, long);
+        state.set_output(2, "docs: done\n".to_owned());
+        state.set_output(3, "utils: done\n".to_owned());
+
+        state
+    }
+
+    /// What a frame does before it is drawn, for a panel 86 wide and 38 tall (a 120x40 terminal).
+    fn frame(state: &mut State) {
+        let panel = (state.view != View::List).then_some((86, 38));
+
+        state.sync_output(panel);
+    }
+
+    fn open(state: &mut State) {
+        press(state, &text("j"));
+        press(state, &Key::named(Name::Return));
+        frame(state);
+    }
+
+    fn offset(state: &State) -> Option<usize> {
+        state.pane.as_ref().map(|pane| pane.offset)
+    }
+
+    #[test]
+    fn enter_opens_the_split_view_with_the_output_focused_and_a_narrow_terminal_keeps_the_list() {
+        let mut state = with_output();
+
+        press(&mut state, &Key::named(Name::Return));
+        assert_eq!((state.view, state.focus), (View::Split, Focus::Output));
+
+        let mut narrow = fresh();
+
+        press(&mut narrow, &Key::named(Name::Return));
+        assert_eq!(narrow.view, View::List, "the stacked layout is a later slice");
+    }
+
+    #[test]
+    fn tab_moves_the_keys_between_the_panels_and_escape_walks_back_one_level_at_a_time() {
+        let mut state = with_output();
+
+        open(&mut state);
+        press(&mut state, &Key::named(Name::Tab));
+        assert_eq!((state.view, state.focus), (View::Split, Focus::Tasks));
+        press(&mut state, &Key::named(Name::Tab));
+        assert_eq!(state.focus, Focus::Output);
+        press(&mut state, &Key::named(Name::Return));
+        assert_eq!(state.view, View::Fullscreen);
+        press(&mut state, &Key::named(Name::Escape));
+        assert_eq!((state.view, state.focus), (View::Split, Focus::Output));
+        press(&mut state, &Key::named(Name::Escape));
+        assert_eq!((state.view, state.focus), (View::Split, Focus::Tasks));
+        press(&mut state, &Key::named(Name::Escape));
+        assert_eq!(state.view, View::List);
+    }
+
+    #[test]
+    fn the_list_keys_work_while_the_list_of_the_split_view_has_the_focus_and_do_nothing_in_the_panel() {
+        let mut state = with_output();
+
+        open(&mut state);
+        press(&mut state, &text("k"));
+        assert_eq!(state.selected, 1, "k scrolls the panel, it does not move the selection");
+        press(&mut state, &Key::named(Name::Tab));
+        press(&mut state, &text("j"));
+        assert_eq!(state.selected, 2);
+        press(&mut state, &text("1"));
+        assert_eq!(state.pins[0], Some(2));
+        press(&mut state, &Key::named(Name::Tab));
+        press(&mut state, &text("0"));
+        assert_eq!(state.pins[0], Some(2), "0 is the list's key");
+    }
+
+    #[test]
+    fn a_panel_opened_on_output_that_overflows_shows_its_top_and_later_output_does_not_move_it() {
+        let mut state = with_output();
+
+        open(&mut state);
+        assert_eq!(offset(&state), Some(0), "the app puts the window back at the top right after it mounted the panel");
+        assert!(state.auto_scroll);
+
+        let more: String = (1..=120).map(|n| format!("core: line {n:03}\n")).collect();
+
+        state.set_output(1, more);
+        frame(&mut state);
+        assert_eq!(offset(&state), Some(0));
+
+        // Pressing `f` twice, or `End`, jumps to the bottom.
+        press(&mut state, &text("f"));
+        assert!(!state.auto_scroll);
+        press(&mut state, &text("f"));
+        assert!(state.auto_scroll);
+
+        let pane = state.pane.as_ref().expect("mounted");
+
+        assert_eq!(pane.offset, pane.bottom());
+        assert_eq!(pane.content, 121);
+    }
+
+    #[test]
+    fn output_that_does_not_overflow_yet_is_followed_when_it_does() {
+        let mut state = with_output();
+
+        state.set_output(1, "core: one\n".to_owned());
+        open(&mut state);
+        assert_eq!(offset(&state), Some(0));
+
+        let grown: String = (1..=60).map(|n| format!("core: line {n:03}\n")).collect();
+
+        state.set_output(1, grown);
+        frame(&mut state);
+
+        let pane = state.pane.as_ref().expect("mounted");
+
+        assert_eq!((pane.offset, pane.content), (pane.bottom(), 61));
+        assert!(pane.offset > 0);
+    }
+
+    #[test]
+    fn scrolling_keys_move_by_one_and_by_twelve_and_turn_follow_off() {
+        let mut state = with_output();
+
+        open(&mut state);
+        press(&mut state, &text("j"));
+        assert_eq!((offset(&state), state.auto_scroll), (Some(1), false));
+        press(&mut state, &Key::named(Name::PageDown));
+        press(&mut state, &Key::ctrl('d'));
+        assert_eq!(offset(&state), Some(25));
+        press(&mut state, &Key::ctrl('u'));
+        press(&mut state, &Key::named(Name::PageUp));
+        press(&mut state, &Key::named(Name::Up));
+        press(&mut state, &Key::named(Name::Up));
+        assert_eq!(offset(&state), Some(0));
+        press(&mut state, &Key::named(Name::End));
+        assert!(state.auto_scroll);
+        assert_eq!(offset(&state), state.pane.as_ref().map(Pane::bottom));
+        press(&mut state, &Key::named(Name::Home));
+        assert_eq!((offset(&state), state.auto_scroll), (Some(0), false));
+        press(&mut state, &text("d"));
+        press(&mut state, &text("u"));
+        assert_eq!(offset(&state), Some(0), "without Ctrl they do nothing");
+    }
+
+    #[test]
+    fn ctrl_and_alt_letters_scroll_as_the_letters_do_and_two_keys_of_one_read_scroll_twice() {
+        let mut state = with_output();
+
+        open(&mut state);
+        press(&mut state, &Key::ctrl('j'));
+        press(&mut state, &Key { input: "j".into(), meta: true, ..Key::default() });
+        assert_eq!(offset(&state), Some(2));
+        press(&mut state, &text("jj"));
+        assert_eq!(offset(&state), Some(2), "`jj` in one read is one input");
+        state.press_all(&[text("j"), Key::named(Name::Down)], Instant::now(), 5);
+        assert_eq!(offset(&state), Some(4), "a window moves live: both keys of the read scroll");
+    }
+
+    #[test]
+    fn fullscreen_remounts_the_panel_at_the_bottom_and_back_in_the_split_view_it_returns_to_where_it_was() {
+        let mut state = with_output();
+
+        open(&mut state);
+        press(&mut state, &Key::named(Name::PageDown));
+        assert_eq!(offset(&state), Some(12));
+        press(&mut state, &Key::named(Name::Return));
+        frame(&mut state);
+
+        let pane = state.pane.as_ref().expect("mounted");
+
+        assert!(!state.auto_scroll, "scrolling turned the follow off, and fullscreen keeps that");
+        assert_eq!(pane.offset, 0, "a panel that does not follow starts at its top");
+
+        press(&mut state, &text("f"));
+        assert_eq!(offset(&state), state.pane.as_ref().map(Pane::bottom));
+        press(&mut state, &Key::named(Name::Escape));
+        frame(&mut state);
+        assert_eq!((state.view, offset(&state)), (View::Split, Some(12)));
+    }
+
+    #[test]
+    fn a_running_task_with_no_output_shows_a_waiting_message_and_no_scroll_view() {
+        let mut state = running(&["a:b", "c:d"], Settings { slots: 2, auto_exit_seconds: 0 });
+
+        state.set_split(true);
+        state.start_tasks(&[0], Instant::now());
+        press(&mut state, &Key::named(Name::Return));
+        frame(&mut state);
+        assert!(state.pane.is_none());
+        state.set_output(0, "hello\n".to_owned());
+        frame(&mut state);
+        assert_eq!(offset(&state), Some(0), "mounted when the first output comes");
+    }
+
+    #[test]
+    fn i_is_taken_in_an_output_view_while_the_task_runs() {
+        let mut state = running(&["a:b"], Settings { slots: 1, auto_exit_seconds: 0 });
+
+        state.set_split(true);
+        state.start_tasks(&[0], Instant::now());
+        press(&mut state, &Key::named(Name::Return));
+        press(&mut state, &text("i"));
+        assert_eq!((state.view, state.focus), (View::Split, Focus::Output));
     }
 }

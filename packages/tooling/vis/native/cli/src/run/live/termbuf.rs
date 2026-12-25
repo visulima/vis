@@ -612,3 +612,21 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod chunking {
+    use super::*;
+
+    #[test]
+    fn a_stream_of_crlf_lines_cut_at_any_byte_has_no_carriage_return_in_its_text() {
+        let stream: String = (1..=80).map(|n| format!("core: line {n:03}\r\n")).collect();
+
+        for cut in 1..stream.len() {
+            let mut buffer = TerminalBuffer::new(MAX_UNITS);
+
+            buffer.write(&stream[..cut]);
+            buffer.write(&stream[cut..]);
+            assert!(!buffer.text().contains('\r'), "cut at {cut}");
+        }
+    }
+}

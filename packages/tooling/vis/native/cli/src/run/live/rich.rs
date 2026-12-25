@@ -1,0 +1,553 @@
+//! A task's output as the output panel draws it: the text of Node's terminal buffer (`termbuf.rs`: the lines the task
+//! left, with its SGR sequences kept in the text) turned into styled cells and wrapped to the width of the panel.
+//!
+//! Node does not run a terminal emulator for this: the panel's text is the buffer's string, handed to a `Text` node whose
+//! wrap is `@visulima/string`'s `wordWrap` (`BREAK_WORDS`, no trimming), and the renderer paints what is left, a cell at a time.
+//! So the same two steps are ported here, and no emulator crate is linked: the buffer already did what an emulator does to
+//! the cursor, and the colours are the only escape sequences that remain.
+//!
+//! **Nothing a task writes reaches the terminal from here.** The text is parsed into cells (a grapheme and a style); every
+//! escape sequence that is not a plain SGR is dropped whole, every control character is left out (a tab goes to the next
+//! tab stop of eight as spaces), and the cells carry no byte that the view's own backend does not write itself.
+//!
+//! **Where it follows Node.** Each source line starts with the default style (Node tokenizes the lines of a write one by one),
+//! a width counts ambiguous characters as one cell (`unicode-width`, as the rest of the view), `\p{White_Space}` of
+//! JavaScript is the whitespace of the wrap, zero-width format characters are dropped before it, and the wrap is the
+//! `BREAK_WORDS` mode: a word that fits is moved to the next line whole, a word wider than a line is cut at the width, and
+//! whitespace is never trimmed (a line may start or end with it).
+
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
+
+use super::nodewidth::layout_width;
+
+/// One cell of the panel: a character (and the zero-width ones that follow it) and what it is drawn with. `width` is how many
+/// cells it is painted in; `layout` is how wide Node's text layout thinks it is (it counts an em dash or `•` as two, and
+/// paints one), which is what the wrap goes by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Cell {
+    pub(super) text: String,
+    pub(super) width: u16,
+    pub(super) layout: u16,
+    pub(super) style: Style,
+}
+
+/// A row of the panel.
+pub(super) type Line = Vec<Cell>;
+
+/// How many cells a character takes (ambiguous ones one, wide ones two, marks and format characters none).
+fn char_width(character: char) -> u16 {
+    if character.is_ascii() {
+        return u16::from(!character.is_ascii_control());
+    }
+
+    let mut buffer = [0_u8; 4];
+
+    u16::try_from(Span::raw(&*character.encode_utf8(&mut buffer)).width()).unwrap_or(0)
+}
+
+/// `\s` of a JavaScript regular expression.
+fn is_space(character: char) -> bool {
+    matches!(
+        character,
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
+    )
+}
+
+/// The characters `wordWrap` removes before it wraps (`removeZeroWidthCharacters`).
+fn is_removed(character: char) -> bool {
+    matches!(character, '\u{200b}' | '\u{feff}' | '\u{2060}'..='\u{2064}')
+}
+
+/// What `SGR` has set so far.
+#[derive(Clone, Copy, Default)]
+struct Pen {
+    foreground: Option<Color>,
+    background: Option<Color>,
+    modifier: Modifier,
+}
+
+impl Pen {
+    fn style(self) -> Style {
+        let mut style = Style::new().add_modifier(self.modifier);
+
+        if let Some(colour) = self.foreground {
+            style = style.fg(colour);
+        }
+
+        if let Some(colour) = self.background {
+            style = style.bg(colour);
+        }
+
+        style
+    }
+
+    /// Applies the parameters of one `CSI ... m` (a number or a missing one is `0`, as a terminal reads it).
+    fn apply(&mut self, parameters: &str) {
+        let numbers: Vec<Option<u32>> = if parameters.is_empty() {
+            vec![Some(0)]
+        } else {
+            parameters.split(';').map(|part| if part.is_empty() { Some(0) } else { part.parse().ok() }).collect()
+        };
+        let mut index = 0;
+
+        while index < numbers.len() {
+            let Some(code) = numbers[index] else {
+                index += 1;
+
+                continue;
+            };
+
+            index += 1;
+
+            match code {
+                0 => *self = Pen::default(),
+                1 => self.modifier.insert(Modifier::BOLD),
+                2 => self.modifier.insert(Modifier::DIM),
+                3 => self.modifier.insert(Modifier::ITALIC),
+                4 => self.modifier.insert(Modifier::UNDERLINED),
+                7 => self.modifier.insert(Modifier::REVERSED),
+                9 => self.modifier.insert(Modifier::CROSSED_OUT),
+                22 => self.modifier.remove(Modifier::BOLD | Modifier::DIM),
+                23 => self.modifier.remove(Modifier::ITALIC),
+                24 => self.modifier.remove(Modifier::UNDERLINED),
+                27 => self.modifier.remove(Modifier::REVERSED),
+                29 => self.modifier.remove(Modifier::CROSSED_OUT),
+                30..=37 => self.foreground = Some(named(code - 30, false)),
+                39 => self.foreground = None,
+                40..=47 => self.background = Some(named(code - 40, false)),
+                49 => self.background = None,
+                90..=97 => self.foreground = Some(named(code - 90, true)),
+                100..=107 => self.background = Some(named(code - 100, true)),
+                38 | 48 => {
+                    let colour = match numbers.get(index).copied().flatten() {
+                        Some(5) => {
+                            let found = numbers.get(index + 1).copied().flatten().filter(|&n| n <= 255);
+
+                            index += 2;
+                            found.map(|n| Color::Indexed(n as u8))
+                        }
+                        Some(2) => {
+                            let part =
+                                |offset: usize| numbers.get(index + offset).copied().flatten().filter(|&n| n <= 255);
+                            let found = part(1)
+                                .zip(part(2))
+                                .zip(part(3))
+                                .map(|((r, g), b)| Color::Rgb(r as u8, g as u8, b as u8));
+
+                            index += 4;
+                            found
+                        }
+                        _ => {
+                            index += 1;
+                            None
+                        }
+                    };
+
+                    if let Some(colour) = colour {
+                        if code == 38 {
+                            self.foreground = Some(colour);
+                        } else {
+                            self.background = Some(colour);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The ANSI colour `index` (0 to 7), bright or not, as the colour a cell is written with (`30` to `37` and `90` to `97`).
+fn named(index: u32, bright: bool) -> Color {
+    match (index, bright) {
+        (0, false) => Color::Black,
+        (1, false) => Color::Red,
+        (2, false) => Color::Green,
+        (3, false) => Color::Yellow,
+        (4, false) => Color::Blue,
+        (5, false) => Color::Magenta,
+        (6, false) => Color::Cyan,
+        (_, false) => Color::Gray,
+        (0, true) => Color::DarkGray,
+        (1, true) => Color::LightRed,
+        (2, true) => Color::LightGreen,
+        (3, true) => Color::LightYellow,
+        (4, true) => Color::LightBlue,
+        (5, true) => Color::LightMagenta,
+        (6, true) => Color::LightCyan,
+        (_, true) => Color::White,
+    }
+}
+
+/// Parses the text of a task's output into its source lines of styled cells (one per `\n`).
+pub(super) fn parse(text: &str) -> Vec<Line> {
+    let mut lines: Vec<Line> = Vec::new();
+
+    for source in text.split('\n') {
+        lines.push(parse_line(source.strip_suffix('\r').unwrap_or(source)));
+    }
+
+    lines
+}
+
+fn parse_line(source: &str) -> Line {
+    let mut cells: Line = Vec::new();
+    let mut pen = Pen::default();
+    let mut column = 0_u16;
+    let mut characters = source.chars().peekable();
+
+    while let Some(character) = characters.next() {
+        if character == '\u{1b}' {
+            // An escape sequence: SGR is kept as a style, everything else is dropped whole.
+            match characters.peek() {
+                Some('[') => {
+                    characters.next();
+
+                    let mut parameters = String::new();
+                    let mut last = None;
+
+                    for next in characters.by_ref() {
+                        if ('\u{40}'..='\u{7e}').contains(&next) {
+                            last = Some(next);
+
+                            break;
+                        }
+
+                        // Parameters and intermediates only: anything else ends the sequence without a final byte.
+                        if !('\u{20}'..='\u{3f}').contains(&next) {
+                            break;
+                        }
+
+                        parameters.push(next);
+                    }
+
+                    if last == Some('m') && parameters.chars().all(|c| c.is_ascii_digit() || c == ';') {
+                        pen.apply(&parameters);
+                    }
+                }
+                Some(']' | 'P' | '_' | '^' | 'X') => {
+                    // A string sequence runs to BEL or ST.
+                    characters.next();
+
+                    while let Some(next) = characters.next() {
+                        if next == '\u{7}' || (next == '\u{1b}' && characters.peek() == Some(&'\\')) {
+                            if next == '\u{1b}' {
+                                characters.next();
+                            }
+
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    characters.next();
+                }
+                None => {}
+            }
+
+            continue;
+        }
+
+        if character == '\t' {
+            let stop = (column / 8 + 1) * 8;
+
+            for _ in column..stop {
+                cells.push(Cell { text: " ".to_owned(), width: 1, layout: 1, style: pen.style() });
+            }
+
+            column = stop;
+
+            continue;
+        }
+
+        if character.is_control() || is_removed(character) {
+            continue;
+        }
+
+        let width = char_width(character);
+
+        if width == 0 {
+            // A mark joins the cell before it; one with nothing to join is left out.
+            if let Some(previous) = cells.last_mut() {
+                previous.text.push(character);
+                previous.layout += layout_width(character);
+            }
+
+            continue;
+        }
+
+        column = column.saturating_add(width);
+        cells.push(Cell { text: character.to_string(), width, layout: layout_width(character), style: pen.style() });
+    }
+
+    cells
+}
+
+fn width_of(cells: &[Cell]) -> usize {
+    cells.iter().map(|cell| usize::from(cell.layout)).sum()
+}
+
+/// Cuts `cells` into rows of at most `width` cells, never splitting a cell (`wordWrap`'s `STRICT_WIDTH`).
+fn cut(cells: &[Cell], width: usize) -> Vec<Line> {
+    let mut rows: Vec<Line> = Vec::new();
+    let mut row: Line = Vec::new();
+    let mut used = 0;
+
+    for cell in cells {
+        let cell_width = usize::from(cell.layout);
+
+        if used + cell_width > width && !row.is_empty() {
+            rows.push(std::mem::take(&mut row));
+            used = 0;
+        }
+
+        row.push(cell.clone());
+        used += cell_width;
+
+        // A full row ends at once unless it was the last cell (the text after it starts a new row).
+        if used == width {
+            rows.push(std::mem::take(&mut row));
+            used = 0;
+        }
+    }
+
+    if !row.is_empty() {
+        rows.push(row);
+    }
+
+    rows
+}
+
+/// Pushes the run `cells[from..to]` (no whitespace in it) as one token, or, when it has a character above U+02FF, cut around each
+/// character that is laid out wider than one column.
+fn split_word<'a>(cells: &'a [Cell], from: usize, to: usize, tokens: &mut Vec<&'a [Cell]>) {
+    let run = &cells[from..to];
+
+    if run.iter().all(|cell| cell.text.chars().all(|character| u32::from(character) <= 0x2ff)) {
+        tokens.push(run);
+
+        return;
+    }
+
+    let mut group = from;
+
+    for (offset, cell) in run.iter().enumerate() {
+        if cell.layout > 1 {
+            if group < from + offset {
+                tokens.push(&cells[group..from + offset]);
+            }
+
+            tokens.push(&cells[from + offset..from + offset + 1]);
+            group = from + offset + 1;
+        }
+    }
+
+    if group < to {
+        tokens.push(&cells[group..to]);
+    }
+}
+
+/// Wraps one source line to `width` cells: `BREAK_WORDS` without trimming.
+fn wrap_line(cells: &[Cell], width: usize) -> Vec<Line> {
+    if cells.is_empty() {
+        return vec![Vec::new()];
+    }
+
+    // The tokens: each whitespace character alone, and the runs between them; a run with a character above U+02FF is cut around
+    // each of its characters that are laid out wider than one column (so a line of Chinese breaks anywhere, and a dash is a word).
+    let mut tokens: Vec<&[Cell]> = Vec::new();
+    let mut start = 0;
+    let space = |cell: &Cell| cell.text.chars().next().is_some_and(is_space);
+    for (index, cell) in cells.iter().enumerate() {
+        if space(cell) {
+            if start < index {
+                split_word(cells, start, index, &mut tokens);
+            }
+
+            tokens.push(&cells[index..=index]);
+            start = index + 1;
+        }
+    }
+
+    if start < cells.len() {
+        split_word(cells, start, cells.len(), &mut tokens);
+    }
+
+    let mut rows: Vec<Line> = Vec::new();
+    let mut row: Line = Vec::new();
+    let mut used = 0;
+
+    for token in tokens {
+        let token_width = width_of(token);
+
+        if token_width > width {
+            if !row.is_empty() {
+                rows.push(std::mem::take(&mut row));
+            }
+
+            let mut parts = cut(token, width);
+
+            if let Some(last) = parts.pop() {
+                rows.append(&mut parts);
+                used = width_of(&last);
+                row = last;
+            } else {
+                used = 0;
+            }
+
+            continue;
+        }
+
+        if used + token_width > width && used > 0 {
+            rows.push(std::mem::take(&mut row));
+            used = 0;
+        }
+
+        row.extend(token.iter().cloned());
+        used += token_width;
+    }
+
+    if !row.is_empty() {
+        rows.push(row);
+    }
+
+    if rows.is_empty() {
+        rows.push(Vec::new());
+    }
+
+    rows
+}
+
+/// The rows the panel shows for `lines` at `width` cells (each source line wrapped on its own).
+pub(super) fn wrap(lines: &[Line], width: usize) -> Vec<Line> {
+    // Wrapping into no room keeps the text as it is (Node's `wrapText` does the same for a width of zero or less).
+    if width == 0 {
+        return lines.to_vec();
+    }
+
+    lines.iter().flat_map(|line| wrap_line(line, width)).collect()
+}
+
+/// A plain text wrapped to `width` cells, as the rows' text (the header of the compact list measures and draws its two texts so).
+pub(super) fn wrap_plain(text: &str, width: usize) -> Vec<String> {
+    wrap(&parse(text), width).iter().map(|row| row.iter().map(|cell| cell.text.as_str()).collect()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(text: &str, width: usize) -> Vec<String> {
+        wrap(&parse(text), width).iter().map(|row| row.iter().map(|cell| cell.text.as_str()).collect()).collect()
+    }
+
+    #[test]
+    fn a_line_that_fits_is_one_row_and_an_empty_line_is_an_empty_row() {
+        assert_eq!(rows("abc\n\nde", 10), ["abc", "", "de"]);
+        assert_eq!(rows("a\n", 10), ["a", ""]);
+    }
+
+    #[test]
+    fn words_move_to_the_next_row_whole_and_whitespace_is_kept() {
+        assert_eq!(rows("hello world this is a test", 10), ["hello ", "world this", " is a test"]);
+        assert_eq!(rows("  indented line here", 8), ["  ", "indented", " line ", "here"]);
+        assert_eq!(rows("a b  c   d", 3), ["a b", "  c", "   ", "d"]);
+        assert_eq!(rows("ab   cd", 4), ["ab  ", " cd"]);
+    }
+
+    #[test]
+    fn a_word_wider_than_the_row_is_cut_at_the_width() {
+        assert_eq!(rows("averyveryverylongwordthatexceeds", 10), ["averyveryv", "erylongwor", "dthatexcee", "ds"]);
+    }
+
+    #[test]
+    fn wide_characters_take_two_cells_and_are_not_split() {
+        assert_eq!(rows("日本語のテキストです", 6), ["日本語", "のテキ", "ストで", "す"]);
+        assert_eq!(rows("日本語", 5), ["日本", "語"]);
+    }
+
+    #[test]
+    fn colours_set_the_style_and_the_next_line_starts_with_none() {
+        let lines = parse("\u{1b}[31mred\u{1b}[0m plain\n\u{1b}[1;38;5;196mone\ntwo");
+
+        assert_eq!(lines[0][0].style, Style::new().fg(Color::Red));
+        assert_eq!(lines[0][4].style, Style::new());
+        assert_eq!(lines[1][0].style, Style::new().add_modifier(Modifier::BOLD).fg(Color::Indexed(196)));
+        assert_eq!(lines[2][0].style, Style::new(), "a line does not inherit the one before");
+    }
+
+    #[test]
+    fn nothing_but_plain_sgr_survives() {
+        let text =
+            "a\u{1b}]0;title\u{7}b\u{1b}[?1049hc\u{1b}[2Jd\u{1b}Pq\u{1b}\\e\u{7}\u{8}\u{7f}\u{9b}f\u{1b}[38;2;1;2;3mg";
+        let joined: String = rows(text, 80).concat();
+
+        assert_eq!(joined, "abcdefg");
+        assert!(wrap(&parse(text), 80).iter().flatten().all(|cell| !cell.text.chars().any(char::is_control)));
+    }
+
+    #[test]
+    fn a_tab_goes_to_the_next_stop_of_eight() {
+        assert_eq!(rows("ab\tc", 80), ["ab      c"]);
+    }
+
+    /// 700 texts (colours, wide characters, marks, long words, runs of spaces) at widths 1 to 40, rendered by Node's own `Text`
+    /// in a box of that width: the rows it draws, trailing spaces dropped.
+    #[test]
+    fn the_wrap_gives_the_rows_node_draws() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            text: String,
+            width: usize,
+            rows: Vec<String>,
+        }
+
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../../../tests/fixtures/output_wrap_corpus.json")).expect("the corpus");
+
+        assert_eq!(cases.len(), 700);
+
+        let mut wrong = Vec::new();
+
+        for (index, case) in cases.iter().enumerate() {
+            let mut rows: Vec<String> = wrap(&parse(&case.text), case.width)
+                .iter()
+                .map(|row| row.iter().map(|cell| cell.text.as_str()).collect::<String>().trim_end().to_owned())
+                .collect();
+            let mut expected = case.rows.clone();
+
+            // The renderer's string has no blank rows at its end.
+            while rows.last().is_some_and(String::is_empty) {
+                rows.pop();
+            }
+
+            while expected.last().is_some_and(String::is_empty) {
+                expected.pop();
+            }
+
+            if rows != expected {
+                wrong.push(format!(
+                    "case {index} (width {}): {:?}\n  node {:?}\n  here {:?}",
+                    case.width, case.text, case.rows, rows
+                ));
+            }
+        }
+
+        assert!(
+            wrong.is_empty(),
+            "{} of 700 differ:\n{}",
+            wrong.len(),
+            wrong.iter().take(6).cloned().collect::<Vec<_>>().join("\n")
+        );
+    }
+
+    #[test]
+    fn marks_join_the_cell_before_and_format_characters_vanish() {
+        let lines = parse("e\u{301}x\u{200b}y");
+
+        assert_eq!(lines[0].len(), 3);
+        assert_eq!(lines[0][0].text, "e\u{301}");
+    }
+}

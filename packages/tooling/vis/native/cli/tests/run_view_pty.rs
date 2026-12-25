@@ -1392,3 +1392,188 @@ fn a_run_that_runs_tasks_reads_auto_exit_and_quiet_output_from_the_config() {
     assert!(after.contains("3 tasks completed"), "{after:?}");
     assert!(!after.contains("app: out"), "quiet leaves the output out: {after:?}");
 }
+
+// ------------------------------------------------------------------------------------------------ the output panel
+
+/// The terminal of the output panel tests: wide enough for the side-by-side layout (a narrower one keeps the list).
+fn wide(workspace: &Workspace) -> Setup {
+    Setup { rows: 30, columns: 120, ..setup(workspace) }
+}
+
+/// How often `needle` is in what the view wrote to the terminal while the alternate screen was on (before it was left).
+fn on_the_alternate_screen(run: &Run, needle: &str) -> usize {
+    let end = run.terminal.rfind("\x1b[?1049l").unwrap_or(run.terminal.len());
+
+    run.terminal[..end].matches(needle).count()
+}
+
+#[test]
+fn the_output_of_a_finished_task_is_drawn_without_what_it_asked_the_terminal_to_do() {
+    // The output holds a screen switch, mouse reporting, a title, a clear and the cursor moved away: none reaches the terminal.
+    let escapes =
+        "printf '\\033[?1049h\\033[2J\\033[?1000h\\033]0;hijacked\\007visible \\033[31mred\\033[0m\\n\\033[?1049l'";
+    let Some(workspace) = live_workspace("panel-escapes", [escapes, "echo core: done", "echo docs: done"]) else {
+        return;
+    };
+    let mut steps = vec![
+        Step::wait("Completed"),
+        Step::send("\r").then_wait("full screen"),
+        Step::snapshot("split"),
+        Step::send("\r").then_wait("BACK"),
+        Step::snapshot("fullscreen"),
+        Step::send("\x1b").then_wait("full screen"),
+    ];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = run_driver(&wide(&workspace), &[VIS.to_owned(), "run".to_owned(), "build".to_owned()], steps)
+    else {
+        return;
+    };
+
+    assert_eq!(run.status, 0, "{:?}", &run.terminal[run.terminal.len().saturating_sub(300)..]);
+    assert_restored(&run);
+    assert!(text(&run, "split").contains("visible red"), "{}", text(&run, "split"));
+    assert!(text(&run, "fullscreen").contains("visible red"), "{}", text(&run, "fullscreen"));
+    assert_eq!(run.title.as_deref(), Some("view-fixture"));
+    assert_eq!(run.alt_entered, 1, "the task's screen switch never reached the terminal");
+    assert_eq!(on_the_alternate_screen(&run, "\x1b[?1000h"), 0);
+    assert_eq!(
+        on_the_alternate_screen(&run, "\x1b]0;"),
+        1,
+        "only the view's own title, written before the alternate screen"
+    );
+    // Its text is drawn as the text it is (the buffer keeps no sequence but the colours), never as a sequence.
+    assert!(text(&run, "split").contains("hijacked"));
+}
+
+#[test]
+fn a_task_that_prints_escapes_and_wide_and_broken_text_while_its_panel_is_open_leaves_the_terminal_as_it_found_it() {
+    // A task that keeps printing for as long as it runs: a screen switch, mouse and bracketed paste, a title, invalid UTF-8
+    // and wide characters, over and over, with a record of its pid and its child's.
+    let noisy = "echo $$ >> \"$INIT_CWD/.probe/pids\"; (sleep 120 & echo $! >> \"$INIT_CWD/.probe/pids\"; wait) & \
+                 while :; do printf '\\033[?1049h\\033[?1000h\\033[?2004h\\033]0;hijacked\\007\\377\\376 wide: 日本語😀\\n'; sleep 0.05; done";
+    let Some(workspace) = live_workspace("panel-noisy", [noisy, "echo core: done", "echo docs: done"]) else { return };
+    let steps = vec![
+        Step::wait("Running target build"),
+        Step::send("\r").then_wait("wide:"),
+        Step::sleep(0.5),
+        Step::snapshot("split"),
+        Step::send("\r").then_wait("BACK"),
+        Step::sleep(0.5),
+        Step::snapshot("fullscreen"),
+        Step::send("\x03"),
+    ];
+    let Some(run) = run_driver(&wide(&workspace), &[VIS.to_owned(), "run".to_owned(), "build".to_owned()], steps)
+    else {
+        return;
+    };
+
+    assert_eq!(run.status, 0, "{:?}", &run.terminal[run.terminal.len().saturating_sub(300)..]);
+    assert_restored(&run);
+    for name in ["split", "fullscreen"] {
+        // The terminal of the test draws each wide character with an empty cell after it.
+        let screen = text(&run, name).replace(' ', "");
+
+        assert!(screen.contains("wide:日本語😀"), "{name}: {}", text(&run, name));
+    }
+
+    assert_eq!(run.alt_entered, 1);
+    assert_eq!(on_the_alternate_screen(&run, "\x1b[?1000h"), 0);
+    assert_eq!(on_the_alternate_screen(&run, "\x1b[?2004h"), 0);
+    assert_eq!(on_the_alternate_screen(&run, "\x1b]0;"), 1, "only the view's own title");
+    assert_eq!(survivors(&workspace, 4), Vec::<i32>::new(), "no process of the task survives");
+}
+
+#[test]
+fn a_signal_while_a_panel_shows_a_running_task_gives_the_terminal_back_and_stops_the_task() {
+    for signal in ["TERM", "INT", "HUP"] {
+        let watcher =
+            "echo $$ >> \"$INIT_CWD/.probe/pids\"; (sleep 120 & echo $! >> \"$INIT_CWD/.probe/pids\"; wait) & \
+                       while :; do echo tick; sleep 0.1; done";
+        let Some(workspace) =
+            live_workspace(&format!("panel-signal-{signal}"), [watcher, "echo core: done", "echo docs: done"])
+        else {
+            return;
+        };
+        let steps = vec![
+            Step::wait("Running target build"),
+            Step::send("\r").then_wait("tick"),
+            Step::send("\r").then_wait("BACK"),
+            Step::signal(signal),
+        ];
+        let Some(run) = run_driver(&wide(&workspace), &[VIS.to_owned(), "run".to_owned(), "build".to_owned()], steps)
+        else {
+            return;
+        };
+
+        assert_restored(&run);
+        assert_eq!(run.alt_left, 1, "{signal}");
+        assert_eq!(survivors(&workspace, 4), Vec::<i32>::new(), "{signal}: no process of the task survives");
+    }
+}
+
+#[test]
+fn a_burst_of_output_in_a_panel_is_capped_at_what_node_keeps_and_the_view_stays_responsive() {
+    // The first line is long gone from the buffer (it keeps 256 KB, the last of the text) when the burst is over.
+    let burst = "echo first-marker; yes abcdefghijklmnopqrstuvwxyz | head -c 1200000; echo end-of-burst";
+    let Some(workspace) = live_workspace("panel-burst", [burst, "echo core: done", "echo docs: done"]) else { return };
+    let steps = vec![
+        Step::wait("Completed"),
+        Step::send("\r").then_wait("full screen"),
+        Step::send("\r").then_wait("BACK"),
+        Step::send("\x1b[F").then_wait("end-of-burst"),
+        Step::snapshot("end"),
+        Step::send("\x1b[H"),
+        Step::sleep(0.3),
+        Step::snapshot("top"),
+        Step::send("\x03"),
+    ];
+    let Some(run) = run_driver(&wide(&workspace), &[VIS.to_owned(), "run".to_owned(), "build".to_owned()], steps)
+    else {
+        return;
+    };
+
+    assert_eq!(run.status, 0, "{:?}", &run.terminal[run.terminal.len().saturating_sub(300)..]);
+    assert_restored(&run);
+    assert!(text(&run, "end").contains("end-of-burst"));
+    assert!(!text(&run, "top").contains("first-marker"), "the buffer dropped its oldest lines");
+    assert!(text(&run, "top").contains("abcdefghijklmnopqrstuvwxyz"));
+}
+
+#[test]
+fn the_pty_of_a_task_takes_the_size_of_its_panel_as_the_layout_changes() {
+    // Node resizes the task whose output is shown to an approximation of the panel: what is left of the width after the
+    // list's 40 % and the borders in the split view, the width less the borders in fullscreen, and four rows less than the terminal.
+    let watcher = "trap 'stty size >> \"$INIT_CWD/.probe/sizes\"' WINCH; stty size >> \"$INIT_CWD/.probe/sizes\"; \
+                   echo $$ >> \"$INIT_CWD/.probe/pids\"; while :; do sleep 0.1; done";
+    let Some(workspace) = live_workspace("panel-winch", [watcher, "echo core: done", "echo docs: done"]) else {
+        return;
+    };
+    let steps = vec![
+        Step::wait("Running target build"),
+        Step::sleep(0.8),
+        Step::send("\r"),
+        Step::sleep(0.8),
+        Step::send("\r").then_wait("BACK"),
+        Step::sleep(0.8),
+        Step::send("\x1b"),
+        Step::sleep(0.8),
+        Step::send("\x03"),
+    ];
+    let Some(run) = run_driver(&wide(&workspace), &[VIS.to_owned(), "run".to_owned(), "build".to_owned()], steps)
+    else {
+        return;
+    };
+
+    assert_restored(&run);
+
+    let sizes = std::fs::read_to_string(workspace.root.join(".probe/sizes")).unwrap_or_default();
+    let lines: Vec<&str> = sizes.lines().collect();
+
+    // The task starts at the terminal's size, is resized for the list view, then for the split view (120 - 48 - 2 columns), for
+    // fullscreen (120 - 2) and back.
+    assert_eq!(lines.first().copied(), Some("30 120"), "{sizes:?}");
+    assert_eq!(&lines[lines.len().saturating_sub(3)..], ["26 70", "26 118", "26 70"], "{sizes:?}");
+    assert_eq!(survivors(&workspace, 3), Vec::<i32>::new());
+}

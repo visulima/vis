@@ -11,6 +11,7 @@
 //! tty_screen child   like `hang`, with a task of its own in a session of its own (its pid is written to `$TTY_CHILD_FILE`,
 //!                    it ignores SIGTERM when `$TTY_CHILD_TRAP` is set) recorded in `children`: what the handlers must stop
 //! tty_screen child-panic  the same, then panics
+//! tty_screen hostile like `echo`, with rows of text that is made of escape sequences, control characters and wide glyphs at the edge
 //! ```
 
 #[path = "../src/tty/mod.rs"]
@@ -22,11 +23,29 @@ use std::process::ExitCode;
 use ratatui::style::Style;
 use tty::{Event, Screen};
 
+/// Text a task could print, handed to the buffer as it is: the screen must not pass any of it on as a command.
+const HOSTILE: [&str; 5] = [
+    "\x1b[?1049h\x1b[2J\x1b[?1000h\x1b]0;hijacked\x07 after",
+    "tab\there \x08\x7f\u{9b}31m c1 \u{85}",
+    "日本語日本語日本語日本語日本語日本語日本語日本語日本語日本語日本語日本語日本語日本語日本語日本語",
+    "e\u{301}\u{200d}\u{200b}\u{feff} 😀👨\u{200d}👩\u{200d}👧 end",
+    "\x1b[31mnot a colour here\x1b[0m\r\n",
+];
+
 fn draw(screen: &mut Screen, last_key: &str) -> std::io::Result<()> {
+    let hostile = std::env::args().nth(1).as_deref() == Some("hostile");
+
     screen.draw(|frame| {
         let area = frame.area();
 
         frame.buffer_mut().set_string(0, 0, format!("ready {}x{}", area.width, area.height), Style::new());
+
+        if hostile {
+            for (row, text) in HOSTILE.iter().enumerate() {
+                // Up to the last column, where a wide glyph does not fit.
+                frame.buffer_mut().set_stringn(0, 2 + row as u16, text, usize::from(area.width), Style::new());
+            }
+        }
 
         if !last_key.is_empty() {
             frame.buffer_mut().set_string(0, 1, format!("key {last_key}"), Style::new());
@@ -140,7 +159,7 @@ fn main() -> ExitCode {
                     let _ = draw(&mut screen, &last_key);
                 }
                 Event::Key(key) => {
-                    if mode == "echo" {
+                    if mode == "echo" || mode == "hostile" {
                         last_key = format!("{:?} {:?} ctrl={} meta={}", key.name, key.input, key.ctrl, key.meta);
 
                         let _ = draw(&mut screen, &last_key);

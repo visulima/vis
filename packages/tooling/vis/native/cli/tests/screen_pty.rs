@@ -485,3 +485,34 @@ fn a_panic_on_another_thread_gives_the_terminal_back_ends_the_process_and_stops_
         &run.terminal[left..]
     );
 }
+
+#[test]
+fn text_made_of_escape_sequences_control_characters_and_wide_glyphs_is_drawn_as_text_and_never_as_a_command() {
+    let Some(run) = screen(
+        "hostile",
+        &Setup::default(),
+        vec![Step::wait("ready 80x24"), Step::snapshot("up"), Step::send("x").then_wait("key"), Step::send("q")],
+    ) else {
+        return;
+    };
+    let end = run.terminal.rfind("\x1b[?1049l").unwrap_or(run.terminal.len());
+    let drawn = &run.terminal[..end];
+
+    assert_eq!(run.status, 0);
+    assert_restored(&run);
+    assert_eq!(run.alt_entered, 1, "the screen switch in the text did not reach the terminal");
+    assert_eq!(run.alt_left, 1);
+    assert_eq!(drawn.matches("\x1b[?1049h").count(), 1);
+    assert!(!drawn.contains("\x1b[?1000h") && !drawn.contains("\x1b[2J"), "{drawn:?}");
+    assert!(!drawn.contains("\x1b]0;hijacked"), "no title but the view's own");
+    assert!(
+        !drawn.contains('\u{9b}') && !drawn.contains('\u{85}') && !drawn.contains('\x08') && !drawn.contains('\x7f')
+    );
+    assert!(!drawn.contains("\x1b[31mnot"), "colours in the text are text");
+    assert_eq!(
+        drawn.matches('\x07').count(),
+        1 + 19,
+        "the title and the 19 colour queries end in BEL, and nothing else does"
+    );
+    assert!(run.snapshots["up"]["screen"].as_str().unwrap().contains("after"));
+}

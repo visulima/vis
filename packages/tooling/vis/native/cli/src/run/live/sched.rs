@@ -164,6 +164,7 @@ impl Sched {
         task.ended = SystemTime::now();
         task.milliseconds = milliseconds;
         self.outputs[index] = entry.terminal_output.clone();
+        state.set_output(index, entry.terminal_output.clone());
         task.terminal_output = entry.terminal_output;
         self.running -= 1;
         self.ended.push(index);
@@ -173,6 +174,19 @@ impl Sched {
     /// What the runner thread reported since the last look. Whether something changed.
     pub(super) fn receive(&mut self, state: &mut State, executor: &Executor) -> bool {
         let mut changed = false;
+
+        // The text a running task handed over for the panel (taken before the messages: a task's end brings its final text,
+        // which must not be overwritten by an older one).
+        for (row, alive) in self.alive.iter().enumerate() {
+            if !alive {
+                continue;
+            }
+
+            if let Some(text) = executor.take_text(row) {
+                state.set_output(row, text);
+                changed = true;
+            }
+        }
 
         while let Ok(message) = executor.messages.try_recv() {
             changed = true;
@@ -197,6 +211,7 @@ impl Sched {
         task.status = if code == 0 { Status::Success } else { Status::Failure };
         task.cacheable = false;
         task.terminal_output.clone_from(&text);
+        state.set_output(index, text.clone());
         task.started = started;
         task.ended = SystemTime::now();
         task.milliseconds = milliseconds;

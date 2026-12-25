@@ -28,6 +28,10 @@
 
 mod draw;
 mod exec;
+mod nodewidth;
+mod outpanel;
+mod pane;
+mod rich;
 mod sched;
 mod state;
 mod summary;
@@ -44,8 +48,9 @@ use super::miss;
 use super::preflight::{decline, Terminal};
 use super::render::describe;
 use super::{print_order_matches_node, Answer, Status};
-use draw::{fits, fits_run, help_box, is_too_small, render};
+use draw::{fits, fits_run, help_box, is_too_small, output_size, render, split_fits, SPLIT_MIN_COLUMNS};
 use exec::Executor;
+use pane::View;
 use sched::Sched;
 use state::{Flow, Row, Settings, State};
 
@@ -149,7 +154,12 @@ pub(super) fn plan(root: &Path, terminal: &Terminal, answer: &Answer, directorie
 
     let title = common_checks(root, terminal, directories)?;
     let tasks: Vec<(String, u64)> = answer.tasks.iter().map(|task| (task.key.id.clone(), task.milliseconds)).collect();
-    let state = State::hits(describe(&answer.target, ids.len(), ids[0]), &tasks, answer.milliseconds, Instant::now());
+    let mut state =
+        State::hits(describe(&answer.target, ids.len(), ids[0]), &tasks, answer.milliseconds, Instant::now());
+
+    for (row, task) in answer.tasks.iter().enumerate() {
+        state.set_output(row, task.terminal_output.clone());
+    }
 
     if !fits(&state, terminal.columns, terminal.rows) {
         return decline(reason::RUN_TERMINAL_VIEW);
@@ -239,6 +249,14 @@ impl Plan {
 /// Whether the terminal is below the size Node draws a list in now.
 fn is_small(screen: &Screen) -> bool {
     screen.size().is_ok_and(|size| is_too_small(size.width, size.height))
+}
+
+/// What the app does between two frames: the output panel is mounted or unmounted, its text laid out and its scroll view measured.
+fn prepare(state: &mut State, screen: &Screen) {
+    let (columns, rows) = screen.size().map_or((80, 24), |size| (size.width, size.height));
+
+    state.set_split(split_fits(state, columns, rows));
+    state.sync_output(output_size(state, columns, rows));
 }
 
 /// What the quit dialog needs the loop to wake for: when its number is due to change.
@@ -331,6 +349,7 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
         }
 
         painter.note_seconds(seconds);
+        prepare(&mut state, &screen);
 
         if !painter.paint(&mut screen, &state) {
             broken = true;
@@ -394,12 +413,18 @@ fn write_error_text(text: Option<String>) {
     }
 }
 
-/// Which task's output the view shows and the size of the terminal: what Node resizes a running pty for when either changes.
+/// Which task's output the view shows and the size its terminal takes: what Node resizes a running pty to when the task, the
+/// terminal or the layout changes (the output panel's size, from an approximation of it: `vis-task-runner-app.tsx`).
 fn output_target(state: &State, screen: &Screen) -> (Option<usize>, u16, u16) {
-    let row = state.pins[0].or_else(|| state.visible().get(state.selected).copied());
+    let row = state.output_row();
     let (columns, rows) = screen.size().map_or((80, 24), |size| (size.width, size.height));
+    let width = match state.view {
+        View::Split if columns >= SPLIT_MIN_COLUMNS => columns - (f32::from(columns) * 0.4).floor() as u16 - 2,
+        View::Split | View::Fullscreen => columns.saturating_sub(2),
+        View::List => columns,
+    };
 
-    (row, columns, rows)
+    (row, width, rows.saturating_sub(4).max(1))
 }
 
 /// Runs the view of a run that executes tasks: the tasks start as soon as the terminal is taken over, and the view is
@@ -407,7 +432,7 @@ fn output_target(state: &State, screen: &Screen) -> (Option<usize>, u16, u16) {
 pub(super) fn execute_run(plan: Plan) -> Outcome {
     let Plan { mut state, title, started_small, sched, quiet } = plan;
     let Some(mut sched) = sched else { return Outcome::NotStarted };
-    let Some(executor) = Executor::spawn() else { return Outcome::NotStarted };
+    let Some(executor) = Executor::spawn(sched.plan.tasks.len()) else { return Outcome::NotStarted };
     let Ok(mut screen) = Screen::enter(title.as_deref(), !started_small) else { return Outcome::NotStarted };
 
     screen.wake_on(executor.wake_fd());
@@ -468,6 +493,7 @@ pub(super) fn execute_run(plan: Plan) -> Outcome {
         }
 
         painter.note_seconds(seconds);
+        prepare(&mut state, &screen);
 
         if !painter.paint(&mut screen, &state) {
             broken = true;
@@ -512,7 +538,7 @@ pub(super) fn execute_run(plan: Plan) -> Outcome {
             synced = target;
 
             if let (Some(row), columns, rows) = target {
-                sched.resize(row, columns, rows.saturating_sub(4).max(1));
+                sched.resize(row, columns, rows);
             }
         }
 

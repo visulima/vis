@@ -15,7 +15,8 @@
 
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::mpsc as std_mpsc;
+use std::sync::{mpsc as std_mpsc, Arc, Mutex};
+use std::time::Duration;
 
 use task_runner_core::concurrent::events::event_channel;
 use task_runner_core::concurrent::types::{
@@ -31,6 +32,15 @@ use crate::tty::children;
 /// about half a megabyte ahead of the buffer.
 const CREDITS: usize = 64;
 const BATCH: usize = 256;
+
+/// How often the text of a task that prints is handed to the view (Node replaces the panel's text with every chunk; a frame
+/// at most every 16 ms shows the same).
+const PUBLISH: Duration = Duration::from_millis(16);
+
+/// What the view and the thread that runs the tasks share: the latest text of each task's terminal buffer, which the view takes.
+struct Shared {
+    texts: Vec<Mutex<Option<String>>>,
+}
 
 /// What the thread that runs the tasks tells the view.
 pub(super) enum Message {
@@ -80,6 +90,7 @@ fn block_view_signals() {
 
 /// The runner thread and the ways to talk to it.
 pub(super) struct Executor {
+    shared: Arc<Shared>,
     starter: mpsc::UnboundedSender<Start>,
     pub(super) messages: std_mpsc::Receiver<Message>,
     thread: std::thread::JoinHandle<()>,
@@ -88,7 +99,7 @@ pub(super) struct Executor {
 
 impl Executor {
     /// Starts the thread. `None` when the pipe, the runtime or the thread cannot be made (nothing has run).
-    pub(super) fn spawn() -> Option<Executor> {
+    pub(super) fn spawn(tasks: usize) -> Option<Executor> {
         let mut ends = [0_i32; 2];
 
         // SAFETY: `pipe` fills two descriptors on success; each is made non-blocking and close-on-exec.
@@ -108,6 +119,8 @@ impl Executor {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
         let (starter, mut starts) = mpsc::unbounded_channel::<Start>();
         let (sender, messages) = std_mpsc::channel();
+        let shared = Arc::new(Shared { texts: (0..tasks).map(|_| Mutex::new(None)).collect() });
+        let tasks_shared = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
             .name("vis-run-tasks".to_owned())
             .spawn(move || {
@@ -116,11 +129,12 @@ impl Executor {
                 runtime.block_on(async move {
                     while let Some(start) = starts.recv().await {
                         let sender = sender.clone();
+                        let shared = Arc::clone(&tasks_shared);
 
                         tokio::spawn(async move {
                             // A panic inside the task ends the run (the panic hook stopped the tasks and gave the terminal
                             // back); this is for one that the hook did not end (no session was active).
-                            if tokio::spawn(run_task(start, sender)).await.is_err() {
+                            if tokio::spawn(run_task(start, sender, shared)).await.is_err() {
                                 children::terminate_all();
                                 std::process::exit(1);
                             }
@@ -130,7 +144,12 @@ impl Executor {
             })
             .ok()?;
 
-        Some(Executor { starter, messages, thread, wake_read: ends[0] })
+        Some(Executor { shared, starter, messages, thread, wake_read: ends[0] })
+    }
+
+    /// The latest text task `row` handed over since the last call.
+    pub(super) fn take_text(&self, row: usize) -> Option<String> {
+        self.shared.texts.get(row)?.lock().ok()?.take()
     }
 
     /// The descriptor that becomes readable when a message is waiting (for [`crate::tty::Screen::wake_on`]).
@@ -232,8 +251,13 @@ fn feed(
     }
 }
 
+/// The text of the buffer as the view shows it (a lone surrogate is a replacement character).
+fn text_of(buffer: &TerminalBuffer) -> String {
+    crate::run::output::lossy(&buffer.units())
+}
+
 /// Runs one task to its end and reports it.
-async fn run_task(start: Start, messages: std_mpsc::Sender<Message>) {
+async fn run_task(start: Start, messages: std_mpsc::Sender<Message>, shared: Arc<Shared>) {
     let Start { index, config, control } = start;
     let runner = ConcurrentRunner::new(
         vec![config],
@@ -243,13 +267,29 @@ async fn run_task(start: Start, messages: std_mpsc::Sender<Message>) {
     let mut buffer = TerminalBuffer::new(MAX_UNITS);
     let mut pid = None;
     let run = runner.run(sink, control);
+    let mut tick = tokio::time::interval(PUBLISH);
+    let mut dirty = false;
 
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     tokio::pin!(run);
 
     let result = loop {
         tokio::select! {
             result = &mut run => break result,
-            Some(mut batch) = stream.next_batch(BATCH) => feed(std::mem::take(&mut batch.events), &mut buffer, &mut pid, &messages, index),
+            Some(mut batch) = stream.next_batch(BATCH) => {
+                feed(std::mem::take(&mut batch.events), &mut buffer, &mut pid, &messages, index);
+                dirty = true;
+            }
+            _ = tick.tick() => {
+                if dirty {
+                    if let Some(Ok(mut slot)) = shared.texts.get(index).map(Mutex::lock) {
+                        *slot = Some(text_of(&buffer));
+                    }
+
+                    dirty = false;
+                    wake();
+                }
+            }
         }
     };
 
