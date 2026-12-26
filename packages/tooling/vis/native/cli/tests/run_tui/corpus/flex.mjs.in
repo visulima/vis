@@ -1,0 +1,98 @@
+// Generates tests/fixtures/flex_corpus.json: random trees of boxes (rows and columns, grow and shrink, percent and fixed sizes, padding,
+// border, justify and align, text that wraps; no scroll overflow and no margin: the view uses a negative margin in one place, which the
+// frame corpus covers) laid out by the layout engine itself (the one Node's live view uses), for the unit test of src/run/live/flex.rs. Run from a directory that resolves the `yoga-layout` package (packages/terminal/tui):
+//   cp flex.mjs.in <tui>/flex.mjs && node flex.mjs <output file>
+import Yoga from "yoga-layout";
+import fs from "node:fs";
+
+let seed = 12345;
+const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+const int = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+const pick = (list) => list[Math.floor(rnd() * list.length)];
+
+const words = () => Array.from({ length: int(1, 4) }, () => int(1, 9));
+const natural = (w) => w.reduce((a, b) => a + b, 0) + w.length - 1;
+const wrap = (w, width) => {
+  if (!(width > 0) || natural(w) <= width) return [natural(w), 1];
+  const max = Math.floor(width); const lines = []; let line = 0;
+  for (const word of w) {
+    if (line === 0) line = word; else if (line + 1 + word <= max) line += 1 + word; else { lines.push(line); line = word; }
+  }
+  lines.push(line);
+  return [Math.max(...lines), lines.length];
+};
+
+const dim = (allowPercent) => {
+  const r = rnd();
+  if (r < 0.55) return null;
+  if (r < 0.9 || !allowPercent) return { p: int(0, 30) };
+  return { pc: pick([50, 100]) };
+};
+
+const make = (depth) => {
+  const leaf = depth === 0 || rnd() < 0.3;
+  const node = {
+    grow: pick([0, 0, 1, 1, 2]), shrink: pick([0, 1, 1, 1]),
+    w: dim(true), h: dim(true),
+    margin: [0, 0, 0, 0],
+    align: pick(["stretch", "stretch", "start", "center", "end"]),
+  };
+  if (leaf) {
+    node.measure = words();
+    node.pad = [0, 0, 0, 0]; node.border = [0, 0, 0, 0];
+    if (rnd() < 0.15) { node.w = null; node.h = null; }
+    return node;
+  }
+  node.dir = pick(["row", "column"]);
+  node.justify = pick(["start", "start", "center", "end", "between"]);
+  node.pad = [int(0, 2) * (rnd() < 0.4), int(0, 2) * (rnd() < 0.4), int(0, 2) * (rnd() < 0.4), int(0, 2) * (rnd() < 0.4)];
+  node.border = rnd() < 0.3 ? [1, 1, 1, 1] : [0, 0, 0, 0];
+  node.scroll = false;
+  node.children = Array.from({ length: int(1, 4) }, () => make(depth - 1));
+  return node;
+};
+
+const build = (spec) => {
+  const node = Yoga.Node.create();
+  node.setFlexDirection(spec.dir === "column" ? Yoga.FLEX_DIRECTION_COLUMN : Yoga.FLEX_DIRECTION_ROW);
+  node.setFlexGrow(spec.grow); node.setFlexShrink(spec.shrink);
+  if (spec.w) spec.w.p !== undefined ? node.setWidth(spec.w.p) : node.setWidthPercent(spec.w.pc);
+  if (spec.h) spec.h.p !== undefined ? node.setHeight(spec.h.p) : node.setHeightPercent(spec.h.pc);
+  const edges = [Yoga.EDGE_LEFT, Yoga.EDGE_TOP, Yoga.EDGE_RIGHT, Yoga.EDGE_BOTTOM];
+  edges.forEach((edge, i) => { node.setPadding(edge, spec.pad[i]); node.setBorder(edge, spec.border[i]); node.setMargin(edge, spec.margin[i]); });
+  node.setAlignItems({ stretch: Yoga.ALIGN_STRETCH, start: Yoga.ALIGN_FLEX_START, center: Yoga.ALIGN_CENTER, end: Yoga.ALIGN_FLEX_END }[spec.align]);
+  if (spec.measure) {
+    const w = spec.measure;
+    node.setMeasureFunc((width, widthMode, height, heightMode) => {
+      const [mw, mh] = widthMode === Yoga.MEASURE_MODE_UNDEFINED ? [natural(w), 1] : wrap(w, width);
+      return { width: mw, height: mh };
+    });
+    return { node, kids: [] };
+  }
+  node.setJustifyContent({ start: Yoga.JUSTIFY_FLEX_START, center: Yoga.JUSTIFY_CENTER, end: Yoga.JUSTIFY_FLEX_END, between: Yoga.JUSTIFY_SPACE_BETWEEN }[spec.justify]);
+  if (spec.scroll) node.setOverflow(Yoga.OVERFLOW_SCROLL);
+  const kids = spec.children.map(build);
+  kids.forEach((kid, i) => node.insertChild(kid.node, i));
+  return { node, kids };
+};
+
+const collect = (built, out) => {
+  const { node, kids } = built;
+  out.push([node.getComputedLeft(), node.getComputedTop(), node.getComputedWidth(), node.getComputedHeight()]);
+  kids.forEach((kid) => collect(kid, out));
+  return out;
+};
+
+const cases = [];
+for (let n = 0; n < 380; n++) {
+  const spec = make(int(1, 3));
+  spec.grow = 0; spec.shrink = 0; spec.margin = [0, 0, 0, 0]; spec.measure = undefined;
+  if (!spec.children) { spec.dir = "column"; spec.justify = "start"; spec.pad = [0, 0, 0, 0]; spec.border = [0, 0, 0, 0]; spec.children = [make(0)]; }
+  const width = rnd() < 0.85 ? int(5, 60) : null;
+  const height = rnd() < 0.85 ? int(3, 40) : null;
+  const built = build(spec);
+  built.node.calculateLayout(width ?? undefined, height ?? undefined, Yoga.DIRECTION_LTR);
+  cases.push({ spec, width, height, layout: collect(built, []) });
+}
+fs.writeFileSync(process.argv[2], JSON.stringify(cases));
+console.log("cases", cases.length);

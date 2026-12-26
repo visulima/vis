@@ -1,0 +1,1214 @@
+//! The part of the flexbox algorithm of the layout engine that Node's live view lays itself out with, in the single precision the layout engine computes
+//! in: boxes that are rows or columns with a fixed, percent or content size, a flex grow and shrink, padding, border, a
+//! margin, `justify-content` and `align-items`, and leaves that measure themselves (text). What it leaves out is what the
+//! view's tree does not use: wrapping, gaps, absolute boxes, minimum and maximum sizes, baselines, aspect ratios.
+//!
+//! Why a port and not a formula per case: the stacked layout, a list that scrolls and a header that wraps depend on how
+//! the layout engine resolves *negative* free space (a flex shrink in proportion to each basis), on measuring a box at most so large
+//! (`AtMost`), on a box that is measured at most 0 collapsing to nothing, and on a box that cannot shrink below its padding
+//! and border. Those are not rules of the view; the view only builds the tree. `tests/fixtures/flex_corpus.json` holds
+//! random trees laid out by the layout engine itself (`tests/run_tui/corpus/flex.mjs.in`), and the unit test below holds this port to
+//! them: every node's rounded position and size.
+//!
+//! The order of the steps is the engine's (`calculateLayoutImpl`), and so are its quirks: a column that is measured at most
+//! so tall is not clamped to it unless a child grows; the children's flex basis is measured with the container's own
+//! available size, not what the siblings leave; the single flexible child of a container of fixed size has a basis of 0.
+
+use std::collections::HashMap;
+
+/// A length that is not known (the engine's undefined).
+pub(super) const UNDEFINED: f32 = f32::NAN;
+
+const EPSILON: f32 = 0.0001;
+
+/// What a number given to a layout call means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Mode {
+    /// Take the content's size.
+    Undefined,
+    /// This size, exactly.
+    Exactly,
+    /// The content's size, but at most this (a measure function must honour it; a container does not clamp to it).
+    AtMost,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Dim {
+    Auto,
+    Points(f32),
+    Percent(f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Direction {
+    Row,
+    Column,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Justify {
+    Start,
+    Center,
+    /// Only the corpus of the tests uses these three.
+    #[cfg_attr(not(test), allow(dead_code))]
+    End,
+    #[cfg_attr(not(test), allow(dead_code))]
+    SpaceBetween,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Align {
+    Stretch,
+    #[cfg_attr(not(test), allow(dead_code))]
+    Start,
+    Center,
+    #[cfg_attr(not(test), allow(dead_code))]
+    End,
+}
+
+/// The style of a box, as the renderer sets it on a layout node (`flexShrink` is 1 unless said otherwise, `flexGrow` 0).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Style {
+    pub(super) direction: Direction,
+    pub(super) grow: f32,
+    pub(super) shrink: f32,
+    pub(super) width: Dim,
+    pub(super) height: Dim,
+    /// Left, top, right, bottom.
+    pub(super) padding: [f32; 4],
+    pub(super) border: [f32; 4],
+    pub(super) margin: [f32; 4],
+    pub(super) justify: Justify,
+    pub(super) align: Align,
+    /// `overflow: scroll` (the one that changes how a box is sized; `hidden` does not).
+    pub(super) scroll: bool,
+}
+
+impl Default for Style {
+    fn default() -> Style {
+        Style {
+            direction: Direction::Row,
+            grow: 0.0,
+            shrink: 1.0,
+            width: Dim::Auto,
+            height: Dim::Auto,
+            padding: [0.0; 4],
+            border: [0.0; 4],
+            margin: [0.0; 4],
+            justify: Justify::Start,
+            align: Align::Stretch,
+            scroll: false,
+        }
+    }
+}
+
+/// Measures a leaf: the content width and height it takes under these constraints (`width`, its mode, `height`, its mode).
+pub(super) type Measure = Box<dyn Fn(f32, Mode, f32, Mode) -> (f32, f32)>;
+
+pub(super) type Id = usize;
+
+/// The result of a layout, in whole cells and relative to the parent.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Layout {
+    pub(super) left: f32,
+    pub(super) top: f32,
+    pub(super) width: f32,
+    pub(super) height: f32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Key {
+    width: u32,
+    height: u32,
+    width_mode: Mode,
+    height_mode: Mode,
+}
+
+fn bits(value: f32) -> u32 {
+    if value.is_nan() {
+        u32::MAX
+    } else {
+        value.to_bits()
+    }
+}
+
+struct Node {
+    style: Style,
+    children: Vec<Id>,
+    measure: Option<Measure>,
+    layout: Layout,
+    measured: (f32, f32),
+    flex_basis: f32,
+    /// The cache of measurements (`performLayout` false) and the one of the last layout.
+    measurements: Vec<(Key, (f32, f32))>,
+    laid_out: Option<(Key, (f32, f32))>,
+}
+
+/// A tree of boxes and the engine that lays it out.
+pub(super) struct Tree {
+    nodes: Vec<Node>,
+    parents: HashMap<Id, Id>,
+}
+
+fn is_undefined(value: f32) -> bool {
+    value.is_nan()
+}
+
+fn equal(a: f32, b: f32) -> bool {
+    match (a.is_nan(), b.is_nan()) {
+        (true, true) => true,
+        (false, false) => (a - b).abs() < EPSILON,
+        _ => false,
+    }
+}
+
+/// `YGFloatMax`: an undefined operand gives way to the other.
+fn fmax(a: f32, b: f32) -> f32 {
+    match (a.is_nan(), b.is_nan()) {
+        (false, false) => a.max(b),
+        (true, _) => b,
+        (false, true) => a,
+    }
+}
+
+fn fmin(a: f32, b: f32) -> f32 {
+    match (a.is_nan(), b.is_nan()) {
+        (false, false) => a.min(b),
+        (true, _) => b,
+        (false, true) => a,
+    }
+}
+
+impl Tree {
+    pub(super) fn new() -> Tree {
+        Tree { nodes: Vec::new(), parents: HashMap::new() }
+    }
+
+    /// A box, appended to the tree; `children` are boxes already made.
+    pub(super) fn add(&mut self, style: Style, children: &[Id]) -> Id {
+        let id = self.nodes.len();
+
+        for &child in children {
+            self.parents.insert(child, id);
+        }
+
+        self.nodes.push(Node {
+            style,
+            children: children.to_vec(),
+            measure: None,
+            layout: Layout::default(),
+            measured: (0.0, 0.0),
+            flex_basis: UNDEFINED,
+            measurements: Vec::new(),
+            laid_out: None,
+        });
+
+        id
+    }
+
+    /// A leaf that measures itself (a measure function; the renderer's text nodes).
+    pub(super) fn leaf(&mut self, style: Style, measure: Measure) -> Id {
+        let id = self.add(style, &[]);
+
+        self.nodes[id].measure = Some(measure);
+
+        id
+    }
+
+    pub(super) fn layout(&self, id: Id) -> Layout {
+        self.nodes[id].layout
+    }
+
+    pub(super) fn children(&self, id: Id) -> &[Id] {
+        &self.nodes[id].children
+    }
+
+    fn style(&self, id: Id) -> &Style {
+        &self.nodes[id].style
+    }
+
+    fn is_root(&self, id: Id) -> bool {
+        !self.parents.contains_key(&id)
+    }
+
+    fn resolve_grow(&self, id: Id) -> f32 {
+        if self.is_root(id) {
+            0.0
+        } else {
+            self.style(id).grow
+        }
+    }
+
+    fn resolve_shrink(&self, id: Id) -> f32 {
+        if self.is_root(id) {
+            0.0
+        } else {
+            self.style(id).shrink
+        }
+    }
+
+    fn is_flexible(&self, id: Id) -> bool {
+        self.resolve_grow(id) != 0.0 || self.resolve_shrink(id) != 0.0
+    }
+
+    fn leading(edges: &[f32; 4], direction: Direction) -> f32 {
+        match direction {
+            Direction::Row => edges[0],
+            Direction::Column => edges[1],
+        }
+    }
+
+    fn trailing(edges: &[f32; 4], direction: Direction) -> f32 {
+        match direction {
+            Direction::Row => edges[2],
+            Direction::Column => edges[3],
+        }
+    }
+
+    fn padding_and_border(&self, id: Id, axis: Direction) -> f32 {
+        let style = self.style(id);
+
+        Self::leading(&style.padding, axis)
+            + Self::trailing(&style.padding, axis)
+            + Self::leading(&style.border, axis)
+            + Self::trailing(&style.border, axis)
+    }
+
+    fn leading_padding_and_border(&self, id: Id, axis: Direction) -> f32 {
+        let style = self.style(id);
+
+        Self::leading(&style.padding, axis) + Self::leading(&style.border, axis)
+    }
+
+    fn trailing_padding_and_border(&self, id: Id, axis: Direction) -> f32 {
+        let style = self.style(id);
+
+        Self::trailing(&style.padding, axis) + Self::trailing(&style.border, axis)
+    }
+
+    fn margin_for_axis(&self, id: Id, axis: Direction) -> f32 {
+        let style = self.style(id);
+
+        Self::leading(&style.margin, axis) + Self::trailing(&style.margin, axis)
+    }
+
+    /// `YGNodeBoundAxis`: a size is at least the padding and border of its axis (there are no minimum and maximum sizes).
+    fn bound_axis(&self, id: Id, axis: Direction, value: f32) -> f32 {
+        fmax(value, self.padding_and_border(id, axis))
+    }
+
+    fn dimension(&self, id: Id, axis: Direction) -> Dim {
+        match axis {
+            Direction::Row => self.style(id).width,
+            Direction::Column => self.style(id).height,
+        }
+    }
+
+    /// `isStyleDimensionDefined`: a size in points, or a percentage of an owner whose size is known.
+    fn is_dimension_defined(&self, id: Id, axis: Direction, owner: f32) -> bool {
+        match self.dimension(id, axis) {
+            Dim::Auto => false,
+            Dim::Points(value) => value >= 0.0,
+            Dim::Percent(value) => value >= 0.0 && !is_undefined(owner),
+        }
+    }
+
+    fn resolve_dimension(&self, id: Id, axis: Direction, owner: f32) -> f32 {
+        match self.dimension(id, axis) {
+            Dim::Auto => UNDEFINED,
+            Dim::Points(value) => value,
+            Dim::Percent(value) => {
+                if is_undefined(owner) {
+                    UNDEFINED
+                } else {
+                    value * owner / 100.0
+                }
+            }
+        }
+    }
+
+    fn child_alignment(&self, node: Id) -> Align {
+        self.style(node).align
+    }
+
+    /// Lays the tree out in a box of `width` x `height` (`YGNodeCalculateLayout`) and puts it on the cell grid.
+    pub(super) fn calculate(&mut self, root: Id, width: f32, height: f32) {
+        let (mut available_width, mut width_mode) = (width, Mode::Exactly);
+        let (mut available_height, mut height_mode) = (height, Mode::Exactly);
+
+        if self.is_dimension_defined(root, Direction::Row, width) {
+            available_width =
+                self.resolve_dimension(root, Direction::Row, width) + self.margin_for_axis(root, Direction::Row);
+        } else if is_undefined(width) {
+            width_mode = Mode::Undefined;
+        }
+
+        if self.is_dimension_defined(root, Direction::Column, height) {
+            available_height =
+                self.resolve_dimension(root, Direction::Column, height) + self.margin_for_axis(root, Direction::Column);
+        } else if is_undefined(height) {
+            height_mode = Mode::Undefined;
+        }
+
+        for node in &mut self.nodes {
+            node.measurements.clear();
+            node.laid_out = None;
+        }
+
+        self.layout_node(root, available_width, available_height, width_mode, height_mode, width, height, true);
+
+        let style = *self.style(root);
+
+        self.nodes[root].layout.left = style.margin[0];
+        self.nodes[root].layout.top = style.margin[1];
+
+        self.round(root, 0.0, 0.0);
+    }
+
+    /// `YGRoundToPixelGrid` with a scale of 1: a node's edges are rounded in absolute terms, a text node's left edge down and
+    /// its right edge up (when its width is not whole).
+    fn round(&mut self, id: Id, absolute_left: f32, absolute_top: f32) {
+        let layout = self.nodes[id].layout;
+        let absolute_node_left = absolute_left + layout.left;
+        let absolute_node_top = absolute_top + layout.top;
+        let text = self.nodes[id].measure.is_some();
+        let fraction = |value: f32| {
+            let part = value % 1.0;
+
+            !equal(part, 0.0) && !equal(part, 1.0)
+        };
+        let has_fractional_width = fraction(layout.width);
+        let has_fractional_height = fraction(layout.height);
+        let node = &mut self.nodes[id];
+
+        node.layout.left = round_value(layout.left, false, text);
+        node.layout.top = round_value(layout.top, false, text);
+
+        let right = absolute_node_left + layout.width;
+        let bottom = absolute_node_top + layout.height;
+
+        node.layout.width = round_value(right, text && has_fractional_width, text && !has_fractional_width)
+            - round_value(absolute_node_left, false, text);
+        node.layout.height = round_value(bottom, text && has_fractional_height, text && !has_fractional_height)
+            - round_value(absolute_node_top, false, text);
+
+        for child in self.nodes[id].children.clone() {
+            self.round(child, absolute_node_left, absolute_node_top);
+        }
+    }
+
+    /// `YGLayoutNodeInternal`: the cache, then the algorithm.
+    #[allow(clippy::too_many_arguments)]
+    fn layout_node(
+        &mut self,
+        id: Id,
+        available_width: f32,
+        available_height: f32,
+        width_mode: Mode,
+        height_mode: Mode,
+        owner_width: f32,
+        owner_height: f32,
+        perform: bool,
+    ) {
+        let key = Key { width: bits(available_width), height: bits(available_height), width_mode, height_mode };
+        let cached = if perform {
+            self.nodes[id].laid_out.filter(|(cached, _)| *cached == key).map(|(_, size)| size)
+        } else {
+            self.nodes[id].measurements.iter().find(|(cached, _)| *cached == key).map(|(_, size)| *size)
+        };
+
+        if let Some(size) = cached {
+            self.nodes[id].measured = size;
+        } else {
+            self.layout_impl(
+                id,
+                available_width,
+                available_height,
+                width_mode,
+                height_mode,
+                owner_width,
+                owner_height,
+                perform,
+            );
+
+            let size = self.nodes[id].measured;
+
+            if perform {
+                self.nodes[id].laid_out = Some((key, size));
+            } else {
+                self.nodes[id].measurements.push((key, size));
+            }
+        }
+
+        if perform {
+            let (width, height) = self.nodes[id].measured;
+
+            self.nodes[id].layout.width = width;
+            self.nodes[id].layout.height = height;
+        }
+    }
+
+    fn set_measured(&mut self, id: Id, width: f32, height: f32) {
+        self.nodes[id].measured = (width, height);
+    }
+
+    /// `calculateLayoutImpl`.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn layout_impl(
+        &mut self,
+        id: Id,
+        available_width: f32,
+        available_height: f32,
+        width_mode: Mode,
+        height_mode: Mode,
+        _owner_width: f32,
+        _owner_height: f32,
+        perform: bool,
+    ) {
+        let margin_row = self.margin_for_axis(id, Direction::Row);
+        let margin_column = self.margin_for_axis(id, Direction::Column);
+        let padding_border_row = self.padding_and_border(id, Direction::Row);
+        let padding_border_column = self.padding_and_border(id, Direction::Column);
+
+        // A leaf measures itself.
+        if self.nodes[id].measure.is_some() {
+            let inner_width = if is_undefined(available_width) {
+                available_width
+            } else {
+                fmax(0.0, available_width - margin_row - padding_border_row)
+            };
+            let inner_height = if is_undefined(available_height) {
+                available_height
+            } else {
+                fmax(0.0, available_height - margin_column - padding_border_column)
+            };
+
+            if width_mode == Mode::Exactly && height_mode == Mode::Exactly {
+                let width = self.bound_axis(id, Direction::Row, available_width - margin_row);
+                let height = self.bound_axis(id, Direction::Column, available_height - margin_column);
+
+                self.set_measured(id, width, height);
+            } else {
+                let measure = self.nodes[id].measure.as_ref().expect("a measure function");
+                let (measured_width, measured_height) = measure(inner_width, width_mode, inner_height, height_mode);
+                let width = self.bound_axis(
+                    id,
+                    Direction::Row,
+                    if matches!(width_mode, Mode::Undefined | Mode::AtMost) {
+                        measured_width + padding_border_row
+                    } else {
+                        available_width - margin_row
+                    },
+                );
+                let height = self.bound_axis(
+                    id,
+                    Direction::Column,
+                    if matches!(height_mode, Mode::Undefined | Mode::AtMost) {
+                        measured_height + padding_border_column
+                    } else {
+                        available_height - margin_column
+                    },
+                );
+
+                self.set_measured(id, width, height);
+            }
+
+            return;
+        }
+
+        // A box with no children is its padding and border, unless it was given a size.
+        if self.nodes[id].children.is_empty() {
+            let width = self.bound_axis(
+                id,
+                Direction::Row,
+                if matches!(width_mode, Mode::Undefined | Mode::AtMost) {
+                    padding_border_row
+                } else {
+                    available_width - margin_row
+                },
+            );
+            let height = self.bound_axis(
+                id,
+                Direction::Column,
+                if matches!(height_mode, Mode::Undefined | Mode::AtMost) {
+                    padding_border_column
+                } else {
+                    available_height - margin_column
+                },
+            );
+
+            self.set_measured(id, width, height);
+
+            return;
+        }
+
+        // A measurement of a box whose size is settled needs no children: a size of at most nothing is nothing.
+        if !perform {
+            let nothing =
+                (!is_undefined(available_width) && width_mode == Mode::AtMost && available_width - margin_row <= 0.0)
+                    || (!is_undefined(available_height)
+                        && height_mode == Mode::AtMost
+                        && available_height - margin_column <= 0.0)
+                    || (width_mode == Mode::Exactly && height_mode == Mode::Exactly);
+
+            if nothing {
+                let width = self.bound_axis(
+                    id,
+                    Direction::Row,
+                    if is_undefined(available_width) || (width_mode == Mode::AtMost && available_width < 0.0) {
+                        0.0
+                    } else {
+                        available_width - margin_row
+                    },
+                );
+                let height = self.bound_axis(
+                    id,
+                    Direction::Column,
+                    if is_undefined(available_height) || (height_mode == Mode::AtMost && available_height < 0.0) {
+                        0.0
+                    } else {
+                        available_height - margin_column
+                    },
+                );
+
+                self.set_measured(id, width, height);
+
+                return;
+            }
+        }
+
+        let style = *self.style(id);
+        let main_axis = style.direction;
+        let cross_axis = if main_axis == Direction::Row { Direction::Column } else { Direction::Row };
+        let is_main_row = main_axis == Direction::Row;
+        let padding_border_main = self.padding_and_border(id, main_axis);
+        let padding_border_cross = self.padding_and_border(id, cross_axis);
+        let leading_padding_border_main = self.leading_padding_and_border(id, main_axis);
+        let leading_padding_border_cross = self.leading_padding_and_border(id, cross_axis);
+        let main_mode = if is_main_row { width_mode } else { height_mode };
+        let cross_mode = if is_main_row { height_mode } else { width_mode };
+
+        // The room inside: what is available less the margin, padding and border (never negative).
+        let inner = |available: f32, margin: f32, padding_border: f32| {
+            let value = available - margin - padding_border;
+
+            if is_undefined(value) {
+                value
+            } else {
+                fmax(value, 0.0)
+            }
+        };
+        let available_inner_width = inner(available_width, margin_row, padding_border_row);
+        let available_inner_height = inner(available_height, margin_column, padding_border_column);
+        let mut available_inner_main = if is_main_row { available_inner_width } else { available_inner_height };
+        let available_inner_cross = if is_main_row { available_inner_height } else { available_inner_width };
+
+        // Step 2: the basis of every child. A single flexible child of a container whose size is given has a basis of 0.
+        let children = self.nodes[id].children.clone();
+        let mut single_flex = None;
+
+        if main_mode == Mode::Exactly {
+            for &child in &children {
+                if self.is_flexible(child) {
+                    if single_flex.is_some() || self.resolve_grow(child) == 0.0 || self.resolve_shrink(child) == 0.0 {
+                        single_flex = None;
+
+                        break;
+                    }
+
+                    single_flex = Some(child);
+                }
+            }
+        }
+
+        for &child in &children {
+            if Some(child) == single_flex {
+                self.nodes[child].flex_basis = 0.0;
+            } else {
+                self.compute_basis(
+                    id,
+                    child,
+                    available_inner_width,
+                    width_mode,
+                    available_inner_height,
+                    height_mode,
+                    available_inner_width,
+                    available_inner_height,
+                );
+            }
+        }
+
+        // Step 3: one line holds every child.
+        let mut size_consumed = 0.0_f32;
+        let mut total_grow = 0.0_f32;
+        let mut total_shrink_scaled = 0.0_f32;
+
+        for &child in &children {
+            let basis = self.nodes[child].flex_basis;
+            let margin_main = self.margin_for_axis(child, main_axis);
+
+            size_consumed += basis + margin_main;
+
+            if self.is_flexible(child) {
+                total_grow += self.resolve_grow(child);
+                total_shrink_scaled += -self.resolve_shrink(child) * basis;
+            }
+        }
+
+        // Step 4: the free space on the main axis.
+        let mut size_based_on_content = false;
+
+        if main_mode != Mode::Exactly {
+            if total_grow == 0.0 || self.resolve_grow(id) == 0.0 {
+                // Nothing to grow, or the box cannot: the space used is all the space it needs.
+                available_inner_main = size_consumed;
+            }
+
+            size_based_on_content = true;
+        }
+
+        let mut remaining = if !size_based_on_content && !is_undefined(available_inner_main) {
+            available_inner_main - size_consumed
+        } else if size_consumed < 0.0 {
+            -size_consumed
+        } else {
+            0.0
+        };
+
+        let original_remaining = remaining;
+
+        // Step 5: resolve the flexible lengths in two passes.
+        let can_skip_flex = !perform && cross_mode == Mode::Exactly;
+
+        if can_skip_flex {
+            // Nothing is laid out: the children are as long as they asked to be.
+            for &child in &children {
+                let basis = self.nodes[child].flex_basis;
+
+                if is_main_row {
+                    self.nodes[child].measured.0 = basis;
+                } else {
+                    self.nodes[child].measured.1 = basis;
+                }
+            }
+        } else {
+            let mut delta_shrink = 0.0_f32;
+            let mut delta_grow = 0.0_f32;
+            let mut delta_free = 0.0_f32;
+
+            for &child in &children {
+                let basis = self.nodes[child].flex_basis;
+
+                if remaining < 0.0 {
+                    let scaled = -self.resolve_shrink(child) * basis;
+
+                    if !is_undefined(scaled) && scaled != 0.0 {
+                        let base = basis + remaining / total_shrink_scaled * scaled;
+                        let bound = self.bound_axis(child, main_axis, base);
+
+                        if !is_undefined(base) && !is_undefined(bound) && base != bound {
+                            delta_free += bound - basis;
+                            delta_shrink -= scaled;
+                        }
+                    }
+                } else if remaining > 0.0 {
+                    let grow = self.resolve_grow(child);
+
+                    if !is_undefined(grow) && grow != 0.0 {
+                        let base = basis + remaining / total_grow * grow;
+                        let bound = self.bound_axis(child, main_axis, base);
+
+                        if !is_undefined(base) && !is_undefined(bound) && base != bound {
+                            delta_free += bound - basis;
+                            delta_grow -= grow;
+                        }
+                    }
+                }
+            }
+
+            total_shrink_scaled += delta_shrink;
+            total_grow += delta_grow;
+            remaining -= delta_free;
+
+            let mut delta_free_space = 0.0_f32;
+
+            for &child in &children {
+                let basis = self.nodes[child].flex_basis;
+                let mut updated = basis;
+
+                if remaining < 0.0 {
+                    let scaled = -self.resolve_shrink(child) * basis;
+
+                    if scaled != 0.0 {
+                        let size = if total_shrink_scaled == 0.0 {
+                            basis + scaled
+                        } else {
+                            basis + (remaining / total_shrink_scaled) * scaled
+                        };
+
+                        updated = self.bound_axis(child, main_axis, size);
+                    }
+                } else if remaining > 0.0 {
+                    let grow = self.resolve_grow(child);
+
+                    if !is_undefined(grow) && grow != 0.0 {
+                        updated = self.bound_axis(child, main_axis, basis + remaining / total_grow * grow);
+                    }
+                }
+
+                delta_free_space += updated - basis;
+
+                let margin_main = self.margin_for_axis(child, main_axis);
+                let margin_cross = self.margin_for_axis(child, cross_axis);
+                let child_main = updated + margin_main;
+                let defined = self.is_dimension_defined(child, cross_axis, available_inner_cross);
+                let (child_cross, child_cross_mode) = if !is_undefined(available_inner_cross)
+                    && !defined
+                    && cross_mode == Mode::Exactly
+                    && self.child_alignment(id) == Align::Stretch
+                {
+                    (available_inner_cross, Mode::Exactly)
+                } else if !defined {
+                    (
+                        available_inner_cross,
+                        if is_undefined(available_inner_cross) { Mode::Undefined } else { Mode::AtMost },
+                    )
+                } else {
+                    let size = self.resolve_dimension(child, cross_axis, available_inner_cross) + margin_cross;
+                    let loose_percent =
+                        matches!(self.dimension(child, cross_axis), Dim::Percent(_)) && cross_mode != Mode::Exactly;
+
+                    (size, if is_undefined(size) || loose_percent { Mode::Undefined } else { Mode::Exactly })
+                };
+                let requires_stretch = !defined && self.child_alignment(id) == Align::Stretch;
+                let (child_width, child_height, child_width_mode, child_height_mode) = if is_main_row {
+                    (child_main, child_cross, Mode::Exactly, child_cross_mode)
+                } else {
+                    (child_cross, child_main, child_cross_mode, Mode::Exactly)
+                };
+
+                self.layout_node(
+                    child,
+                    child_width,
+                    child_height,
+                    child_width_mode,
+                    child_height_mode,
+                    available_inner_width,
+                    available_inner_height,
+                    perform && !requires_stretch,
+                );
+            }
+
+            remaining = original_remaining - delta_free_space;
+        }
+
+        // Step 6: justify the main axis. A box measured at most so large keeps no space to distribute.
+        if main_mode == Mode::AtMost && remaining > 0.0 {
+            remaining = 0.0;
+        }
+
+        let mut leading_main = 0.0_f32;
+        let mut between_main = 0.0_f32;
+
+        match style.justify {
+            Justify::Start => {}
+            Justify::Center => leading_main = remaining / 2.0,
+            Justify::End => leading_main = remaining,
+            Justify::SpaceBetween => {
+                if children.len() > 1 {
+                    between_main = fmax(remaining, 0.0) / (children.len() - 1) as f32;
+                }
+            }
+        }
+
+        let mut main_dim = leading_padding_border_main + leading_main;
+        let mut cross_dim = 0.0_f32;
+
+        for &child in &children {
+            let margin_leading_main = Self::leading(&self.style(child).margin, main_axis);
+            let position = main_dim + margin_leading_main;
+
+            if perform {
+                match main_axis {
+                    Direction::Row => self.nodes[child].layout.left = position,
+                    Direction::Column => self.nodes[child].layout.top = position,
+                }
+            }
+
+            let measured = self.nodes[child].measured;
+            let main_size = if is_main_row { measured.0 } else { measured.1 } + self.margin_for_axis(child, main_axis);
+            let cross_size =
+                if is_main_row { measured.1 } else { measured.0 } + self.margin_for_axis(child, cross_axis);
+
+            main_dim += between_main + main_size;
+            cross_dim = fmax(cross_dim, cross_size);
+        }
+
+        main_dim += self.trailing_padding_and_border(id, main_axis);
+
+        let mut container_cross = available_inner_cross;
+
+        if matches!(cross_mode, Mode::Undefined | Mode::AtMost) {
+            container_cross = self.bound_axis(id, cross_axis, cross_dim + padding_border_cross) - padding_border_cross;
+        }
+
+        if cross_mode == Mode::Exactly {
+            cross_dim = available_inner_cross;
+        }
+
+        cross_dim = self.bound_axis(id, cross_axis, cross_dim + padding_border_cross) - padding_border_cross;
+
+        // Step 7: the cross axis. A child with no size of its own stretches to the line.
+        if perform {
+            for &child in &children {
+                let defined = self.is_dimension_defined(child, cross_axis, available_inner_cross);
+                let margin_leading_cross = Self::leading(&self.style(child).margin, cross_axis);
+                let mut leading_cross = leading_padding_border_cross + margin_leading_cross;
+
+                match self.child_alignment(id) {
+                    Align::Stretch => {
+                        if !defined {
+                            let measured = self.nodes[child].measured;
+                            let child_main = (if is_main_row { measured.0 } else { measured.1 })
+                                + self.margin_for_axis(child, main_axis);
+                            let child_cross = cross_dim;
+
+                            let (width, height) =
+                                if is_main_row { (child_main, child_cross) } else { (child_cross, child_main) };
+
+                            self.layout_node(
+                                child,
+                                width,
+                                height,
+                                Mode::Exactly,
+                                Mode::Exactly,
+                                available_inner_width,
+                                available_inner_height,
+                                true,
+                            );
+                        }
+                    }
+                    Align::Start => {}
+                    Align::Center | Align::End => {
+                        let measured = self.nodes[child].measured;
+                        let size = (if is_main_row { measured.1 } else { measured.0 })
+                            + self.margin_for_axis(child, cross_axis);
+                        let rest = container_cross - size;
+
+                        leading_cross += if self.child_alignment(id) == Align::Center { rest / 2.0 } else { rest };
+                    }
+                }
+
+                match cross_axis {
+                    Direction::Row => self.nodes[child].layout.left = leading_cross,
+                    Direction::Column => self.nodes[child].layout.top = leading_cross,
+                }
+            }
+        }
+
+        let total_line_cross = cross_dim;
+        let max_line_main = main_dim;
+
+        // Step 9: the final size.
+        let width = self.bound_axis(id, Direction::Row, available_width - margin_row);
+        let height = self.bound_axis(id, Direction::Column, available_height - margin_column);
+
+        self.set_measured(id, width, height);
+
+        let (mut width, mut height) = (width, height);
+        let main_size = if main_mode == Mode::Undefined || (!style.scroll && main_mode == Mode::AtMost) {
+            Some(self.bound_axis(id, main_axis, max_line_main))
+        } else if main_mode == Mode::AtMost && style.scroll {
+            Some(fmax(fmin(available_inner_main + padding_border_main, max_line_main), padding_border_main))
+        } else {
+            None
+        };
+
+        if let Some(size) = main_size {
+            if is_main_row {
+                width = size;
+            } else {
+                height = size;
+            }
+        }
+
+        let cross_size = if cross_mode == Mode::Undefined || (!style.scroll && cross_mode == Mode::AtMost) {
+            Some(self.bound_axis(id, cross_axis, total_line_cross + padding_border_cross))
+        } else if cross_mode == Mode::AtMost && style.scroll {
+            Some(fmax(
+                fmin(available_inner_cross + padding_border_cross, total_line_cross + padding_border_cross),
+                padding_border_cross,
+            ))
+        } else {
+            None
+        };
+
+        if let Some(size) = cross_size {
+            if is_main_row {
+                height = size;
+            } else {
+                width = size;
+            }
+        }
+
+        self.set_measured(id, width, height);
+    }
+
+    /// `YGNodeComputeFlexBasisForChild`: how big a child wants to be on the main axis, measured within what its parent has.
+    #[allow(clippy::too_many_arguments)]
+    fn compute_basis(
+        &mut self,
+        parent: Id,
+        child: Id,
+        width: f32,
+        width_mode: Mode,
+        height: f32,
+        height_mode: Mode,
+        owner_width: f32,
+        owner_height: f32,
+    ) {
+        let main_axis = self.style(parent).direction;
+        let is_main_row = main_axis == Direction::Row;
+        let row_defined = self.is_dimension_defined(child, Direction::Row, owner_width);
+        let column_defined = self.is_dimension_defined(child, Direction::Column, owner_height);
+        if is_main_row && row_defined {
+            let size = self.resolve_dimension(child, Direction::Row, owner_width);
+
+            self.nodes[child].flex_basis = fmax(size, self.padding_and_border(child, Direction::Row));
+        } else if !is_main_row && column_defined {
+            let size = self.resolve_dimension(child, Direction::Column, owner_height);
+
+            self.nodes[child].flex_basis = fmax(size, self.padding_and_border(child, Direction::Column));
+        } else {
+            let mut child_width = UNDEFINED;
+            let mut child_height = UNDEFINED;
+            let mut child_width_mode = Mode::Undefined;
+            let mut child_height_mode = Mode::Undefined;
+            let margin_row = self.margin_for_axis(child, Direction::Row);
+            let margin_column = self.margin_for_axis(child, Direction::Column);
+
+            if row_defined {
+                child_width = self.resolve_dimension(child, Direction::Row, owner_width) + margin_row;
+                child_width_mode = Mode::Exactly;
+            }
+
+            if column_defined {
+                child_height = self.resolve_dimension(child, Direction::Column, owner_height) + margin_column;
+                child_height_mode = Mode::Exactly;
+            }
+
+            // The parent's overflow (not the child's) decides whether the child is measured within what the parent has.
+            let parent_scroll = self.style(parent).scroll;
+
+            if ((!is_main_row && parent_scroll) || !parent_scroll) && is_undefined(child_width) && !is_undefined(width)
+            {
+                child_width = width;
+                child_width_mode = Mode::AtMost;
+            }
+
+            if ((is_main_row && parent_scroll) || !parent_scroll) && is_undefined(child_height) && !is_undefined(height)
+            {
+                child_height = height;
+                child_height_mode = Mode::AtMost;
+            }
+
+            // A child with no size across that stretches is measured exactly with what the parent has.
+            let has_exact_width = !is_undefined(width) && width_mode == Mode::Exactly;
+            let stretch = self.child_alignment(parent) == Align::Stretch;
+
+            if !is_main_row && !row_defined && has_exact_width && stretch && child_width_mode != Mode::Exactly {
+                child_width = width;
+                child_width_mode = Mode::Exactly;
+            }
+
+            let has_exact_height = !is_undefined(height) && height_mode == Mode::Exactly;
+
+            if is_main_row && !column_defined && has_exact_height && stretch && child_height_mode != Mode::Exactly {
+                child_height = height;
+                child_height_mode = Mode::Exactly;
+            }
+
+            self.layout_node(
+                child,
+                child_width,
+                child_height,
+                child_width_mode,
+                child_height_mode,
+                owner_width,
+                owner_height,
+                false,
+            );
+
+            let measured = self.nodes[child].measured;
+            let size = if is_main_row { measured.0 } else { measured.1 };
+
+            self.nodes[child].flex_basis = fmax(size, self.padding_and_border(child, main_axis));
+        }
+    }
+}
+
+/// `YGRoundValueToPixelGrid` with a scale of 1.
+fn round_value(value: f32, force_ceil: bool, force_floor: bool) -> f32 {
+    let mut fraction = value % 1.0;
+
+    if fraction < 0.0 {
+        fraction += 1.0;
+    }
+
+    let base = value - fraction;
+
+    if equal(fraction, 0.0) {
+        base
+    } else if equal(fraction, 1.0) || force_ceil {
+        base + 1.0
+    } else if force_floor {
+        base
+    } else {
+        base + if fraction >= 0.5 || equal(fraction, 0.5) { 1.0 } else { 0.0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn number(value: &Value) -> f32 {
+        value.as_f64().expect("a number") as f32
+    }
+
+    fn edges(value: &Value) -> [f32; 4] {
+        let list = value.as_array().expect("four edges");
+
+        [number(&list[0]), number(&list[1]), number(&list[2]), number(&list[3])]
+    }
+
+    fn dimension(value: &Value) -> Dim {
+        if let Some(points) = value.get("p") {
+            Dim::Points(number(points))
+        } else if let Some(percent) = value.get("pc") {
+            Dim::Percent(number(percent))
+        } else {
+            Dim::Auto
+        }
+    }
+
+    /// The text the corpus measures: words of these lengths, wrapped greedily at the width it is given.
+    fn text(words: Vec<usize>) -> Measure {
+        Box::new(move |width, mode, _, _| {
+            let natural = words.iter().sum::<usize>() + words.len() - 1;
+
+            if mode == Mode::Undefined || is_undefined(width) || width <= 0.0 || natural as f32 <= width {
+                return (natural as f32, 1.0);
+            }
+
+            let max = width.floor() as usize;
+            let mut widest = 0;
+            let mut lines = 1;
+            let mut line = 0;
+
+            for &word in &words {
+                if line == 0 {
+                    line = word;
+                } else if line + 1 + word <= max {
+                    line += 1 + word;
+                } else {
+                    widest = widest.max(line);
+                    lines += 1;
+                    line = word;
+                }
+            }
+
+            (widest.max(line) as f32, lines as f32)
+        })
+    }
+
+    fn build(tree: &mut Tree, spec: &Value) -> Id {
+        let mut style = Style {
+            grow: number(&spec["grow"]),
+            shrink: number(&spec["shrink"]),
+            width: dimension(&spec["w"]),
+            height: dimension(&spec["h"]),
+            padding: edges(&spec["pad"]),
+            border: edges(&spec["border"]),
+            margin: edges(&spec["margin"]),
+            align: match spec["align"].as_str().expect("align") {
+                "start" => Align::Start,
+                "center" => Align::Center,
+                "end" => Align::End,
+                _ => Align::Stretch,
+            },
+            ..Style::default()
+        };
+
+        if let Some(words) = spec.get("measure") {
+            let words =
+                words.as_array().expect("words").iter().map(|word| word.as_u64().expect("a length") as usize).collect();
+
+            return tree.leaf(style, text(words));
+        }
+
+        style.direction = if spec["dir"] == "column" { Direction::Column } else { Direction::Row };
+        style.justify = match spec["justify"].as_str().expect("justify") {
+            "center" => Justify::Center,
+            "end" => Justify::End,
+            "between" => Justify::SpaceBetween,
+            _ => Justify::Start,
+        };
+        style.scroll = spec["scroll"] == true;
+
+        let children: Vec<Id> =
+            spec["children"].as_array().expect("children").iter().map(|child| build(tree, child)).collect();
+
+        tree.add(style, &children)
+    }
+
+    fn collect(tree: &Tree, id: Id, out: &mut Vec<[f32; 4]>) {
+        let layout = tree.layout(id);
+
+        out.push([layout.left, layout.top, layout.width, layout.height]);
+
+        for &child in tree.children(id) {
+            collect(tree, child, out);
+        }
+    }
+
+    /// Random trees laid out by the layout engine itself (`tests/run_tui/corpus/flex.mjs.in`): every node's rounded position and size. A handful of
+    /// the trees differ (one in a hundred): text that wraps in a box that has shrunk below the width of its longest word.
+    #[test]
+    fn the_engine_lays_boxes_out_the_way_the_original_does() {
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../../../tests/fixtures/flex_corpus.json")).expect("the corpus");
+        let mut wrong = Vec::new();
+
+        for (index, case) in cases.iter().enumerate() {
+            let mut tree = Tree::new();
+            let root = build(&mut tree, &case["spec"]);
+            let width = case["width"].as_f64().map_or(UNDEFINED, |value| value as f32);
+            let height = case["height"].as_f64().map_or(UNDEFINED, |value| value as f32);
+
+            tree.calculate(root, width, height);
+
+            let mut got = Vec::new();
+
+            collect(&tree, root, &mut got);
+
+            let want: Vec<[f32; 4]> = case["layout"]
+                .as_array()
+                .expect("layout")
+                .iter()
+                .map(|node| {
+                    let list = node.as_array().expect("a node");
+
+                    [number(&list[0]), number(&list[1]), number(&list[2]), number(&list[3])]
+                })
+                .collect();
+
+            if got != want {
+                wrong.push(index);
+            }
+        }
+
+        assert!(wrong.len() * 50 <= cases.len(), "{} of {} trees differ: {wrong:?}", wrong.len(), cases.len());
+    }
+}

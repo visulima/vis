@@ -1,0 +1,72 @@
+// Probe of Node's own app: renders `VisTaskRunnerApp` with a real store to a string of the size wanted and keeps the layout of every commit.
+// Replace __LAYOUT_ENGINE__ (the absolute path of the layout engine's module, the instance the renderer imports) and __STDOUT_CONTEXT__ (the
+// renderer's stdout context module in its dist) before bundling; see corpus/app-frames.mjs.in.
+import React from "react";
+import { EventEmitter } from "node:events";
+import { renderToString } from "@visulima/tui";
+import Yoga from "__LAYOUT_ENGINE__";
+import { S as StdoutContext } from "__STDOUT_CONTEXT__";
+import VisTaskRunnerApp from "./src/tui/components/vis-task-runner-app";
+import { TaskStore } from "./src/tui/components/task-store";
+
+let lastDump: string[] = [];
+export const allDumps: string[][] = [];
+const orig = (Yoga.Node as any).prototype.calculateLayout;
+(Yoga.Node as any).prototype.calculateLayout = function (...a: any[]) { const r = orig.apply(this, a); const d = dumpTree(this); allDumps.push(d); if (d.length >= lastDump.length) lastDump = d; return r; };
+export const dump = () => lastDump;
+export const measures: string[] = [];
+const origSet = (Yoga.Node as any).prototype.setMeasureFunc;
+(Yoga.Node as any).prototype.setMeasureFunc = function (f: any) {
+    return origSet.call(this, (w: number, wm: number, h: number, hm: number) => { const r = f(w, wm, h, hm); measures.push(`measure w=${w} wm=${wm} h=${h} hm=${hm} -> ${JSON.stringify(r)}`); return r; });
+};
+const dumpTree = (n: any, d = 0, out: string[] = []): string[] => {
+    const E = [Yoga.EDGE_LEFT, Yoga.EDGE_TOP, Yoga.EDGE_RIGHT, Yoga.EDGE_BOTTOM];
+    const bits: string[] = [];
+    const pad = E.map((e) => n.getComputedPadding(e)), bor = E.map((e) => n.getComputedBorder(e)), mar = E.map((e) => n.getComputedMargin(e));
+    if (pad.some((v: number) => v)) bits.push("pad" + pad.join("/"));
+    if (bor.some((v: number) => v)) bits.push("bor" + bor.join("/"));
+    if (mar.some((v: number) => v)) bits.push("mar" + mar.join("/"));
+    if (n.getFlexDirection() === Yoga.FLEX_DIRECTION_COLUMN) bits.push("col");
+    if (n.getOverflow() !== Yoga.OVERFLOW_VISIBLE) bits.push("ovf" + n.getOverflow());
+    if (n.getJustifyContent() !== Yoga.JUSTIFY_FLEX_START) bits.push("jc" + n.getJustifyContent());
+    if (n.getAlignItems() !== Yoga.ALIGN_STRETCH) bits.push("ai" + n.getAlignItems());
+    if (n.getFlexWrap() !== Yoga.WRAP_NO_WRAP) bits.push("wrap");
+    const dim = (x: any) => (x.unit === 1 ? x.value : x.unit === 2 ? x.value + "%" : "-");
+    out.push("  ".repeat(d) + [n.getComputedLeft(), n.getComputedTop(), n.getComputedWidth(), n.getComputedHeight()].join(",") + " g" + n.getFlexGrow() + " s" + n.getFlexShrink() + " h" + dim(n.getHeight()) + " w" + dim(n.getWidth()) + (n.hasMeasureFunc?.() ? " T" : "") + " " + bits.join(" "));
+    for (let i = 0; i < n.getChildCount(); i++) dumpTree(n.getChild(i), d + 1, out);
+    return out;
+};
+
+export const frame = (cfg: any) => {
+    const mk = (id: string) => ({ id, overrides: {}, target: { project: id.split(":")[0], target: "build" } }) as any;
+    const ids: string[] = cfg.ids ?? ["app:build", "core:build", "docs:build", "utils:build"];
+    const tasks = ids.map(mk);
+    const store = new TaskStore(tasks, ids.length);
+    store.startTasks((cfg.running ?? [0, 1, 2]).map((i: number) => tasks[i]));
+    const ends = (cfg.done ?? []).map((d: any) => ({ task: tasks[d.idx], status: d.status ?? "success", startTime: 1, endTime: 1 + (d.duration ?? 5), terminalOutput: d.output ?? "", retryAttempts: 0 }));
+    if (ends.length > 0) store.endTasks(ends);
+    for (const [id, text] of Object.entries(cfg.outputs ?? {})) store.setOutput(id, text as string);
+    if (cfg.allDone) store.markDone();
+    if (cfg.view) store.setViewMode(cfg.view);
+    if (cfg.focus) store.setFocusedPanel(cfg.focus);
+    if (cfg.selected) store.setSelectedIndex(cfg.selected);
+    if (cfg.filterActive) store.setFilterActive(true);
+    if (cfg.filterText) store.setFilter(cfg.filterText);
+    if (cfg.statusFilter) store.setStatusFilter(cfg.statusFilter);
+    (cfg.pins ?? []).forEach((id: string | null, slot: number) => id && store.pinTask(slot as 0 | 1, id));
+    const stdout = Object.assign(new EventEmitter(), { columns: cfg.columns, isTTY: false, rows: cfg.rows, write: () => true });
+    lastDump = [];
+    allDumps.length = 0;
+    return renderToString(
+        <StdoutContext.Provider value={{ stdout, write() {} } as any}>
+            <VisTaskRunnerApp autoExitSeconds={0} parallelSlots={cfg.slots ?? 3} projectNames={ids.map((i) => i.split(":")[0])} stdinRegistry={new Map()} store={store} targets={["build"]} tasks={tasks} />
+        </StdoutContext.Provider>,
+        { columns: cfg.columns } as any,
+    );
+};
+const plain = (s: string) => s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "");
+if (process.argv[2] && process.argv[1].endsWith("probe-app.mjs")) {
+    const cfg = JSON.parse(process.argv[2]);
+    const out = frame(cfg);
+    console.log(plain(out).split("\n").map((l, i) => String(i).padStart(2) + "|" + l + "|").join("\n"));
+}

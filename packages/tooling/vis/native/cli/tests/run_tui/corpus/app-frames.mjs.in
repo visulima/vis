@@ -1,0 +1,32 @@
+// Generates tests/fixtures/app_frames_corpus.json: frames of Node's own `VisTaskRunnerApp` (a real store, the real components, laid
+// out by the layout engine) as text, over sizes, views and states, for the test `the_frames_equal_the_ones_node_draws` of src/run/live/scene.rs.
+//   1. cp app-probe.tsx.in <vis package>/probe-app.tsx; replace __LAYOUT_ENGINE__ and __STDOUT_CONTEXT__ there (both are imported by absolute path so that
+//      the app and the probe share one instance)
+//   2. (in the vis package) npx esbuild probe-app.tsx --bundle --platform=node --format=esm --packages=external --external:<layout engine path>
+//        --external:<stdout-context path> --outfile=probe-app.mjs --jsx=automatic
+//   3. cp app-frames.mjs.in <vis package>/gen.mjs && node gen.mjs <output file>   (set ALL=1 for the whole grid, 1,876 frames, 5.7 MB)
+import { frame } from "./probe-app.mjs";
+import fs from "node:fs";
+Date.now = () => 1_700_000_000_000;
+const plain = (s) => s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "");
+const lines = (n, w = 8) => Array.from({ length: n }, (_, i) => ("line " + i).padEnd(w, " ")).join("\n");
+const four = ["app:build", "core:build", "docs:build", "utils:build"];
+const nine = ["a:build", "b:build", "c:build", "d:build", "e:build", "f:build", "g:build", "h:build", "i:build"];
+const cases = [];
+const sizesAll = [];
+for (const columns of [40, 44, 60, 80, 99, 100, 107, 120, 160]) for (const rows of [10, 12, 14, 18, 24, 30, 40]) sizesAll.push([columns, rows]);
+const views = [["list"], ["split", "tasks"], ["split", "output"], ["fullscreen"]];
+const add = (base, sizes) => { for (const [columns, rows] of sizes) for (const [view, focus] of views) cases.push({ ...base, columns, rows, view, focus: focus ?? "tasks" }); };
+for (const n of [0, 3, 40]) add({ ids: four, running: [0, 1, 2], outputs: n ? { "app:build": lines(n) } : {} }, sizesAll);
+for (const n of [0, 5, 60]) add({ ids: four, running: [], allDone: true, done: four.map((_, idx) => ({ idx, status: idx === 2 ? "failure" : "success", duration: 12 + idx })), selected: 2, outputs: n ? { "docs:build": lines(n) } : {} }, sizesAll);
+add({ ids: nine, running: [0, 1, 2], outputs: { "a:build": lines(30) }, selected: 4 }, sizesAll.filter(([c, r]) => [60, 100, 120].includes(c)));
+add({ ids: nine, running: [], allDone: true, done: nine.map((_, idx) => ({ idx, status: "success", duration: 5 })), selected: 6, outputs: { "g:build": lines(10) } }, sizesAll.filter(([c, r]) => [60, 100, 120].includes(c)));
+add({ ids: four, running: [0, 1, 2], filterActive: true, filterText: "co", outputs: { "core:build": lines(12) } }, sizesAll.filter(([c, r]) => [60, 100, 120].includes(c)));
+add({ ids: four, running: [0, 1, 2], statusFilter: "failed" }, sizesAll.filter(([c, r]) => [60, 120].includes(c)));
+add({ ids: four, running: [0, 1, 2], pins: ["core:build", "utils:build"], outputs: { "core:build": lines(12) } }, sizesAll.filter(([c, r]) => [60, 120].includes(c)));
+const sample = new Set(["44x14", "60x24", "80x24", "99x30"]);
+const keep = process.env.ALL ? cases : cases.filter((cfg) => sample.has(cfg.columns + "x" + cfg.rows));
+const out = [];
+for (const cfg of keep) { try { out.push({ cfg, rows: plain(frame(cfg)).split("\n").map((l) => l.replace(/\s+$/, "")) }); } catch (e) { console.error("failed", JSON.stringify(cfg).slice(0, 200), e.message); } }
+fs.writeFileSync(process.argv[2], JSON.stringify(out));
+console.log("cases", out.length);
