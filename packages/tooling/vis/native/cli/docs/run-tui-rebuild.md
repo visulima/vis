@@ -1,10 +1,12 @@
 # Native `vis run` live view: rebuilding the terminal TUI on ratatui
 
-Status: slices 1 to 4 of the rebuild are in the binary (section 10, "Slice 1/2/3/4: what landed"): a `run` on a terminal
+Status: slices 1 to 5 of the rebuild are in the binary (section 10, "Slice 1/2/3/4/5: what landed"): a `run` on a terminal
 whose tasks are all cache hits, or that executes the ones that miss on ptys, is drawn natively, with the list keys, the
 filters, the help popup, the too-small notice, the live rows, the parallel-slot panel, the failure state, `auto-exit`,
-`quiet-on-success`, Ctrl-C and, from 100 columns, the output panel (split view, fullscreen, scrolling, follow), and only when
-`VIS_CLI_TEST` is set (below, section 8). Everything else on a terminal is Node's. The capture
+`quiet-on-success`, Ctrl-C, the output panel (split view side by side from 100 columns and stacked below, fullscreen, scrolling,
+follow), a list that scrolls and a terminal that is resized while it is open, and only when
+`VIS_CLI_TEST` is set (below, section 8). Since slice 5 the layout is Node's own engine's (section 6.5): every size from 40x10 up is laid out
+as Node lays it out, and the start asks nothing about it. Everything else on a terminal is Node's. The capture
 harness and the reference captures are in `native/cli/tests/run_tui/` (see its README for how to use them).
 
 ## 1. Scope
@@ -76,6 +78,12 @@ others are noted.
 | `output-cached`          | the panel on a cached run: done-state titles and footers, the empty panel (a status filter that matches no row), the filter bar in the split view | 120x40                |
 | `split-width-cached`     | the side-by-side layout at 100, 104, 107, 121, 128, 142, 200 and 160x50 on a cached run (the list panel's width, the wrapped header, the badge)  | 8 sizes                  |
 | `streaming-widths-native` | a task that prints while its panel is open, at 107x30, 140x45 and 200x60                                                                       | 3 sizes                  |
+| `stacked-navigation-native` | `navigation-native` below 100 columns (slice 5): Enter opens the panel under the list, scrolling, Tab, fullscreen, the Esc chain; the list's window is a few rows or none | 80x24 80x20 99x30 70x24 |
+| `stacked-streaming-native` | `streaming-resize-native` stacked: the panel opens on the top of output that overflows, `f` pauses and resumes follow                                         | 80x24 99x30 70x24        |
+| `stacked-cached`         | the stacked layout on a cached run: Enter, scrolling, Tab, the filter bar and the help popup over it, fullscreen, the Esc chain, a status filter that empties the list | 80x24 80x20 99x24 85x30  |
+| `resize-streaming-native` | `streaming-resize` with its resize steps: 70x30 and 60x20 (stacked), 140x45 (side by side), `f` pauses and resumes follow                                   | 120x40 80x24             |
+| `resize-dialogs-native`  | the terminal resized with the panel, the help popup, the quit dialog, the filter bar and the fullscreen panel open; below the minimum and back; a burst of seven resizes | 120x40                   |
+| `terminal-too-small-native` | `terminal-too-small` on tasks that run: 30x8, then 80x24                                                                                                  | 30x8                     |
 
 The scenarios `navigation`, `filter`, `help` and `terminal-too-small` run tasks (gates, a computed config, `--no-preflight`),
 which the native `run` does not read (a computed config, `dependsOn`, `--no-preflight`): they stay the references for what
@@ -156,7 +164,8 @@ and `1`, `2`, `7` as Node does, and the `?2026` block per frame.
   done. A pinned task's name is followed by ` [1]` or ` [2]` (`navigation` steps 6 and 7). The right-hand column titles `Cache` and `Duration` are right-aligned (width 8 and 12 in the full-width list; compact in
   split). In split the title wraps inside its cell: `VIS Running target build for 4` / `projects...` on two rows
   (captured at 120x40). At 80 columns the done title also wraps when the duration is 11 characters wide (`42 s 821 ms`),
-  not at 10; the native layout must wrap by cells exactly as the measured rule says, not truncate.
+  not at 10; the native layout wraps by cells exactly as the engine says (slice 5: it is not a rule of its own: the header is two text boxes and a box that
+  holds the column titles, laid out by the engine's shrink at the width there is), at every width from 40 columns up.
 - **Task rows.** One per task, ordered by task id (collation as the Node `vis run` summary). Columns: selection mark at
   column 1 (`>` on the selected row), icon at column 3, name from column 7, cache label, duration. The selected row's name
   is bold + inverse (captured: columns 9 to 18 on `docs:build`; the mark `>` itself is unstyled, the icon keeps its own
@@ -214,9 +223,12 @@ the panel has no text yet (finding 31). The layout engine computes in single pre
 they measure (the title at the width that is there, its widest wrapped row) and are put on the cell grid with a text node's rule (left
 edge down, right edge up): at the widths where they do not fit the badge's last column is the title's first (`2+4 ' VIS'` in the
 captures), the title wraps in a box one column into the padding, and the header is as tall as the tallest text *measured*, so it can
-have a blank row that no text fills (`compact_header`, held to 707 cases of Node's own layout in `tests/fixtures/compact_header_corpus.json`). Vertical: the list takes `floor(rows * 0.45)` rows (80x24: 10,
-  matches); other heights are to be measured with the same flex-shrink caveat before the vertical layout is ported
-  (slice 5).
+have a blank row that no text fills (`compact_header`, held to 707 cases of Node's own layout in `tests/fixtures/compact_header_corpus.json`). Vertical (below 100 columns): a box `floor(rows * 0.45)` tall around the list, a box that grows around the panel and the
+  footer, and both of the first two shrink (`flexShrink` 1) when they do not fit, in proportion to what each measures. **What the panel measures is
+  its content moved up by the scroll offset** (`marginTop: -offset` of the scroll view) and the height of its scrollbar column, so the list's height
+  depends on how far the output is scrolled: at 80x24 with a long output at its bottom the list is 7 rows and the panel 12, with the output at its top the
+  list is 2 (measured; section 6.5). The list's own scroll view is squeezed the same way: while tasks run at 80x24 its window is **no row** and the rows are
+  visible only in the slots' panel under it (its content overflows into the panel beside it, which draws over what it can).
 - **Output panel.** Heavy border `┏━┓┃┗━┛` when focused, the light border `┌─┐│└┘` when not (then the bottom title is
   `<tab> or <enter> to focus`). The top-left title is
   `<icon> <task id> ` (spinner or `•` while running, `✓`, `✖`), a filler of `━`, and the duration right-aligned before `┓`.
@@ -334,8 +346,8 @@ Keys (source, confirmed by the `navigation`, `filter`, `help`, `quit-dialog`, `s
 The paging keys do nothing in the task list (finding 5), and while the `/` bar is open `q`, `?`, `r` and `R` are still
 handled globally (finding 2). **Native today** (slice 4): `Ctrl-C`, `?` and the popup's keys, `q` and the quit dialog, `F`, `j` `k` and
 the arrows, `/` and the bar, `1` `2` `0`, `Esc` in the bar and the popup, and the output panel's keys (`Enter`, `Tab`, `Esc`, `j` `k` and the arrows, `PgUp` `PgDn`
-`Ctrl-U` `Ctrl-D`, `Home` `End`, `f`) wherever the side-by-side layout is drawn (from 100 columns, with the room for it: section 10, "Slice 4"). Taken where Node takes
-them and with no effect yet: `r`, `R` (slice 6), `i` (slice 6), and `Enter` and `Tab` where the layout is the stacked one (slice 5).
+`Ctrl-U` `Ctrl-D`, `Home` `End`, `f`) at every size (side by side from 100 columns, stacked below). Taken where Node takes
+them and with no effect yet: `r`, `R` (slice 6), `i` (slice 6). Since slice 5 `Enter` opens the panel at every width (stacked below 100 columns) and the list keys scroll the list's window (`scrollToSelected`: the selected row two rows from the top).
 
 **Stdin passthrough** (`i`): the key is re-encoded to the bytes a terminal would send (arrows always as `ESC [ A` and
 so on, whatever mode the task asked for; Ctrl-letters as control bytes) and written to the task's pty master. The runner already has the call: `ControlMessage::Write { index, data }`.
@@ -404,9 +416,42 @@ count and secondary text, true colour only for the dialog background (`48;2;30;3
 (red, green, cyan, yellow, white) elsewhere, so the view follows the user's palette as Node does. No `#7f7f7f` is ever
 written; the captures' emulator would have shown palette 8 as that hex, and the harness now keeps it as `brightblack`.
 
+### 6.5 Layout: the engine Node's renderer uses, not a rule per size
+
+Node's screen is a tree of boxes laid out by the layout engine (`@visulima/tui` is a React-based renderer) and painted in tree order with no background fill. Until slice 4 the native view
+reproduced measured results (the list panel's width at eight widths, the wrapped header at 707 widths); the stacked layout showed that this does not scale: the
+list's height is the result of a flex shrink against a panel whose size depends on how far its output is scrolled, the list's scroll view collapses to no row at
+80x24, and its content overflows into the panel beside it. Slice 5 therefore ports the part of the engine the tree uses and builds Node's tree.
+
+- `src/run/live/flex.rs`: the subset of the engine's `calculateLayoutImpl` the view's tree uses (rows and columns, grow and shrink, percent and fixed sizes, padding,
+  border, margin, `justify-content`, `align-items`, text that measures itself, `overflow: scroll`'s sizing), in single precision, with the `AtMost` rules, the
+  collapse of a box measured at most nothing, and the rounding to cells (a text node's left edge down and its right edge up). Held to 380 random trees laid out by
+  the layout engine itself (`tests/fixtures/flex_corpus.json`, `corpus/flex.mjs.in`): equal on 99 of 100; what differs is text that wraps in a box that has shrunk below its
+  longest word. Not ported: wrapping, gaps, absolute boxes, minimum and maximum sizes, baselines. the engine's `StretchFlexBasis` erratum is **off** in the renderer's config
+  (checked: with it on an order of magnitude more of the random trees differ).
+- `src/run/live/scene.rs`: `VisTaskRunnerApp`'s tree for the list, the side-by-side split, the stacked split and fullscreen (`TaskListPanel`, its header, its scroll
+  view of rows, the slots' panel, the filter bar; the output panel as boxes of its size; the footer as a box of its height), laid out and painted in tree order
+  (a box's border, its text, then its children, clipped by an `overflow: hidden` ancestor). What a box paints replaces the cells under it, so the list's rows that
+  overflow the list are visible where the panel does not paint over them. The output panel's frame and titles (`outpanel.rs`) and the footer (`draw.rs`) are drawn
+  by their own code at the rectangle the tree gives them.
+- **The scroll view feeds back, and React's order decides what is drawn** (`pane.rs`, `scene::settle`). `ScrollView` keeps the offset, the content's and the window's
+  height in refs that its callbacks read and write at once, and in state that the next render draws with; it reads the sizes after a layout (the items in a layout
+  effect, then the content effect for the height that was *rendered*, then the window), and the window's height, the bar and `marginTop: -offset` change the next
+  layout. `settle` runs commit after commit until no state changes, as React does, and the last tree laid out is the one that is drawn. Three rules came out of
+  Node's own trace (the component library's `ScrollView` copied, instrumented and bundled in place of the real one): only a component whose state changed (or whose
+  parent rendered) re-measures, so a scroll view that nothing touched keeps its states while the layout around it changes; the bar's wrapper coming or going mounts
+  the window's component anew, which reports its content again as if it had grown from nothing and follows to the bottom; and crossing the 100-column switch mounts
+  both panels anew (finding 37). The app renders on a key, a tick, a resize and a task's news (`State::app_render`); an idle frame measures nothing again.
+- **The oracle.** Node's own app (the real store and components) renders a frame without a terminal once `renderToString` is given a terminal of the size wanted
+  (`corpus/app-probe.tsx.in`, `corpus/app-frames.mjs.in`): `tests/fixtures/app_frames_corpus.json` holds 116 frames over 40 to 99 columns, the four views and
+  running, done, scrolled, filtered and pinned states, and `the_frames_equal_the_ones_node_draws` holds the tree to them cell for cell except the scrollbar's glyph
+  column (below). The whole grid (1,876 frames, 40 to 160 columns, 10 to 40 rows) is equal the same way; about 98% of the frames are equal with the glyphs too.
+
 ## 7. Resize, suspend and signals
 
-- **SIGWINCH** (resize): re-read the size, redraw immediately, and for the task whose output panel
+- **SIGWINCH** (resize): re-read the size, clear the screen and draw it whole at the new size (also when the size is what it was: a window
+  dragged smaller and larger again has lost what lay outside the smaller one, and a diff of two equal frames would paint nothing over the gap; found by the
+  resize storm in `run_view_pty.rs`), lay the screen out again as an app render (section 6.5: crossing 100 columns mounts the panels anew), and for the task whose output panel
   is on screen send `ControlMessage::Resize` with the panel's size. Node starts every task's pty at the whole terminal's
   size (`executor.ts:324`, `handler.ts:294`, including a retry) and later resizes only the viewed task, from an
   approximation of the panel (`columns - floor(columns * 0.4) - 2` when split horizontally, source; finding 13). Parity
@@ -508,7 +553,7 @@ Estimates are for one person who knows the code, in working days including tests
 | 2   | **Navigation in the list (landed).** `j/k`/arrows, selection, filter bar and status filter, help dialog, too-small screen, pins                                                                                                                                                                 | the key table's list rows                   | `help`, `filter`, `terminal-too-small`, the list part of `navigation`, on their cached twins (section 10, "Slice 2")        | 4 to 5  |
 | 3   | **Task execution on ptys with live status (landed):** spinner, `⠋` rows, durations, parallel-slot panel, failure state, exit summary for failures, Ctrl-C                                                                                                                                                    | the miss path (`miss.rs`) wired to the view | their `-native` twins (section 10, "Slice 3")                                                                              | 6 to 8  |
 | 4   | **Split and fullscreen output (landed):** panels, borders, titles, scrollbar, scrolling keys, follow, task output through the buffer and the wrap                                                                                                                                                                       | 6.3                                         | `navigation`, `streaming-resize` (without resize), output parts of `failing-task`                                           | 8 to 10 |
-| 5   | Resize and SIGWINCH, pty `Resize`, vertical layout, the title wrap rule                                                                                                                                                                                                                         | section 7                                   | `streaming-resize`, resize steps in `terminal-too-small`                                                                    | 3 to 4  |
+| 5   | **Resize, the stacked layout and a list that scrolls (landed):** SIGWINCH, pty `Resize`, the layout engine (section 6.5), the vertical layout, the title wrap rule                                                                                                                                                                                                                         | section 7                                   | `streaming-resize`, resize steps in `terminal-too-small`                                                                    | 3 to 4  |
 | 6   | Interactive input `i`, stdin passthrough; `r` rerun, `R` retry                                                                                                                                                                                                                                  | the input model's last rows                 | `stdin-interactive`, `rerun-retry`, `cached-rerun` rerun step                                                               | 5 to 6  |
 | 7   | Config keys (`tui.autoExit`, `quietOnSuccess`, outputStyle), persistent tasks and the service dock                                                                                                                                                                                              | the rest of section 8's list                | new `service-dock` scenarios (to capture first)                                                                             | 6 to 8  |
 | 8   | Post-command hand-off, route flip, removal of the test-only switch, Windows decision                                                                                                                                                                                                            | the gate                                    | all scenarios, on CI; manual run on Linux, macOS, Windows                                                                   | 3 to 5  |
@@ -862,6 +907,79 @@ the real backend (`tty_screen hostile`): none reaches the terminal as a command.
 (a scratch crate that includes them) passes for `x86_64-pc-windows-gnu`, `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-gnu`; `exec.rs`, `sched.rs` and `mod.rs` need the
 whole crate (C dependencies) and are **unverified off macOS**, as is everything about a Linux or Windows terminal.
 
+### Slice 5: what landed
+
+**Decision: the start does not ask about the layout, because a resize reaches every layout.** A terminal can be resized to any size at any moment, and `Enter` opens
+the stacked panel at any width, and the native view cannot hand over in the middle of a run. A start-state check would only have hidden the layouts a resize reaches.
+So the choice was between drawing every layout exactly and drawing some inexactly, and the first is what slice 5 does: **every size from 40x10 up is laid out by the
+tree of section 6.5, and `fits` / `fits_run` no longer ask about the title, the footer, the rows or the ids.** What a run still has to be, to start natively:
+
+- the terminal has **14 rows or more** (or is below the minimum and could be grown to a size that does): Node shows other lines than the top ones of a help popup whose window is
+  two rows or fewer (finding 21) and that is not reproduced; a start there would have been the first thing the person saw;
+- the exit summary's widest line fits the terminal (**67 columns** for the worst case of four tasks): Node wraps those lines at the width at the end of the view, which is
+  not reproduced. This is why every twin on a cached or running run at **60x20 still hands over** (`VIS_PARITY_DECLINE` exit 70), as they did before; the 60-column layouts
+  themselves are drawn and held by the resize scenarios, which start wider and shrink;
+- everything slices 1 to 4 asked about the run, the environment and the config.
+
+**Accepted differences, all about what is *reachable* and not about the start:**
+
+1. **The scrollbar's glyph column below 100 columns.** Node lays the column out from an earlier commit's sizes (its renderer keeps the layout of nodes that were not
+   marked dirty when a child is removed: the bar of a window that has just changed height keeps the glyph layout of the old height, cut to the new count), so a frame
+   has one to three glyph rows fewer than a fresh layout gives, mostly at the bottom (finding 39). Reproducing it needs a persistent layout tree with the renderer's dirty rules. The replays of every stacked step compare with `harness.py compare --mask-bar` (the glyphs, and the styles of the rows that hold one, are left out; all
+   else is compared). Side by side the bar is exact (the slice 4 replays).
+2. A resize to **13 rows or fewer** with the help popup open draws its top lines where Node draws other ones (finding 21).
+3. The summary's wrap at the width at exit, when the terminal is narrower then than the summary's lines (a resize during the run).
+4. Everything slices 2 to 4 listed (the filter text wider than the panel, the failed task's source-mapped block, the keys of slice 6).
+
+**Result** (`VIS_PARITY_DECLINE=1`, Node filling the cache with `--pre-vis`, the runs that execute tasks through the `env` wrapper; "exact" is the compare at `envelope`,
+`screen` and `style`, every step's wait matched; "structural" is the same with `--mask-bar`; time-tolerant by the harness' own normalisation and nothing looser: durations, the
+spinner, the `Exiting in N` countdown):
+
+| scenario                          | sizes                         | result                                                                                           |
+| --------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------ |
+| `stacked-cached`                  | 80x24 80x20 99x24 85x30       | **exact**, unmasked (22 steps: Enter, scrolling, Tab, filter bar, help, fullscreen, the Esc chain, an empty list) |
+| `terminal-too-small-native`       | 30x8                          | **exact**                                                                                        |
+| `stacked-navigation-native`       | 80x24 80x20 99x30 70x24       | structural (the countdown digit in one step at 80x24)                                            |
+| `stacked-streaming-native`        | 80x24 99x30 70x24             | structural at 80x24 and 70x24, **exact** at 99x30                                                |
+| `resize-streaming-native`         | 120x40 80x24                  | structural (70x30, 60x20, 140x45 and the follow keys)                                            |
+| `resize-dialogs-native`           | 120x40                        | structural (resize with the help popup, the quit dialog, the filter bar, fullscreen, below the minimum and back, a burst of seven) |
+| slices 2 to 4, every twin         | 80x24 120x40 (and 30x8, ...)  | **exact**, as in slices 2 to 4 (the same two exceptions: `ctrl-c-signal-native`'s envelope tail, `streaming-widths-native` at 200x60) |
+| the same twins at the new 80x20   | `navigation-cached`, `filter-cached`, `help-cached`, `success-stays-open-native`, `failing-task-native`: exact; `failing-task-output-native`, `dialogs-output-native`, `output-keys-native` (also 80x24): structural | `output-keys-native` at 80x20 differs in the title of its last step, where a 40-second run's duration decides how the title wraps below 82 columns (the harness' known limit) |
+| the same twins at 60x20           | `navigation-cached`, `filter-cached`, `help-cached` and the others          | hand over (summary wider than 60 columns, above)             |
+
+The unit tests hold the layout to Node's own app besides: `the_frames_equal_the_ones_node_draws` (116 frames of the oracle, cell for cell but the glyph column),
+`the_engine_lays_boxes_out_the_way_the_original_does` (380 random trees), and the existing draw and state tests, which pin the slice 2 to 4 behaviour.
+
+**What is native now.** Every layout at every size from 40x10: the list alone, side by side, stacked, fullscreen; a list that scrolls (its window, bar and
+`scrollToSelected`), a title that wraps, a footer that wraps, the filter bar and the slots' panel in any of them, the dialogs over all of them; `Enter` and `Tab` and the whole key
+table of slice 4 below 100 columns; a resize at any moment, with the panel, a dialog or the bar open; the pty of the viewed task takes `columns - 2` x `rows - 4` stacked, `columns - floor(columns * 0.4) - 2` side by side and
+`columns - 2` fullscreen, when the task, the selection or the terminal changes. What still hands over: 60x20 (summary), fewer than 14 rows, and slice 6 and later.
+
+**Node behaviour reproduced as it is** (section 12, findings 37 to 41): the list's window is no row while tasks run at 80x24 stacked; the list shrinks against the output panel by
+the offset the output is scrolled to; crossing the 100-column switch mounts both panels anew (a resize jumps the output to its bottom, the list to its top); a scroll view
+that nothing touched is not measured again; the bar's wrapper mounts the window anew; the list's rows overflow into the panel beside it and the panel draws over them; every
+border and text replaces the cell under it.
+
+**Restore and orphans.** `tests/run_view_pty.rs` holds the terminal and the tasks after: a storm of thirty resizes across every layout and below the minimum (found
+the bug above: the view drew nothing over the cells a smaller window had lost), a resize with the help popup and the quit dialog open, a resize to one cell and back, Enter below
+100 columns and the Esc chain, a list of 28 tasks that scrolls (native at 80x24), and the pty sizes of a task in the stacked panel. A resize to 0x0 is drawn without panicking by the unit
+test of `render`; the driver's terminal emulator cannot hold a screen of no rows, so that case has no pty test. The tests are written for Linux and macOS (no timing that needs an
+idle machine, one key per read, `stty size` for the task's terminal) and were run in the foreground on macOS only: **Linux was not run**.
+
+**Surprises worth knowing.**
+
+- The first plan was a formula for the vertical split ("`floor(rows * 0.45)` and measure more sizes"). The list's height turned out to depend on the output's scroll offset
+  through a `marginTop` and on the glyph column of the bar, so the engine had to be ported; once it was, the old closed forms (`list_width`, `compact_header`, `split_fits`) were
+  redundant and equal to it, and were removed.
+- A static render of Node's app is not one layout: it is four to six (React's commits), and the last one is drawn; the first passes show the list 2 rows tall where the last shows 7.
+- The layout engine's default `flexDirection` is column and the renderer's is row: a check of the port written against the raw engine with the default disagreed with it until the direction was set.
+- the layout engine's own layout of every commit (the probe wraps `calculateLayout`) found each rule; looking at frames did not.
+- The ids in a stacked list are visible only in the slots' panel while the run goes, so a quick Enter at 80x24 opens the panel of a row the person cannot see.
+
+**Cost** (macOS arm64 release builds of this change against `origin/next` at `dcb77a56`, both built the same way): the binary grows by **32,896 bytes** (15,856,064 to 15,888,960);
+no new dependency. `vis --version` startup was not re-measured (the view is built only for a terminal run). `src/run/live/` is unix-only; the type check of `src/tty/` for
+`x86_64-pc-windows-gnu`, `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-gnu` was **not re-run** for this slice (no change to `src/tty/`), and everything about a Linux terminal is unverified.
+
 ### First slice that lands with a visible pty diff
 
 Slice 1, held to the `cached-view` scenario: a run whose tasks are all cache hits (a plain run fills the cache first, as in
@@ -1029,13 +1147,25 @@ Each was seen in the captures (the scenario and step are given) unless it says "
 36. **An output that ends in a line break shows a blank row at its end** (the buffer's text ends in the empty line after the last break and the panel does not drop it), and the scrollbar counts it.
     Unless something wraps: `wrapText` takes the last line break off what it wrapped, so the same output with one line wider than the panel has no blank row.
 
+37. **Crossing the 100-column switch mounts both panels anew.** The side-by-side and the stacked layouts are different elements, so a resize across the switch remounts the output
+    panel and the list: the output jumps to its bottom (a first measurement while following), the list's window to its top, and the app's saved offsets are not restored. Within
+    a layout a resize keeps the panels and their offsets (`resize-streaming-native` steps 3 to 5).
+38. **A running run at 80x24 stacked has a list with no window.** The list box is 10 rows, the header 1, the slots' panel 6 and the scroll view's padding 2, so the scroll view's window is
+    0 rows and the task rows are visible only in the slots' panel under it; the keys move a selection that has no visible row. Its content overflows into the panel beside it.
+39. **A scrollbar's glyph column can be laid out from an earlier commit** (below 100 columns): after the window's height changed, the glyph `Text` nodes keep the sizes of the old
+    count, so the bar is one to three rows shorter than the window. Side by side it is exact.
+40. **The bar's glyphs are measured with the wrong width**: `█` is two columns wide to `getStringWidth` and drawn in one cell, in a column one wide; it takes the bar column's natural height up
+    (and the shrink with it) although nothing wraps.
+41. **A scroll view re-measures only when its own state changed or the app rendered**, so after a layout change that no event of its own follows the bar, the offset and the viewport states
+    are those of the commit before, and Node draws with them until the next key, tick or resize.
+
 ## 13. Binary and dependency implications
 
 - Already linked: `ratatui` 0.30 + crossterm (the spike), `task-runner-core` with `portable-pty` 0.9 (ConPTY on Windows),
   `nix` on unix there, `libc`.
 - To add: nothing: no terminal-state crate is needed (6.3). `ratatui`'s default features are off in the manifest;
   keep them off (the view needs the crossterm backend, `Block`, `Paragraph`, `Clear`, `Scrollbar`, the buffer).
-- Size: the spike's measurements apply (ratatui is already counted). Slice 1 measured +116 KB on macOS arm64 (see "Slice 1: what landed"), slice 4 +49 KB.
+- Size: the spike's measurements apply (ratatui is already counted). Slice 1 measured +116 KB on macOS arm64 (see "Slice 1: what landed"), slice 4 +49 KB, slice 5 +33 KB.
 - Windows: ConPTY exists in the core; the `?2026`, colour-query and key-decoding behaviour on Windows Terminal and `conhost` is
   unverified; keep the hand-over there until a Windows capture exists.
 - musl: no new C dependency is expected.
