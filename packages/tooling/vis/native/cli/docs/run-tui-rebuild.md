@@ -1159,8 +1159,10 @@ every step's wait matched; the captures are Node's own, taken after the exit-sta
 
 Every earlier twin (slices 1 to 6) was replayed again against the native binary and is as it was (the 60x20 twins hand over, `streaming-widths-native` at 200x60 shows its
 known wrapped duration, the stacked twins compare with `--mask-bar`); the exit statuses of the twins that end with a failed task are Node's new ones.
-One thing was seen in the replay of all 55 twins in one run and not in any smaller one: `ctrl-c-signal-native` hung once in its exit (the harness had to kill it) in two full runs
-and passed in all seven runs of it alone or beside `ctrl-c-key-native`; not understood, not reproduced with fewer scenarios.
+One thing is seen only in a long run of the replay: **`ctrl-c-signal-native` (and `persistent-signal-native`) hang in their exit when they come after a dozen other scenarios** (the process stays in the kernel's exiting state for minutes, the
+harness kills what it can and the compare says `missed: exit`), in every full run of the harness, and they pass when run alone or after one or two others. **It is not this slice's**: the binary of slice 6 (`6cfd9248`) hangs at the same scenario in the same sequence.
+A macOS or harness effect (not understood); a full replay leaves those two out and replays them alone. Two more are the known limits: `output-keys-native` at 80x20 (the duration's width decides how a title wraps below 82 columns) and a countdown digit
+in a stacked frame; each passes when replayed alone.
 
 **What is native now.** A run of cache hits with `tui.autoExit` or `run.quietOnSuccess` (it was Node's: the view of such a run was never compared): the quit dialog
 is open from the first frame (`mark_done` of a run that is over before the view starts), the exit summary is quiet, and `r` keeps both (the rerun's `Drive` gets the plan's `quiet`).
@@ -1230,7 +1232,14 @@ stops the others and the run can start again (`runs` counted per server), the re
 - `R` on a persistent task finds the task in neither list the retry looks it up in; the first reading of the capture said the retried process "never ends", the process never existed.
 - The Opus design review (before the code) caught five things that were not in the first design: `killed` is the runner's signal flag, not the cause; the kill-others rule is `exit_code != 0` (a signal death too) with SIGKILL after 5 s; a stop must reach a task whose process has not started
   (the runner loses a control message sent before the spawn); the tail would wait for ever on a server that ignores SIGTERM; and the exit status is read after the kills.
-- The harness hung once per long run in `ctrl-c-signal-native` (see part 1): not understood.
+- The harness hangs in its SIGINT scenarios after a dozen others, with the slice 6 binary too (see part 1): not this slice's.
+
+**Cost** (macOS arm64 release builds, `origin/next` at `5f1fd658` (the native source of `0a00097c`) against this slice at `cb59a0e0`, both built the same way): the binary grows by **16,528 bytes** (15,922,032 to 15,938,560); no new dependency.
+`src/tty/` was not type-checked again for Windows, musl and aarch64 Linux (the one change there, `children::hold`, is unix-only code in the unix-only module); `src/run/live/` is unix-only and the whole crate cannot be cross-checked here (C dependencies):
+**unverified for Windows and musl**: the config reader's change (`declared_outputs`, `read_run_config`, `Gates::persistent`), `run/mod.rs` and `miss.rs`, which compile on every platform (each use of the new items is under `cfg(unix)` or allows dead code).
+**Linux** (an aarch64 Debian container, `rust:1`, Node 22.12.0 from its tarball, single-threaded): `tests/run_view_pty.rs` (73), `tests/screen_pty.rs` (22) and `tests/tty_pty.rs` (17) pass, `cargo clippy --all-targets -D warnings` is clean, and the unit tests pass but two
+(`a_read_only_destination_is_refused_and_left_untouched` and `a_read_only_directory_below_the_tree_cannot`, which a container's root user defeats: not this slice's). **Not run:** x86_64 Linux and musl (type-check impossible here, above), Windows (the view is unix-only), the replay harness and the vitest parity tests on Linux (the harness needs Node's built package; the parity tests ran on macOS only: 843
+tests in the four `run-*-parity` files with a copy of the debug binary). On macOS one unit test of the baseline fails (`a_working_directory_that_is_not_utf8_text_is_left_to_node`: the file system refuses a name that is not UTF-8).
 
 #### Part 3: the service dock
 
