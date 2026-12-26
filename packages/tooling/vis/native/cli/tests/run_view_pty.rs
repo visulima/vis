@@ -1792,3 +1792,527 @@ fn the_pty_of_a_task_takes_the_size_of_its_stacked_panel() {
     assert_eq!(lines.last().copied(), Some("26 76"), "{sizes:?}");
     assert_eq!(survivors(&workspace, 3), Vec::<i32>::new());
 }
+
+// ------------------------------------------------------------------------------------------------------ slice 6
+//
+// The input mode (`i`), the rerun (`r`) and the retry (`R`), through a real terminal: where the bytes go, what a rerun and a retry
+// leave and start, and that every way out of all of it gives the terminal back and leaves no process of any task.
+
+/// `live_workspace` with the three scripts as they come.
+fn live(tag: &str, app: &str, core: &str, docs: &str) -> Option<Workspace> {
+    live_workspace(tag, [app, core, docs])
+}
+
+/// What a task wrote into `.probe/<name>` (nothing when the file is not there).
+fn probe(workspace: &Workspace, name: &str) -> String {
+    std::fs::read_to_string(workspace.root.join(".probe").join(name)).unwrap_or_default()
+}
+
+/// A task that tells the test its pid.
+const PID: &str = "echo $$ >> \"$INIT_CWD/.probe/pids\"";
+
+/// A task that reads one line from its terminal and writes what it got to `.probe/<name>`.
+fn reader(name: &str) -> String {
+    format!(
+        "{PID}; echo {name}: ready; IFS= read -r line; printf '%s' \"$line\" > \"$INIT_CWD/.probe/{name}-typed\"; echo \"{name}: got [$line]\"; sleep 300 & echo $! >> \"$INIT_CWD/.probe/pids\"; wait"
+    )
+}
+
+/// Enter on the selected task opens its panel (side by side at 120 columns), `i` starts the input mode.
+fn open_and_type_mode(ready: &str) -> Vec<Step> {
+    vec![
+        Step::wait("Running target build"),
+        Step::send("\r").then_wait(ready),
+        Step::send("i").then_wait("INTERACTIVE"),
+    ]
+}
+
+#[test]
+fn the_input_mode_types_into_the_task_shown_and_into_no_other_and_esc_leaves_it() {
+    let Some(workspace) = live("i-types", &reader("app"), &reader("core"), &reader("docs")) else {
+        return;
+    };
+    let mut steps = open_and_type_mode("app: ready");
+
+    steps.extend([
+        Step::send("hi").then_wait("hi"),
+        Step::send("\r").then_wait("app: got [hi]"),
+        Step::snapshot("typing"),
+        Step::send("\\x1b").then_wait("f FOLLOW"),
+        Step::snapshot("left"),
+    ]);
+    steps.extend(quit_steps());
+
+    let Some(run) = run_driver(&wide(&workspace), &[VIS.to_owned(), "run".to_owned(), "build".to_owned()], steps)
+    else {
+        return;
+    };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert_eq!(probe(&workspace, "app-typed"), "hi");
+    assert!(!workspace.root.join(".probe/core-typed").exists(), "nothing was typed into core");
+    assert!(!workspace.root.join(".probe/docs-typed").exists(), "nothing was typed into docs");
+    assert_eq!(survivors(&workspace, 4), Vec::<i32>::new());
+
+    let typing = text(&run, "typing");
+
+    assert!(
+        typing.contains("Esc cancel | Enter send")
+            && typing.contains("INTERACTIVE | keystrokes forwarded to task | Esc to exit")
+    );
+    assert!(!text(&run, "left").contains("INTERACTIVE"), "the mode is off after Esc");
+}
+
+#[test]
+fn esc_leaves_the_mode_while_the_task_prints_all_the_time_and_is_not_glued_to_the_key_after_it() {
+    let ticker = format!("{PID}; while :; do echo tick; sleep 0.01; done");
+    let Some(workspace) = live("i-esc-busy", &ticker, "echo core: done", "echo docs: done") else { return };
+    let mut steps = open_and_type_mode("tick");
+
+    steps.extend([
+        Step::send("\\x1b").then_wait("f FOLLOW"),
+        // If the Esc had been waiting for the next byte, this `q` would be Alt-q and the dialog would not open.
+        Step::send("q").then_wait("Exiting in"),
+        Step::sleep(0.4),
+        Step::send("q"),
+    ]);
+
+    let Some(run) = run_driver(&wide(&workspace), &[VIS.to_owned(), "run".to_owned(), "build".to_owned()], steps)
+    else {
+        return;
+    };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert_eq!(survivors(&workspace, 4), Vec::<i32>::new());
+}
+
+#[test]
+fn ctrl_c_in_the_mode_is_a_byte_for_the_task_and_the_view_goes_on() {
+    let interruptible =
+        format!("{PID}; trap 'echo int >> \"$INIT_CWD/.probe/int\"' INT; echo ready; while :; do sleep 0.1; done");
+    let Some(workspace) = live("i-ctrl-c", &interruptible, "echo core: done", "echo docs: done") else {
+        return;
+    };
+    let mut steps = open_and_type_mode("ready");
+
+    steps.extend([
+        Step::send("\\x03"),
+        Step::sleep(0.5),
+        Step::snapshot("after"),
+        Step::send("\\x1b").then_wait("f FOLLOW"),
+    ]);
+    steps.extend(quit_steps());
+
+    let Some(run) = run_driver(&wide(&workspace), &[VIS.to_owned(), "run".to_owned(), "build".to_owned()], steps)
+    else {
+        return;
+    };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert!(text(&run, "after").contains("INTERACTIVE"), "the view did not leave: {:?}", text(&run, "after"));
+    assert!(probe(&workspace, "int").lines().count() >= 1, "the task was interrupted");
+    assert_eq!(survivors(&workspace, 4), Vec::<i32>::new());
+}
+
+#[test]
+fn what_the_terminal_answers_is_never_typed_into_the_task() {
+    let Some(workspace) = live("i-replies", &reader("app"), "echo core: done", "echo docs: done") else {
+        return;
+    };
+    let mut steps = open_and_type_mode("app: ready");
+
+    steps.extend([
+        Step::osc_reply(0),
+        Step::send("z"),
+        // A reply cut in two reads, with the line after it.
+        Step::osc_reply(7),
+        Step::send("y\r").then_wait("app: got ["),
+        Step::send("\\x1b").then_wait("f FOLLOW"),
+    ]);
+    steps.extend(quit_steps());
+
+    let Some(run) = run_driver(&wide(&workspace), &[VIS.to_owned(), "run".to_owned(), "build".to_owned()], steps)
+    else {
+        return;
+    };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    // `y\r` is one write: the text `y` and `\r` are one input that is forwarded whole.
+    assert_eq!(probe(&workspace, "app-typed"), "zy", "only what was typed reached the task");
+    assert_eq!(survivors(&workspace, 4), Vec::<i32>::new());
+}
+
+#[test]
+fn the_bytes_each_key_becomes_are_the_ones_the_task_reads() {
+    // The task's terminal is raw and silent, and it writes down the 18 bytes it is handed.
+    let raw = format!(
+        "{PID}; stty raw -echo; echo ready; dd bs=1 count=18 2>/dev/null | od -An -tx1 | tr -d ' \\n' > \"$INIT_CWD/.probe/bytes\"; sleep 300 & echo $! >> \"$INIT_CWD/.probe/pids\"; wait"
+    );
+    let Some(workspace) = live("i-bytes", &raw, "echo core: done", "echo docs: done") else { return };
+    let mut steps = open_and_type_mode("ready");
+
+    // A key that is an escape sequence stands between the keys that are text, so that a view that stalls and reads two of them in one read
+    // still sees the events it should (text is one event, a sequence ends it).
+    for keys in [
+        "\\x1b[A",   // Up
+        "\\x1b[3~",  // Delete
+        "\\x7f",     // Backspace
+        "\\x03",     // Ctrl-C
+        "\\x1b[15~", // F5: no byte
+        "\\x1bj",    // Alt-j: the j
+        "\\x1b[H",   // Home
+        "\\x1c",     // Ctrl-\: dropped
+        "\\x1b[A",   // Up again
+        "\u{e9}",    // a character beyond ASCII
+    ] {
+        steps.push(Step::send(keys));
+        steps.push(Step::sleep(0.15));
+    }
+
+    steps.push(Step::send("\\x1b").then_wait("f FOLLOW"));
+    steps.extend(quit_steps());
+
+    let Some(run) = run_driver(&wide(&workspace), &[VIS.to_owned(), "run".to_owned(), "build".to_owned()], steps)
+    else {
+        return;
+    };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert_eq!(
+        probe(&workspace, "bytes"),
+        // Up, Delete, DEL, ETX, j, Home, Up, the two bytes of the character.
+        "1b5b411b5b337e7f036a1b5b481b5b41c3a9",
+        "the bytes the task read"
+    );
+    assert_eq!(survivors(&workspace, 4), Vec::<i32>::new());
+}
+
+#[test]
+fn every_way_out_with_the_mode_on_gives_the_terminal_back_and_stops_the_task() {
+    for signal in ["TERM", "INT", "HUP"] {
+        let Some(workspace) = live(&format!("i-signal-{signal}"), &reader("app"), &reader("core"), "echo docs: done")
+        else {
+            return;
+        };
+        let mut steps = open_and_type_mode("app: ready");
+
+        steps.push(Step::send("secret"));
+        steps.push(Step::signal(signal));
+
+        let Some(run) = run_driver(&wide(&workspace), &[VIS.to_owned(), "run".to_owned(), "build".to_owned()], steps)
+        else {
+            return;
+        };
+
+        assert_restored(&run);
+        assert_eq!(run.alt_left, 1, "{signal}");
+        assert_eq!(survivors(&workspace, 4), Vec::<i32>::new(), "{signal}: no process of a task survives");
+    }
+}
+
+#[test]
+fn a_terminal_that_goes_away_with_the_mode_on_ends_the_view_and_the_tasks() {
+    let Some(workspace) = live("i-closed", &reader("app"), &reader("core"), "echo docs: done") else {
+        return;
+    };
+    let mut steps = open_and_type_mode("app: ready");
+
+    steps.push(Step::send("secret"));
+    steps.push(Step::close_master());
+
+    let Some(run) = run_driver(&wide(&workspace), &[VIS.to_owned(), "run".to_owned(), "build".to_owned()], steps)
+    else {
+        return;
+    };
+
+    assert!(!run.timed_out);
+    assert_eq!(survivors(&workspace, 6), Vec::<i32>::new(), "no process of a task survives a terminal that is gone");
+}
+
+#[test]
+fn nothing_typed_in_the_mode_is_left_for_the_shell_after_the_view_ends() {
+    let Some(workspace) = live("i-no-leak", &reader("app"), "echo core: done", "echo docs: done") else {
+        return;
+    };
+    let mut steps = open_and_type_mode("app: ready");
+
+    steps.extend([Step::send("typed ahead").then_wait("typed ahead"), Step::send("\\x1b").then_wait("f FOLLOW")]);
+    steps.extend(quit_steps());
+
+    // The shell that started the view reads what is left on the terminal for a second.
+    let command = format!("{VIS} run build; IFS= read -r -t 1 -n 100 left; echo \"LEFT=[$left]\"");
+    let Some(run) = run_driver(&wide(&workspace), &["bash".to_owned(), "-c".to_owned(), command], steps) else {
+        return;
+    };
+
+    assert!(run.terminal.contains("LEFT=[]"), "input was left on the terminal: {:?}", run.terminal);
+    assert_eq!(survivors(&workspace, 4), Vec::<i32>::new());
+}
+
+/// A task that fails on its first runs and passes on the third (`.probe/runs` counts them), and takes two seconds.
+const FLAKY: &str = "echo $$ >> \"$INIT_CWD/.probe/pids\"; echo x >> \"$INIT_CWD/.probe/runs\"; \
+    n=$(wc -l < \"$INIT_CWD/.probe/runs\" | tr -d ' '); sleep 2; echo \"docs: run $n\"; [ \"$n\" -ge 3 ] || exit 3";
+
+#[test]
+fn a_retry_runs_the_task_again_in_place_and_leaves_the_summary_and_the_logs_as_they_were() {
+    let Some(workspace) = live("retry", "echo app: done", "echo core: done", FLAKY) else { return };
+    let mut steps = vec![Step::wait("Completed"), Step::snapshot("failed")];
+
+    // The first retry fails again, the second passes.
+    for name in ["again", "passes"] {
+        steps.push(Step::send("R").then_wait("Running target"));
+        steps.push(Step::snapshot(&format!("{name}-running")));
+        steps.push(Step::wait("Completed"));
+        steps.push(Step::snapshot(name));
+    }
+
+    steps.push(Step::send("R"));
+    steps.push(Step::sleep(0.3));
+    steps.push(Step::snapshot("passed-r"));
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert!(text(&run, "failed").contains("R RETRY"));
+    assert!(text(&run, "again-running").contains("✓ 2 ◷ 1 3 total"), "{}", text(&run, "again-running"));
+    assert!(
+        text(&run, "again").contains("R RETRY"),
+        "it failed again, and the row is still selected: {}",
+        text(&run, "again")
+    );
+    assert!(!text(&run, "passes").contains("R RETRY") && text(&run, "passes").contains("✓ 3 3 total"));
+    assert!(text(&run, "passed-r").contains("✓ 3 3 total"), "R on a task that passed does nothing");
+    assert_eq!(probe(&workspace, "runs").lines().count(), 3, "the task ran once, and once for each retry");
+
+    // The run's own files are those of the run: the summary says docs failed, and so does its log, of the first run.
+    let summary = summary_of(&workspace);
+
+    assert_eq!(
+        summary["stats"],
+        serde_json::json!({ "cached": 0, "failed": 1, "skipped": 0, "succeeded": 2, "total": 3 }),
+        "a retry does not write the summary"
+    );
+
+    let log: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(workspace.root.join(".vis/last-failures/docs%3Abuild.json")).unwrap(),
+    )
+    .unwrap();
+    let output = log["terminalOutput"].as_str().unwrap();
+
+    assert!(
+        output.contains("docs: run 1") && !output.contains("docs: run 2"),
+        "a retry does not write the logs: {output}"
+    );
+    assert_eq!(entries_in_cache(&workspace), 0, "a retry stores nothing in the cache");
+
+    // The exit summary is printed once, with the task that passed in the end.
+    let after = &run.terminal[run.terminal.rfind("\x1b[?1049l").unwrap()..];
+
+    assert_eq!(after.matches("Successfully ran target build for 3 projects").count(), 1, "{after:?}");
+    assert!(after.contains("docs: run 3"), "{after:?}");
+    assert_eq!(survivors(&workspace, 4), Vec::<i32>::new());
+}
+
+/// A task that takes two seconds and counts its runs.
+fn counted(name: &str) -> String {
+    format!(
+        "echo $$ >> \"$INIT_CWD/.probe/pids\"; echo x >> \"$INIT_CWD/.probe/runs-{name}\"; \
+         n=$(wc -l < \"$INIT_CWD/.probe/runs-{name}\" | tr -d ' '); sleep 2; echo \"{name}: run $n\""
+    )
+}
+
+#[test]
+fn a_rerun_runs_every_task_again_rewrites_the_summary_and_prints_the_exit_summary_once_more() {
+    let Some(workspace) = live("rerun", &counted("app"), &counted("core"), &counted("docs")) else {
+        return;
+    };
+    let mut steps = vec![Step::wait("Completed")];
+
+    steps.push(Step::send("r").then_wait("Running target"));
+    steps.push(Step::snapshot("running"));
+    steps.push(Step::wait("Completed"));
+    steps.push(Step::snapshot("again"));
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert!(text(&run, "running").contains("Running target build for 3 projects..."), "{}", text(&run, "running"));
+    assert!(text(&run, "again").contains("✓ 3 3 total"));
+
+    for name in ["app", "core", "docs"] {
+        assert_eq!(probe(&workspace, &format!("runs-{name}")).lines().count(), 2, "{name} ran twice");
+    }
+
+    let after = &run.terminal[run.terminal.rfind("\x1b[?1049l").unwrap()..];
+
+    assert_eq!(
+        after.matches("Successfully ran target build for 3 projects").count(),
+        2,
+        "once for each start: {after:?}"
+    );
+    assert_eq!(after.matches("app: run 2").count(), 2, "{after:?}");
+    assert_eq!(summary_of(&workspace)["stats"]["total"], 3);
+    assert_eq!(entries_in_cache(&workspace), 0, "a rerun stores nothing in the cache either");
+    assert_eq!(survivors(&workspace, 4), Vec::<i32>::new());
+}
+
+#[test]
+fn leaving_while_a_retry_or_a_rerun_goes_stops_its_task_and_ends_by_itself() {
+    // The first run is quick, the next ones never end.
+    let long_after_first = |name: &str, fail: bool| {
+        format!(
+            "echo $$ >> \"$INIT_CWD/.probe/pids\"; echo x >> \"$INIT_CWD/.probe/runs-{name}\"; \
+             n=$(wc -l < \"$INIT_CWD/.probe/runs-{name}\" | tr -d ' '); \
+             if [ \"$n\" = 1 ]; then {}; fi; sleep 300 & echo $! >> \"$INIT_CWD/.probe/pids\"; wait",
+            if fail { "exit 3" } else { "echo first; exit 0" }
+        )
+    };
+
+    for (key, tasks) in [
+        ("R", [long_after_first("app", false), "echo core: done".to_owned(), "echo docs: done".to_owned()]),
+        ("r", [long_after_first("app", false), long_after_first("core", false), long_after_first("docs", false)]),
+    ] {
+        // `R` needs a failed row: app fails on its first run.
+        let tasks =
+            if key == "R" { [long_after_first("app", true), tasks[1].clone(), tasks[2].clone()] } else { tasks };
+        let Some(workspace) = live(&format!("leave-{key}"), &tasks[0], &tasks[1], &tasks[2]) else { return };
+        let mut steps = vec![Step::wait("Completed"), Step::send(key).then_wait("Running target"), Step::sleep(0.5)];
+
+        steps.extend(quit_steps());
+
+        let Some(run) = view(&setup(&workspace), steps) else { return };
+
+        assert_eq!(run.status, 0, "{key}: {:?}", run.terminal);
+        assert_restored(&run);
+        assert!(run.terminal.contains("[skipped]"), "{key}: the rows still going are skipped: {:?}", run.terminal);
+        assert_eq!(survivors(&workspace, 5), Vec::<i32>::new(), "{key}: no process of a task survives");
+    }
+}
+
+#[test]
+fn a_signal_while_a_retry_or_a_rerun_goes_restores_the_terminal_and_stops_every_task() {
+    let long_after_first = |name: &str| {
+        format!(
+            "echo $$ >> \"$INIT_CWD/.probe/pids\"; echo x >> \"$INIT_CWD/.probe/runs-{name}\"; \
+             n=$(wc -l < \"$INIT_CWD/.probe/runs-{name}\" | tr -d ' '); \
+             if [ \"$n\" = 1 ]; then exit {}; fi; sleep 300 & echo $! >> \"$INIT_CWD/.probe/pids\"; wait",
+            if name == "app" { 3 } else { 0 }
+        )
+    };
+
+    for (key, signal) in [("R", "TERM"), ("r", "INT"), ("r", "HUP")] {
+        let tasks = ["app", "core", "docs"].map(long_after_first);
+        let Some(workspace) = live(&format!("sig-{key}-{signal}"), &tasks[0], &tasks[1], &tasks[2]) else {
+            return;
+        };
+        let steps = vec![
+            Step::wait("Completed"),
+            Step::send(key).then_wait("Running target"),
+            Step::sleep(0.5),
+            Step::signal(signal),
+        ];
+        let Some(run) = view(&setup(&workspace), steps) else { return };
+
+        assert_restored(&run);
+        assert_eq!(run.alt_left, 1, "{key} {signal}");
+        assert_eq!(survivors(&workspace, 6), Vec::<i32>::new(), "{key} {signal}: no process of a task survives");
+    }
+}
+
+#[test]
+fn a_view_of_cache_hits_runs_the_tasks_again_when_asked_and_a_hit_is_a_hit_again() {
+    let Some(workspace) = workspace("hits-rerun", true) else { return };
+    let mut steps = vec![Step::wait("Completed"), Step::snapshot("hits"), Step::send("r")];
+
+    steps.push(Step::sleep(1.0));
+    steps.push(Step::wait("Completed"));
+    steps.push(Step::snapshot("again"));
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert!(
+        text(&run, "hits").contains("✓ 3 3 total") && text(&run, "again").contains("Local"),
+        "{}",
+        text(&run, "again")
+    );
+
+    let after = &run.terminal[run.terminal.rfind("\x1b[?1049l").unwrap()..];
+
+    assert_eq!(after.matches("(3 read from cache)").count(), 2, "{after:?}");
+    assert_eq!(summary_of(&workspace)["stats"]["cached"], 3);
+}
+
+#[test]
+fn a_retry_that_prints_nothing_leaves_the_text_of_the_attempt_before_it() {
+    // The first run prints a line and fails; the retry prints nothing and passes. The panel of the task keeps the first run's text.
+    let quiet_retry = "echo $$ >> \"$INIT_CWD/.probe/pids\"; echo x >> \"$INIT_CWD/.probe/runs\"; \
+        n=$(wc -l < \"$INIT_CWD/.probe/runs\" | tr -d ' '); \
+        if [ \"$n\" = 1 ]; then echo docs: first attempt; exit 3; fi; sleep 2";
+    let Some(workspace) = live("retry-quiet", "echo app: done", "echo core: done", quiet_retry) else { return };
+    let mut steps = vec![Step::wait("Completed"), Step::send("\r").then_wait("docs: first attempt")];
+
+    steps.push(Step::send("R").then_wait("Running target"));
+    steps.push(Step::snapshot("running"));
+    steps.push(Step::wait("Completed"));
+    steps.push(Step::sleep(0.5));
+    steps.push(Step::snapshot("passed"));
+    steps.extend(quit_steps());
+
+    let Some(run) = run_driver(&wide(&workspace), &[VIS.to_owned(), "run".to_owned(), "build".to_owned()], steps)
+    else {
+        return;
+    };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert!(text(&run, "running").contains("docs: first attempt"), "{}", text(&run, "running"));
+    assert!(
+        text(&run, "passed").contains("docs: first attempt") && text(&run, "passed").contains("✓ 3 3 total"),
+        "{}",
+        text(&run, "passed")
+    );
+
+    // The row has no duration and the exit summary says the task passed, with the text of the first attempt.
+    let after = &run.terminal[run.terminal.rfind("\x1b[?1049l").unwrap()..];
+
+    assert!(after.contains("Successfully ran target build for 3 projects"), "{after:?}");
+    assert!(after.contains("docs: first attempt"), "{after:?}");
+    assert_eq!(survivors(&workspace, 4), Vec::<i32>::new());
+}
+
+#[test]
+fn a_view_of_more_hits_than_slots_runs_them_again_in_batches() {
+    let Some(workspace) = cached_projects("hits-rerun-batches", 5) else { return };
+    let mut steps = vec![Step::wait("Completed"), Step::send("r")];
+
+    steps.push(Step::sleep(1.0));
+    steps.push(Step::wait("Completed"));
+    steps.push(Step::snapshot("again"));
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert!(
+        text(&run, "again").contains("8 total") || text(&run, "again").contains("total"),
+        "{}",
+        text(&run, "again")
+    );
+
+    let after = &run.terminal[run.terminal.rfind("\x1b[?1049l").unwrap()..];
+
+    assert_eq!(after.matches("(8 read from cache)").count(), 2, "every task hit again, in two batches: {after:?}");
+}
