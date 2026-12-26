@@ -27,7 +27,7 @@ pub struct Run {
     pub cursor_visible: bool,
     pub title: Option<String>,
     pub snapshots: std::collections::BTreeMap<String, serde_json::Value>,
-    /// The milliseconds between the writes of each part of a `send_split` step, as they happened.
+    /// The milliseconds the driver left, after the child had read a part of a cut key or reply, before it wrote the next one.
     #[serde(default)]
     pub split_gaps_ms: Vec<f64>,
     /// Whether the settings are as the child found them; `None` where the terminal could not be read any more (the master
@@ -39,6 +39,7 @@ pub struct Run {
     pub termios_diff: Vec<(usize, String, String)>,
 }
 
+#[derive(Clone)]
 pub struct Step(serde_json::Value);
 
 impl Step {
@@ -122,7 +123,40 @@ fn has_python() -> bool {
     Command::new("python3").args(["-c", "import pty, termios"]).status().is_ok_and(|status| status.success())
 }
 
+/// The most often a run is made again because the driver was stalled between the parts of a cut key or reply.
+const ATTEMPTS: usize = 3;
+
+/// Runs the steps against the command on a pty. A run in which the driver left more than a few milliseconds between the
+/// child reading a part of a cut key or reply and writing the next (a stall of a loaded host) did not give the child the
+/// input the steps name: such a run, and only such a run, is made again, up to [`ATTEMPTS`] times in all.
 pub fn run_driver(setup: &Setup, command: &[String], steps: Vec<Step>) -> Option<Run> {
+    let mut attempt = 1;
+
+    let run = loop {
+        let run = drive(setup, command, steps.clone())?;
+
+        if run.splits_held() || attempt == ATTEMPTS {
+            break run;
+        }
+
+        eprintln!(
+            "the driver was stalled between cut writes ({:?} ms): run {attempt} is made again",
+            run.split_gaps_ms
+        );
+        attempt += 1;
+    };
+
+    assert!(
+        !run.timed_out,
+        "the child did not finish, or a wait never saw its text: {:?}; terminal output: {:?}; gaps after the child's reads, in ms: {:?}",
+        run.snapshots, run.terminal, run.split_gaps_ms
+    );
+
+    Some(run)
+}
+
+/// One run of the driver, as it ended.
+fn drive(setup: &Setup, command: &[String], steps: Vec<Step>) -> Option<Run> {
     if !has_python() {
         // A runner without python3 must not turn the whole suite into a silent pass.
         assert!(
@@ -154,20 +188,12 @@ pub fn run_driver(setup: &Setup, command: &[String], steps: Vec<Step>) -> Option
 
     assert!(output.status.success(), "the pty driver failed");
 
-    let run: Run = serde_json::from_slice(&output.stdout).unwrap();
-
-    assert!(
-        !run.timed_out,
-        "the child did not finish, or a wait never saw its text: {:?}; terminal output: {:?}",
-        run.snapshots, run.terminal
-    );
-
-    Some(run)
+    Some(serde_json::from_slice(&output.stdout).unwrap())
 }
 
 impl Run {
-    /// Whether every part of the split writes came inside the wait of a lone ESC (20 ms in `tty/input.rs`, with room to spare):
-    /// on a machine that stalled the driver for longer, the input was not the one the step names.
+    /// Whether the driver wrote every part of a cut key or reply within a few milliseconds of the child reading the one before,
+    /// well inside the 20 ms a lone ESC waits for the rest of a sequence (`ESCAPE_WAIT` in `tty/input.rs`).
     pub fn splits_held(&self) -> bool {
         self.split_gaps_ms.iter().all(|gap| *gap < 15.0)
     }
