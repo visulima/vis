@@ -6,7 +6,7 @@ import { strip } from "@visulima/colorize";
 import type { Task, TaskResult } from "@visulima/task-runner";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { TaskStore } from "../../../src/tui/components/task-store";
+import { TaskStore, viewExitCode } from "../../../src/tui/components/task-store";
 
 const task = (id: string): Task => {
     return {
@@ -192,5 +192,53 @@ describe("tui/TaskStore graph-scoped counters", () => {
         store.requestRerun();
 
         expect(store.getSnapshot().running).toBe(0);
+    });
+});
+
+describe("tui/viewExitCode", () => {
+    it("is 1 while a task of the run is failed and 0 once nothing is, as a run without a terminal ends", () => {
+        expect.assertions(5);
+
+        const docs = task("docs:build");
+        const core = task("core:build");
+        const store = new TaskStore([core, docs]);
+
+        store.startTasks([core, docs]);
+        store.endTasks([result(core, "success", "ok"), result(docs, "failure", "boom")]);
+
+        expect(viewExitCode(store.getSnapshot())).toBe(1);
+
+        // `R` runs the failed task again; while it runs nothing is failed, and if it passes the run is clean.
+        store.requestRetry(docs.id);
+
+        expect(viewExitCode(store.getSnapshot())).toBe(0);
+
+        store.endTasks([result(docs, "failure", "boom again")]);
+
+        expect(viewExitCode(store.getSnapshot())).toBe(1);
+
+        store.requestRetry(docs.id);
+        store.endTasks([result(docs, "success", "fixed")]);
+
+        expect(viewExitCode(store.getSnapshot())).toBe(0);
+
+        // `r` resets every count.
+        store.endTasks([result(core, "failure", "late")]);
+        store.requestRerun();
+
+        expect(viewExitCode(store.getSnapshot())).toBe(0);
+    });
+
+    it("keeps the status of an interrupt for Ctrl-C typed as a key, whatever failed before", () => {
+        expect.assertions(2);
+
+        const docs = task("docs:build");
+        const store = new TaskStore([docs]);
+
+        store.endTasks([result(docs, "failure", "boom")]);
+        store.markInterrupted();
+
+        expect(store.getSnapshot().interrupted).toBe(true);
+        expect(viewExitCode(store.getSnapshot())).toBe(0);
     });
 });

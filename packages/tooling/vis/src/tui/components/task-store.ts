@@ -25,6 +25,8 @@ export interface TaskState {
     focusedPanel: "dock" | "output" | "tasks";
     /** Whether interactive input mode is active for the current task. */
     interactiveMode: boolean;
+    /** The view was left with Ctrl-C typed as a key: an interrupt, not the end of a finished run. */
+    interrupted: boolean;
     /** Accumulated terminal output per task. */
     outputs: Map<string, string>;
     /** Up to 2 pinned task IDs for output panes. */
@@ -74,6 +76,13 @@ export interface TaskState {
 
 type Listener = () => void;
 
+/**
+ * The exit status of `vis run` once its full-screen view is closed: 1 while a task of the graph is failed, 0
+ * otherwise, the same rule a run without a terminal ends by. Closing the view with Ctrl-C typed as a key is an
+ * interrupt and keeps its status of 0 whatever the tasks did.
+ */
+export const viewExitCode = (state: Pick<TaskState, "failed" | "interrupted">): 0 | 1 => (!state.interrupted && state.failed > 0 ? 1 : 0);
+
 export class TaskStore {
     #state: TaskState;
 
@@ -99,6 +108,7 @@ export class TaskStore {
             filterText: "",
             focusedPanel: "tasks",
             interactiveMode: false,
+            interrupted: false,
             outputs: new Map(),
             pinnedTaskIds: [null, null],
             rerunRequested: false,
@@ -383,6 +393,13 @@ export class TaskStore {
         }
 
         return id;
+    }
+
+    /** Records that the view is being left with Ctrl-C, so its exit status is the interrupt's and not the run's. */
+    public markInterrupted(): void {
+        if (!this.#state.interrupted) {
+            this.#emit({ ...this.#state, interrupted: true });
+        }
     }
 
     /** Toggle interactive input mode for the current task. */

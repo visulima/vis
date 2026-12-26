@@ -334,6 +334,7 @@ const VisTaskRunnerApp = ({
         (input, key) => {
             // Ctrl+C: always exit immediately
             if (input === "c" && key.ctrl) {
+                store.markInterrupted();
                 exit();
 
                 return;

@@ -8,6 +8,7 @@ import { VisUserError } from "../../errors/vis-user-error";
 import { resolveCommandRuntime } from "../../runtime/command-runtime";
 import { invalidateExternalInputState, persistExternalInputHashes } from "../../task/affected-selection";
 import { assertNoUnknownFlags } from "../../task/unknown-flags";
+import { viewExitCode } from "../../tui/components/task-store";
 import { cleanupLegacyTaskRunnerLayout } from "../../util/vis-paths";
 import type { RunOptions } from "./index";
 import { runOptionDefinitions } from "./index";
@@ -347,6 +348,13 @@ const executeRun = async (
             }
 
             await dynamic.renderIsDone;
+
+            // The view is closed: the status is that of the tasks as they stand, as a run without a terminal ends by it (the
+            // summary is already printed, so nothing is thrown that would print the failures again). Ctrl-C keeps its own.
+            if (viewExitCode(store.getSnapshot()) !== 0) {
+                process.exitCode = 1;
+            }
+
             await runtime.hooks.callHook("run:after", lastResults);
             await runtime.maybeWriteProfile(lastResults);
 
