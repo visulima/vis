@@ -1,3 +1,29 @@
+## @visulima/vis [8.0.0-next.16](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.15...@visulima/vis@8.0.0-next.16) (2026-12-26)
+
+### Features
+
+* **vis:** draw a view of cache hits with auto-exit or quiet output and read --output-style in the native `vis run` view ([4972543](https://github.com/visulima/vis/commit/49725435023fe8b94c4f95f849ceca57172704c5))
+* **vis:** run a persistent target in the native `vis run` view ([aa69145](https://github.com/visulima/vis/commit/aa691452d7e796dacf2f20a563f10bf659f93b34))
+
+### Bug Fixes
+
+* **vis:** end the native live view with 1 while a task is failed, as Node's now does ([edebeb8](https://github.com/visulima/vis/commit/edebeb88ac6ec514c89cb9e67b8c6c650c997e5b))
+* **vis:** exit with 1 when a failed run is closed in the terminal view ([40ed8a3](https://github.com/visulima/vis/commit/40ed8a3e0304e0bc2edfa4145a56e3e5b6636525))
+* **vis:** stop each server once, keep a leaver's group in view and say why a server did not start ([50f9462](https://github.com/visulima/vis/commit/50f9462690893a8a218bcfe5defae6b6d5cd0944))
+
+### Documentation
+
+* **vis:** record the native `vis run` view replayed on x86_64 Linux ([d4717e1](https://github.com/visulima/vis/commit/d4717e1b0633fa4f707bdd84f92d2d78924a4ba7))
+* **vis:** record what slice 7 of the native live view did, measured and not ([f50c2e5](https://github.com/visulima/vis/commit/f50c2e56265e9d458f247dfd6a6a434aed822f16))
+
+### Tests
+
+* **vis:** capture the service dock of `vis run` in Node and record its layout ([cb59a0e](https://github.com/visulima/vis/commit/cb59a0e05bf8cbb79211b97421cc0a972640c0e1))
+
+### Continuous Integration
+
+* split the vis tests into four balanced parallel jobs ([#474](https://github.com/visulima/vis/issues/474)) ([eb02750](https://github.com/visulima/vis/commit/eb027504508e602b1059c98cd151e96aa74ae914))
+
 ## @visulima/vis [8.0.0-next.15](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.14...@visulima/vis@8.0.0-next.15) (2026-12-26)
 
 ### Features
