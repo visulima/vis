@@ -8,7 +8,7 @@
   "build"
  ],
  "exit": {
-  "status": 0,
+  "status": 1,
   "signal": null
  },
  "alt_screen_entered": 1,

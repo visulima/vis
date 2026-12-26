@@ -712,7 +712,7 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
 
     drop(tail);
     miss::release_signals();
-    std::process::exit(0)
+    std::process::exit(state.exit_code())
 }
 
 /// What Node's run does once the view is gone: the tasks that were waiting for a slot still start, the ones that end are

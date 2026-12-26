@@ -558,8 +558,13 @@ should match for parity, and the finding is reported to be fixed in Node separat
 **The exit summary is printed once for every start of the run** (finding 42): after `r` twice, three times, each with the time of its own printing; a retry starts no run and
 adds nothing. `Took` runs from the store's start time, which `r` sets to the moment it is pressed (finding 43).
 
-Exit status: after `q` on a failed run Node exits **0** (observed); without a terminal the same run exits 1 (finding 14).
-Native parity means 0 for now; whether to fix it in Node first is the owner's call.
+Exit status (owner's ruling of 2026-12-26, finding 14): the view ends the run with the status the same run without a terminal ends with: **1 while a task of the run is failed
+when the view closes, 0 otherwise**, in Node and in native (`viewExitCode` in `src/tui/components/task-store.ts`, set by `handler.ts` once the view is closed; `State::exit_code` in
+`live/state.rs`). It follows the state of the tasks at the end of the run, so a retry (`R`) or a rerun (`r`) that made everything pass gives 0, and a task a quit killed
+(`q q`, the countdown) ends failed (143) and gives 1. **`Ctrl-C` typed as a key keeps 0** (it marks the store `interrupted`), and SIGINT, SIGTERM and SIGHUP keep their own (1, 1 and
+the signal). The exit summary was already printed by then, so nothing more is printed for the failure (a run without a terminal prints "Some tasks failed." and the tails; the view's summary has
+the tasks' output already). Scripts that relied on 0 after a failed run in a terminal will notice. (Before the ruling Node exited 0 and the first six slices held native to that; the
+captures of the 23 scenario/size pairs that end with a failed task were changed in their exit status and nothing else.)
 
 ## 10. Slice plan
 
@@ -799,8 +804,8 @@ variables the launcher sets, and `SHELL`, below). Each task is on a pty of the t
 the runner Node uses; its output is played through a port of `TerminalBuffer` (`termbuf.rs`; 400 cases from Node's own class are in
 `tests/fixtures/terminal_buffer_corpus.json` and must come out equal). **No cache entry is written** (finding 10: tested by a second run that runs
 the tasks again and a cache directory with no entry), `.vis/last-summary.json` says `cacheable: false` for the tasks that ran and is written when the last
-task ends (before the view is left), `.vis/last-failures/<id>.json` is written as a failed task with output ends, and the exit status is **0** after `q`
-whatever failed (finding 14; the compare checks it).
+task ends (before the view is left), `.vis/last-failures/<id>.json` is written as a failed task with output ends, and the exit status was **0** after `q`
+whatever failed (finding 14; since slice 7 it is 1 while a task is failed, section 9).
 
 **Ctrl-C, `q q` and the countdown while tasks run** take one path (finding 24): the running tasks that have a process get SIGTERM, the summary
 prints, and the process goes on without a view: waiting tasks still start, and it ends, status 0, when none is left, after writing the summary. A
@@ -1196,9 +1201,8 @@ Each was seen in the captures (the scenario and step are given) unless it says "
 13. **Every task's pty starts at the whole terminal's size**, not its panel's (`executor.ts:324`, `handler.ts:294`); only
     the task whose panel is on screen is resized afterwards, from an approximation of the panel. A task started
     behind a split view therefore draws for the wrong width until someone views it.
-14. **A failed run exits 0 after `q` in the TUI and 1 without a terminal.** (`failing-task`, `confirm-quit`: exit status 0;
-    the same workspace with `CI=1` and no pty: 1.) A CI job that runs `vis run` in a pty (a terminal multiplexer, a container with a
-    terminal) and quits by key would see success.
+14. **A failed run exited 0 after `q` in the TUI and 1 without a terminal. Fixed (2026-12-26, owner's ruling, Node and native):** the view's status is 1 while a task is failed
+    when it closes (section 9). `Ctrl-C` as a key stays 0 (see 16).
 15. **After `r` (rerun) the whole exit summary prints twice**: the `✓ vis run <id>` lines, the banner and every task's
     output appear once for the first run and again for the rerun, in the same scrollback (`cached-rerun`, `rerun-retry`,
     after `confirm-quit`).
@@ -1209,7 +1213,8 @@ Each was seen in the captures (the scenario and step are given) unless it says "
     this time on the normal screen the terminal went back to. A terminal puts the cursor back where it was when the alternate
     screen was entered (the prompt), so the rows above it, the user's earlier output, are cleared. (`ctrl-c-signal` raw bytes,
     `2.162 s`; the bytes are measured, the effect on a real terminal's scrollback is inferred, not observed.) The native view
-    restores and does not erase.
+    restores and does not erase. **Ruled and accepted (2026-12-26):** native keeps restoring the terminal without erasing the last frame's rows; this is an accepted difference, not
+    a defect to fix (`ctrl-c-signal-native`'s `envelope.tail_before_leave`).
 
 18. **Ctrl and Alt letters act as the letter.** The handlers compare the text of a press and never look at the flags: `Ctrl-K` moves
     up, `Ctrl-Q` opens the quit dialog (and confirms it), `Alt-J` moves down (`keys-cached`). Only `Ctrl-C` is checked.

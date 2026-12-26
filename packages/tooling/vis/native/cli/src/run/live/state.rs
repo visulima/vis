@@ -195,6 +195,8 @@ pub(super) struct State {
     pub(super) description: String,
     pub(super) rows: Vec<Row>,
     pub(super) settings: Settings,
+    /// The view was left with `Ctrl-C` typed as a key: an interrupt, whose exit status is its own and not the run's.
+    pub(super) interrupted: bool,
     /// When the store was made (`startTime`): the exit summary's `Took` and the title's duration run from it.
     pub(super) started: Instant,
     /// All tasks have ended (`done`), and how long the run took when they did (`endTime - startTime`).
@@ -260,6 +262,7 @@ impl State {
             description,
             rows,
             settings,
+            interrupted: false,
             started: now,
             done: false,
             end_ms: 0,
@@ -388,6 +391,12 @@ impl State {
         if self.settings.auto_exit_seconds > 0 && self.failed() == 0 && self.quit.is_none() {
             self.quit = Some(now);
         }
+    }
+
+    /// The exit status of the run once the view is closed (`viewExitCode`): 1 while a task is failed, as a run without a terminal ends,
+    /// and 0 otherwise; closing with `Ctrl-C` typed as a key is an interrupt and keeps 0 whatever failed.
+    pub(super) fn exit_code(&self) -> i32 {
+        i32::from(!self.interrupted && self.failed() > 0)
     }
 
     /// How long the quit dialog counts down from (`autoExitSeconds || 3`).
@@ -726,6 +735,8 @@ impl State {
 
         // Ctrl-C leaves at once, whatever is open.
         if key.is_ctrl_c() {
+            self.interrupted = true;
+
             return Flow::Leave;
         }
 
@@ -1364,6 +1375,29 @@ mod tests {
 
     fn running(ids: &[&str], settings: Settings) -> State {
         State::new("target build".to_owned(), ids.iter().map(|id| Row::pending(id)).collect(), settings, Instant::now())
+    }
+
+    #[test]
+    fn the_exit_status_is_1_while_a_task_is_failed_and_0_after_an_interrupt() {
+        let mut state = running(&["a:b", "c:d"], THREE_SLOTS);
+
+        assert_eq!(state.exit_code(), 0);
+
+        state.end_task(0, Phase::Success, 5);
+        state.end_task(1, Phase::Failure, 5);
+        assert_eq!(state.exit_code(), 1);
+
+        // A retry that passes leaves nothing failed.
+        state.end_retry(1, Phase::Success);
+        assert_eq!(state.exit_code(), 0);
+
+        state.end_retry(1, Phase::Failure);
+        assert_eq!(state.exit_code(), 1);
+
+        // Ctrl-C typed as a key keeps the status of an interrupt, even from the quit dialog.
+        state.quit = Some(Instant::now());
+        assert_eq!(state.press_all(&[Key::ctrl('c')], Instant::now(), 5), Flow::Leave);
+        assert_eq!(state.exit_code(), 0);
     }
 
     const THREE_SLOTS: Settings = Settings { slots: 3, auto_exit_seconds: 0 };

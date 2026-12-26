@@ -1003,8 +1003,8 @@ fn a_run_that_misses_runs_its_tasks_on_ptys_and_leaves_what_node_leaves_but_a_ca
 
     let Some(run) = view(&setup(&workspace), steps) else { return };
 
-    // Node exits 0 after `q` whatever the tasks did.
-    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    // Node exits 1 after `q` while a task is failed (docs exits 3), as the same run without a terminal does.
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
     assert_restored(&run);
 
     let screen = text(&run, "view");
@@ -1155,7 +1155,7 @@ fn ctrl_c_as_a_key_stops_every_task_prints_the_summary_and_the_run_ends_by_itsel
 }
 
 #[test]
-fn q_then_q_while_tasks_run_is_the_same_exit_as_ctrl_c() {
+fn q_then_q_while_tasks_run_ends_the_run_with_its_killed_tasks_failed_where_ctrl_c_does_not() {
     let Some(workspace) = live_workspace("q-q", [LONG, LONG, LONG]) else { return };
     let mut steps = vec![Step::wait("Running target build"), Step::sleep(1.0)];
 
@@ -1163,7 +1163,7 @@ fn q_then_q_while_tasks_run_is_the_same_exit_as_ctrl_c() {
 
     let Some(run) = view(&setup(&workspace), steps) else { return };
 
-    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
     assert_restored(&run);
     assert_eq!(run.terminal.matches("[skipped]").count(), 3, "{:?}", run.terminal);
     assert_eq!(survivors(&workspace, 3), Vec::<i32>::new());
@@ -1910,7 +1910,7 @@ fn ctrl_c_in_the_mode_is_a_byte_for_the_task_and_the_view_goes_on() {
         return;
     };
 
-    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
     assert_restored(&run);
     assert!(text(&run, "after").contains("INTERACTIVE"), "the view did not leave: {:?}", text(&run, "after"));
     assert!(probe(&workspace, "int").lines().count() >= 1, "the task was interrupted");
@@ -1939,7 +1939,7 @@ fn what_the_terminal_answers_is_never_typed_into_the_task() {
         return;
     };
 
-    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
     assert_restored(&run);
     // `y\r` is one write: the text `y` and `\r` are one input that is forwarded whole.
     assert_eq!(probe(&workspace, "app-typed"), "zy", "only what was typed reached the task");
@@ -1981,7 +1981,7 @@ fn the_bytes_each_key_becomes_are_the_ones_the_task_reads() {
         return;
     };
 
-    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
     assert_restored(&run);
     assert_eq!(
         probe(&workspace, "bytes"),
@@ -2078,7 +2078,7 @@ fn a_retry_runs_the_task_again_in_place_and_leaves_the_summary_and_the_logs_as_t
 
     let Some(run) = view(&setup(&workspace), steps) else { return };
 
-    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
     assert_restored(&run);
     assert!(text(&run, "failed").contains("R RETRY"));
     assert!(text(&run, "again-running").contains("✓ 2 ◷ 1 3 total"), "{}", text(&run, "again-running"));
@@ -2143,7 +2143,7 @@ fn a_rerun_runs_every_task_again_rewrites_the_summary_and_prints_the_exit_summar
 
     let Some(run) = view(&setup(&workspace), steps) else { return };
 
-    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
     assert_restored(&run);
     assert!(text(&run, "running").contains("Running target build for 3 projects..."), "{}", text(&run, "running"));
     assert!(text(&run, "again").contains("✓ 3 3 total"));
@@ -2191,7 +2191,7 @@ fn leaving_while_a_retry_or_a_rerun_goes_stops_its_task_and_ends_by_itself() {
 
         let Some(run) = view(&setup(&workspace), steps) else { return };
 
-        assert_eq!(run.status, 0, "{key}: {:?}", run.terminal);
+        assert_eq!(run.status, 1, "{key}: {:?}", run.terminal);
         assert_restored(&run);
         assert!(run.terminal.contains("[skipped]"), "{key}: the rows still going are skipped: {:?}", run.terminal);
         assert_eq!(survivors(&workspace, 5), Vec::<i32>::new(), "{key}: no process of a task survives");
