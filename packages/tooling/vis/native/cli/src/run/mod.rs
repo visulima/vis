@@ -107,6 +107,9 @@ struct Invocation<'a> {
     no_cache: bool,
     /// `--parallel=<n>`.
     slots: Option<usize>,
+    /// `--output-style=<style>` on a terminal run: whether the exit summary leaves the tasks' output out (`quiet`, in any case) or
+    /// repeats it (any other value); the flag wins over `run.quietOnSuccess`.
+    output_style: Option<bool>,
 }
 
 impl Invocation<'_> {
@@ -141,7 +144,7 @@ fn parse(args: &[String]) -> Option<Invocation<'_>> {
 
     let Outcome::Parsed(found) = clap_tree::parse(&["run"], tokens) else { return None };
 
-    if !found.passed().iter().all(|id| matches!(*id, "no-cache" | "parallel" | "positional:target"))
+    if !found.passed().iter().all(|id| matches!(*id, "no-cache" | "output-style" | "parallel" | "positional:target"))
         || found.positionals("target") != [target.as_str()]
     {
         return None;
@@ -153,12 +156,24 @@ fn parse(args: &[String]) -> Option<Invocation<'_>> {
     let no_cache = found.flag("no-cache");
     let slots = found.value("parallel");
 
-    if !tokens[1..].iter().all(|token| token == "--no-cache" || token.starts_with("--parallel="))
+    let style = found.value("output-style");
+
+    if !tokens[1..]
+        .iter()
+        .all(|token| token == "--no-cache" || token.starts_with("--parallel=") || token.starts_with("--output-style="))
         || given("--no-cache") != usize::from(no_cache)
         || given("--parallel") != usize::from(slots.is_some())
+        || given("--output-style") != usize::from(style.is_some())
     {
         return None;
     }
+
+    // A style Node reads as a string and compares in lower case; one with a character the ASCII fold does not cover is its own.
+    let output_style = match style {
+        Some(text) if !text.is_empty() && is_ascii_graphic(text) => Some(text.eq_ignore_ascii_case("quiet")),
+        Some(_) => return None,
+        None => None,
+    };
 
     Some(Invocation {
         target,
@@ -167,6 +182,7 @@ fn parse(args: &[String]) -> Option<Invocation<'_>> {
             Some(text) => Some(parse_slots(text)?),
             None => None,
         },
+        output_style,
     })
 }
 
@@ -488,6 +504,16 @@ fn attempt(args: &[String]) -> Option<Decision> {
 
     let gates = gates(args)?;
 
+    // The output style of a run without a terminal is the static renderer's, which is Node's.
+    if invocation.output_style.is_some() && gates.terminal.is_none() {
+        return None;
+    }
+
+    let settings = crate::vis_config::LiveSettings {
+        quiet_on_success: invocation.output_style.unwrap_or(gates.live.quiet_on_success),
+        ..gates.live
+    };
+
     // The view of a run that takes a flag is a later slice.
     if gates.terminal.is_some() && invocation.has_flags() {
         return decline(reason::RUN_TERMINAL_RUN);
@@ -518,19 +544,13 @@ fn attempt(args: &[String]) -> Option<Decision> {
     let Some(mut hits) = hits else {
         if gates.terminal.is_some() {
             #[cfg(unix)]
-            return plan_live(&gates, &invocation, &projects, &keyer, started, clock);
+            return plan_live(&gates, &invocation, &settings, &projects, &keyer, started, clock);
             #[cfg(not(unix))]
             return decline(reason::RUN_TERMINAL_RUN);
         }
 
         return plan_run(&gates, &invocation, &projects, &keyer, started, clock);
     };
-
-    // A run of hits that the config asks to close by itself or to be quiet: the view of such a run (a dialog that is open from
-    // the start, an exit summary without the outputs) was never compared with Node's. Nothing has been written yet.
-    if gates.terminal.is_some() && gates.live != crate::vis_config::LiveSettings::default() {
-        return decline(reason::RUN_TERMINAL_VIEW);
-    }
 
     // Node starts the tasks of a project that depends on others first, so a run of several tasks over projects that
     // depend on each other starts, and prints, them in an order this module does not reproduce (it prints in project
@@ -591,7 +611,7 @@ fn attempt(args: &[String]) -> Option<Decision> {
     #[cfg(unix)]
     if let (Some(terminal), Some(rerun)) = (&gates.terminal, rerun) {
         let directories: Vec<&str> = projects.iter().map(|project| project.root.as_str()).collect();
-        let plan = live::plan(&gates.root, terminal, &answer, &directories)?;
+        let plan = live::plan(&gates.root, terminal, &answer, &directories, &settings)?;
         let plan = plan.with_rerun(miss::rerun_plan(&gates, &projects, &keyer, rerun, &answer));
 
         return Some(Decision::View(answer, gates.services, Box::new(plan)));
@@ -698,6 +718,7 @@ fn plan_run(
 fn plan_live(
     gates: &Gates,
     invocation: &Invocation<'_>,
+    settings: &crate::vis_config::LiveSettings,
     projects: &[RunProject],
     keyer: &TaskKeyer,
     started: SystemTime,
@@ -715,7 +736,7 @@ fn plan_live(
     let ids: Vec<&str> = keyer.tasks().iter().map(|task| task.id.as_str()).collect();
     let directories: Vec<&str> = projects.iter().map(|project| project.root.as_str()).collect();
     let checked =
-        live::check_run(&gates.root, terminal, invocation.target, &ids, prepared.slots(), &gates.live, &directories)?;
+        live::check_run(&gates.root, terminal, invocation.target, &ids, prepared.slots(), settings, &directories)?;
     let context = miss::Context {
         gates,
         target: invocation.target,
@@ -852,25 +873,47 @@ mod tests {
 
     #[test]
     fn only_run_with_a_plain_target_and_the_two_flags_is_parsed() {
-        let plain = |target| Some(Invocation { target, no_cache: false, slots: None });
+        let plain = |target| Some(Invocation { target, no_cache: false, slots: None, output_style: None });
 
         assert_eq!(parse(&argv(&["run", "build"])), plain("build"));
         assert_eq!(parse(&argv(&["run", "build:ci"])), plain("build:ci"));
         assert_eq!(
             parse(&argv(&["run", "build", "--no-cache"])),
-            Some(Invocation { target: "build", no_cache: true, slots: None })
+            Some(Invocation { target: "build", no_cache: true, slots: None, output_style: None })
         );
         assert_eq!(
             parse(&argv(&["run", "build", "--parallel=12", "--no-cache"])),
-            Some(Invocation { target: "build", no_cache: true, slots: Some(12) })
+            Some(Invocation { target: "build", no_cache: true, slots: Some(12), output_style: None })
         );
         assert_eq!(
             parse(&argv(&["run", "build", "--parallel=100000"])),
-            Some(Invocation { target: "build", no_cache: false, slots: Some(100_000) })
+            Some(Invocation { target: "build", no_cache: false, slots: Some(100_000), output_style: None })
+        );
+
+        // The output style is read as Node reads it: a string, compared in lower case, `quiet` or anything else.
+        for (given, quiet) in
+            [("quiet", true), ("QUIET", true), ("Quiet", true), ("normal", false), ("loud", false), ("quiet!", false)]
+        {
+            assert_eq!(
+                parse(&argv(&["run", "build", &format!("--output-style={given}")])),
+                Some(Invocation { target: "build", no_cache: false, slots: None, output_style: Some(quiet) }),
+                "{given}"
+            );
+        }
+
+        assert_eq!(
+            parse(&argv(&["run", "build", "--no-cache", "--output-style=quiet"])),
+            Some(Invocation { target: "build", no_cache: true, slots: None, output_style: Some(true) })
         );
 
         for shape in [
             &["run"][..],
+            &["run", "build", "--output-style"],
+            &["run", "build", "--output-style="],
+            &["run", "build", "--output-style", "quiet"],
+            &["run", "build", "--output-style=quiet", "--output-style=normal"],
+            &["run", "build", "--output-style=qui et"],
+            &["run", "build", "--output-style=qu\u{131}et"],
             &["run", "build", "extra"],
             &["run", "--parallel=2"],
             &["run", "--no-cache", "build"],

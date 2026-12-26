@@ -1221,6 +1221,10 @@ mod tests {
             (None, Some(r#"{"quietOnSuccess": 1}"#)),
             (None, Some(r#"{"quietOnSuccess": true, "heartbeat": 0}"#)),
             (None, Some(r#"{"heartbeat": 0}"#)),
+            // Node never reads `run.outputStyle` (the output style is the flag, `run.quietOnSuccess` and a target's own
+            // option), and a key it ignores today may be one it reads tomorrow: the run stays Node's.
+            (None, Some(r#"{"outputStyle": "quiet"}"#)),
+            (None, Some(r#"{"quietOnSuccess": true, "outputStyle": "normal"}"#)),
             (None, Some("true")),
         ] {
             assert_eq!(live(tui, run), None, "{tui:?} {run:?}");

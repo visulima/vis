@@ -1,6 +1,6 @@
 # Native `vis run` live view: rebuilding the terminal TUI on ratatui
 
-Status: slices 1 to 6 of the rebuild are in the binary (section 10, "Slice 1/2/3/4/5/6: what landed"): a `run` on a terminal
+Status: slices 1 to 6 of the rebuild are in the binary, and slice 7 in part (section 10, "Slice 1/2/3/4/5/6/7: what landed"): a `run` on a terminal
 whose tasks are all cache hits, or that executes the ones that miss on ptys, is drawn natively, with the list keys, the
 filters, the help popup, the too-small notice, the live rows, the parallel-slot panel, the failure state, `auto-exit`,
 `quiet-on-success`, Ctrl-C, the output panel (split view side by side from 100 columns and stacked below, fullscreen, scrolling,
@@ -526,10 +526,10 @@ list's height is the result of a flex shrink against a panel whose size depends 
 - **Persistent tasks, services and the dock**, **`--dry-run` and graph output**, **interactive pickers**: Node, until
   their own slices. A run that has any of them hands over before any side effect.
 - **Every config key the native `vis_config.rs` cannot read as data** (`INERT_RUN_KEYS` is the existing allow-list).
-  Hand-over rules for terminal runs are the existing ones plus: `run.outputStyle` and every other key of `tui` and `run` are Node's;
-  `tui.autoExit` (a boolean, or a whole number of seconds up to 3600) and `run.quietOnSuccess` (a boolean) are read from a literal
-  config since slice 3 (`vis_config::read_run_config`, terminal runs only: off a terminal they still send the run to Node), for a run
-  that executes tasks; a run of cache hits with either key is still Node's (that view was never compared).
+  Hand-over rules for terminal runs are the existing ones plus: every other key of `tui` and `run` is Node's, `run.outputStyle` included (Node does not read it:
+  finding 53). `tui.autoExit` (a boolean, or a whole number of seconds up to 3600) and `run.quietOnSuccess` (a boolean) are read from a literal
+  config for every terminal run since slice 7 (`vis_config::read_run_config`, terminal runs only: off a terminal they still send the run to Node), a run of cache
+  hits included (slice 3 had it for runs that execute tasks only). `--output-style=<style>` is read on a terminal run (slice 7; off a terminal it is Node's).
 
 ## 9. Exit and the exit summary
 
@@ -582,7 +582,7 @@ Estimates are for one person who knows the code, in working days including tests
 | 4   | **Split and fullscreen output (landed):** panels, borders, titles, scrollbar, scrolling keys, follow, task output through the buffer and the wrap                                                                                                                                                                       | 6.3                                         | `navigation`, `streaming-resize` (without resize), output parts of `failing-task`                                           | 8 to 10 |
 | 5   | **Resize, the stacked layout and a list that scrolls (landed):** SIGWINCH, pty `Resize`, the layout engine (section 6.5), the vertical layout, the title wrap rule                                                                                                                                                                                                                         | section 7                                   | `streaming-resize`, resize steps in `terminal-too-small`                                                                    | 3 to 4  |
 | 6   | **Interactive input `i`, stdin passthrough; `r` rerun, `R` retry (landed)**                                                                                                                                                                                                                                                                  | the input model's last rows                 | `stdin-interactive`, `rerun-retry`, `cached-rerun` rerun step (twins, section 10, "Slice 6")                                  | 5 to 6  |
-| 7   | Config keys (`tui.autoExit`, `quietOnSuccess`, outputStyle), persistent tasks and the service dock                                                                                                                                                                                              | the rest of section 8's list                | new `service-dock` scenarios (to capture first)                                                                             | 6 to 8  |
+| 7   | Config keys (`tui.autoExit`, `quietOnSuccess`, `--output-style`), persistent tasks and the service dock (part 1 landed)                                                                                                                                                                                              | the rest of section 8's list                | new `service-dock` scenarios (to capture first)                                                                             | 6 to 8  |
 | 8   | Post-command hand-off, route flip, removal of the test-only switch, Windows decision                                                                                                                                                                                                            | the gate                                    | all scenarios, on CI; manual run on Linux, macOS, Windows                                                                   | 3 to 5  |
 
 About 42 to 55 working days in total; slices 3 and 4 hold most of the risk. (Slices 2 to 8 reuse `cached-rerun`, `navigation` and the others as the references; each can be compared in part with `harness.py compare --step <name>`.)
@@ -1095,6 +1095,53 @@ a signal while a retry or a rerun goes leave no process; a view of hits reruns a
 the four `run-*-parity` files with a copy of the release binary). Not covered by a test: SIGQUIT with the mode on or during a retry (the mechanism is slice 3's and has its own tests), `i` on a task that was retried (it goes through the same registration as any task's start).
 A trap for a Linux run: `cargo test --test screen_pty` uses the example binary that exists; build `--example tty_screen` after changing it (a stale one made a new test fail on Linux for the wrong reason).
 
+### Slice 7: what landed
+
+Slice 7 has three parts (config keys, persistent tasks, the service dock). This section records them in the order they landed. **Part 0** is the owner's ruling of
+2026-12-26 on the exit status (section 9, finding 14) and part of this slice's work: Node and native both end the view with 1 while a task is failed.
+
+#### Part 1: the config keys
+
+**Result** (`VIS_PARITY_DECLINE=1`, Node filling the cache with `--pre-vis`, every replay through the `env` wrapper; "exact" is the compare at `envelope`, `screen` and `style`,
+every step's wait matched; the captures are Node's own, taken after the exit-status fix):
+
+| scenario (twin)                  | sizes         | what it drives                                                                                                                                                                  | result |
+| -------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `auto-exit-cached-native`        | 80x24 120x40  | `tui.autoExit = 2` on a run of cache hits: the dialog is open from the first frame and the view closes after 2 s                                                                | exact  |
+| `auto-exit-keys-native`          | 120x40 80x24  | `autoExit = 3`: a key cancels the countdown and nothing re-arms it; `r` runs the tasks again and the dialog opens again from 3; `q` opens the dialog that counts from 3        | exact  |
+| `auto-exit-retry-native`         | 120x40 80x24  | `autoExit = 2` with a failed task: no countdown while it is failed; `R` that passes opens the dialog again and the view closes                                                  | exact  |
+| `auto-exit-forms-native`         | 80x24         | `tui.autoExit = true` is 3 seconds                                                                                                                                              | exact  |
+| `auto-exit-false-quiet-native`   | 80x24         | `autoExit = false` beside `quietOnSuccess = true`: no countdown, a quiet summary                                                                                                | exact  |
+| `quiet-on-success-cached-native` | 80x24 120x40  | `run.quietOnSuccess` on a run of hits: dialog with 3 s, no output in the summary                                                                                                | exact  |
+| `quiet-rerun-native`             | 120x40 80x24  | quiet, stayed in and run again: both summaries are quiet, the countdown opens again from 3                                                                                      | exact  |
+| `quiet-on-success-failed-native` | 120x40 80x24  | quiet with a failed task: no countdown, and the summary leaves out the failed task's output too                                                                                 | exact (exit 1) |
+| `output-style-quiet-native`      | 120x40 80x24  | `--output-style=quiet` on a run that executes tasks: no countdown, a quiet summary                                                                                              | exact  |
+| `output-style-cached-native`     | 80x24 120x40  | `--output-style=QUIET` (any case) on a run of hits                                                                                                                              | exact  |
+| `output-style-normal-native`     | 80x24         | `--output-style=normal` beside `quietOnSuccess`: the flag wins the output side, the countdown comes from the config                                                             | exact  |
+| `output-style-unknown-native`    | 80x24         | `--output-style=loud` is `normal`, said nothing about                                                                                                                           | exact  |
+| `output-style-config-native`     | 80x24         | `run.outputStyle` in a config: Node ignores it (finding 53). No native twin: the run is Node's                                                                                  | Node only |
+
+Every earlier twin (slices 1 to 6) was replayed again against the native binary and is as it was (the 60x20 twins hand over, `streaming-widths-native` at 200x60 shows its
+known wrapped duration, the stacked twins compare with `--mask-bar`); the exit statuses of the twins that end with a failed task are Node's new ones.
+One thing was seen in the replay of all 55 twins in one run and not in any smaller one: `ctrl-c-signal-native` hung once in its exit (the harness had to kill it) in two full runs
+and passed in all seven runs of it alone or beside `ctrl-c-key-native`; not understood, not reproduced with fewer scenarios.
+
+**What is native now.** A run of cache hits with `tui.autoExit` or `run.quietOnSuccess` (it was Node's: the view of such a run was never compared): the quit dialog
+is open from the first frame (`mark_done` of a run that is over before the view starts), the exit summary is quiet, and `r` keeps both (the rerun's `Drive` gets the plan's `quiet`).
+`--output-style=<style>` for a terminal run: the style is read as Node reads it (a string, compared in lower case, `quiet` or anything else), it wins the output side over
+`run.quietOnSuccess`, and `tui.autoExit` still comes from the config (the flag never opens a countdown). Given twice, empty, with a space, or with a character outside ASCII graphic it is
+Node's, and any `--output-style` off a terminal is Node's too (the static renderer's).
+
+**What the keys do to the countdown** (the question of the brief; all captured): a key cancels the dialog and the dialog does not open again by itself; keys inside its first 200 ms are
+ignored (the `q` that opened it can reach it); `r` and `R` set `done` false, which hides the dialog, and the next `done` opens it again from the full countdown if nothing is failed then (a retry that
+fails again keeps it closed, a rerun of hits opens it again); `q` opens a dialog that counts from `tui.autoExit` (or 3). The countdown is never restarted by a key.
+
+**Quirks reproduced** (findings 53 to 55): `run.outputStyle` is no key and Node says nothing about it; `quietOnSuccess` leaves the failed task's output out of the exit summary as well (the dump is skipped as a whole);
+a key sent within 200 ms of the dialog opening is ignored.
+
+**Restore and orphans.** The terminal and the tasks after the new ways out are as before: `tests/run_view_pty.rs` holds a run of hits that closes by itself (countdown to 0) with the output left out, a key that
+cancels it, and the flag (`--output-style=QUIET`, `normal` beside `quietOnSuccess`, `run.outputStyle` handed over before anything is written).
+
 ### First slice that lands with a visible pty diff
 
 Slice 1, held to the `cached-view` scenario: a run whose tasks are all cache hits (a plain run fills the cache first, as in
@@ -1293,6 +1340,13 @@ Each was seen in the captures (the scenario and step are given) unless it says "
 51. **The panel follows output one commit at a time.** A chunk that adds two rows in one commit leaves the window one row short of the bottom (the scroll view's viewport is measured in the commit before its content effect), and in the stacked layout the banner of the input mode
     lies on the border row then (the same layout engine, traced). Node commits each chunk; two chunks in one commit are two in Node.
 52. **The panel of a task that has printed nothing is not yellow in the mode and has no banner**, only the bottom title changes (`Esc cancel | Enter send`).
+
+53. **`run.outputStyle` is not a config key.** The output style of a run is `--output-style`, `run.quietOnSuccess` and a target's own `options.outputStyle`; a config with `run: { outputStyle: "quiet" }` is the run without it, with no
+    warning (`output-style-config-native`: the exit summary repeats the output). Native hands such a config to Node: a key it ignores today may be one it reads tomorrow.
+54. **`tui.autoExit` on a run of hits opens the dialog with the first frame, and the same countdown rules hold as for any run** (section 4 and the slice 7 notes): a key cancels it for good, `r` and `R` close it and
+    the next `done` opens it again from the start.
+55. **`run.quietOnSuccess` silences the failed tasks' output in the exit summary too**, although its documentation says failures still render: in the view the dump is skipped as a whole
+    (`quiet-on-success-failed-native`). A run without a terminal keeps printing failures.
 
 ## 13. Binary and dependency implications
 

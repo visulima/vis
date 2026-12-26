@@ -1,0 +1,88 @@
+{
+    "name": "auto-exit-false-quiet-native",
+    "description": "`tui.autoExit = false` beside `run.quietOnSuccess = true`: the explicit key wins, so no countdown is armed, and the exit summary is still quiet.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "80x24"
+    ],
+    "static_config": "export default { defaultBase: \"main\", tui: { autoExit: false }, run: { quietOnSuccess: true } };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "idle",
+            "sleep": 3.5
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

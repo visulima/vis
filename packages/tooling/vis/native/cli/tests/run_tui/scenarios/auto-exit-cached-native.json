@@ -1,0 +1,80 @@
+{
+    "name": "auto-exit-cached-native",
+    "description": "`tui.autoExit = 2` on a run of cache hits: the quit dialog is open from the first frame the run is over, counts down from 2 and the view closes after 2 seconds.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "80x24",
+        "120x40"
+    ],
+    "static_config": "export default { defaultBase: \"main\", tui: { autoExit: 2 } };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "dialog",
+            "wait": "Exiting in 2",
+            "quiet": 0.1
+        },
+        {
+            "name": "auto-exit",
+            "wait_exit": true
+        }
+    ]
+}

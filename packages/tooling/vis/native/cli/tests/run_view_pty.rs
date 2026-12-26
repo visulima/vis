@@ -723,6 +723,7 @@ const ENVIRONMENT: &str = "a run on a terminal the native live view was not comp
 const NOT_ONLY_HITS: &str = "a run on a terminal that is not only cache hits";
 const NOT_DRAWN_LIKE_NODE: &str = "a run on a terminal that the native live view does not draw as Node does";
 /// What the binary says when no gate named a reason.
+const CONFIG_NOT_INERT: &str = "a vis.config with a setting that can change a cached run";
 const UNNAMED: &str = "a `run` the binary cannot answer from the cache";
 
 /// The hand-overs the run logged (`VIS_DECLINE_LOG`): `command<TAB>kind<TAB>reason` per line.
@@ -1359,20 +1360,96 @@ fn a_process_that_ignores_sigterm_in_the_group_of_a_task_that_dies_of_it_is_stil
 }
 
 #[test]
-fn a_run_of_hits_whose_config_asks_for_auto_exit_or_quiet_output_is_handed_over() {
-    for (label, config) in [
-        ("tui.autoExit", "export default { defaultBase: \"main\", tui: { autoExit: 2 } };\n"),
-        ("run.quietOnSuccess", "export default { defaultBase: \"main\", run: { quietOnSuccess: true } };\n"),
-    ] {
-        let Some(workspace) = workspace("hits-config", true) else { return };
+fn a_run_of_hits_with_auto_exit_and_quiet_output_closes_by_itself_and_leaves_the_output_out() {
+    let Some(workspace) = workspace("hits-config", true) else { return };
 
-        write(&workspace.root.join("vis.config.mjs"), config);
+    write(
+        &workspace.root.join("vis.config.mjs"),
+        "export default { defaultBase: \"main\", tui: { autoExit: 2 }, run: { quietOnSuccess: true } };\n",
+    );
 
-        let before = effects(&workspace);
-        let Some(run) = view(&setup(&workspace), vec![Step::sleep(0.3)]) else { return };
+    // The dialog is open as soon as the run is over, counts down from the config's 2 and closes the view.
+    let Some(run) = view(&setup(&workspace), vec![Step::wait("Exiting in 2"), Step::wait("Exiting in 1")]) else {
+        return;
+    };
 
-        assert_handed_over(label, &workspace, &before, &run, NOT_DRAWN_LIKE_NODE);
-    }
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+
+    let after = &run.terminal[run.terminal.rfind("\x1b[?1049l").unwrap()..];
+
+    assert!(after.contains("3 tasks completed"), "{after:?}");
+    assert!(!after.contains("app: bundling"), "quiet leaves the output out: {after:?}");
+}
+
+#[test]
+fn a_key_cancels_the_countdown_of_a_run_of_hits_and_it_does_not_come_back_by_itself() {
+    let Some(workspace) = workspace("hits-stay", true) else { return };
+
+    write(&workspace.root.join("vis.config.mjs"), "export default { defaultBase: \"main\", tui: { autoExit: 2 } };\n");
+
+    let steps = vec![
+        Step::wait("Exiting in 2"),
+        Step::sleep(0.4),
+        Step::send("x"),
+        Step::sleep(2.6),
+        Step::snapshot("after the countdown"),
+        Step::send("q").then_wait("Exiting in 2"),
+        Step::sleep(0.4),
+        Step::send("q"),
+    ];
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert!(
+        run.snapshots["after the countdown"]["screen"].as_str().unwrap().contains("Completed target build"),
+        "the view is still open after the seconds the countdown had"
+    );
+    assert!(!run.snapshots["after the countdown"]["screen"].as_str().unwrap().contains("Exiting in"));
+    assert_restored(&run);
+}
+
+#[test]
+fn an_output_style_flag_is_read_on_a_terminal_and_a_key_node_does_not_read_is_handed_over() {
+    let Some(workspace) = workspace("hits-style", true) else { return };
+    let quiet =
+        vec![Step::wait("Completed"), Step::send("q").then_wait("Exiting in"), Step::sleep(0.4), Step::send("q")];
+    let argv =
+        |style: &str| vec![VIS.to_owned(), "run".to_owned(), "build".to_owned(), format!("--output-style={style}")];
+
+    // `QUIET` in any case leaves the output out; `normal` beside `run.quietOnSuccess` repeats it.
+    let Some(run) = run_driver(&setup(&workspace), &argv("QUIET"), quiet.clone()) else { return };
+    let after = &run.terminal[run.terminal.rfind("\x1b[?1049l").unwrap()..];
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert!(after.contains("3 tasks completed") && !after.contains("app: bundling"), "{after:?}");
+    assert_restored(&run);
+
+    write(
+        &workspace.root.join("vis.config.mjs"),
+        "export default { defaultBase: \"main\", run: { quietOnSuccess: true } };\n",
+    );
+
+    let Some(run) =
+        run_driver(&setup(&workspace), &argv("normal"), vec![Step::wait("Exiting in 3"), Step::wait("Exiting in 2")])
+    else {
+        return;
+    };
+    let after = &run.terminal[run.terminal.rfind("\x1b[?1049l").unwrap()..];
+
+    assert!(after.contains("app: bundling"), "the flag wins the output side: {after:?}");
+    assert_restored(&run);
+
+    // `run.outputStyle` is not a key Node reads: the run is Node's, before anything is written.
+    write(
+        &workspace.root.join("vis.config.mjs"),
+        "export default { defaultBase: \"main\", run: { outputStyle: \"quiet\" } };\n",
+    );
+
+    let before = effects(&workspace);
+    let Some(run) = view(&setup(&workspace), vec![Step::sleep(0.3)]) else { return };
+
+    assert_handed_over("run.outputStyle", &workspace, &before, &run, CONFIG_NOT_INERT);
 }
 
 #[test]
@@ -1848,7 +1925,7 @@ fn the_input_mode_types_into_the_task_shown_and_into_no_other_and_esc_leaves_it(
         return;
     };
 
-    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
     assert_restored(&run);
     assert_eq!(probe(&workspace, "app-typed"), "hi");
     assert!(!workspace.root.join(".probe/core-typed").exists(), "nothing was typed into core");
@@ -1883,7 +1960,7 @@ fn esc_leaves_the_mode_while_the_task_prints_all_the_time_and_is_not_glued_to_th
         return;
     };
 
-    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
     assert_restored(&run);
     assert_eq!(survivors(&workspace, 4), Vec::<i32>::new());
 }
@@ -2078,7 +2155,7 @@ fn a_retry_runs_the_task_again_in_place_and_leaves_the_summary_and_the_logs_as_t
 
     let Some(run) = view(&setup(&workspace), steps) else { return };
 
-    assert_eq!(run.status, 1, "{:?}", run.terminal);
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
     assert_restored(&run);
     assert!(text(&run, "failed").contains("R RETRY"));
     assert!(text(&run, "again-running").contains("✓ 2 ◷ 1 3 total"), "{}", text(&run, "again-running"));
@@ -2143,7 +2220,7 @@ fn a_rerun_runs_every_task_again_rewrites_the_summary_and_prints_the_exit_summar
 
     let Some(run) = view(&setup(&workspace), steps) else { return };
 
-    assert_eq!(run.status, 1, "{:?}", run.terminal);
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
     assert_restored(&run);
     assert!(text(&run, "running").contains("Running target build for 3 projects..."), "{}", text(&run, "running"));
     assert!(text(&run, "again").contains("✓ 3 3 total"));

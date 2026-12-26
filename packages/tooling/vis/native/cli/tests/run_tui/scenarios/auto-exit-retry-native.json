@@ -1,0 +1,98 @@
+{
+    "name": "auto-exit-retry-native",
+    "description": "`tui.autoExit = 2` on a run with a failed task: no countdown while the run holds a failure, `R` runs the failed task again and, when it passes, the dialog opens again from 2 and the view closes.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "fail_unless": "fix"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\", tui: { autoExit: 2 } };\n",
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "failed",
+            "release": [
+                "core",
+                "utils",
+                "docs",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "still-open-after-3s",
+            "sleep": 3.0
+        },
+        {
+            "name": "retry",
+            "release": [
+                "fix"
+            ],
+            "send": "R",
+            "wait": "Exiting in 2",
+            "quiet": 0.1
+        },
+        {
+            "name": "auto-exit",
+            "wait_exit": true
+        }
+    ]
+}

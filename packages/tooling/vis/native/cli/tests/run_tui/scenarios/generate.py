@@ -1327,3 +1327,176 @@ write(
     sizes=["120x40", "80x24"],
     **{**CACHED, "plans": with_pid(GATED)},
 )
+
+
+# Slice 7, part 1: the config keys on runs the earlier slices left to Node (a view of cache hits with `tui.autoExit` or
+# `run.quietOnSuccess`) and what they do beside `r`, `R` and a key; `--output-style` for a terminal run.
+CACHED_Q3 = {**CACHED, "static_config": static_config(", run: { quietOnSuccess: true }")}
+CACHED_A2 = {**CACHED, "static_config": static_config(", tui: { autoExit: 2 }")}
+CACHED_A3 = {**CACHED, "static_config": static_config(", tui: { autoExit: 3 }")}
+
+write(
+    "auto-exit-cached-native",
+    "`tui.autoExit = 2` on a run of cache hits: the quit dialog is open from the first frame the run is over, counts down from 2 and the view closes after 2 seconds.",
+    [
+        {"name": "dialog", "wait": "Exiting in 2", "quiet": 0.1},
+        {"name": "auto-exit", "wait_exit": True},
+    ],
+    sizes=["80x24", "120x40"],
+    **CACHED_A2,
+)
+
+write(
+    "auto-exit-keys-native",
+    "`tui.autoExit = 3` on a run of cache hits and what a key and `r` do to the countdown: a key cancels it and the dialog does not come back by itself, `r` runs the tasks again and the dialog opens again from 3 when they are done, `q` opens the dialog that counts from the same 3.",
+    [
+        {"name": "dialog", "wait": "Exiting in 3", "quiet": 0.1},
+        {"name": "settle", "sleep": 0.5},
+        {"name": "stay", "send": "x", "wait_not": "Exiting in"},
+        {"name": "idle-past-countdown", "sleep": 3.6},
+        {"name": "rerun", "send": "r", "wait": "Exiting in 3", "quiet": 0.1},
+        {"name": "settle-again", "sleep": 0.5},
+        {"name": "stay-again", "send": "x", "wait_not": "Exiting in"},
+        {"name": "quit-dialog", "send": "q", "wait": "Exiting in 3"},
+        {"name": "confirm-quit", "send": "q", "wait_exit": True},
+    ],
+    sizes=["120x40", "80x24"],
+    **CACHED_A3,
+)
+
+write(
+    "auto-exit-retry-native",
+    "`tui.autoExit = 2` on a run with a failed task: no countdown while the run holds a failure, `R` runs the failed task again and, when it passes, the dialog opens again from 2 and the view closes.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "failed", "release": ALL_GATES, "wait": "Completed"},
+        {"name": "still-open-after-3s", "sleep": 3.0},
+        {"name": "retry", "release": ["fix"], "send": "R", "wait": "Exiting in 2", "quiet": 0.1},
+        {"name": "auto-exit", "wait_exit": True},
+    ],
+    plans=RETRY,
+    static_config=static_config(", tui: { autoExit: 2 }"),
+    sizes=["120x40", "80x24"],
+    **NATIVE,
+)
+
+write(
+    "auto-exit-forms-native",
+    "`tui.autoExit = true` is 3 seconds.",
+    [
+        {"name": "dialog", "wait": "Exiting in 3", "quiet": 0.1},
+        {"name": "auto-exit", "wait_exit": True},
+    ],
+    sizes=["80x24"],
+    **{**CACHED, "static_config": static_config(", tui: { autoExit: true }")},
+)
+
+write(
+    "auto-exit-false-quiet-native",
+    "`tui.autoExit = false` beside `run.quietOnSuccess = true`: the explicit key wins, so no countdown is armed, and the exit summary is still quiet.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "idle", "sleep": 3.5},
+        *QUIT,
+    ],
+    sizes=["80x24"],
+    **{**CACHED, "static_config": static_config(", tui: { autoExit: false }, run: { quietOnSuccess: true }")},
+)
+
+write(
+    "quiet-on-success-cached-native",
+    "`run.quietOnSuccess = true` on a run of cache hits: the dialog is open from the first frame with 3 seconds and the exit summary leaves out the tasks' output.",
+    [
+        {"name": "dialog", "wait": "Exiting in 3", "quiet": 0.1},
+        {"name": "auto-exit", "wait_exit": True},
+    ],
+    sizes=["80x24", "120x40"],
+    **CACHED_Q3,
+)
+
+write(
+    "quiet-rerun-native",
+    "`run.quietOnSuccess = true` on a run of cache hits, stayed in and run again: both exit summaries are quiet, and the countdown opens again from 3 after `r`.",
+    [
+        {"name": "dialog", "wait": "Exiting in 3", "quiet": 0.1},
+        {"name": "settle", "sleep": 0.5},
+        {"name": "stay", "send": "x", "wait_not": "Exiting in"},
+        {"name": "rerun", "send": "r", "wait": "Exiting in 3", "quiet": 0.1},
+        {"name": "auto-exit", "wait_exit": True},
+    ],
+    sizes=["120x40", "80x24"],
+    **CACHED_Q3,
+)
+
+write(
+    "quiet-on-success-failed-native",
+    "`run.quietOnSuccess = true` with a failed task: no countdown, the view stays open, and the exit summary leaves out every output, the failed task's too.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "failed", "release": ALL_GATES, "wait": "Completed"},
+        {"name": "still-open-after-3s", "sleep": 3.5},
+        *QUIT,
+    ],
+    plans=FAIL,
+    static_config=static_config(", run: { quietOnSuccess: true }"),
+    sizes=["120x40", "80x24"],
+    **NATIVE,
+)
+
+write(
+    "output-style-quiet-native",
+    "`--output-style=quiet` on a terminal run: the view is as without it (no countdown), the exit summary leaves out the tasks' output.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "all-done", "release": ALL_GATES, "wait": "Completed"},
+        *QUIT,
+    ],
+    plans=GATED,
+    static_config=STATIC,
+    sizes=["120x40", "80x24"],
+    **{**NATIVE, "argv": ["run", "build", "--output-style=quiet"]},
+)
+
+write(
+    "output-style-cached-native",
+    "`--output-style=QUIET` (any case) on a run of cache hits: the exit summary is quiet, nothing else changes.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        *QUIT,
+    ],
+    sizes=["80x24", "120x40"],
+    **{**CACHED, "argv": ["run", "build", "--output-style=QUIET"]},
+)
+
+write(
+    "output-style-normal-native",
+    "`--output-style=normal` beside `run.quietOnSuccess = true`: the flag wins the output side (the exit summary repeats the output) and the countdown still comes from the config.",
+    [
+        {"name": "dialog", "wait": "Exiting in 3", "quiet": 0.1},
+        {"name": "auto-exit", "wait_exit": True},
+    ],
+    sizes=["80x24"],
+    **{**CACHED_Q3, "argv": ["run", "build", "--output-style=normal"]},
+)
+
+write(
+    "output-style-unknown-native",
+    "`--output-style=loud`: any value but `quiet` is `normal` and nothing is said about it.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        *QUIT,
+    ],
+    sizes=["80x24"],
+    **{**CACHED, "argv": ["run", "build", "--output-style=loud"]},
+)
+
+write(
+    "output-style-config-native",
+    "`run.outputStyle` is not a key Node reads: a run with it is the run without it (the output is repeated). Recorded to decide what the native reader does with the key.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        *QUIT,
+    ],
+    sizes=["80x24"],
+    **{**CACHED, "static_config": static_config(', run: { outputStyle: "quiet" }')},
+)

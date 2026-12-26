@@ -1,0 +1,114 @@
+{
+    "name": "auto-exit-keys-native",
+    "description": "`tui.autoExit = 3` on a run of cache hits and what a key and `r` do to the countdown: a key cancels it and the dialog does not come back by itself, `r` runs the tasks again and the dialog opens again from 3 when they are done, `q` opens the dialog that counts from the same 3.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "static_config": "export default { defaultBase: \"main\", tui: { autoExit: 3 } };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "dialog",
+            "wait": "Exiting in 3",
+            "quiet": 0.1
+        },
+        {
+            "name": "settle",
+            "sleep": 0.5
+        },
+        {
+            "name": "stay",
+            "send": "x",
+            "wait_not": "Exiting in"
+        },
+        {
+            "name": "idle-past-countdown",
+            "sleep": 3.6
+        },
+        {
+            "name": "rerun",
+            "send": "r",
+            "wait": "Exiting in 3",
+            "quiet": 0.1
+        },
+        {
+            "name": "settle-again",
+            "sleep": 0.5
+        },
+        {
+            "name": "stay-again",
+            "send": "x",
+            "wait_not": "Exiting in"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in 3"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

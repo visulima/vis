@@ -144,7 +144,13 @@ fn common_checks(root: &Path, terminal: &Terminal, directories: &[&str]) -> Opti
 
 /// Decides whether the view draws this answer (every task a hit) exactly as Node does, with every reason to say no checked
 /// before anything is written or started. `None` hands the run to Node.
-pub(super) fn plan(root: &Path, terminal: &Terminal, answer: &Answer, directories: &[&str]) -> Option<Plan> {
+pub(super) fn plan(
+    root: &Path,
+    terminal: &Terminal,
+    answer: &Answer,
+    directories: &[&str],
+    settings: &LiveSettings,
+) -> Option<Plan> {
     let ids: Vec<&str> = answer.tasks.iter().map(|task| task.key.id.as_str()).collect();
 
     if ids.is_empty() || answer.tasks.iter().any(|task| task.status != Status::Hit) {
@@ -173,6 +179,8 @@ pub(super) fn plan(root: &Path, terminal: &Terminal, answer: &Answer, directorie
     let mut state =
         State::hits(describe(&answer.target, ids.len(), ids[0]), &tasks, answer.milliseconds, Instant::now());
 
+    state.settings.auto_exit_seconds = settings.auto_exit_seconds;
+
     for (row, task) in answer.tasks.iter().enumerate() {
         state.set_output(row, task.terminal_output.clone());
     }
@@ -194,7 +202,7 @@ pub(super) fn plan(root: &Path, terminal: &Terminal, answer: &Answer, directorie
         title,
         started_small: is_too_small(terminal.columns, terminal.rows),
         sched: None,
-        quiet: false,
+        quiet: settings.quiet_on_success,
         rerun: None,
     })
 }
@@ -353,7 +361,7 @@ impl Painter {
 /// Runs the view of a run of hits until the person closes it, then writes the summary on the normal screen. `r` runs the tasks again:
 /// the view then goes on as the view of a run that executes tasks ([`drive`]), which ends the process itself.
 pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
-    let Plan { mut state, title, started_small, mut rerun, .. } = plan;
+    let Plan { mut state, title, started_small, mut rerun, quiet, .. } = plan;
     // The thread that runs tasks is made before the terminal is taken over: once it is, there is no handing the run to Node.
     let mut executor = match &rerun {
         Some(kit) => match Executor::spawn(kit.tasks.len()) {
@@ -365,6 +373,11 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
     let Ok(mut screen) = Screen::enter(title.as_deref(), !started_small) else { return Outcome::NotStarted };
     let mut painter = Painter::new(started_small);
     let mut broken = false;
+
+    // `tui.autoExit`: the run is over before the view is, so the dialog opens with the first frame (the app's effect on `done`).
+    if state.settings.auto_exit_seconds > 0 {
+        state.quit = Some(Instant::now());
+    }
 
     loop {
         // Below the minimum size the dialogs are not mounted.
@@ -423,7 +436,7 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
                         screen,
                         painter,
                         executor,
-                        quiet: false,
+                        quiet,
                         reruns: 1,
                         carried_errors: Vec::new(),
                     },
@@ -446,7 +459,7 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
 
     let outputs: Vec<String> = answer.tasks.iter().map(|task| task.terminal_output.clone()).collect();
 
-    write_summary_text(&summary::exit_summary(&state, &outputs, took, false));
+    write_summary_text(&summary::exit_summary(&state, &outputs, took, quiet));
 
     Outcome::Done
 }
