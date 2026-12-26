@@ -17,23 +17,35 @@ concurrency:
     cancel-in-progress: true
 
 permissions:
-    actions: "read" # dawidd6 lists build-native.yml runs and downloads their artifacts
-    checks: "read" # wait-for-native-build polls the Build native check run of the host target
     contents: "read"
 
+env:
+    # How many jobs share the vis suite. The suite is about 830 files, 90% of its time in the native parity files, and one
+    # job needed more than the hour its step may run (see .github/scripts/vis-test-shards.mjs). Changing the number
+    # changes the plan and the matrix; nothing else.
+    VIS_TEST_SHARDS: "4"
+
+# The `Test` check that branch protection and semantic-release.yml require is the last job, `test`. The work is split:
+#
+#   prepare   builds the affected packages once, saves them to the Nx cache for the jobs below, decides whether vis is
+#             affected and, if it is, plans which vis test file runs in which shard.
+#   packages  the tests of every affected package except vis.
+#   vis       the vis suite, one job per shard (`vis` is a matrix; skipped as a whole when vis is not affected).
+#   test      passes only when all of the above passed and the shards ran every planned file exactly once.
+#
+# build-native.yml runs on its own for every push and pull request. The test jobs wait for the check run of their
+# own target (x86_64-unknown-linux-gnu) on this commit and download that target's bindings, because the secret-scanner,
+# task-runner, tui and vis suites load a compiled binding. They do not wait for the rest of the matrix: a macOS
+# runner that never starts fails the Build Native run (and its own check, which still gates releases), but it must not
+# stop these tests, which never load a darwin binding.
 jobs:
-    # build-native.yml runs on its own for every push and pull request. The test job
-    # waits for the check run of its own target (x86_64-unknown-linux-gnu) on this commit and
-    # downloads that target's bindings, because the secret-scanner, task-runner, tui and vis
-    # suites load a compiled binding. It does not wait for the rest of the matrix: a macOS
-    # runner that never starts fails the Build Native run (and its own check, which still gates
-    # releases), but it must not stop these tests, which never load a darwin binding.
-    test:
-        name: "Test"
+    prepare:
+        name: "Test plan"
         runs-on: "ubuntu-24.04"
-        # Above the native-build wait's 80-minute deadline plus the test run, so a
-        # saturated runner pool fails the wait instead of cancelling the whole job.
-        timeout-minutes: 120
+        timeout-minutes: 60
+        outputs:
+            vis-affected: "${{ steps.plan.outputs.vis-affected }}"
+            shards: "${{ steps.plan.outputs.shards }}"
         steps:
             - name: "Checkout"
               uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
@@ -58,6 +70,95 @@ jobs:
                   run-signatures-audit: false
                   run-npm-audit: false
 
+            - name: "Derive appropriate SHAs for base and head for `nx affected` commands"
+              id: "setSHAs"
+              uses: "nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c" # v5.1.0
+
+            - name: "Restore Nx cache"
+              id: "nx-cache"
+              uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" # v6.1.0
+              with:
+                  path: ".nx/cache"
+                  key: "nx-test-${{ runner.os }}-${{ github.sha }}-${{ github.run_id }}"
+                  restore-keys: |
+                      nx-test-${{ runner.os }}-
+
+            # Built once here; the jobs below restore this run's cache and run the same command, which then only replays.
+            - name: "Build affected packages"
+              run: "pnpm run build:affected:packages"
+
+            - name: "Save Nx cache"
+              if: "${{ !cancelled() }}"
+              uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" # v6.1.0
+              with:
+                  path: ".nx/cache"
+                  key: "${{ steps.nx-cache.outputs.cache-primary-key }}"
+
+            # `vis` is in the affected set when the pull request touches it or anything it depends on; the Nx cache and
+            # the affected graph decide that here, as `nx affected` does for the other packages.
+            - name: "Plan the vis shards"
+              id: "plan"
+              run: |
+                  set -euo pipefail
+
+                  affected="$(pnpm exec nx show projects --affected --with-target=test --json)"
+                  echo "affected projects with a test target: $affected"
+                  if ! grep -q '"vis"' <<<"$affected"; then
+                      echo "vis is not affected: no vis shard runs"
+                      {
+                          echo "vis-affected=false"
+                          echo "shards=[]"
+                      } >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+
+                  # The file list is vitest's own, so the plan holds exactly the files an unsharded run would start.
+                  (cd packages/tooling/vis && pnpm exec vitest list --filesOnly --json="$RUNNER_TEMP/vis-test-list.json")
+                  (cd packages/tooling/vis && node ../../../.github/scripts/vis-test-shards.mjs plan "$VIS_TEST_SHARDS" ../../../.github/scripts/vis-test-weights.json "$RUNNER_TEMP/vis-test-list.json" "$RUNNER_TEMP/vis-test-plan.json")
+
+                  {
+                      echo "vis-affected=true"
+                      echo "shards=$(seq -s, 1 "$VIS_TEST_SHARDS" | sed 's/^/[/; s/$/]/')"
+                  } >> "$GITHUB_OUTPUT"
+
+            - name: "Upload the vis shard plan"
+              if: "${{ steps.plan.outputs.vis-affected == 'true' }}"
+              uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" # v7.0.2
+              with:
+                  name: "vis-test-plan"
+                  path: "${{ runner.temp }}/vis-test-plan.json"
+                  if-no-files-found: "error"
+                  retention-days: 7
+
+    packages:
+        name: "Test (packages)"
+        needs: ["prepare"]
+        runs-on: "ubuntu-24.04"
+        # Above the native-build wait's 80-minute deadline plus the test run, so a
+        # saturated runner pool fails the wait instead of cancelling the whole job.
+        timeout-minutes: 120
+        permissions:
+            actions: "read" # dawidd6 lists build-native.yml runs and downloads their artifacts
+            checks: "read" # wait-for-native-build polls the Build native check run of the host target
+            contents: "read"
+        steps:
+            - name: "Checkout"
+              uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - name: "Setup resources and environment"
+              uses: "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              with:
+                  node-version: "24"
+                  install-node-gyp: "true"
+                  cache-prefix: "vis"
+                  skip-playwright: "true"
+                  upgrade-npm-version: false
+                  run-signatures-audit: false
+                  run-npm-audit: false
+
             # Mostly waits for the Build Native workflow of this commit, so it runs in the
             # background while the affected JS packages build; only the tests need the bindings.
             # https://docs.github.com/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsbackground
@@ -74,8 +175,8 @@ jobs:
               id: "setSHAs"
               uses: "nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c" # v5.1.0
 
+            # The plan job built the affected packages and saved this run's cache; this only restores it.
             - name: "Restore Nx cache"
-              id: "nx-cache"
               uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" # v6.1.0
               with:
                   path: ".nx/cache"
@@ -83,32 +184,28 @@ jobs:
                   restore-keys: |
                       nx-test-${{ runner.os }}-
 
-            # Runs the suites of the packages affected since the base commit, plus their dependents.
-            # On pushes to main the base is the last successful run, so unchanged packages are skipped.
+            # A cache hit for every package the plan job built, so this takes seconds. It stays because it also builds
+            # whatever the restored cache lacks.
             - name: "Build affected packages"
               run: "pnpm run build:affected:packages"
 
             - name: "Wait for native build artifacts"
               wait: "native-artifacts"
 
+            # Runs the suites of the packages affected since the base commit, plus their dependents, except vis, which
+            # the `vis` shards run. On pushes to main the base is the last successful run, so unchanged packages are
+            # skipped.
             - name: "Run tests"
               id: "run-tests"
               timeout-minutes: 60
               env:
                   # The terminal suites assert on ANSI output and fail when the runner is not a TTY.
                   FORCE_COLOR: "3"
-                  # In CI Nx holds each task's output back until the task ends, so the vis suite (40+ minutes)
-                  # shows nothing while it runs, and a run that is cut off shows nothing at all. Streaming prints it
-                  # as it is written: the vis suite adds a line for each file that finishes and a list of the files
-                  # still running every minute (scripts/vitest-file-progress-reporter.ts).
                   NX_DEFAULT_OUTPUT_STYLE: "stream"
-                  # The vis parity suites hand this to the native binary, which appends a line for every run it
-                  # hands to Node. The "Decline census" step below turns the file into a table.
-                  VIS_DECLINE_LOG: "${{ runner.temp }}/vis-decline.log"
               run: |
                   set -euo pipefail
 
-                  pnpm run test:affected
+                  pnpm exec nx affected --target=test --parallel --exclude='*-bench,storybook,shared-utils,www,vis'
 
             # What the runner looked like when the tests failed: memory, the biggest processes, the cgroup's out-of-memory
             # counters and the kernel log. A killed process (out of memory, a runner shutdown) leaves no trace in the
@@ -148,23 +245,263 @@ jobs:
                   node --version
                   pnpm exec vitest run __tests__/unit/native-run-resolve-outputs-parity.test.ts
 
-            # The hand-overs to Node that the vis parity suites hit, counted per command and reason: the open
-            # parity debt is the `P` rows. It is empty when the vis suites did not run (not affected, or served
-            # from the Nx cache). Fails when a log line has no valid kind or no reason.
-            - name: "Decline census"
+            # Keeps the results of these test tasks for the next run, next to the builds the plan job saved. The key
+            # differs from the plan job's because a cache key can be written once; a later restore takes the newest
+            # key with the prefix, which is this one.
+            - name: "Save Nx cache"
+              if: "${{ !cancelled() }}"
+              uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" # v6.1.0
+              with:
+                  path: ".nx/cache"
+                  key: "nx-test-${{ runner.os }}-packages-${{ github.sha }}-${{ github.run_id }}"
+
+    vis:
+        name: "Test (vis ${{ matrix.shard }})"
+        needs: ["prepare"]
+        # Skipped as a whole when vis is not affected; the `Test` job below reads that from the plan job's output.
+        if: "${{ needs.prepare.outputs.vis-affected == 'true' }}"
+        runs-on: "ubuntu-24.04"
+        timeout-minutes: 120
+        permissions:
+            actions: "read" # dawidd6 lists build-native.yml runs and downloads their artifacts
+            checks: "read" # wait-for-native-build polls the Build native check run of the host target
+            contents: "read"
+        strategy:
+            # A failed shard must not cancel the others: the run shows every failure at once, and a re-run of the
+            # failed jobs does not need to redo the shards that passed.
+            fail-fast: false
+            matrix:
+                shard: "${{ fromJSON(needs.prepare.outputs.shards) }}"
+        steps:
+            - name: "Checkout"
+              uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - name: "Setup resources and environment"
+              uses: "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              with:
+                  node-version: "24"
+                  install-node-gyp: "true"
+                  cache-prefix: "vis"
+                  skip-playwright: "true"
+                  upgrade-npm-version: false
+                  run-signatures-audit: false
+                  run-npm-audit: false
+
+            - name: "Download native build artifacts"
+              id: "native-artifacts"
+              background: true
+              uses: "./.github/actions/native-test-artifacts"
+              with:
+                  ref: "${{ github.event.pull_request.head.sha || github.sha }}"
+                  github-token: "${{ secrets.GITHUB_TOKEN }}"
+                  target: "x86_64-unknown-linux-gnu"
+
+            - name: "Derive appropriate SHAs for base and head for `nx affected` commands"
+              id: "setSHAs"
+              uses: "nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c" # v5.1.0
+
+            - name: "Restore Nx cache"
+              uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" # v6.1.0
+              with:
+                  path: ".nx/cache"
+                  key: "nx-test-${{ runner.os }}-${{ github.sha }}-${{ github.run_id }}"
+                  restore-keys: |
+                      nx-test-${{ runner.os }}-
+
+            - name: "Build affected packages"
+              run: "pnpm run build:affected:packages"
+
+            - name: "Download the shard plan"
+              uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333" # v8.0.2
+              with:
+                  name: "vis-test-plan"
+                  path: "${{ runner.temp }}/plan"
+
+            - name: "Wait for native build artifacts"
+              wait: "native-artifacts"
+
+            # The files go to vitest as filters, exactly as the plan lists them; `nx run` runs the task as before. What vitest
+            # printed is kept for the report below. The result of a shard is not saved to the Nx cache, so a re-run of a
+            # shard runs its files again.
+            - name: "Run vis tests (shard ${{ matrix.shard }})"
+              id: "run-tests"
+              timeout-minutes: 40
+              env:
+                  # The terminal suites assert on ANSI output and fail when the runner is not a TTY.
+                  FORCE_COLOR: "3"
+                  # In CI Nx holds each task's output back until the task ends, so a shard shows nothing while it runs, and
+                  # a run that is cut off shows nothing at all. Streaming prints it as it is written: the vis suite adds a
+                  # line for each file that finishes and a list of the files still running every minute
+                  # (scripts/vitest-file-progress-reporter.ts).
+                  NX_DEFAULT_OUTPUT_STYLE: "stream"
+                  # The vis parity suites hand this to the native binary, which appends a line for every run it
+                  # hands to Node. The `Test` job turns the shards' files into one table.
+                  VIS_DECLINE_LOG: "${{ runner.temp }}/vis-decline.log"
+                  SHARD: "${{ matrix.shard }}"
+                  PLAN: "${{ runner.temp }}/plan/vis-test-plan.json"
+                  SHARD_LOG: "${{ runner.temp }}/vis-shard.log"
+              run: |
+                  set -euo pipefail
+
+                  mapfile -t files < <(node .github/scripts/vis-test-shards.mjs files "$PLAN" "$SHARD")
+                  # A failed listing leaves the array empty, and vitest would then run every file.
+                  if [ "${#files[@]}" -eq 0 ]; then
+                      echo "::error::the plan gives shard $SHARD no files"
+                      exit 1
+                  fi
+                  echo "shard $SHARD runs ${#files[@]} files"
+
+                  pnpm exec nx run vis:test -- "${files[@]}" 2>&1 | tee "$SHARD_LOG"
+
+            # What the shard ran, for the `Test` job to check against the plan. Also written when the tests failed.
+            - name: "Report what the shard ran"
               if: "${{ !cancelled() }}"
               env:
-                  VIS_DECLINE_LOG: "${{ runner.temp }}/vis-decline.log"
+                  SHARD: "${{ matrix.shard }}"
+                  PLAN: "${{ runner.temp }}/plan/vis-test-plan.json"
+                  SHARD_LOG: "${{ runner.temp }}/vis-shard.log"
+              run: |
+                  set -euo pipefail
+
+                  touch "$SHARD_LOG"
+                  node .github/scripts/vis-test-shards.mjs report "$PLAN" "$SHARD" "$SHARD_LOG" "$RUNNER_TEMP/vis-shard-report.json"
+
+            - name: "Upload the shard report"
+              if: "${{ !cancelled() }}"
+              uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" # v7.0.2
+              with:
+                  name: "vis-test-shard-${{ matrix.shard }}"
+                  path: "${{ runner.temp }}/vis-shard-report.json"
+                  if-no-files-found: "error"
+                  retention-days: 7
+
+            - name: "Runner state after a failed test run"
+              if: "${{ failure() && steps.run-tests.outcome == 'failure' }}"
+              continue-on-error: true
+              timeout-minutes: 2
+              run: |
+                  uptime
+                  free -m
+                  ps -eo pid,ppid,pgid,rss,etime,args --sort=-rss | cut -c1-200 | head -25
+                  # The root cgroup has no memory.* files; the step's own cgroup is the one the test run shared.
+                  cgroup="/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)"
+                  for file in memory.events memory.peak memory.max; do
+                      echo "$cgroup/$file:"
+                      cat "$cgroup/$file" 2>/dev/null || echo "  not readable"
+                  done
+                  echo "kernel log:"
+                  { sudo -n dmesg --ctime 2>/dev/null || dmesg 2>/dev/null || echo "  not readable"; } | tail -n 40
+
+            # The raw hand-over log, counted once for the whole suite by the `Test` job.
+            - name: "Upload the decline log"
+              if: "${{ !cancelled() }}"
+              uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" # v7.0.2
+              with:
+                  name: "vis-decline-${{ matrix.shard }}"
+                  path: "${{ runner.temp }}/vis-decline.log"
+                  if-no-files-found: "ignore"
+                  retention-days: 7
+
+    # The check that branch protection and semantic-release.yml require. `always()` makes it run when a job it needs failed,
+    # was cancelled or was skipped (a job that needs a failed job is skipped, and a skipped required check counts as passing),
+    # and each result is tested here explicitly. The only skipped job that passes is the `vis` matrix when the plan job
+    # found vis not affected.
+    test:
+        name: "Test"
+        needs: ["prepare", "packages", "vis"]
+        if: "${{ always() }}"
+        runs-on: "ubuntu-24.04"
+        timeout-minutes: 10
+        permissions:
+            contents: "read"
+        steps:
+            - name: "Check the results of the test jobs"
+              id: "results"
+              env:
+                  PREPARE: "${{ needs.prepare.result }}"
+                  PACKAGES: "${{ needs.packages.result }}"
+                  VIS: "${{ needs.vis.result }}"
+                  VIS_AFFECTED: "${{ needs.prepare.outputs.vis-affected }}"
+              run: |
+                  set -euo pipefail
+
+                  echo "prepare=$PREPARE packages=$PACKAGES vis=$VIS vis-affected=${VIS_AFFECTED:-<unset>}"
+
+                  if [ "$PREPARE" != "success" ]; then
+                      echo "::error::the test plan job concluded '$PREPARE'"
+                      exit 1
+                  fi
+
+                  if [ "$PACKAGES" != "success" ]; then
+                      echo "::error::the package tests concluded '$PACKAGES'"
+                      exit 1
+                  fi
+
+                  case "$VIS_AFFECTED:$VIS" in
+                      true:success) echo "vis-checked=true" >> "$GITHUB_OUTPUT" ;;
+                      false:skipped) echo "vis is not affected: no vis shard was due" ;;
+                      *)
+                          echo "::error::vis affected '$VIS_AFFECTED', vis shards concluded '$VIS'"
+                          exit 1
+                          ;;
+                  esac
+
+            # Only what the shard script and the decline census need, so nothing of the pull request is installed or built here.
+            - name: "Checkout the test scripts"
+              if: "${{ steps.results.outputs.vis-checked == 'true' }}"
+              uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+              with:
+                  sparse-checkout: |
+                      .github/scripts
+                      packages/tooling/vis/scripts/decline-census.ts
+                  sparse-checkout-cone-mode: false
+                  persist-credentials: false
+
+            - name: "Download the shard plan, reports and decline logs"
+              if: "${{ steps.results.outputs.vis-checked == 'true' }}"
+              uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333" # v8.0.2
+              with:
+                  pattern: "vis-*"
+                  path: "${{ runner.temp }}/vis"
+
+            # The scripts below are plain Node; decline-census.ts needs 22.18 or later (type stripping), which the runner image
+            # does not promise.
+            - name: "Set up Node"
+              if: "${{ steps.results.outputs.vis-checked == 'true' }}"
+              uses: "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" # v7.1.0
+              with:
+                  node-version: "24"
+                  package-manager-cache: false
+
+            # Every planned file ran once, in the shard that was given it, and no shard found no tests.
+            - name: "Check that every vis test file ran once"
+              if: "${{ steps.results.outputs.vis-checked == 'true' }}"
+              run: |
+                  set -euo pipefail
+
+                  node .github/scripts/vis-test-shards.mjs verify "$RUNNER_TEMP/vis/vis-test-plan/vis-test-plan.json" "$RUNNER_TEMP/vis" .github/scripts/vis-test-weights.json "$GITHUB_STEP_SUMMARY"
+
+            # The hand-overs to Node that the vis parity suites hit, counted per command and reason: the open
+            # parity debt is the `P` rows. It is empty when no shard wrote a log. Fails when a log line has no valid kind or no reason.
+            - name: "Decline census"
+              if: "${{ !cancelled() && steps.results.outputs.vis-checked == 'true' }}"
+              env:
                   CENSUS_DIRECTORY: "${{ runner.temp }}/decline-census"
               run: |
                   set -euo pipefail
 
-                  if [ -s "$VIS_DECLINE_LOG" ]; then
-                      node packages/tooling/vis/scripts/decline-census.ts "$VIS_DECLINE_LOG" "$CENSUS_DIRECTORY" >> "$GITHUB_STEP_SUMMARY"
+                  merged="$RUNNER_TEMP/vis-decline-all.log"
+                  find "$RUNNER_TEMP/vis" -name vis-decline.log -exec cat {} + > "$merged"
+
+                  if [ -s "$merged" ]; then
+                      node packages/tooling/vis/scripts/decline-census.ts "$merged" "$CENSUS_DIRECTORY" >> "$GITHUB_STEP_SUMMARY"
                   fi
 
             - name: "Upload decline census"
-              if: "${{ !cancelled() }}"
+              if: "${{ !cancelled() && steps.results.outputs.vis-checked == 'true' }}"
               uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" # v7.0.2
               with:
                   name: "decline-census"
@@ -172,10 +509,3 @@ jobs:
                       ${{ runner.temp }}/decline-census/decline-census.md
                       ${{ runner.temp }}/decline-census/decline-census.json
                   if-no-files-found: "ignore"
-
-            - name: "Save Nx cache"
-              if: "${{ !cancelled() }}"
-              uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" # v6.1.0
-              with:
-                  path: ".nx/cache"
-                  key: "${{ steps.nx-cache.outputs.cache-primary-key }}"
