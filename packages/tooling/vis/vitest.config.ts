@@ -1,3 +1,4 @@
+// ci-shards-probe: throwaway line so that Nx sees vis as affected in this pull request; reverted before the pull request is ready.
 import { getVitestConfig } from "../../../tools/get-vitest-config";
 import FileProgressReporter from "./scripts/vitest-file-progress-reporter";
 
