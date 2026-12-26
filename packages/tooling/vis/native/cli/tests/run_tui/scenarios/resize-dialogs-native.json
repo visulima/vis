@@ -1,0 +1,235 @@
+{
+    "name": "resize-dialogs-native",
+    "description": "The terminal resized with things open: the output panel (side by side to stacked and back, across the 100-column switch), the help popup, the quit dialog, the filter bar and the fullscreen panel; below the minimum and back; and a burst of resizes with no wait between them.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "lines": 80,
+                "prefix": "core: line"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "sizes": [
+        "120x40"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "ready",
+            "release": [
+                "utils",
+                "docs"
+            ],
+            "wait": "✓.*utils:build",
+            "sleep": 0.3
+        },
+        {
+            "name": "open",
+            "send": "j<Enter>",
+            "wait": "PANEL|FULLSCREEN|full screen",
+            "sleep": 0.3
+        },
+        {
+            "name": "shrink-80x24",
+            "resize": "80x24",
+            "sleep": 0.5
+        },
+        {
+            "name": "shrink-60x20",
+            "resize": "60x20",
+            "sleep": 0.5
+        },
+        {
+            "name": "grow-100x30",
+            "resize": "100x30",
+            "sleep": 0.5
+        },
+        {
+            "name": "shrink-99x30",
+            "resize": "99x30",
+            "sleep": 0.5
+        },
+        {
+            "name": "help-open",
+            "send": "?",
+            "wait": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "help-resized-80x24",
+            "resize": "80x24",
+            "sleep": 0.4
+        },
+        {
+            "name": "help-resized-120x40",
+            "resize": "120x40",
+            "sleep": 0.4
+        },
+        {
+            "name": "help-closed",
+            "send": "?",
+            "wait_not": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in",
+            "quiet": 0.1,
+            "cap": 0.3
+        },
+        {
+            "name": "quit-resized-60x20",
+            "resize": "60x20",
+            "sleep": 0.1,
+            "quiet": 0.1,
+            "cap": 0.3
+        },
+        {
+            "name": "quit-cancelled",
+            "send": "x",
+            "wait_not": "Exiting in",
+            "quiet": 0.1,
+            "cap": 0.3
+        },
+        {
+            "name": "back-to-120x40",
+            "resize": "120x40",
+            "sleep": 0.3
+        },
+        {
+            "name": "tab-to-list",
+            "send": "<Tab>"
+        },
+        {
+            "name": "filter-open",
+            "send": "/co",
+            "wait": "/ co"
+        },
+        {
+            "name": "filter-resized-80x24",
+            "resize": "80x24",
+            "sleep": 0.4
+        },
+        {
+            "name": "filter-closed",
+            "send": "<Esc>"
+        },
+        {
+            "name": "tab-to-output",
+            "send": "<Tab>"
+        },
+        {
+            "name": "fullscreen",
+            "send": "<Enter>",
+            "wait": "PAGE"
+        },
+        {
+            "name": "fullscreen-resized-60x20",
+            "resize": "60x20",
+            "sleep": 0.4
+        },
+        {
+            "name": "fullscreen-resized-140x45",
+            "resize": "140x45",
+            "sleep": 0.4
+        },
+        {
+            "name": "esc-to-split",
+            "send": "<Esc>",
+            "wait": "PANEL"
+        },
+        {
+            "name": "too-small",
+            "resize": "39x24",
+            "wait": "too small"
+        },
+        {
+            "name": "too-short",
+            "resize": "80x9",
+            "wait": "too small"
+        },
+        {
+            "name": "back-from-small",
+            "resize": "80x24",
+            "wait": "PANEL|FULLSCREEN"
+        },
+        {
+            "name": "burst",
+            "resize_burst": [
+                "90x30",
+                "60x20",
+                "110x35",
+                "45x12",
+                "100x30",
+                "70x24",
+                "120x40"
+            ],
+            "sleep": 0.8
+        },
+        {
+            "name": "finish",
+            "release": [
+                "core",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

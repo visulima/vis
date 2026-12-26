@@ -1,0 +1,182 @@
+{
+    "name": "stacked-cached",
+    "description": "The stacked layout on a cached run (every task done; from 80 columns, where the header's two column titles do not depend on how many digits the duration has, and the exit summary fits): Enter opens the output of the selected task under the list, Tab moves the keys, the filter bar and the help popup over it, fullscreen and the Esc chain, `j` in the list changes the task shown.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "80x24",
+        "80x20",
+        "99x24",
+        "85x30"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "ready",
+            "wait": "Completed"
+        },
+        {
+            "name": "open",
+            "send": "<Enter>",
+            "wait": "full screen|FULLSCREEN",
+            "sleep": 0.3
+        },
+        {
+            "name": "scroll",
+            "send": "jk<PgDn><Home><End>"
+        },
+        {
+            "name": "tab-to-list",
+            "send": "<Tab>"
+        },
+        {
+            "name": "list-j",
+            "send": "j"
+        },
+        {
+            "name": "list-j-j",
+            "send": "<Down>"
+        },
+        {
+            "name": "pin-1",
+            "send": "1"
+        },
+        {
+            "name": "clear-pin",
+            "send": "0"
+        },
+        {
+            "name": "filter-bar-in-split",
+            "send": "/co",
+            "wait": "/ co"
+        },
+        {
+            "name": "filter-closed",
+            "send": "<Esc>"
+        },
+        {
+            "name": "help",
+            "send": "?",
+            "wait": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "help-closed",
+            "send": "<Esc>",
+            "wait_not": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "tab-to-output",
+            "send": "<Tab>"
+        },
+        {
+            "name": "fullscreen",
+            "send": "<Enter>",
+            "wait": "PAGE"
+        },
+        {
+            "name": "fullscreen-keys",
+            "send": "j<C-d><C-u>f"
+        },
+        {
+            "name": "esc-to-split",
+            "send": "<Esc>",
+            "wait": "full screen|FULLSCREEN"
+        },
+        {
+            "name": "esc-focus-list",
+            "send": "<Esc>"
+        },
+        {
+            "name": "esc-to-list",
+            "send": "<Esc>",
+            "wait": "OUTPUT"
+        },
+        {
+            "name": "status-filter",
+            "send": "FF",
+            "wait": "\\[running\\]"
+        },
+        {
+            "name": "status-filter-open",
+            "send": "<Enter>"
+        },
+        {
+            "name": "q-quit",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "cancel",
+            "send": "x",
+            "wait_not": "Exiting in"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

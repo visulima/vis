@@ -15,12 +15,11 @@
 //! waiting for a slot still start, and the process exits when they are done. A signal sent to the process stops the tasks
 //! and ends it with status 1, with nothing more printed.
 //!
-//! **What is not here.** The keys that belong to the output panel and to running tasks (`Enter` and `Tab` for the split
-//! view, `r` and `R`, `i`) are taken where Node takes them and do nothing yet (slices 4 and 6), so the view only runs
-//! when a person cannot have asked for them: see the gate in `preflight.rs`. Whatever the view does not draw as Node
-//! does is decided *before* it starts, by [`plan`] and [`Plan::run`], and hands the run to Node with nothing written. A
-//! resize after the start draws the same frame at the new size, which differs from Node's where its layout wraps (the
-//! title, the footer's rule for the title) or scrolls; those are the resize slice's rows.
+//! **What is not here.** The keys of reruns and of the interactive mode (`r` and `R`, `i`) are taken where Node takes them and do
+//! nothing yet (slice 6), so the view only runs when a person cannot have asked for them: see the gate in `preflight.rs`. Whatever
+//! the view does not draw as Node does is decided *before* it starts, by [`plan`] and [`Plan::run`], and hands the run to Node with
+//! nothing written. The layout is no part of that decision: every size from 40x10 up is laid out by `scene.rs`, and a resize or
+//! `Enter` can reach any of them.
 //!
 //! The order of effects for an answered run of hits: the service registry, `.vis/last-summary.json` (Node writes it
 //! when the runner ends, before the view waits for a key), then the terminal. For a run that executes tasks: the service
@@ -28,10 +27,12 @@
 
 mod draw;
 mod exec;
+mod flex;
 mod nodewidth;
 mod outpanel;
 mod pane;
 mod rich;
+mod scene;
 mod sched;
 mod state;
 mod summary;
@@ -48,7 +49,7 @@ use super::miss;
 use super::preflight::{decline, Terminal};
 use super::render::describe;
 use super::{print_order_matches_node, Answer, Status};
-use draw::{fits, fits_run, help_box, is_too_small, output_size, render, split_fits, SPLIT_MIN_COLUMNS};
+use draw::{fits, help_box, is_too_small, render, SPLIT_MIN_COLUMNS};
 use exec::Executor;
 use pane::View;
 use sched::Sched;
@@ -161,12 +162,7 @@ pub(super) fn plan(root: &Path, terminal: &Terminal, answer: &Answer, directorie
         state.set_output(row, task.terminal_output.clone());
     }
 
-    if !fits(&state, terminal.columns, terminal.rows) {
-        return decline(reason::RUN_TERMINAL_VIEW);
-    }
-
-    // A terminal below the minimum is waiting to be grown: to a size this run must fit, as the usual one.
-    if is_too_small(terminal.columns, terminal.rows) && !fits(&state, 80, 24) {
+    if !fits(terminal.columns, terminal.rows) {
         return decline(reason::RUN_TERMINAL_VIEW);
     }
 
@@ -214,12 +210,7 @@ pub(super) fn check_run(
         Instant::now(),
     );
 
-    if !fits_run(&state, terminal.columns, terminal.rows) {
-        return decline(reason::RUN_TERMINAL_VIEW);
-    }
-
-    // A terminal below the minimum is waiting to be grown: to a size this run must fit, as the usual one.
-    if is_too_small(terminal.columns, terminal.rows) && !fits_run(&state, 80, 24) {
+    if !fits(terminal.columns, terminal.rows) {
         return decline(reason::RUN_TERMINAL_VIEW);
     }
 
@@ -251,22 +242,15 @@ fn is_small(screen: &Screen) -> bool {
     screen.size().is_ok_and(|size| is_too_small(size.width, size.height))
 }
 
-/// What the app does between two frames: the output panel is mounted or unmounted, its text laid out and its scroll view measured.
+/// What the app does between two frames: the screen is laid out, the scroll views measure it and the panels are mounted, laid out
+/// again and measured until their sizes stay (`scene::settle`). Below the minimum size there is nothing to lay out.
 fn prepare(state: &mut State, screen: &Screen) {
     let (columns, rows) = screen.size().map_or((80, 24), |size| (size.width, size.height));
 
-    state.set_split(split_fits(state, columns, rows));
-
-    // The panel's width depends on whether its scroll view draws a bar, and the bar on how the text wraps at that width (the layout
-    // engine settles it in the same frame): ask again until the answer stays, as many times as it can change.
-    for _ in 0..3 {
-        let bar = state.pane.as_ref().is_some_and(|pane| pane.has_bar());
-
-        state.sync_output(output_size(state, columns, rows));
-
-        if state.pane.as_ref().is_some_and(|pane| pane.has_bar()) == bar {
-            break;
-        }
+    if is_too_small(columns, rows) {
+        state.unmount_panels();
+    } else {
+        scene::settle(state, columns, rows);
     }
 }
 
@@ -332,8 +316,10 @@ impl Painter {
     fn event(&mut self, event: &Event, keys: &mut Vec<crate::tty::Key>, closed: &mut bool) {
         match event {
             Event::Closed => *closed = true,
-            Event::Resize => self.redraw = true,
-            Event::Redraw => {
+            // A resize clears the screen and draws it whole, even when the size is what it was: a terminal that was made smaller and
+            // larger again in between (a window being dragged) has lost what lay outside the smaller one, and the diff of two equal
+            // frames would draw nothing over the gaps.
+            Event::Resize | Event::Redraw => {
                 self.redraw = true;
                 self.clear = true;
             }
@@ -373,6 +359,10 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
         let mut closed = false;
 
         for event in screen.wait(dialog_timeout(&state)) {
+            if matches!(event, Event::Resize | Event::Redraw) {
+                state.app_render = true;
+            }
+
             painter.event(&event, &mut keys, &mut closed);
         }
 
@@ -477,12 +467,14 @@ pub(super) fn execute_run(plan: Plan) -> Outcome {
 
         if received || started {
             painter.redraw = true;
+            state.app_render = true;
         }
 
         if sched.is_over() && !state.done {
             sched.finish();
             state.mark_done(now);
             painter.redraw = true;
+            state.app_render = true;
         }
 
         if now >= next_tick {
@@ -494,6 +486,7 @@ pub(super) fn execute_run(plan: Plan) -> Outcome {
 
             if state.tick(now) {
                 painter.redraw = true;
+                state.app_render = true;
             }
         }
 
@@ -522,6 +515,10 @@ pub(super) fn execute_run(plan: Plan) -> Outcome {
         let mut closed = false;
 
         for event in screen.wait(timeout) {
+            if matches!(event, Event::Resize | Event::Redraw) {
+                state.app_render = true;
+            }
+
             painter.event(&event, &mut keys, &mut closed);
         }
 

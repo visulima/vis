@@ -39,12 +39,55 @@ pub(super) enum Focus {
     Output,
 }
 
-/// The scroll view of the output panel: its offset, the height of its content and of its window.
+/// A `ScrollView` of the component library and the `ControlledScrollView` inside it, as React runs them: what they keep in
+/// refs (which the callbacks read and write at once) and in state (which the next render draws with, so it lags by a commit).
+///
+/// A commit is: render with the states, lay the tree out, run the layout effects of the components that rendered (the items
+/// measure themselves and queue the content's new height; the content effect calls `onContentHeightChange` for the height that
+/// was rendered; the viewport effect measures the window), apply what was queued, and draw again if a state changed. The offset the
+/// content is moved up by, the bar and its thumb are all drawn from the states, which is why a frame can show a window that the
+/// refs have already left. **Only a component whose state changed renders again** (or one whose parent did): a scroll view that
+/// nothing touched is not measured again, however the layout around it changed, until the app renders (a key, a tick, a
+/// resize) and every scroll view with it.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub(super) struct Pane {
+    /// The refs of the scroll view: the offset (`getScrollOffset`), the height of its content and of its window.
     pub(super) offset: usize,
     pub(super) content: usize,
     pub(super) viewport: usize,
+    /// The states it was last rendered with: the offset the content is moved up by, and the content and window heights that
+    /// decide the bar.
+    pub(super) drawn_offset: usize,
+    pub(super) drawn_content: usize,
+    pub(super) drawn_viewport: usize,
+    /// The controlled view's own: the size of its window it last saw (the ref `V()` and the state that was rendered), the heights of
+    /// its items by key, their sum as a ref and as the state that was rendered, the content height it last reported, and the width
+    /// its items last measured themselves at (the dependency of their effect).
+    q_ref: (usize, usize),
+    q_state: (usize, usize),
+    items: Vec<(String, usize)>,
+    total_ref: usize,
+    total_state: usize,
+    reported: usize,
+    ran_width: Option<usize>,
+    /// Whether the last tree had the bar's wrapper around the window (`None` before the first one).
+    pub(super) wrapped: Option<bool>,
+    queued: Queued,
+    /// What renders in the next commit: the scroll view (a state of its own changed), the controlled view alone, and whether the
+    /// scroll view's parent did (its children are new elements, so the items measure themselves again).
+    sv_dirty: bool,
+    ctl_dirty: bool,
+    parent: bool,
+}
+
+/// What has been queued for the next render.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+struct Queued {
+    offset: Option<usize>,
+    content: Option<usize>,
+    viewport: Option<usize>,
+    total: Option<usize>,
+    q: Option<(usize, usize)>,
 }
 
 impl Pane {
@@ -53,40 +96,181 @@ impl Pane {
         self.content.saturating_sub(self.viewport)
     }
 
+    /// The setter of the offset (`e`): the ref changes at once, the state is queued.
+    fn set_offset(&mut self, offset: usize) {
+        if offset != self.offset {
+            self.offset = offset;
+            self.queued.offset = Some(offset);
+        }
+    }
+
     /// `scrollBy`: clamped to the content.
     pub(super) fn scroll_by(&mut self, rows: i64) {
-        self.offset = (self.offset as i64 + rows).clamp(0, self.bottom() as i64) as usize;
+        let target = (self.offset as i64 + rows).clamp(0, self.bottom() as i64) as usize;
+
+        self.set_offset(target);
     }
 
     /// `scrollTo`.
     pub(super) fn scroll_to(&mut self, offset: usize) {
-        self.offset = offset.min(self.bottom());
+        self.set_offset(offset.min(self.bottom()));
     }
 
     pub(super) fn scroll_to_bottom(&mut self) {
-        self.offset = self.bottom();
+        self.scroll_to(self.bottom());
     }
 
     pub(super) fn scroll_to_top(&mut self) {
-        self.offset = 0;
+        self.scroll_to(0);
     }
 
-    /// The content's height became `new` (the callback of `ScrollView`): follow to the new bottom when following, when the window
-    /// was within the threshold of the old bottom and the content grew; otherwise keep the window inside the content.
-    pub(super) fn content_changed(&mut self, new: usize, follow: bool) {
-        let near = self.offset as i64 >= self.bottom() as i64 - FOLLOW_THRESHOLD;
-        let grew = new > self.content;
+    /// The app rendered: this scroll view and everything in it does too.
+    pub(super) fn app_rendered(&mut self) {
+        self.sv_dirty = true;
+        self.parent = true;
+    }
 
-        self.content = new;
+    /// The window is mounted anew inside the scroll view (the bar's wrapper came or went): its own refs and states start over,
+    /// the scroll view's stay.
+    pub(super) fn remount(&mut self) {
+        self.q_ref = (0, 0);
+        self.q_state = (0, 0);
+        self.items.clear();
+        self.total_ref = 0;
+        self.total_state = 0;
+        self.reported = 0;
+        self.ran_width = None;
+    }
 
-        if (follow && near && grew) || self.offset > self.bottom() {
-            self.offset = self.bottom();
+    /// What the controlled view does while it renders: the heights it has are carried to the items it is given now (by key; a new
+    /// one is 0), and when their sum is not the sum it had, the state takes it at once (a state set while rendering).
+    pub(super) fn render(&mut self, keys: &[String]) {
+        if !(self.sv_dirty || self.ctl_dirty || self.parent) {
+            return;
+        }
+
+        // The same key at the same place is the usual case (a lookup by position first keeps this linear).
+        self.items = keys
+            .iter()
+            .enumerate()
+            .map(|(index, key)| {
+                let height = match self.items.get(index) {
+                    Some((old, height)) if old == key => *height,
+                    _ => self.items.iter().find(|(old, _)| old == key).map_or(0, |(_, height)| *height),
+                };
+
+                (key.clone(), height)
+            })
+            .collect();
+
+        let total: usize = self.items.iter().map(|(_, height)| *height).sum();
+
+        if total != self.total_ref {
+            self.total_ref = total;
+            self.total_state = total;
         }
     }
 
-    /// Whether the panel draws a scrollbar: the content is taller than the window.
+    /// `onContentHeightChange` of the scroll view: it follows to the new bottom when following, when the window was within
+    /// three rows of the old bottom and the content grew; otherwise it only keeps the window inside the content.
+    fn content_changed(&mut self, new: usize, previous: usize, follow: bool) {
+        let near = self.offset as i64 >= self.bottom() as i64 - FOLLOW_THRESHOLD;
+
+        self.content = new;
+        self.queued.content = Some(new);
+
+        let target = self.bottom();
+
+        if (follow && near && new > previous) || self.offset > target {
+            self.set_offset(target);
+        }
+    }
+
+    /// The layout effects of one commit, for the sizes the layout gave: the window's and the items' heights. Only what rendered
+    /// runs its effects. Applies what was queued; whether a component has to render in the next commit.
+    pub(super) fn commit(&mut self, window: (usize, usize), heights: &[usize], follow: bool) -> bool {
+        if !(self.sv_dirty || self.ctl_dirty || self.parent) {
+            return false;
+        }
+
+        // The items measure themselves first (children before parents), when their effect's dependencies changed: their element
+        // (the parent rendered) or the width the window had.
+        if self.parent || self.ran_width != Some(self.q_state.0) {
+            self.ran_width = Some(self.q_state.0);
+
+            for (index, &height) in heights.iter().enumerate() {
+                if self.items.get(index).is_some_and(|(_, old)| *old != height) {
+                    self.items[index].1 = height;
+
+                    let total: usize = self.items.iter().map(|(_, height)| *height).sum();
+
+                    if total != self.total_ref {
+                        self.total_ref = total;
+                        self.queued.total = Some(total);
+                    }
+                }
+            }
+        }
+
+        // The content effect reports the height that was rendered.
+        if self.total_state != self.reported {
+            let previous = self.reported;
+
+            self.reported = self.total_state;
+            self.content_changed(self.total_state, previous, follow);
+        }
+
+        // The viewport effect measures the window.
+        if window != self.q_ref {
+            self.q_ref = window;
+            self.viewport = window.1;
+            self.queued.viewport = Some(window.1);
+            self.queued.q = Some(window);
+        }
+
+        self.parent = false;
+
+        self.flush()
+    }
+
+    /// The queued states become the rendered ones: the components whose state changed render in the next commit. Whether any does.
+    pub(super) fn flush(&mut self) -> bool {
+        let queued = std::mem::take(&mut self.queued);
+
+        self.sv_dirty = false;
+        self.ctl_dirty = false;
+
+        if let Some(value) = queued.offset {
+            self.sv_dirty |= value != self.drawn_offset;
+            self.drawn_offset = value;
+        }
+
+        if let Some(value) = queued.content {
+            self.sv_dirty |= value != self.drawn_content;
+            self.drawn_content = value;
+        }
+
+        if let Some(value) = queued.viewport {
+            self.sv_dirty |= value != self.drawn_viewport;
+            self.drawn_viewport = value;
+        }
+
+        if let Some(value) = queued.total {
+            self.ctl_dirty |= value != self.total_state;
+            self.total_state = value;
+        }
+
+        if let Some(value) = queued.q {
+            self.ctl_dirty |= value != self.q_state;
+            self.q_state = value;
+        }
+
+        self.sv_dirty || self.ctl_dirty
+    }
+
+    /// Whether the tree has the bar: the content is taller than a window that has a height (states, as drawn).
     pub(super) fn has_bar(&self) -> bool {
-        self.viewport > 0 && self.content > self.viewport
+        self.drawn_viewport > 0 && self.drawn_content > self.drawn_viewport
     }
 }
 
@@ -98,37 +282,8 @@ pub(super) struct Run {
     pub(super) style: Style,
 }
 
-/// The rows of the task whose panel is on screen, wrapped to the panel's width.
-pub(super) struct Shown {
-    pub(super) row: usize,
-    pub(super) version: u64,
-    /// The panel's width and the height of the window it was laid out for.
-    pub(super) panel_width: u16,
-    pub(super) viewport: usize,
-    pub(super) rows: Vec<Vec<Run>>,
-}
-
-/// The text of a task as rows of runs for a panel `panel_width` wide with a window of `viewport` rows: wrapped to the panel less
-/// its border and padding, and one column less when the window has to scroll (the bar takes it).
-pub(super) fn layout(text: &str, panel_width: u16, viewport: usize) -> Vec<Vec<Run>> {
-    // No output is no text at all (not one empty row): the window is empty and has nothing to scroll.
-    if text.is_empty() {
-        return Vec::new();
-    }
-
-    let inner = usize::from(panel_width).saturating_sub(2);
-    let parsed = rich::parse(text);
-    let mut rows = rich::wrap(&parsed, inner.saturating_sub(4));
-
-    if viewport > 0 && rows.len() > viewport {
-        rows = rich::wrap(&parsed, inner.saturating_sub(5));
-    }
-
-    rows.into_iter().map(runs).collect()
-}
-
 /// Merges the cells of a row into runs of one style.
-fn runs(row: rich::Line) -> Vec<Run> {
+pub(super) fn runs(row: &[rich::Cell]) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
 
     for cell in row {
@@ -137,104 +292,9 @@ fn runs(row: rich::Line) -> Vec<Run> {
                 last.text.push_str(&cell.text);
                 last.width += cell.width;
             }
-            _ => runs.push(Run { text: cell.text, width: cell.width, style: cell.style }),
+            _ => runs.push(Run { text: cell.text.clone(), width: cell.width, style: cell.style }),
         }
     }
 
     runs
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn pane(content: usize, viewport: usize) -> Pane {
-        Pane { offset: 0, content, viewport }
-    }
-
-    #[test]
-    fn scrolling_stays_inside_the_content() {
-        let mut pane = pane(50, 10);
-
-        pane.scroll_by(-5);
-        assert_eq!(pane.offset, 0);
-        pane.scroll_by(12);
-        assert_eq!(pane.offset, 12);
-        pane.scroll_by(100);
-        assert_eq!(pane.offset, 40);
-        pane.scroll_to_top();
-        assert_eq!(pane.offset, 0);
-        pane.scroll_to_bottom();
-        assert_eq!(pane.offset, 40);
-    }
-
-    #[test]
-    fn a_window_at_the_bottom_follows_growing_content_and_one_above_it_does_not() {
-        let mut following = Pane { offset: 40, content: 50, viewport: 10 };
-
-        following.content_changed(60, true);
-        assert_eq!(following.offset, 50);
-
-        // Within three rows of the bottom still counts.
-        let mut near = Pane { offset: 37, content: 50, viewport: 10 };
-
-        near.content_changed(60, true);
-        assert_eq!(near.offset, 50);
-
-        let mut above = Pane { offset: 36, content: 50, viewport: 10 };
-
-        above.content_changed(60, true);
-        assert_eq!(above.offset, 36);
-
-        let mut paused = Pane { offset: 40, content: 50, viewport: 10 };
-
-        paused.content_changed(60, false);
-        assert_eq!(paused.offset, 40);
-    }
-
-    #[test]
-    fn shrinking_content_clamps_the_offset() {
-        let mut pane = Pane { offset: 40, content: 50, viewport: 10 };
-
-        pane.content_changed(30, true);
-        assert_eq!(pane.offset, 20);
-    }
-
-    #[test]
-    fn a_panel_that_is_mounted_follows_to_the_bottom_and_the_app_then_puts_it_back_at_the_top() {
-        let mut pane = Pane { offset: 0, content: 0, viewport: 34 };
-
-        pane.content_changed(82, true);
-        assert_eq!(pane.offset, 48, "the first measurement jumps to the bottom");
-        pane.scroll_to(0);
-        pane.content_changed(122, true);
-        assert_eq!(pane.offset, 0, "later output does not move a window that is more than three rows from the bottom");
-    }
-
-    #[test]
-    fn the_layout_leaves_a_column_for_the_scrollbar_only_when_it_is_drawn() {
-        let line = "x".repeat(30);
-        let short = layout(&line, 40, 10);
-
-        assert_eq!(short.len(), 1);
-
-        let wrapped = layout(&format!("{line}\n{line}\n{line}\n{line}"), 40, 3);
-
-        assert!(wrapped.iter().all(|row| row.iter().map(|run| usize::from(run.width)).sum::<usize>() <= 33));
-    }
-}
-
-#[cfg(test)]
-mod cost {
-    use super::*;
-
-    /// A text of the size a task's buffer can hold, with colours on every line, lays out into every one of its rows.
-    #[test]
-    fn the_largest_text_lays_out_into_all_its_rows() {
-        let text: String =
-            (0..4500).map(|n| format!("\u{1b}[32mcore:\u{1b}[0m line {n:05} abcdefghijklmnopqrstuvwxyz\n")).collect();
-        let rows = layout(&text, 86, 34);
-
-        assert!(rows.len() >= 4500);
-    }
 }

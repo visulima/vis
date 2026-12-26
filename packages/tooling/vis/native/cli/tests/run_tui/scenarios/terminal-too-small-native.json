@@ -1,0 +1,92 @@
+{
+    "name": "terminal-too-small-native",
+    "description": "`terminal-too-small` on independent tasks that run: 30x8 shows the notice while the tasks start, and growing the terminal to 80x24 brings the list back with the rows as they are.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "sizes": [
+        "30x8"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "too-small",
+            "wait": "too small"
+        },
+        {
+            "name": "resize-up",
+            "resize": "80x24",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "finish",
+            "release": [
+                "core",
+                "utils",
+                "docs",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

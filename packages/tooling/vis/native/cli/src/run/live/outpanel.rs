@@ -8,9 +8,9 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 
-use super::draw::{cell_width, dim, put, put_until};
+use super::draw::{cell_width, put, put_until};
 use super::pane::View;
 use super::state::{Phase, State};
 use crate::run::duration::format_ms;
@@ -104,6 +104,9 @@ fn border_line(
     titles: (Option<&str>, Option<&str>),
     style: Style,
 ) {
+    // Everything a border writes replaces the cells under it (the list's rows can overflow into the panel's rows).
+    let style = Style::reset().patch(style);
+
     put(buffer, area.x, y, corners.0, style);
 
     let mut x = area.x + 1;
@@ -111,7 +114,7 @@ fn border_line(
     for (text, is_border) in border_row(fill, usize::from(area.width.saturating_sub(2)), titles.0, titles.1) {
         let wide = cell_width(&text);
 
-        put_until(buffer, x, y, &text, if is_border { style } else { Style::new() }, area.x + area.width - 1);
+        put_until(buffer, x, y, &text, if is_border { style } else { Style::reset() }, area.x + area.width - 1);
         x += wide;
     }
 
@@ -134,13 +137,14 @@ fn frame(
 
     let set = if heavy { &HEAVY } else { &LIGHT };
     let last = area.y + area.height - 1;
+    let sides = Style::reset().patch(style);
 
     border_line(buffer, area, area.y, (set.top_left, set.top_right), set.horizontal, (top, top_right), style);
     border_line(buffer, area, last, (set.bottom_left, set.bottom_right), set.horizontal, (bottom, None), style);
 
     for y in area.y + 1..last {
-        put(buffer, area.x, y, set.vertical, style);
-        put(buffer, area.x + area.width - 1, y, set.vertical, style);
+        put(buffer, area.x, y, set.vertical, sides);
+        put(buffer, area.x + area.width - 1, y, set.vertical, sides);
     }
 }
 
@@ -181,7 +185,7 @@ fn look(phase: Phase, focused: bool) -> (&'static str, Color) {
 
 /// The scrollbar's glyph for each row of a window of `viewport` rows over `content` rows at `offset`: `█` for the thumb and `░`
 /// for the track, the thumb measured in half rows (`ScrollBar` of the component library).
-fn bar(viewport: usize, content: usize, offset: usize) -> Vec<&'static str> {
+pub(super) fn bar(viewport: usize, content: usize, offset: usize) -> Vec<&'static str> {
     let content = content.max(viewport);
     let halves = viewport * 2;
     let size = ((halves as f64 * (viewport as f64 / content as f64).min(1.0)).round() as usize).max(2);
@@ -223,66 +227,11 @@ pub(super) fn draw(state: &State, area: Rect, focused: bool, buffer: &mut Buffer
     let bottom = bottom_title(state, task.phase, focused);
 
     frame(buffer, area, focused, style, Some(&top), duration.as_deref(), bottom.as_deref());
-
-    let (Some(pane), Some(shown)) = (&state.pane, &state.shown) else {
-        // No output yet: a message in the middle of the box.
-        if state.text(row).is_empty() && matches!(task.phase, Phase::Pending | Phase::Running) {
-            let text = "Waiting for task output\u{2026}";
-            let room = usize::from(area.width).saturating_sub(6);
-            let x = area.x + 3 + (room.saturating_sub(usize::from(cell_width(text))) / 2) as u16;
-            let y = area.y + 2 + area.height.saturating_sub(4).saturating_sub(1) / 2;
-
-            put_until(buffer, x, y, text, dim(), area.x + area.width.saturating_sub(3));
-        }
-
-        return;
-    };
-
-    let bar_width = u16::from(pane.has_bar());
-    let limit = area.x + area.width - 3 - bar_width;
-    let first = area.y + 2;
-
-    for (index, runs) in shown.rows.iter().skip(pane.offset).take(pane.viewport).enumerate() {
-        let y = first + index as u16;
-        let mut x = area.x + 3;
-
-        for run in runs {
-            // A run replaces the style of the cells it is drawn over, as a task's text does on a screen of its own.
-            put_until(buffer, x, y, &run.text, Style::reset().patch(run.style), limit);
-            x += run.width;
-        }
-    }
-
-    if pane.has_bar() {
-        let style = Style::new().fg(Color::DarkGray);
-
-        for (index, glyph) in bar(pane.viewport, pane.content, pane.offset).into_iter().enumerate() {
-            put(buffer, area.x + area.width - 2, first + index as u16, glyph, style);
-        }
-    }
 }
 
-/// The panel when there is no task to show: a light gray box with two lines in the middle.
+/// The panel when there is no task to show: a light gray box (its two lines are the tree's).
 fn empty(area: Rect, buffer: &mut Buffer) {
-    let style = Style::new().fg(Color::DarkGray);
-
-    frame(buffer, area, false, style, None, None, None);
-
-    let room = usize::from(area.width).saturating_sub(6);
-    let y = area.y + 2 + area.height.saturating_sub(4).saturating_sub(2) / 2;
-
-    for (offset, text) in ["Select a task to view output", "Press Enter or 1/2 to pin"].into_iter().enumerate() {
-        let x = area.x + 3 + (room.saturating_sub(usize::from(cell_width(text))) / 2) as u16;
-
-        put_until(
-            buffer,
-            x,
-            y + offset as u16,
-            text,
-            Style::new().add_modifier(Modifier::DIM),
-            area.x + area.width.saturating_sub(3),
-        );
-    }
+    frame(buffer, area, false, Style::new().fg(Color::DarkGray), None, None, None);
 }
 
 #[cfg(test)]

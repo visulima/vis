@@ -18,8 +18,8 @@ import codecs, fcntl, json, os, pty, re, select, signal, struct, subprocess, sys
 
 
 def read_by_child(limit):
-    """Returns once the bytes just written to the pty have been read by the child (or after `limit` seconds): the input queue
-    of the slave is seen to hold them and then to be empty again. Spins: a sleep is what this exists to avoid."""
+    """Returns, once the bytes just written to the pty have been read by the child (or after `limit` seconds), the moment the
+    input queue of the slave was seen to be empty again. Spins: a sleep is what this exists to avoid."""
     start = time.monotonic()
     seen = False
     while time.monotonic() - start < limit:
@@ -27,8 +27,9 @@ def read_by_child(limit):
         if pending:
             seen = True
         elif seen or time.monotonic() - start > 0.005:
-            return
+            break
         time.sleep(0)
+    return time.monotonic()
 
 
 class Term:
@@ -313,21 +314,21 @@ for step in options["steps"]:
     if "send_split" in step:
         # Separate writes with a gap that is well inside the wait a lone ESC gets before it is the Esc key.
         # The next part goes out as soon as the child has read the one before, not after a sleep: a sleep can last tens of
-        # milliseconds on a loaded or coalescing-timer host. What the parts really got between them is reported all the same.
-        written = []
+        # milliseconds on a loaded or coalescing-timer host. What the driver then still left between "the child has read
+        # it" and the next write is reported, as the child's wait for the rest of a sequence runs over exactly that.
+        drained = None
         for part in step["send_split"]:
-            written.append(time.monotonic())
+            if drained is not None:
+                split_gaps.append(round((time.monotonic() - drained) * 1000, 1))
             os.write(master, unescape(part))
-            read_by_child(0.05)
-        split_gaps.extend(round((later - earlier) * 1000, 1) for earlier, later in zip(written, written[1:]))
+            drained = read_by_child(0.05)
     if "osc_reply" in step:
         data = replies(b"\x1b]10;?\x07\x1b]11;?\x07\x1b]4;5;?\x07")
         cut = step.get("osc_cut", 0)
         if cut:
-            first = time.monotonic()
             os.write(master, data[:cut])
-            read_by_child(0.05)  # the rest follows inside the wait a lone ESC gets before it is the Esc key
-            split_gaps.append(round((time.monotonic() - first) * 1000, 1))
+            drained = read_by_child(0.05)  # the rest follows inside the wait a lone ESC gets before it is the Esc key
+            split_gaps.append(round((time.monotonic() - drained) * 1000, 1))
             os.write(master, data[cut:])
         else:
             os.write(master, data)

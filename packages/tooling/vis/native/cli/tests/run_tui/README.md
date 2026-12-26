@@ -50,7 +50,7 @@ writes the entries the native run then hits); it defaults to `--vis`. `--verbose
   can `send` keys (`<Down> <Tab> <Esc> <Enter> <PgUp> <PgDn> <Home> <End> <BS> <C-c> <C-d> <C-u> <C-k> <C-q> <C-j> <S-Tab> <F5> <Ins>
   <M-j> <M-q> <M-a> <AppUp> <AppDown> <Space> <lt>`; each key is written alone with a settle, because Node's input layer delivers
   bytes of one read as one input), `send_together` the same tokens in one write (one read: the way to reach what a paste does),
-  `resize`, `signal`,
+  `resize` (and `resize_burst`: a list of sizes applied one after the other with no wait between them, a window being dragged), `signal`,
   `release` gates, `sleep`, and `wait` (a regex on the screen) or `wait_not`, then waits for the output to go quiet and
   snapshots the screen.
 - The scenarios named `<name>-cached` are twins of the ones that run tasks (`navigation`, `filter`, `help`,
@@ -68,10 +68,21 @@ writes the entries the native run then hits); it defaults to `--vis`. `--verbose
 - Slice 4's twins hold the output panel: `navigation-native`, `streaming-resize-native` (without its resize steps), `failing-task-output-native`,
   `output-keys-native`, `dialogs-output-native`, `waiting-output-native`, `streaming-widths-native` (runs that execute tasks, so the replay needs
   the two variables above) and `output-cached`, `split-width-cached` (cached runs). The split view is side by side from 100 columns, so they are
-  captured from 100x30 up; at fewer columns a native `Enter` does nothing yet (slice 5), which the twins do not reach.
-  `corpus/*.mjs.in` are the generators of the three fixtures the Rust unit tests hold the native layout to (`tests/fixtures/output_wrap_corpus.json`,
-  `compact_header_corpus.json` and the width table of `src/run/live/nodewidth.rs`): copy one into `packages/tooling/vis` as `x.mjs` (they import the
+  captured from 100x30 up; below that the stacked layout is slice 5's (its own twins, below).
+  `corpus/*.mjs.in` are the generators of the fixtures the Rust unit tests hold the native layout to (`tests/fixtures/output_wrap_corpus.json`
+  and the width table of `src/run/live/nodewidth.rs`): copy one into `packages/tooling/vis` as `x.mjs` (they import the
   renderer packages from there), run `node x.mjs <output file>`, and keep the result.
+- Slice 5's twins hold the stacked layout (below 100 columns), a list that scrolls and the terminal resized with things open: `stacked-navigation-native`
+  (80x24, 80x20, 99x30, 70x24), `stacked-streaming-native` (80x24, 99x30, 70x24), `stacked-cached` (80x24, 80x20, 99x24, 85x30; from 80 columns, where the
+  header's two column titles do not depend on the digits of the duration), `resize-streaming-native` (`streaming-resize` with its resize steps, 120x40 and 80x24),
+  `resize-dialogs-native` (the panel, the help popup, the quit dialog, the filter bar and the fullscreen panel resized, below the minimum and back, and a burst of
+  resizes) and `terminal-too-small-native`. Their waits are looser than the 120x40 twins' (at 60x20 the panel may show a few rows only), and the ones that run
+  tasks end with the tasks still going: a finished run's title carries its duration, whose width decides how a title below 82 columns wraps, and that differs between
+  two runs (the known limit above). **Compare them with `--mask-bar`**: below 100 columns Node lays the glyph column of a scrollbar out from an earlier commit's
+  sizes (a stale layout in its renderer), so a frame can have one to three glyph rows fewer than a fresh layout gives; the flag leaves the glyphs (`█` `░` before a
+  border) and the styles of the rows that have one out of the comparison, and compares every other cell.
+- `corpus/app-probe.tsx.in` and `corpus/app-frames.mjs.in` build the frames of `tests/fixtures/app_frames_corpus.json` from Node's own app without a terminal (the
+  instructions are at the top of the generator); `corpus/flex.mjs.in` makes `tests/fixtures/flex_corpus.json`, trees laid out by the layout engine itself.
 - A scenario can set `independent` (the fixture's `app` project then depends on no other project, which the native `run` needs
   to answer a run of hits) and `static_config` (a literal `vis.config.mjs` the native reader takes as data).
 - Tasks are fake: `workspace/tasks/run.mjs.in` (every template file ends in `.in`, which the copy strips) waits on `.gates/<name>` files that a step creates (`release`), so what is
