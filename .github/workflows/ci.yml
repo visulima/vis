@@ -347,6 +347,11 @@ jobs:
                   set -euo pipefail
 
                   mapfile -t files < <(node .github/scripts/vis-test-shards.mjs files "$PLAN" "$SHARD")
+                  # A failed listing leaves the array empty, and vitest would then run every file.
+                  if [ "${#files[@]}" -eq 0 ]; then
+                      echo "::error::the plan gives shard $SHARD no files"
+                      exit 1
+                  fi
                   echo "shard $SHARD runs ${#files[@]} files"
 
                   pnpm exec nx run vis:test -- "${files[@]}" 2>&1 | tee "$SHARD_LOG"
@@ -462,6 +467,15 @@ jobs:
                   pattern: "vis-*"
                   path: "${{ runner.temp }}/vis"
 
+            # The scripts below are plain Node; decline-census.ts needs 22.18 or later (type stripping), which the runner image
+            # does not promise.
+            - name: "Set up Node"
+              if: "${{ steps.results.outputs.vis-checked == 'true' }}"
+              uses: "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" # v7.1.0
+              with:
+                  node-version: "24"
+                  package-manager-cache: false
+
             # Every planned file ran once, in the shard that was given it, and no shard found no tests.
             - name: "Check that every vis test file ran once"
               if: "${{ steps.results.outputs.vis-checked == 'true' }}"
@@ -469,14 +483,6 @@ jobs:
                   set -euo pipefail
 
                   node .github/scripts/vis-test-shards.mjs verify "$RUNNER_TEMP/vis/vis-test-plan/vis-test-plan.json" "$RUNNER_TEMP/vis" .github/scripts/vis-test-weights.json "$GITHUB_STEP_SUMMARY"
-
-            # decline-census.ts needs Node 22.18 or later (type stripping), which the runner image does not promise.
-            - name: "Set up Node for the decline census"
-              if: "${{ !cancelled() && steps.results.outputs.vis-checked == 'true' }}"
-              uses: "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" # v7.1.0
-              with:
-                  node-version: "24"
-                  package-manager-cache: false
 
             # The hand-overs to Node that the vis parity suites hit, counted per command and reason: the open
             # parity debt is the `P` rows. It is empty when no shard wrote a log. Fails when a log line has no valid kind or no reason.

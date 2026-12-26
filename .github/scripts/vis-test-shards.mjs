@@ -164,6 +164,10 @@ if (command === "plan") {
             continue;
         }
 
+        if (JSON.stringify(report.planned) !== JSON.stringify(files)) {
+            problems.push(`shard ${String(shard)} was given a different file list than the plan of this run`);
+        }
+
         const ranFiles = report.ran.map((entry) => entry.file);
         const missing = files.filter((file) => !ranFiles.includes(file));
         const extra = ranFiles.filter((file) => !files.includes(file));
