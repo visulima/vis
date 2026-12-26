@@ -23,6 +23,7 @@ use task_runner_core::{
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::exec::{self, Closed, Executor, Message};
+use super::failure_block::Renderer;
 use super::state::{Phase, State};
 use crate::run::miss::{self, Plan};
 use crate::run::output::lossy;
@@ -79,6 +80,8 @@ pub(super) struct Sched {
     pub(super) summary_error: Option<String>,
     /// Set for a run of long-lived tasks.
     pub(super) persistent: Option<Persist>,
+    /// The blocks Node's function makes of the failed task the panel shows (`failure_block.rs`).
+    renderer: Renderer,
 }
 
 impl Sched {
@@ -114,6 +117,7 @@ impl Sched {
             complete: false,
             summary_error: None,
             persistent: None,
+            renderer: Renderer::new(count),
         }
     }
 
@@ -465,6 +469,33 @@ impl Sched {
         self.retrying = Some(row);
         self.running += 1;
         self.controls[row] = Some(executor.start(row, config));
+        self.renderer.forget(row);
+    }
+
+    /// The failed task the panel would show gets its block from Node's function, once, on a thread of its own: what has come is
+    /// applied (when the row still holds the text it was made for), and the next is asked for. The view never waits for it.
+    /// Whether the panel has to be drawn again.
+    pub(super) fn render_failures(&mut self, state: &mut State) -> bool {
+        let mut changed = false;
+
+        for answer in self.renderer.answers() {
+            if self.renderer.is_current(&answer) && state.raw_text(answer.row) == answer.raw {
+                changed |= state.set_rendered(answer.row, answer.text);
+            }
+        }
+
+        if let Some(row) = state.block_wanted() {
+            if self.renderer.wants(row) {
+                self.renderer.request(row, state.raw_text(row));
+            }
+        }
+
+        changed
+    }
+
+    /// Stops the jobs that still run (the view is over).
+    pub(super) fn cancel_renders(&self) {
+        self.renderer.cancel();
     }
 
     /// The next pass over the run (`r`): see the module's note.

@@ -239,6 +239,12 @@ pub(super) struct State {
     /// What each task printed so far, as its terminal buffer holds it, and how often that changed.
     texts: Vec<String>,
     versions: Vec<u64>,
+    /// What Node's function made of a failed task's text (`failure-render.ts`): shown in the panel instead of the text while the
+    /// row is failed. Node derives it from the status and the text; the answer comes later here, and goes with either changing.
+    rendered: Vec<Option<String>>,
+    /// The panel showing the row was mounted before the row failed: its block takes the place of the text in the mounted panel (the
+    /// scroll view's own rule for new content), where a panel opened after the failure opens on the block, at its top.
+    watching: Vec<bool>,
     /// The input mode is on, for this row's task (`interactiveMode`; the row is where `i` was pressed, which Node does not
     /// remember: see [`State::sync_interactive`]).
     pub(super) interactive: Option<usize>,
@@ -293,6 +299,8 @@ impl State {
             auto_scroll: true,
             texts: vec![String::new(); count],
             versions: vec![0; count],
+            rendered: vec![None; count],
+            watching: vec![false; count],
             interactive: None,
             writable: vec![false; count],
             effects: Vec::new(),
@@ -370,6 +378,7 @@ impl State {
             row.started = Some(now);
             row.elapsed_ms = 0;
             row.ghost = false;
+            self.shown_changed(index);
         }
     }
 
@@ -381,8 +390,11 @@ impl State {
         row.phase = phase;
         row.duration_ms = Some(duration_ms);
         row.started = None;
+        self.shown_changed(index);
 
         if phase == Phase::Failure {
+            self.note_failure(index);
+
             if let Some(first) = self.rows.iter().position(|row| row.phase == Phase::Failure) {
                 self.selected = first;
             }
@@ -482,9 +494,65 @@ impl State {
         self.pins[0].or_else(|| self.visible().get(self.selected).copied())
     }
 
-    /// What `row` printed so far, as its terminal buffer holds it.
+    /// What the panel shows for `row`: what it printed so far, as its terminal buffer holds it; for a failed task whose block has
+    /// come (`failure-render.ts` puts it in front of the text), the block and the text.
     pub(super) fn text(&self, row: usize) -> &str {
+        match &self.rendered[row] {
+            Some(block) if self.rows[row].phase == Phase::Failure => block,
+            _ => &self.texts[row],
+        }
+    }
+
+    /// The row whose block is worth asking for: the one the panel would show, failed, with no block yet. Node renders the block
+    /// of that task only (`outputTaskId`), whether the panel is open or not.
+    pub(super) fn block_wanted(&self) -> Option<usize> {
+        self.output_row().filter(|&row| self.rows[row].phase == Phase::Failure && self.rendered[row].is_none())
+    }
+
+    /// What the row printed, without a block.
+    pub(super) fn raw_text(&self, row: usize) -> &str {
         &self.texts[row]
+    }
+
+    /// The block of a failed row's text has come. The panel that shows the row is mounted anew, as if it had been opened on the
+    /// block (`scrollTo(0)` after the mount: a panel opens at its top). Whether something changed.
+    pub(super) fn set_rendered(&mut self, row: usize, block: String) -> bool {
+        if self.rows[row].phase != Phase::Failure || self.rendered[row].as_ref() == Some(&block) {
+            return false;
+        }
+
+        self.rendered[row] = Some(block);
+        self.shown_changed(row);
+
+        if self.view != View::List && self.output_row() == Some(row) {
+            if !self.watching[row] {
+                self.pane = None;
+                self.restore = Some(0);
+            }
+
+            return true;
+        }
+
+        false
+    }
+
+    /// The panel goes (the view changed): the next one is mounted after whatever has happened to its row.
+    fn unmount_pane(&mut self) {
+        self.pane = None;
+        self.watching.fill(false);
+    }
+
+    /// A task has failed: whether the panel that shows it was mounted before.
+    fn note_failure(&mut self, row: usize) {
+        self.watching[row] = self.view != View::List && self.pane.is_some() && self.output_row() == Some(row);
+    }
+
+    /// What `text(row)` returns may have changed with the phase or the block: the layout's cache goes by the version.
+    fn shown_changed(&mut self, row: usize) {
+        if self.rendered[row].is_some() {
+            self.versions[row] += 1;
+            self.app_render = true;
+        }
     }
 
     /// The terminal buffer of `row` now holds `text` (Node's `setOutput`, or the output a finished task leaves).
@@ -494,6 +562,7 @@ impl State {
         }
 
         self.texts[row] = text;
+        self.rendered[row] = None;
         self.versions[row] += 1;
         self.app_render = true;
 
@@ -532,7 +601,7 @@ impl State {
     /// The terminal is below the minimum size: the app returns the notice before it builds any panel, so the scroll views are gone and
     /// come back mounted anew.
     pub(super) fn unmount_panels(&mut self) {
-        self.pane = None;
+        self.unmount_pane();
         self.list = None;
         self.stacked = None;
         self.restore = None;
@@ -647,8 +716,9 @@ impl State {
             *row = Row { persistent: row.persistent, ..Row::pending(&row.id) };
         }
 
-        for (text, version) in self.texts.iter_mut().zip(&mut self.versions) {
+        for ((text, version), block) in self.texts.iter_mut().zip(&mut self.versions).zip(&mut self.rendered) {
             text.clear();
+            *block = None;
             *version += 1;
         }
 
@@ -663,7 +733,7 @@ impl State {
         // `scrollTo` of the app's after them.
         if self.view != View::List {
             self.view = View::List;
-            self.pane = None;
+            self.unmount_pane();
             self.list = None;
             self.stacked = None;
         }
@@ -682,6 +752,10 @@ impl State {
         task.phase = Phase::Running;
         task.started = Some(now);
         task.elapsed_ms = 0;
+        self.shown_changed(row);
+        // Node derives the block again when the task fails again (it reads the files then): the one it had is gone.
+        self.rendered[row] = None;
+        self.watching[row] = false;
         self.done = false;
         self.end_ms = 0;
         self.quit = None;
@@ -698,8 +772,11 @@ impl State {
         row.phase = phase;
         row.duration_ms = None;
         row.started = None;
+        self.shown_changed(index);
 
         if phase == Phase::Failure {
+            self.note_failure(index);
+
             if let Some(first) = self.rows.iter().position(|row| row.phase == Phase::Failure) {
                 self.selected = first;
             }
@@ -892,7 +969,7 @@ impl State {
                 // Back to the split view: both panels are mounted anew, and the app puts the windows back where they were (the list's
                 // at the selected row when it was not scrolled).
                 self.view = View::Split;
-                self.pane = None;
+                self.unmount_pane();
                 self.list = None;
                 self.restore = Some(self.saved_output);
                 self.restore_list = Some(if self.saved_split_list > 0 {
@@ -921,7 +998,7 @@ impl State {
                     self.saved_output = self.pane.as_ref().map_or(0, |pane| pane.offset);
                     self.saved_split_list = self.list.as_ref().map_or(0, |pane| pane.offset);
                     self.view = View::Fullscreen;
-                    self.pane = None;
+                    self.unmount_pane();
                     self.list = None;
                 } else {
                     self.scroll_keys(seen, key);
@@ -932,7 +1009,7 @@ impl State {
 
             if name == Name::Escape {
                 self.view = View::List;
-                self.pane = None;
+                self.unmount_pane();
                 self.list = None;
                 self.restore_list = Some(self.saved_list);
 
@@ -963,7 +1040,7 @@ impl State {
             self.saved_output = 0;
             self.view = View::Split;
             self.focus = Focus::Output;
-            self.pane = None;
+            self.unmount_pane();
             self.list = None;
             self.restore = Some(0);
             self.restore_list = Some(self.selected.saturating_sub(2));

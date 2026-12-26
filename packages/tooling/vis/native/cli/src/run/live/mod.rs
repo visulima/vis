@@ -31,6 +31,7 @@
 
 mod draw;
 mod exec;
+mod failure_block;
 mod flex;
 mod nodewidth;
 mod outpanel;
@@ -597,10 +598,11 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
 
         let received = d.sched.receive(&mut d.state, &d.executor);
         let started = d.sched.schedule(&mut d.state, &d.executor, now);
+        let rendered = d.sched.render_failures(&mut d.state);
 
         d.sched.escalate(now);
 
-        if received || started {
+        if received || started || rendered {
             d.painter.redraw = true;
             d.state.app_render = true;
         }
@@ -698,6 +700,9 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
         children::terminate_all();
         std::process::exit(1);
     }
+
+    // The blocks that are still being made are not wanted: nothing is left of Node's entry when the view is gone.
+    sched.cancel_renders();
 
     // A task whose process has started since the last look must be asked to stop too.
     executor.drain();

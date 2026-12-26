@@ -73,7 +73,7 @@ struct Start {
 /// that something else has reused.
 static WAKE: AtomicI32 = AtomicI32::new(-1);
 
-fn wake() {
+pub(super) fn wake() {
     let fd = WAKE.load(Ordering::Acquire);
 
     if fd >= 0 {
@@ -84,7 +84,7 @@ fn wake() {
 
 /// Blocks the signals the view handles on the calling thread, so that a handler always runs on the thread that draws (the
 /// threads this one starts inherit the mask).
-fn block_view_signals() {
+pub(super) fn block_view_signals() {
     // SAFETY: a signal set filled and applied to this thread only.
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();

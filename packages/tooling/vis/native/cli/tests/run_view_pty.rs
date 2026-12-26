@@ -2735,6 +2735,24 @@ fn a_child_left_behind_by_a_server_that_ended_long_before_is_stopped_when_the_vi
 /// minding SIGTERM).
 const STUB: &str = r#"
 const fs = require("node:fs");
+if (process.argv[2] === "__render-failure") {
+    let input = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk) => { input += chunk; });
+    process.stdin.on("end", () => {
+        fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ args: process.argv.slice(2), pid: process.pid, input }) + "\n");
+        const mode = process.env.STUB_RENDER ?? "block";
+        const block = "BLOCK-OF-THE-FAILURE\n" + Array.from({ length: 40 }, (_, n) => `block line ${n}\n`).join("") + "--------\n";
+        if (mode === "block") process.stdout.write(block + input);
+        if (mode === "slow") setTimeout(() => process.stdout.write(block + input), 1500);
+        if (mode === "same") process.stdout.write(input);
+        if (mode === "cut") process.stdout.write(block + input.slice(0, 10));
+        if (mode === "fail") process.exit(3);
+        if (mode === "hang") { setInterval(() => {}, 1000); process.on("SIGTERM", () => {}); }
+        if (mode === "block" || mode === "same" || mode === "cut") process.exit(0);
+    });
+    return;
+}
 const line = JSON.stringify({
     args: process.argv.slice(2),
     cwd: process.cwd(),
@@ -2781,7 +2799,7 @@ fn stub_starts(workspace: &Workspace) -> Vec<serde_json::Value> {
     std::fs::read_to_string(stub_log(workspace))
         .unwrap_or_default()
         .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
+        .filter_map(|line| serde_json::from_str(line).ok())
         .collect()
 }
 
@@ -3005,6 +3023,233 @@ fn a_signal_while_the_entry_runs_stops_it_and_ends_the_process_by_that_signal_wi
         }
 
         assert!(!process_alive(pid), "{name}: the entry, which ignores SIGTERM, was killed and reaped");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The block Node's panel puts in front of a failed task's output (slice 8, `live/failure_block.rs`): made by Node's own function
+// in the CLI's internal entry, never waited for. The stub entry above answers `__render-failure` as its mode (`STUB_RENDER`) says.
+
+/// A task that fails with a JavaScript error: a header and frames.
+const FAILS_WITH_STACK: &str =
+    "echo docs: rendering; printf 'TypeError: boom\\n    at render (packages/docs/render.js:3:9)\\n' >&2; exit 1";
+
+fn render_starts(workspace: &Workspace) -> Vec<serde_json::Value> {
+    stub_starts(workspace).into_iter().filter(|start| start["args"][0] == "__render-failure").collect()
+}
+
+/// `render` is how the stub answers; the notices step stays quiet.
+fn rendering(workspace: &Workspace, render: &str) -> Setup {
+    let mut setup = with_stub(workspace, "quiet");
+
+    setup.env.push(("STUB_RENDER".to_owned(), render.to_owned()));
+
+    setup
+}
+
+fn failing(tag: &str) -> Option<Workspace> {
+    live_workspace(tag, [FAILS_WITH_STACK, "echo core: ok", "echo docs: ok"])
+}
+
+/// Opens the panel of the failed task (the selection is on it) and waits for the text.
+fn open_panel(then_wait: &str) -> Vec<Step> {
+    vec![Step::wait("Completed"), Step::send("\\r").then_wait(then_wait)]
+}
+
+#[test]
+fn the_panel_of_a_failed_task_shows_the_block_made_by_node_and_the_exit_summary_the_raw_output() {
+    let Some(workspace) = failing("block") else { return };
+    let mut steps = open_panel("BLOCK-OF-THE-FAILURE");
+
+    steps.push(Step::snapshot("panel"));
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&rendering(&workspace, "block"), steps) else { return };
+    let screen = run.snapshots["panel"]["screen"].as_str().unwrap();
+
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
+    assert_restored(&run);
+    // The block (forty rows in front of the output) from its first row.
+    assert!(screen.contains("BLOCK-OF-THE-FAILURE") && screen.contains("block line 0"), "{screen}");
+
+    // One start, for the task the panel shows, with the text of that task as its input.
+    let starts = render_starts(&workspace);
+
+    assert_eq!(starts.len(), 1, "{starts:?}");
+    assert!(starts[0]["input"].as_str().unwrap().contains("TypeError: boom"), "{starts:?}");
+
+    // The summary after the view prints the output, not the block.
+    let left = run.terminal.rfind("\x1b[?1049l").unwrap();
+
+    assert!(!run.terminal[left..].contains("BLOCK-OF-THE-FAILURE"), "{:?}", &run.terminal[left..]);
+    assert!(run.terminal[left..].contains("TypeError: boom"));
+}
+
+#[test]
+fn a_block_that_comes_after_the_panel_is_open_replaces_the_output_without_a_key_and_the_panel_starts_at_its_top() {
+    let Some(workspace) = failing("block-late") else { return };
+    let mut steps = open_panel("TypeError: boom");
+
+    steps.extend([Step::snapshot("raw"), Step::wait("BLOCK-OF-THE-FAILURE"), Step::snapshot("block")]);
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&rendering(&workspace, "slow"), steps) else { return };
+
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert!(!run.snapshots["raw"]["screen"].as_str().unwrap().contains("BLOCK-OF-THE-FAILURE"));
+    assert!(run.snapshots["block"]["screen"].as_str().unwrap().contains("BLOCK-OF-THE-FAILURE"));
+}
+
+#[test]
+fn a_block_that_comes_late_makes_the_panel_overflow_and_it_is_shown_from_its_top_as_a_panel_opened_on_it_would_be() {
+    // The output fits the panel, so the panel follows it; the block (forty rows) comes 1.5 s later and the panel shows it from its
+    // first row, not from the bottom of the new text.
+    let script = "echo docs: one; echo docs: two; printf 'TypeError: boom\\n    at render (a.js:1:1)\\n' >&2; exit 1";
+    let Some(workspace) = live_workspace("block-top", [script, "echo core: ok", "echo docs: ok"]) else { return };
+    let mut steps = open_panel("TypeError: boom");
+
+    steps.extend([Step::wait("BLOCK-OF-THE-FAILURE"), Step::sleep(0.3), Step::snapshot("block")]);
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&rendering(&workspace, "slow"), steps) else { return };
+    let screen = run.snapshots["block"]["screen"].as_str().unwrap();
+
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert!(screen.contains("BLOCK-OF-THE-FAILURE") && screen.contains("block line 0"), "{screen}");
+}
+
+#[test]
+fn a_panel_that_was_open_when_the_task_failed_takes_the_block_in_place_and_is_not_moved_to_its_top() {
+    // Node swaps the content of the scroll view that is mounted, and the scroll view's own rule decides where the window goes. A panel
+    // opened after the failure opens on the block, at its top (the tests above).
+    let script = "i=1; while [ $i -le 30 ]; do echo docs: line $i; i=$((i+1)); done; sleep 1.2; printf 'TypeError: boom\\n    at render (a.js:1:1)\\n' >&2; exit 1";
+    let Some(workspace) = live_workspace("block-watched", [script, "echo core: ok", "echo docs: ok"]) else { return };
+    let mut steps = vec![Step::wait("Running target"), Step::send("\\r").then_wait("docs: line 30")];
+
+    steps.extend([Step::wait("Completed"), Step::sleep(2.5), Step::snapshot("after")]);
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&rendering(&workspace, "slow"), steps) else { return };
+    let screen = run.snapshots["after"]["screen"].as_str().unwrap();
+
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert_eq!(render_starts(&workspace).len(), 1);
+    assert!(!screen.contains("BLOCK-OF-THE-FAILURE"), "the mounted panel is not mounted anew on the block: {screen}");
+}
+
+#[test]
+fn a_block_that_cannot_be_made_leaves_the_output_as_it_is_and_the_entry_is_not_asked_again() {
+    for render in ["fail", "same", "cut"] {
+        let Some(workspace) = failing(&format!("block-{render}")) else { return };
+        let mut steps = open_panel("TypeError: boom");
+
+        steps.extend([Step::sleep(1.0), Step::snapshot("panel")]);
+        steps.extend(quit_steps());
+
+        let Some(run) = view(&rendering(&workspace, render), steps) else { return };
+        let screen = run.snapshots["panel"]["screen"].as_str().unwrap();
+
+        assert_eq!(run.status, 1, "{render}: {:?}", run.terminal);
+        assert_restored(&run);
+        assert!(screen.contains("TypeError: boom") && !screen.contains("BLOCK-OF-THE-FAILURE"), "{render}: {screen}");
+        assert_eq!(render_starts(&workspace).len(), 1, "{render}: asked once");
+    }
+}
+
+#[test]
+fn an_output_with_no_javascript_error_and_a_task_nobody_looks_at_never_start_the_entry() {
+    // The selection goes to the first failure, which has no stack; the second failure has one and is not the task the panel
+    // would show, so nothing is asked for either.
+    let Some(workspace) = live_workspace(
+        "block-none",
+        [
+            "echo app: broke >&2; exit 1",
+            "printf 'TypeError: boom\\n    at render (a.js:1:1)\\n' >&2; exit 1",
+            "echo docs: ok",
+        ],
+    ) else {
+        return;
+    };
+    let mut steps = open_panel("app: broke");
+
+    steps.push(Step::sleep(0.5));
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&rendering(&workspace, "block"), steps) else { return };
+
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
+    assert!(render_starts(&workspace).is_empty(), "{:?}", render_starts(&workspace));
+}
+
+#[test]
+fn a_retry_shows_the_output_while_it_runs_and_the_block_again_when_it_fails() {
+    let Some(workspace) = live_workspace(
+        "block-retry",
+        ["echo $$ >> \"$INIT_CWD/.probe/pids\"; sleep 1; printf 'TypeError: boom\\n    at render (a.js:1:1)\\n' >&2; exit 1", "echo core: ok", "echo docs: ok"],
+    ) else {
+        return;
+    };
+    let mut steps = open_panel("BLOCK-OF-THE-FAILURE");
+
+    steps.extend([
+        Step::send("\\t"),
+        Step::send("\\x1b").then_wait("OUTPUT"),
+        Step::send("R").then_wait("Running target"),
+        Step::snapshot("retrying"),
+        Step::wait("Completed"),
+        Step::send("\\r").then_wait("BLOCK-OF-THE-FAILURE"),
+        Step::snapshot("again"),
+    ]);
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&rendering(&workspace, "block"), steps) else { return };
+
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert!(!run.snapshots["retrying"]["screen"].as_str().unwrap().contains("BLOCK-OF-THE-FAILURE"));
+    assert_eq!(
+        render_starts(&workspace).len(),
+        2,
+        "once for the task, once for the retry, whose output is the same: Node reads the files again"
+    );
+}
+
+#[test]
+fn leaving_the_view_while_the_entry_works_stops_it_and_the_view_does_not_wait_for_it() {
+    for (label, leave) in [
+        ("quit", vec![Step::send("q").then_wait("Exiting in"), Step::sleep(0.4), Step::send("q")]),
+        ("signal", vec![Step::signal("TERM")]),
+    ] {
+        let Some(workspace) = failing(&format!("block-hang-{label}")) else { return };
+        let mut steps = open_panel("TypeError: boom");
+
+        steps.extend([Step::sleep(0.8)]);
+        steps.extend(leave);
+
+        let began = std::time::Instant::now();
+        let Some(run) = view(&rendering(&workspace, "hang"), steps) else { return };
+
+        assert_restored(&run);
+        assert!(began.elapsed() < std::time::Duration::from_secs(9), "{label}: nothing waited for the entry");
+
+        let pids: Vec<i32> =
+            render_starts(&workspace).iter().map(|start| start["pid"].as_i64().unwrap() as i32).collect();
+
+        assert_eq!(pids.len(), 1, "{label}: the entry was started and hung: {:?}", stub_starts(&workspace));
+
+        for _ in 0..60 {
+            if !process_alive(pids[0]) {
+                break;
+            }
+
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+
+        assert!(!process_alive(pids[0]), "{label}: the entry, which ignores SIGTERM, is gone");
+        assert_eq!(survivors(&workspace, 3), Vec::<i32>::new());
     }
 }
 
