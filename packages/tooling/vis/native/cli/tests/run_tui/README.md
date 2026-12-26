@@ -46,6 +46,26 @@ A native binary also declines the runs that fill the cache before a scenario (`p
 run with `VIS_CLI_TEST` set, which sends a run off a terminal to Node), so `--pre-vis` names the command for those (Node's, which
 writes the entries the native run then hits); it defaults to `--vis`. `--verbose` prints the screen of a step whose `wait` did not match (a MISS, so a scenario that drifted is loud).
 
+## Notices after a run (`--notices`)
+
+Every capture was made with `VIS_CLI_TEST` set, which silences the four notices Node prints after a command (an upgrade notice, a tip,
+the sponsor line, an MCP promo; the native binary hands that step to Node's internal entry, `docs/run-tui-rebuild.md`, slice 8). A person does
+not have the variable, so `replay` and `capture` take `--notices`:
+
+- `off` (default): as before.
+- `quiet`: no `VIS_CLI_TEST`; `$HOME/.vis/state` is seeded so that nothing is due (tips in a cooldown that ends in the year 2096, the sponsor
+  line, the promo and the upgrade check shown a moment ago). The native binary then decides from those files that Node would print nothing and
+  starts no Node; Node prints nothing either. This is the replay that holds the gate lifted.
+- `all`: no `VIS_CLI_TEST`; the upgrade notice (a cache that names 99.0.0, queried a moment ago, so the network is never asked), the sponsor line
+  and the MCP promo (a `~/.claude` that has no vis-mcp entry) are all due, the tip is still in its cooldown (it is random). Node prints three
+  notices after the summary and so must the binary: name `VIS_FALLBACK_ENTRY=<dist/bin.js>` in the `env` wrapper so that it can start the entry.
+
+The runs that fill the cache before a scenario keep `VIS_CLI_TEST` in every mode (they are not on a terminal and print no notice).
+
+`Session.reap()` never blocks: a process that has closed its terminal does not leave the kernel until what it wrote has been read from the
+master (macOS holds a closing tty until its output queue is drained, for any program, Node too), so a blocking `waitpid` with nobody reading
+waits for ever. The master is read while the child is waited for, up to 20 s.
+
 ## How it works
 
 - Python's stdlib `pty` forks the command in a fresh pseudo-terminal of the scenario's size (`TIOCSWINSZ` for a resize

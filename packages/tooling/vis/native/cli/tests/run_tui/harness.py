@@ -356,23 +356,51 @@ class Session:
         if not data:
             self.reap()
             return False
+        self._absorb(data)
+        return True
+
+    def _absorb(self, data: bytes) -> None:
+        """What the child wrote: kept raw, fed to the emulator, and answered where the emulator has an answer."""
         now = time.monotonic() - self.started
         self.raw_sink.append((round(now, 3), data))
         self.step_bytes += data
         self.last_output = time.monotonic()
         reply = self.emulator.feed(data)
         if reply:
-            os.write(self.fd, reply)
-        return True
+            # A child that has stopped reading its input (it is leaving) must not hold the harness in a write that never
+            # ends: an answer it will not read is dropped.
+            _, writable, _ = select.select([], [self.fd], [], 0)
+            if writable:
+                os.write(self.fd, reply)
 
-    def reap(self) -> None:
+    def reap(self, patience: float = 20.0) -> None:
+        """Collect the child. A process that has closed its terminal does not leave the kernel until what it wrote has been
+        read from the master (macOS holds a closing tty until its output queue is drained, for any program), so a blocking
+        `waitpid` here, with nobody reading, never returns: the child is waited for without blocking, and the master is read
+        meanwhile (what it still holds belongs to the capture). `patience` bounds the wait; a child that is still there then
+        is reported and left (it goes when the master is closed)."""
         if not self.alive:
             return
         self.alive = False
-        try:
-            _, status = os.waitpid(self.pid, 0)
-        except ChildProcessError:
-            return
+        deadline = time.monotonic() + patience
+        while True:
+            try:
+                done, status = os.waitpid(self.pid, os.WNOHANG)
+            except ChildProcessError:
+                return
+            if done:
+                break
+            if time.monotonic() >= deadline:
+                print(f"harness: process {self.pid} did not leave the exiting state within {patience:.0f} s; leaving it", file=sys.stderr)
+                return
+            ready, _, _ = select.select([self.fd], [], [], 0.05)
+            if ready:
+                try:
+                    data = os.read(self.fd, 65536)
+                except OSError:
+                    data = b""
+                if data:
+                    self._absorb(data)
         if os.WIFEXITED(status):
             self.exit_status = os.WEXITSTATUS(status)
         elif os.WIFSIGNALED(status):
@@ -396,7 +424,7 @@ class Session:
     def signal(self, name: str) -> None:
         try:
             os.killpg(self.pid, getattr(signal, "SIG" + name))
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
 
     def screen_text(self) -> str:
@@ -440,7 +468,7 @@ class Session:
         if self.alive:
             try:
                 os.killpg(self.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):  # a group whose leader is already on its way out is refused
                 pass
             self.reap()
         try:
@@ -470,7 +498,36 @@ def parse_size(size: str) -> tuple[int, int]:
     return int(cols), int(rows)
 
 
-def child_env(home: Path, extra: dict[str, str]) -> dict[str, str]:
+# What follows a run on a terminal (`--notices`): Node prints an upgrade notice, a tip, the sponsor line and an MCP promo after
+# the exit summary, and the native binary hands that step to Node (slice 8). `off` (the default, and what every capture was made
+# with) sets `VIS_CLI_TEST`, which silences all four in both. `quiet` leaves the variable out and seeds the state those notices are
+# rate-limited by so that none is due (the notices are random, or need the network, otherwise); `all` seeds it so that the
+# upgrade notice, the sponsor line and the MCP promo are all due (a tip is random: it stays in its cooldown).
+NOTICES = "off"
+NOTICE_MODES = ("off", "quiet", "all")
+# Far enough ahead that no clock of a test host reaches it.
+LAST_GLOBAL_TIP = 4_000_000_000_000
+
+
+def seed_notices(home: Path, mode: str) -> None:
+    if mode == "off":
+        return
+    state = home / ".vis" / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    now = int(time.time() * 1000)
+    (state / "tips.json").write_text(json.dumps({"lastGlobal": LAST_GLOBAL_TIP, "perTip": {}}))
+    if mode == "quiet":
+        (state / "sponsor.json").write_text(json.dumps({"lastShown": now}))
+        (state / "mcp-promote.json").write_text(json.dumps({"lastShown": now}))
+        (state / "upgrade-check.json").write_text(json.dumps({"lastNoticeAt": now, "lastQueryAt": now, "latestVersion": "0.0.0"}))
+    else:
+        # An AI CLI that is installed and has no vis-mcp entry, a cache that names a newer version (queried a moment ago, so
+        # nothing asks the registry), and no record of the sponsor line.
+        (home / ".claude").mkdir(exist_ok=True)
+        (state / "upgrade-check.json").write_text(json.dumps({"lastNoticeAt": 0, "lastQueryAt": now, "latestVersion": "99.0.0"}))
+
+
+def child_env(home: Path, extra: dict[str, str], notices: str = "off") -> dict[str, str]:
     keep = {key: os.environ[key] for key in ("PATH", "TMPDIR") if key in os.environ}
     env = {
         **keep,
@@ -483,13 +540,11 @@ def child_env(home: Path, extra: dict[str, str]) -> dict[str, str]:
         "LC_ALL": "en_US.UTF-8",
         "TERM": "xterm-256color",
         "COLORTERM": "truecolor",
-        # No tip, sponsor, MCP or upgrade notice: those are random or need the network (see README.md).
-        "VIS_CLI_TEST": "1",
-        "VIS_NO_UPDATE_CHECK": "1",
-        "VIS_NO_SPONSOR": "1",
-        "VIS_NO_MCP_PROMOTE": "1",
         "npm_config_update_notifier": "false",
     }
+    if notices == "off":
+        # No tip, sponsor, MCP or upgrade notice: those are random or need the network (see README.md).
+        env.update(VIS_CLI_TEST="1", VIS_NO_UPDATE_CHECK="1", VIS_NO_SPONSOR="1", VIS_NO_MCP_PROMOTE="1")
     env.update(extra)
     return env
 
@@ -621,14 +676,17 @@ def run_scenario(scenario: dict, size: str, vis: list[str], pre_vis: list[str] |
         home = root / "home"
         home.mkdir()
         workspace = prepare_workspace(root, scenario)
-        env = child_env(home, scenario.get("env", {}))
-        run_pre(pre_vis or vis, workspace, env, scenario.get("pre", []))
+        env = child_env(home, scenario.get("env", {}), NOTICES)
+        seed_notices(home, NOTICES)
+        # The runs that fill the cache are not on a terminal and print no notice; they keep the variable that says so.
+        run_pre(pre_vis or vis, workspace, child_env(home, scenario.get("env", {})), scenario.get("pre", []))
         for gate in scenario.get("initial_gates", []):
             (workspace / ".gates" / gate).write_text("")
         raw: list = []
         session = Session([*vis, *scenario["argv"]], workspace, env, cols, rows, raw)
         # A step can run `vis` outside the terminal (`pre`, as before the scenario: it fills the cache) while the view is open.
-        session.pre_runner = lambda entries: run_pre(pre_vis or vis, workspace, env, entries)
+        pre_env = child_env(home, scenario.get("env", {}))
+        session.pre_runner = lambda entries: run_pre(pre_vis or vis, workspace, pre_env, entries)
         tracker = FileTracker(workspace) if scenario.get("track_files") else None
         steps = []
         left = None
@@ -821,6 +879,8 @@ def cmd_list(_: argparse.Namespace) -> None:
 
 
 def cmd_capture(args: argparse.Namespace) -> int:
+    global NOTICES
+    NOTICES = args.notices
     out = Path(args.out) if args.out else CAPTURES
     vis = absolute_command(args.vis or DEFAULT_VIS)
     pre_vis = absolute_command(args.pre_vis) if args.pre_vis else None
@@ -1015,6 +1075,13 @@ def main() -> int:
             nargs="+",
             help="command for the runs that fill the cache before the scripted one (default: --vis). A native binary under "
             "`VIS_PARITY_DECLINE` declines those runs (`VIS_CLI_TEST` is set), so name Node's command here",
+        )
+        p.add_argument(
+            "--notices",
+            choices=NOTICE_MODES,
+            default="off",
+            help="what follows the run on a terminal: off (VIS_CLI_TEST set, as every capture was made), quiet (no VIS_CLI_TEST, "
+            "state seeded so that no notice is due) or all (no VIS_CLI_TEST, upgrade notice, sponsor line and MCP promo due)",
         )
         p.add_argument("--out", required=name == "replay", help="where to write (default for capture: captures/)")
         p.set_defaults(func=cmd_capture)
