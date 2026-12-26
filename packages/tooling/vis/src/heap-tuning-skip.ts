@@ -5,7 +5,7 @@
 // 290 ms for `--version` in the cold-start profile under `__bench__/cli`). The bigger heap only
 // matters to commands that hold a large in-process structure, such as an SBOM or an audit (`run` is
 // the exception below). Deny-list, so any unlisted or new command defaults to tuned.
-const HEAP_TUNING_SKIP = new Set(["", "--help", "--version", "-h", "-v", "__emit-config", "__post-command", "completion", "dlx", "exec", "fmt", "x"]);
+const HEAP_TUNING_SKIP = new Set(["", "--help", "--version", "-h", "-v", "__emit-config", "__post-command", "__render-failure", "completion", "dlx", "exec", "fmt", "x"]);
 
 // The `vis release` subcommands that only read manifests, change files and the release config and
 // print a plan: they hold the manifests of the workspace and one plan (about 150 MiB resident on a

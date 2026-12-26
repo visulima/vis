@@ -76,6 +76,31 @@ void (async () => {
         }
     }
 
+    // What the native CLI starts to show a failed task's output as the Node view does (the source-mapped block): the text
+    // comes in on standard input and goes out on standard output. Lean on purpose, and ended at once whatever is pending.
+    if (firstArgument === "__render-failure") {
+        // The binary stops this process at its own limit; this bounds it when the binary is gone before that.
+        setTimeout(() => {
+            // eslint-disable-next-line unicorn/no-process-exit -- the step is over whatever is still pending
+            process.exit(0);
+        }, 15_000).unref();
+
+        // The text goes through a pipe, where the colour library would find none; the view the block is for is a terminal
+        // that draws colour (a run with NO_COLOR is not answered by the binary).
+        if (!process.env["NO_COLOR"]) {
+            process.env["FORCE_COLOR"] = "3";
+        }
+
+        try {
+            const { runRenderFailureEntry } = await import("./render-failure-entry");
+
+            await runRenderFailureEntry();
+        } finally {
+            // eslint-disable-next-line unicorn/no-process-exit -- the entry ends here whatever is still pending
+            process.exit(0);
+        }
+    }
+
     // Config emitter for the native CLI: evaluates a vis.config and writes it as JSON.
     if (firstArgument === "__emit-config") {
         const { runEmitConfig } = await import("./config/emit");
