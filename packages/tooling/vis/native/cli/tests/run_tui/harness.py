@@ -575,6 +575,10 @@ def prepare_workspace(root: Path, scenario: dict) -> Path:
             manifest.write_text(json.dumps(data, indent=4) + "\n")
     for project, overlay in scenario.get("overlays", {}).items():  # a project's own targets (`project.json`): services and what depends on them
         (workspace / "packages" / project / "project.json").write_text(json.dumps({"name": project, **overlay}, indent=4) + "\n")
+    for relative, text in scenario.get("files", {}).items():  # extra files of the workspace (a failure's source file and its source map)
+        target = workspace / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
     if "static_config" in scenario:  # a literal config, which the native `run` can read as data (the default one is computed)
         (workspace / "vis.config.mjs").write_text(scenario["static_config"])
     plans = json.loads((workspace / "tasks" / "plans.json").read_text())

@@ -1782,3 +1782,108 @@ write(
     sizes=["120x40"],
     **{**SERVICE, "plans": CRASHING_DB},
 )
+
+
+# ---------------------------------------------------------------------------------------------------------------- failure block
+
+BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+
+def vlq(value):
+    value = (-value << 1) | 1 if value < 0 else value << 1
+    out = ""
+    while True:
+        digit = value & 31
+        value >>= 5
+        out += BASE64[digit | (32 if value else 0)]
+        if not value:
+            return out
+
+
+def source_map(generated, source, text, shift):
+    """A map in which every line of `generated` points `shift` lines further down `source`, at its first column. The
+    source is an absolute `file:` URL (the form the map library hands the renderer back whatever the map says), at a place
+    that does not exist: the text is embedded, and the location line the block prints names no directory of this machine."""
+    lines = text.count("\n")
+    mappings = []
+    previous = 0
+    for line in range(lines):
+        target = line + shift
+        mappings.append(vlq(0) + vlq(0) + vlq(target - previous) + vlq(0))
+        previous = target
+    return json.dumps({"version": 3, "file": generated, "sources": [source], "sourcesContent": [text], "names": [], "mappings": ";".join(mappings)})
+
+
+def numbered(prefix, count):
+    return "".join(f"{prefix} line {number}\n" for number in range(1, count + 1))
+
+
+RENDER_JS = numbered("// docs/render.js", 24)
+COMPILE_TS = numbered("// core/compile.ts", 30).replace("line 9\n", "line 9: throw new Error(`unexpected token`);\n")
+COMPILE_JS = numbered("// core/compile.js", 24) + "//# sourceMappingURL=compile.js.map\n"
+
+FAILURES = {
+    **GATED,
+    # A JavaScript error whose first frame is a workspace file with no source map: a code frame of the emitted file.
+    "docs:build": [
+        {"out": "docs: rendering 3 pages"},
+        {"err": "TypeError: Cannot read properties of undefined (reading 'title')"},
+        {"err": "    at render (packages/docs/src/render.js:12:9)"},
+        {"err": "    at build (packages/docs/src/render.js:20:3)"},
+        {"err": "    at Object.<anonymous> (node:internal/main/run_main_module:36:49)"},
+        {"wait": "docs"},
+        {"exit": 1},
+    ],
+    # The same, but the emitted file has a source map: the frame is resolved to the TypeScript source.
+    "core:build": [
+        {"out": "core: compiling 12 files"},
+        {"err": "Error: unexpected token"},
+        {"err": "    at compile (packages/core/dist/compile.js:6:11)"},
+        {"err": "    at main (packages/core/dist/compile.js:22:5)"},
+        {"wait": "core"},
+        {"exit": 1},
+    ],
+    # A header and frames that resolve to nothing on disk: the block has only the header and the stack.
+    "app:build": [
+        {"out": "app: bundling"},
+        {"err": "RangeError: Maximum call stack size exceeded"},
+        {"err": "    at recurse (/nowhere/app/src/recurse.js:3:3)"},
+        {"err": "    at recurse (/nowhere/app/src/recurse.js:3:3)"},
+        {"wait": "app"},
+        {"exit": 1},
+    ],
+    # No JavaScript error: shown as it is.
+    "utils:build": [{"out": "utils: compiling 4 files"}, {"err": "utils: error: nothing to see here"}, {"wait": "utils"}, {"exit": 1}],
+}
+
+write(
+    "failure-block-native",
+    "Failed tasks whose output holds a JavaScript error with `at` frames: Node puts a source-mapped block (`failure-render.ts`: `✖ Name: message`, the location, a code frame, the stack, a rule) in front of the output in the panel, for a frame that is a workspace file (the emitted file, or its source through a source map) and for one that is not, and shows an output with no such error as it is. The panel is opened, fullscreen, on each failure, a retry shows the raw output while it runs and the block again when it fails, a rerun does the same, and the exit summary prints the raw output.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "failed", "release": ["core", "utils", "docs", "app"], "wait": "Completed", "quiet": 0.8},
+        {"name": "open-first", "send": "<Enter>", "wait": "full screen", "quiet": 0.8},
+        {"name": "fullscreen", "send": "<Enter>", "wait": "BACK", "quiet": 0.8},
+        {"name": "back-to-list", "send": "<Esc><Tab><Esc>", "wait": "OUTPUT"},
+        {"name": "next-failure", "send": "j<Enter>", "wait": "full screen", "quiet": 0.8},
+        {"name": "next-fullscreen", "send": "<Enter>", "wait": "BACK", "quiet": 0.8},
+        {"name": "back-again", "send": "<Esc><Tab><Esc>", "wait": "OUTPUT"},
+        {"name": "third-failure", "send": "j<Enter>", "wait": "full screen", "quiet": 0.8},
+        {"name": "fourth-failure", "send": "<Tab>j<Enter>", "quiet": 0.8},
+        {"name": "retry-held", "close": ["docs", "core", "utils", "app"], "send": "R", "wait": "Running target", "quiet": 0.6},
+        {"name": "retry-fails-again", "release": ["docs", "core", "utils", "app"], "wait": "Completed", "quiet": 0.8},
+        {"name": "rerun-held", "close": ["core", "utils", "docs", "app"], "send": "r", "wait": "Running target", "quiet": 0.6},
+        {"name": "rerun-fails-again", "release": ["core", "utils", "docs", "app"], "wait": "Completed", "quiet": 0.8},
+        *QUIT,
+    ],
+    plans=FAILURES,
+    files={
+        "packages/docs/src/render.js": RENDER_JS,
+        "packages/core/dist/compile.js": COMPILE_JS,
+        "packages/core/dist/compile.js.map": source_map("compile.js", "file:///src/core/compile.ts", COMPILE_TS, 3),
+        "packages/core/src/compile.ts": COMPILE_TS,
+    },
+    static_config=STATIC,
+    sizes=["120x40"],
+    **NATIVE,
+)

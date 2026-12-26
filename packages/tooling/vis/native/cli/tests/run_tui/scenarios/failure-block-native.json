@@ -1,0 +1,218 @@
+{
+    "name": "failure-block-native",
+    "description": "Failed tasks whose output holds a JavaScript error with `at` frames: Node puts a source-mapped block (`failure-render.ts`: `✖ Name: message`, the location, a code frame, the stack, a rule) in front of the output in the panel, for a frame that is a workspace file (the emitted file, or its source through a source map) and for one that is not, and shows an output with no such error as it is. The panel is opened, fullscreen, on each failure, a retry shows the raw output while it runs and the block again when it fails, a rerun does the same, and the exit summary prints the raw output.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "err": "Error: unexpected token"
+            },
+            {
+                "err": "    at compile (packages/core/dist/compile.js:6:11)"
+            },
+            {
+                "err": "    at main (packages/core/dist/compile.js:22:5)"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "exit": 1
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "err": "utils: error: nothing to see here"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "exit": 1
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "err": "TypeError: Cannot read properties of undefined (reading 'title')"
+            },
+            {
+                "err": "    at render (packages/docs/src/render.js:12:9)"
+            },
+            {
+                "err": "    at build (packages/docs/src/render.js:20:3)"
+            },
+            {
+                "err": "    at Object.<anonymous> (node:internal/main/run_main_module:36:49)"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "exit": 1
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "err": "RangeError: Maximum call stack size exceeded"
+            },
+            {
+                "err": "    at recurse (/nowhere/app/src/recurse.js:3:3)"
+            },
+            {
+                "err": "    at recurse (/nowhere/app/src/recurse.js:3:3)"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "exit": 1
+            }
+        ]
+    },
+    "files": {
+        "packages/docs/src/render.js": "// docs/render.js line 1\n// docs/render.js line 2\n// docs/render.js line 3\n// docs/render.js line 4\n// docs/render.js line 5\n// docs/render.js line 6\n// docs/render.js line 7\n// docs/render.js line 8\n// docs/render.js line 9\n// docs/render.js line 10\n// docs/render.js line 11\n// docs/render.js line 12\n// docs/render.js line 13\n// docs/render.js line 14\n// docs/render.js line 15\n// docs/render.js line 16\n// docs/render.js line 17\n// docs/render.js line 18\n// docs/render.js line 19\n// docs/render.js line 20\n// docs/render.js line 21\n// docs/render.js line 22\n// docs/render.js line 23\n// docs/render.js line 24\n",
+        "packages/core/dist/compile.js": "// core/compile.js line 1\n// core/compile.js line 2\n// core/compile.js line 3\n// core/compile.js line 4\n// core/compile.js line 5\n// core/compile.js line 6\n// core/compile.js line 7\n// core/compile.js line 8\n// core/compile.js line 9\n// core/compile.js line 10\n// core/compile.js line 11\n// core/compile.js line 12\n// core/compile.js line 13\n// core/compile.js line 14\n// core/compile.js line 15\n// core/compile.js line 16\n// core/compile.js line 17\n// core/compile.js line 18\n// core/compile.js line 19\n// core/compile.js line 20\n// core/compile.js line 21\n// core/compile.js line 22\n// core/compile.js line 23\n// core/compile.js line 24\n//# sourceMappingURL=compile.js.map\n",
+        "packages/core/dist/compile.js.map": "{\"version\": 3, \"file\": \"compile.js\", \"sources\": [\"file:///src/core/compile.ts\"], \"sourcesContent\": [\"// core/compile.ts line 1\\n// core/compile.ts line 2\\n// core/compile.ts line 3\\n// core/compile.ts line 4\\n// core/compile.ts line 5\\n// core/compile.ts line 6\\n// core/compile.ts line 7\\n// core/compile.ts line 8\\n// core/compile.ts line 9: throw new Error(`unexpected token`);\\n// core/compile.ts line 10\\n// core/compile.ts line 11\\n// core/compile.ts line 12\\n// core/compile.ts line 13\\n// core/compile.ts line 14\\n// core/compile.ts line 15\\n// core/compile.ts line 16\\n// core/compile.ts line 17\\n// core/compile.ts line 18\\n// core/compile.ts line 19\\n// core/compile.ts line 20\\n// core/compile.ts line 21\\n// core/compile.ts line 22\\n// core/compile.ts line 23\\n// core/compile.ts line 24\\n// core/compile.ts line 25\\n// core/compile.ts line 26\\n// core/compile.ts line 27\\n// core/compile.ts line 28\\n// core/compile.ts line 29\\n// core/compile.ts line 30\\n\"], \"names\": [], \"mappings\": \"AAGA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA;AACA\"}",
+        "packages/core/src/compile.ts": "// core/compile.ts line 1\n// core/compile.ts line 2\n// core/compile.ts line 3\n// core/compile.ts line 4\n// core/compile.ts line 5\n// core/compile.ts line 6\n// core/compile.ts line 7\n// core/compile.ts line 8\n// core/compile.ts line 9: throw new Error(`unexpected token`);\n// core/compile.ts line 10\n// core/compile.ts line 11\n// core/compile.ts line 12\n// core/compile.ts line 13\n// core/compile.ts line 14\n// core/compile.ts line 15\n// core/compile.ts line 16\n// core/compile.ts line 17\n// core/compile.ts line 18\n// core/compile.ts line 19\n// core/compile.ts line 20\n// core/compile.ts line 21\n// core/compile.ts line 22\n// core/compile.ts line 23\n// core/compile.ts line 24\n// core/compile.ts line 25\n// core/compile.ts line 26\n// core/compile.ts line 27\n// core/compile.ts line 28\n// core/compile.ts line 29\n// core/compile.ts line 30\n"
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "sizes": [
+        "120x40"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "failed",
+            "release": [
+                "core",
+                "utils",
+                "docs",
+                "app"
+            ],
+            "wait": "Completed",
+            "quiet": 0.8
+        },
+        {
+            "name": "open-first",
+            "send": "<Enter>",
+            "wait": "full screen",
+            "quiet": 0.8
+        },
+        {
+            "name": "fullscreen",
+            "send": "<Enter>",
+            "wait": "BACK",
+            "quiet": 0.8
+        },
+        {
+            "name": "back-to-list",
+            "send": "<Esc><Tab><Esc>",
+            "wait": "OUTPUT"
+        },
+        {
+            "name": "next-failure",
+            "send": "j<Enter>",
+            "wait": "full screen",
+            "quiet": 0.8
+        },
+        {
+            "name": "next-fullscreen",
+            "send": "<Enter>",
+            "wait": "BACK",
+            "quiet": 0.8
+        },
+        {
+            "name": "back-again",
+            "send": "<Esc><Tab><Esc>",
+            "wait": "OUTPUT"
+        },
+        {
+            "name": "third-failure",
+            "send": "j<Enter>",
+            "wait": "full screen",
+            "quiet": 0.8
+        },
+        {
+            "name": "fourth-failure",
+            "send": "<Tab>j<Enter>",
+            "quiet": 0.8
+        },
+        {
+            "name": "retry-held",
+            "close": [
+                "docs",
+                "core",
+                "utils",
+                "app"
+            ],
+            "send": "R",
+            "wait": "Running target",
+            "quiet": 0.6
+        },
+        {
+            "name": "retry-fails-again",
+            "release": [
+                "docs",
+                "core",
+                "utils",
+                "app"
+            ],
+            "wait": "Completed",
+            "quiet": 0.8
+        },
+        {
+            "name": "rerun-held",
+            "close": [
+                "core",
+                "utils",
+                "docs",
+                "app"
+            ],
+            "send": "r",
+            "wait": "Running target",
+            "quiet": 0.6
+        },
+        {
+            "name": "rerun-fails-again",
+            "release": [
+                "core",
+                "utils",
+                "docs",
+                "app"
+            ],
+            "wait": "Completed",
+            "quiet": 0.8
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}
