@@ -2725,3 +2725,285 @@ fn a_child_left_behind_by_a_server_that_ended_long_before_is_stopped_when_the_vi
     assert_eq!(written_pids(&workspace), 6);
     assert_eq!(survivors(&workspace, 10), Vec::<i32>::new(), "the child of a server that ended is swept too");
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The step after a terminal run (slice 8): what Node prints after a command, started by the binary as the Node CLI's
+// internal entry once the view is closed and the summary printed (`src/run/post_command.rs`). The entry here is a stub
+// that records how it was started and then does what its mode says; the real one is held to Node's by `__tests__/`.
+
+/// What the stub entry does after it has written its line to the log: print a notice, fail, or never end (with or without
+/// minding SIGTERM).
+const STUB: &str = r#"
+const fs = require("node:fs");
+const line = JSON.stringify({
+    args: process.argv.slice(2),
+    cwd: process.cwd(),
+    pid: process.pid,
+    stderrIsTerminal: Boolean(process.stderr.isTTY),
+    stdinIsTerminal: Boolean(process.stdin.isTTY),
+    path: process.env.PATH !== undefined,
+});
+fs.appendFileSync(process.env.STUB_LOG, line + "\n");
+const mode = process.env.STUB_MODE ?? "print";
+if (mode === "print") process.stderr.write("STUB-NOTICE\n");
+if (mode === "fail") { process.stderr.write("STUB-FAILED\n"); process.exit(3); }
+if (mode === "hang" || mode === "deaf") {
+    if (mode === "deaf") process.on("SIGTERM", () => {});
+    process.stderr.write("STUB-HANGING\n");
+    setInterval(() => {}, 1000);
+}
+"#;
+
+/// A run of the cached fixture whose terminal end starts the stub entry in `mode`, with the state the notices are
+/// rate-limited by empty (so Node would have something to say and the binary starts the entry).
+fn with_stub(workspace: &Workspace, mode: &str) -> Setup {
+    let entry = workspace.base.join("stub-entry.js");
+
+    write(&entry, STUB);
+
+    let mut setup = setup(workspace);
+
+    setup.env.extend([
+        ("VIS_FALLBACK_ENTRY".to_owned(), entry.to_string_lossy().into_owned()),
+        ("STUB_LOG".to_owned(), stub_log(workspace).to_string_lossy().into_owned()),
+        ("STUB_MODE".to_owned(), mode.to_owned()),
+    ]);
+
+    setup
+}
+
+fn stub_log(workspace: &Workspace) -> PathBuf {
+    workspace.base.join("stub.log")
+}
+
+/// What the stub wrote down, one object per start.
+fn stub_starts(workspace: &Workspace) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(stub_log(workspace))
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The state files of a person who was shown every notice a moment ago, with `lastGlobal` etc. at `shown`
+/// (milliseconds since the epoch) and the upgrade cache naming the version in use.
+fn write_state(workspace: &Workspace, shown: u64) {
+    let state = workspace.home.join(".vis/state");
+
+    write(&state.join("tips.json"), &format!("{{\"lastGlobal\":{shown},\"perTip\":{{}}}}"));
+    write(&state.join("sponsor.json"), &format!("{{\"lastShown\":{shown}}}"));
+    write(&state.join("mcp-promote.json"), &format!("{{\"lastShown\":{shown}}}"));
+    write(
+        &state.join("upgrade-check.json"),
+        &format!("{{\"lastNoticeAt\":{shown},\"lastQueryAt\":{shown},\"latestVersion\":\"0.0.0-test\"}}"),
+    );
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+}
+
+#[test]
+fn the_entry_is_started_once_the_view_is_closed_and_the_summary_printed_with_the_status_of_the_run() {
+    let Some(workspace) = workspace("post-ok", true) else { return };
+    let mut steps = vec![Step::wait("Completed")];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&with_stub(&workspace, "print"), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+
+    let starts = stub_starts(&workspace);
+
+    assert_eq!(starts.len(), 1, "{starts:?}");
+    assert_eq!(starts[0]["args"], serde_json::json!(["__post-command", "0", "run", "build"]));
+    assert_eq!(starts[0]["stderrIsTerminal"], true, "the notices are for the terminal");
+    assert_eq!(starts[0]["stdinIsTerminal"], false, "the entry reads nothing");
+    assert_eq!(
+        std::fs::canonicalize(starts[0]["cwd"].as_str().unwrap()).unwrap(),
+        std::fs::canonicalize(&workspace.root).unwrap()
+    );
+
+    // Last: after the screen is left, the cursor shown and the exit summary printed.
+    let left = run.terminal.rfind("\x1b[?1049l").unwrap();
+    let summary = run.terminal.find("Successfully ran").unwrap();
+    let notice = run.terminal.find("STUB-NOTICE").expect("the notice is on the terminal");
+
+    assert!(left < summary && summary < notice, "{:?}", run.terminal);
+    assert!(run.terminal.trim_end().ends_with("STUB-NOTICE"), "nothing follows the notice: {:?}", run.terminal);
+}
+
+#[test]
+fn a_run_that_fails_hands_the_entry_its_status_and_keeps_it_whatever_the_entry_does() {
+    for mode in ["print", "fail", "hang"] {
+        let Some(workspace) =
+            live_workspace(&format!("post-failed-{mode}"), ["exit 3", "echo core: ok", "echo docs: ok"])
+        else {
+            return;
+        };
+        let began = std::time::Instant::now();
+        let steps = vec![
+            Step::wait("Running target build"),
+            Step::wait("docs"),
+            Step::sleep(1.0),
+            Step::send("q"),
+            Step::sleep(0.4),
+            Step::send("q"),
+        ];
+        let Some(run) = view(&with_stub(&workspace, mode), steps) else { return };
+
+        assert_eq!(run.status, 1, "{mode}: the status is the run's: {:?}", run.terminal);
+        assert_restored(&run);
+
+        let starts = stub_starts(&workspace);
+
+        assert_eq!(starts.len(), 1, "{mode}: {starts:?}");
+        assert_eq!(starts[0]["args"], serde_json::json!(["__post-command", "1", "run", "build"]), "{mode}");
+
+        if mode == "hang" {
+            let pid = starts[0]["pid"].as_i64().unwrap() as i32;
+
+            assert!(began.elapsed() < std::time::Duration::from_secs(30));
+            assert!(run.terminal.contains("STUB-HANGING"));
+            assert!(!process_alive(pid), "the entry was stopped at its limit and reaped");
+        }
+    }
+}
+
+#[test]
+fn a_run_with_no_entry_to_start_ends_as_it_did_before() {
+    let Some(workspace) = workspace("post-noentry", true) else { return };
+    let mut setup = with_stub(&workspace, "print");
+
+    setup.env.retain(|(key, _)| key != "VIS_FALLBACK_ENTRY");
+
+    let mut steps = vec![Step::wait("Completed")];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup, steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert!(run.terminal.contains("Successfully ran"));
+}
+
+#[test]
+fn nothing_is_started_when_every_notice_is_ruled_out_by_the_state_files_the_environment_or_the_status() {
+    // Shown a moment ago: Node prints nothing after a run that succeeded or failed, so the binary starts nothing.
+    for (label, ending) in [("succeeded", "echo app: ok"), ("failed", "exit 3")] {
+        let Some(workspace) =
+            live_workspace(&format!("post-quiet-{label}"), [ending, "echo core: ok", "echo docs: ok"])
+        else {
+            return;
+        };
+
+        write_state(&workspace, now_ms());
+
+        let steps = vec![
+            Step::wait("Running target build"),
+            Step::wait("docs"),
+            Step::sleep(1.0),
+            Step::send("q"),
+            Step::sleep(0.4),
+            Step::send("q"),
+        ];
+        let Some(run) = view(&with_stub(&workspace, "print"), steps) else { return };
+
+        assert_eq!(run.status, i32::from(label == "failed"), "{label}: {:?}", run.terminal);
+        assert!(stub_starts(&workspace).is_empty(), "{label}: {:?}", stub_starts(&workspace));
+        assert!(!run.terminal.contains("STUB"), "{label}");
+    }
+
+    // A failed run needs no tip, sponsor line or promo: only the upgrade notice can still be due, and a person who
+    // switched the check off has none.
+    let Some(workspace) = live_workspace("post-quiet-env", ["exit 3", "echo core: ok", "echo docs: ok"]) else {
+        return;
+    };
+    let mut setup = with_stub(&workspace, "print");
+
+    setup.env.push(("VIS_NO_UPDATE_CHECK".to_owned(), "1".to_owned()));
+
+    let steps = vec![
+        Step::wait("Running target build"),
+        Step::wait("docs"),
+        Step::sleep(1.0),
+        Step::send("q"),
+        Step::sleep(0.4),
+        Step::send("q"),
+    ];
+    let Some(run) = view(&setup, steps) else { return };
+
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
+    assert!(stub_starts(&workspace).is_empty(), "{:?}", stub_starts(&workspace));
+
+    // The same state a day and a half on: the upgrade check is due again, and only the entry can ask the registry.
+    let Some(workspace) = live_workspace("post-quiet-day", ["exit 3", "echo core: ok", "echo docs: ok"]) else {
+        return;
+    };
+
+    write_state(&workspace, now_ms() - 36 * 3_600_000);
+
+    let steps = vec![
+        Step::wait("Running target build"),
+        Step::wait("docs"),
+        Step::sleep(1.0),
+        Step::send("q"),
+        Step::sleep(0.4),
+        Step::send("q"),
+    ];
+    let Some(run) = view(&with_stub(&workspace, "print"), steps) else { return };
+
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
+    assert_eq!(stub_starts(&workspace).len(), 1);
+}
+
+#[test]
+fn a_run_ended_by_a_signal_starts_no_entry() {
+    for name in ["INT", "TERM"] {
+        let Some(workspace) = live_workspace(&format!("post-signalled-{name}"), [LONG, LONG, LONG]) else { return };
+        let steps = vec![Step::wait("Running target build"), Step::sleep(1.0), Step::signal(name)];
+        let Some(run) = view(&with_stub(&workspace, "print"), steps) else { return };
+
+        assert_eq!(run.status, 1, "{name}: {:?}", run.terminal);
+        assert_restored(&run);
+        assert!(stub_starts(&workspace).is_empty(), "{name}");
+        assert_eq!(survivors(&workspace, 4), Vec::<i32>::new(), "{name}: a task process survived");
+    }
+}
+
+#[test]
+fn a_signal_while_the_entry_runs_stops_it_and_ends_the_process_by_that_signal_with_nothing_left_behind() {
+    // The entry never ends; SIGINT, SIGTERM, SIGHUP and SIGQUIT go to the binary alone (the driver signals the child's pid), so
+    // the entry could only be stopped by the binary.
+    for (name, expected) in [("INT", -2), ("TERM", -15), ("HUP", -1), ("QUIT", -3)] {
+        let Some(workspace) = workspace(&format!("post-signal-{name}"), true) else { return };
+        let mut steps = vec![Step::wait("Completed")];
+
+        steps.extend(quit_steps());
+        steps.extend([Step::wait_raw("STUB-HANGING"), Step::sleep(0.3), Step::signal(name)]);
+
+        let Some(run) = view(&with_stub(&workspace, "deaf"), steps) else { return };
+
+        assert_eq!(run.status, expected, "{name}: ends as an interrupted command does: {:?}", run.terminal);
+        assert_restored(&run);
+
+        let starts = stub_starts(&workspace);
+
+        assert_eq!(starts.len(), 1, "{name}");
+
+        let pid = starts[0]["pid"].as_i64().unwrap() as i32;
+
+        for _ in 0..40 {
+            if !process_alive(pid) {
+                break;
+            }
+
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+
+        assert!(!process_alive(pid), "{name}: the entry, which ignores SIGTERM, was killed and reaped");
+    }
+}

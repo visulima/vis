@@ -751,7 +751,9 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
 
     drop(tail);
     miss::release_signals();
-    std::process::exit(state.exit_code())
+
+    // The terminal is back and everything the run owed it is printed: Node's notices come last, and the status stays the run's.
+    super::post_command::finish(state.exit_code())
 }
 
 /// What Node's run does once the view is gone: the tasks that were waiting for a slot still start, the ones that end are

@@ -296,6 +296,12 @@ pub(crate) struct LiveSettings {
     pub(crate) auto_exit_seconds: u32,
     /// `run.quietOnSuccess`: the exit summary does not repeat the output of the tasks.
     pub(crate) quiet_on_success: bool,
+    /// `sponsor: { enabled: false }`: Node prints no sponsor line after the run.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) sponsor_off: bool,
+    /// `mcpPromote: { enabled: false }`: Node prints no MCP promo after the run.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) mcp_promote_off: bool,
 }
 
 /// The longest countdown taken: a whole number of seconds a dialog can show as it is.
@@ -341,6 +347,7 @@ fn live_settings(tui: Option<&Value>, run: Option<&Value>) -> Option<LiveSetting
     Some(LiveSettings {
         auto_exit_seconds: configured.unwrap_or(if quiet_on_success { 3 } else { 0 }),
         quiet_on_success,
+        ..LiveSettings::default()
     })
 }
 
@@ -377,9 +384,12 @@ pub(crate) fn read_run_config(root: &Path, terminal: bool) -> (RunConfig, LiveSe
                 let tasks = keys.remove("tasks");
                 let live = if terminal {
                     let (tui, run) = (keys.remove("tui"), keys.remove("run"));
+                    let disabled =
+                        |key: &str| keys.get(key).and_then(|value| value.get("enabled")) == Some(&Value::Bool(false));
+                    let (sponsor_off, mcp_promote_off) = (disabled("sponsor"), disabled("mcpPromote"));
 
                     match live_settings(tui.as_ref(), run.as_ref()) {
-                        Some(live) => live,
+                        Some(live) => LiveSettings { sponsor_off, mcp_promote_off, ..live },
                         None => return declined(reason::RUN_CONFIG_NOT_INERT),
                     }
                 } else {
@@ -1198,7 +1208,9 @@ mod tests {
 
     #[test]
     fn the_keys_the_live_view_reads_are_auto_exit_and_quiet_on_success_and_nothing_else() {
-        let settings = |auto_exit_seconds, quiet_on_success| Some(LiveSettings { auto_exit_seconds, quiet_on_success });
+        let settings = |auto_exit_seconds, quiet_on_success| {
+            Some(LiveSettings { auto_exit_seconds, quiet_on_success, ..LiveSettings::default() })
+        };
 
         assert_eq!(live(None, None), settings(0, false));
         assert_eq!(live(Some("{}"), Some("{}")), settings(0, false));
@@ -1249,9 +1261,24 @@ mod tests {
 
         assert_eq!(config, RunConfig::Inert);
         assert!(persistent.is_empty());
-        assert_eq!(live, LiveSettings { auto_exit_seconds: 2, quiet_on_success: true });
+        assert_eq!(live, LiveSettings { auto_exit_seconds: 2, quiet_on_success: true, ..LiveSettings::default() });
         // Off a terminal the keys stay what they were: a setting that can change a cached run.
         assert_eq!(read_for_cached_run(&root), RunConfig::Declined(crate::process::reason::RUN_CONFIG_NOT_INERT));
+
+        // The two opt-outs of the notices after a terminal run are read from the keys that are inert for the run itself.
+        for (source, sponsor_off, mcp_promote_off) in [
+            ("export default { sponsor: { enabled: false } };", true, false),
+            ("export default { mcpPromote: { enabled: false } };", false, true),
+            ("export default { sponsor: { enabled: false }, mcpPromote: { enabled: false } };", true, true),
+            ("export default { sponsor: { enabled: true }, mcpPromote: {} };", false, false),
+            ("export default { sponsor: { enabled: 0 } };", false, false),
+        ] {
+            fs::write(root.join("vis.config.mjs"), source).expect("config");
+
+            let (_, live, _) = read_run_config(&root, true);
+
+            assert_eq!((live.sponsor_off, live.mcp_promote_off), (sponsor_off, mcp_promote_off), "{source}");
+        }
 
         fs::write(root.join("vis.config.mjs"), "export default { tui: { autoExit: 'soon' } };").expect("config");
         assert_eq!(read_run_config(&root, true).0, RunConfig::Declined(crate::process::reason::RUN_CONFIG_NOT_INERT));

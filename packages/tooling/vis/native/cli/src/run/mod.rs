@@ -71,6 +71,8 @@ mod live;
 mod miss;
 #[cfg(unix)]
 mod output;
+#[cfg(unix)]
+mod post_command;
 mod preflight;
 mod render;
 mod restore;
@@ -528,6 +530,12 @@ fn attempt(args: &[String]) -> Option<Decision> {
         return decline(reason::RUN_TERMINAL_RUN);
     }
 
+    // What follows the view when it ends the run (the notices Node prints after a command): remembered now, started later.
+    #[cfg(unix)]
+    if gates.terminal.is_some() {
+        post_command::arm(args, &gates.live);
+    }
+
     size_thread_pool(gates.terminal.is_some());
 
     let projects = projects(&gates.root, &target, gates.declared.as_ref())?;
@@ -853,7 +861,7 @@ fn view(answer: Answer, services: Option<PathBuf>, plan: live::Plan, raw_args: &
     }
 
     match live::execute(plan, &answer) {
-        live::Outcome::Done => exit(0),
+        live::Outcome::Done => post_command::finish(0),
         live::Outcome::Broken => exit(1),
         live::Outcome::NotStarted => leave_to_node(raw_args),
     }
