@@ -1245,7 +1245,7 @@ importers:
         specifier: 6.1.0
         version: 6.1.0(ai@7.0.127(zod@4.6.7))
       '@visulima/secret-scanner':
-        specifier: workspace:3.1.0-next.1
+        specifier: 3.1.0-next.2
         version: link:../secret-scanner
       '@visulima/source-map':
         specifier: 3.0.1
@@ -1254,10 +1254,10 @@ importers:
         specifier: 4.1.0
         version: 4.1.0
       '@visulima/task-runner':
-        specifier: workspace:4.0.0-next.8
+        specifier: 4.0.0-next.9
         version: link:../task-runner
       '@visulima/tui':
-        specifier: workspace:5.1.0-next.2
+        specifier: 5.1.0-next.3
         version: link:../../terminal/tui
       '@visulima/tui-kit':
         specifier: 1.0.34
@@ -1604,7 +1604,7 @@ importers:
         specifier: 5.0.0
         version: 5.0.0
       '@visulima/vis':
-        specifier: 8.0.0-next.14
+        specifier: 8.0.0-next.15
         version: link:../vis
       zod:
         specifier: catalog:utils
