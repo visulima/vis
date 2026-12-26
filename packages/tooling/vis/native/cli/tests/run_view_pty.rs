@@ -3007,3 +3007,371 @@ fn a_signal_while_the_entry_runs_stops_it_and_ends_the_process_by_that_signal_wi
         assert!(!process_alive(pid), "{name}: the entry, which ignores SIGTERM, was killed and reaped");
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Every hand-over a terminal run can still hit is decided before the alternate screen is entered and before any file is
+// written (slice 8). Each case below is run twice on a real terminal: in the environment of the other tests (`VIS_CLI_TEST`
+// set, which a terminal run needed until the gate was lifted) and without it, which is a person's environment. Where the
+// binary still gates the run on `VIS_CLI_TEST` the second run is handed over for that (and the table is not looked at); where
+// it does not, it must be handed over for the case's own reason, with nothing written and nothing drawn.
+
+/// The reason a terminal run without `VIS_CLI_TEST` is handed over for, when the binary asks for the variable.
+const REGISTERED_SERVICES: &str = "a service registered for the workspace";
+const NODE_OPTIONS: &str = "a NODE_OPTIONS setting other than the heap sizes";
+const OUTSIDE_CI_NO_CONFIG: &str = "a piped run outside CI with no vis.config: Node prints a notice";
+const MISS_DEPENDENCIES: &str =
+    "a run of several tasks that misses the cache or takes a flag, in a workspace whose projects depend on each other";
+const SCRIPT_SHELL: &str = "an npm script-shell setting the binary cannot rule out";
+const CONFIG_EVALUATED: &str = "a vis.config that Node must evaluate, or prints about";
+
+/// Whether a terminal run is answered without `VIS_CLI_TEST`: asked once, with the plainest run the view answers.
+fn answers_without_the_test_variable() -> Option<bool> {
+    static ANSWER: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+
+    *ANSWER.get_or_init(|| {
+        let workspace = workspace("probe-gate", true)?;
+        let mut setup = setup(&workspace);
+
+        setup.env.retain(|(key, _)| key != "VIS_CLI_TEST");
+
+        let steps = vec![Step::sleep(0.6), Step::send("q"), Step::sleep(0.4), Step::send("q")];
+        let run = view(&setup, steps)?;
+
+        Some(run.status != DECLINED)
+    })
+}
+
+#[test]
+fn every_hand_over_of_a_terminal_run_is_decided_before_the_screen_or_a_file_is_touched_with_or_without_vis_cli_test() {
+    type Prepare = Box<dyn Fn(&Workspace)>;
+
+    struct Case {
+        label: &'static str,
+        /// The workspace has a cache entry per task (the run is of hits) or not (the tasks run).
+        cached: bool,
+        prepare: Prepare,
+        argv: Vec<&'static str>,
+        env: Vec<(&'static str, &'static str)>,
+        reason: &'static str,
+    }
+
+    let config = |text: &'static str| -> Prepare {
+        Box::new(move |workspace| write(&workspace.root.join("vis.config.mjs"), text))
+    };
+    let case =
+        |label, cached, prepare: Prepare, argv: Vec<&'static str>, env: Vec<(&'static str, &'static str)>, reason| {
+            Case { label, cached, prepare, argv, env, reason }
+        };
+    let nothing = || -> Prepare { Box::new(|_| {}) };
+    let build = || vec!["run", "build"];
+
+    let cases = vec![
+        // The arguments of the run.
+        case("--no-cache", true, nothing(), vec!["run", "build", "--no-cache"], vec![], NOT_ONLY_HITS),
+        case("--parallel=2", true, nothing(), vec!["run", "build", "--parallel=2"], vec![], NOT_ONLY_HITS),
+        case(
+            "--no-cache on a run that executes tasks",
+            false,
+            nothing(),
+            vec!["run", "build", "--no-cache"],
+            vec![],
+            NOT_ONLY_HITS,
+        ),
+        case("a flag the view does not know", true, nothing(), vec!["run", "build", "--fail-fast"], vec![], UNNAMED),
+        case("a second word", true, nothing(), vec!["run", "build", "extra"], vec![], UNNAMED),
+        case("arguments for the task", true, nothing(), vec!["run", "build", "--", "--watch"], vec![], UNNAMED),
+        // The environment.
+        case(
+            "a NODE_OPTIONS preload",
+            true,
+            nothing(),
+            build(),
+            vec![("NODE_OPTIONS", "--require=/nowhere.js")],
+            NODE_OPTIONS,
+        ),
+        case("NODE_ENV=test", true, nothing(), build(), vec![("NODE_ENV", "test")], UNNAMED),
+        case("a cerebro variable", true, nothing(), build(), vec![("CEREBRO_OUTPUT", "json")], UNNAMED),
+        case("DEBUG", true, nothing(), build(), vec![("DEBUG", "vis:*")], UNNAMED),
+        case("VIS_RUNTIME", true, nothing(), build(), vec![("VIS_RUNTIME", "node")], UNNAMED),
+        case("VIS_CACHE_DIRECTORY", true, nothing(), build(), vec![("VIS_CACHE_DIRECTORY", "/nowhere")], UNNAMED),
+        case("a remote cache token", true, nothing(), build(), vec![("CACHE_TOKEN", "x")], UNNAMED),
+        // The config.
+        case(
+            "no config at all",
+            true,
+            Box::new(|w| std::fs::remove_file(w.root.join("vis.config.mjs")).unwrap()),
+            build(),
+            vec![],
+            OUTSIDE_CI_NO_CONFIG,
+        ),
+        case(
+            "a config that is computed",
+            true,
+            config("export default { defaultBase: String(Date.now()) };\n"),
+            build(),
+            vec![],
+            CONFIG_EVALUATED,
+        ),
+        case(
+            "an unknown key",
+            true,
+            config("export default { somethingNew: true };\n"),
+            build(),
+            vec![],
+            CONFIG_NOT_INERT,
+        ),
+        case(
+            "run.outputStyle",
+            true,
+            config("export default { run: { outputStyle: \"quiet\" } };\n"),
+            build(),
+            vec![],
+            CONFIG_NOT_INERT,
+        ),
+        case(
+            "an unknown tui key",
+            true,
+            config("export default { tui: { theme: \"dark\" } };\n"),
+            build(),
+            vec![],
+            CONFIG_NOT_INERT,
+        ),
+        case(
+            "tui.autoExit that is no number",
+            true,
+            config("export default { tui: { autoExit: \"soon\" } };\n"),
+            build(),
+            vec![],
+            CONFIG_NOT_INERT,
+        ),
+        case(
+            "tui.autoExit above an hour",
+            true,
+            config("export default { tui: { autoExit: 7200 } };\n"),
+            build(),
+            vec![],
+            CONFIG_NOT_INERT,
+        ),
+        case(
+            "run.quietOnSuccess that is no boolean",
+            true,
+            config("export default { run: { quietOnSuccess: \"yes\" } };\n"),
+            build(),
+            vec![],
+            CONFIG_NOT_INERT,
+        ),
+        case(
+            "a task option the view does not read",
+            true,
+            config("export default { tasks: { build: { command: \"x\" } } };\n"),
+            build(),
+            vec![],
+            CONFIG_NOT_INERT,
+        ),
+        case(
+            "dependsOn in the config",
+            true,
+            config("export default { tasks: { build: { dependsOn: [\"^build\"] } } };\n"),
+            build(),
+            vec![],
+            CONFIG_NOT_INERT,
+        ),
+        case(
+            "a preset",
+            true,
+            config("export default { tasks: { build: { preset: \"server\" } } };\n"),
+            build(),
+            vec![],
+            CONFIG_NOT_INERT,
+        ),
+        case(
+            "persistent with another option",
+            true,
+            config("export default { tasks: { build: { options: { persistent: true, interactive: false } } } };\n"),
+            build(),
+            vec![],
+            CONFIG_NOT_INERT,
+        ),
+        case(
+            "a service in the config",
+            true,
+            config("export default { tasks: { build: { options: { persistent: true, service: { port: 1 } } } } };\n"),
+            build(),
+            vec![],
+            CONFIG_NOT_INERT,
+        ),
+        case(
+            "a JSON config",
+            true,
+            Box::new(|w| {
+                std::fs::remove_file(w.root.join("vis.config.mjs")).unwrap();
+                write(&w.root.join("vis.config.json"), "{}\n");
+            }),
+            build(),
+            vec![],
+            CONFIG_NOT_INERT,
+        ),
+        // The workspace.
+        case(
+            "a project that depends on another",
+            false,
+            Box::new(|w| {
+                write(
+                    &w.root.join("packages/app/package.json"),
+                    "{ \"name\": \"app\", \"version\": \"1.0.0\", \"scripts\": { \"build\": \"echo app: bundling\" }, \"dependencies\": { \"core\": \"workspace:*\" } }\n",
+                )
+            }),
+            build(),
+            vec![],
+            MISS_DEPENDENCIES,
+        ),
+        case(
+            "a project.json",
+            true,
+            Box::new(|w| {
+                write(
+                    &w.root.join("packages/app/project.json"),
+                    "{ \"name\": \"app\", \"targets\": { \"build\": { \"dependsOn\": [\"^build\"] } } }\n",
+                )
+            }),
+            build(),
+            vec![],
+            UNNAMED,
+        ),
+        case(
+            "a task overlay",
+            true,
+            Box::new(|w| write(&w.root.join("packages/app/vis.task.mjs"), "export default { targets: {} };\n")),
+            build(),
+            vec![],
+            UNNAMED,
+        ),
+        case(
+            "a legacy task-runner directory",
+            true,
+            Box::new(|w| std::fs::create_dir_all(w.root.join(".task-runner")).unwrap()),
+            build(),
+            vec![],
+            UNNAMED,
+        ),
+        case(
+            "a lockfile that is newer than the install",
+            true,
+            Box::new(|w| {
+                let lockfile = w.root.join("pnpm-lock.yaml");
+
+                write(&lockfile, "lockfileVersion: '9.0'\n\nimporters:\n  .: {}\n  packages/app: {}\n");
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&lockfile)
+                    .unwrap()
+                    .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(30))
+                    .unwrap();
+            }),
+            build(),
+            vec![],
+            UNNAMED,
+        ),
+        case(
+            "an npm script-shell",
+            false,
+            Box::new(|w| write(&w.root.join(".npmrc"), "script-shell=/bin/sh\n")),
+            build(),
+            vec![],
+            SCRIPT_SHELL,
+        ),
+        case(
+            "a registered service",
+            true,
+            Box::new(|w| {
+                use sha2::{Digest, Sha256};
+
+                // The binary names the workspace by its working directory, which the system reports with links resolved.
+                let root = std::fs::canonicalize(&w.root).unwrap();
+                let digest = Sha256::digest(root.to_string_lossy().as_bytes());
+                let bucket: String = digest.iter().take(6).map(|byte| format!("{byte:02x}")).collect();
+
+                write(&w.home.join(".vis/workspaces").join(bucket).join("services/db.json"), "{}\n");
+            }),
+            build(),
+            vec![],
+            REGISTERED_SERVICES,
+        ),
+    ];
+
+    let mut table = Vec::new();
+
+    for Case { label, cached, prepare, argv, env, reason } in cases {
+        for with_the_variable in [true, false] {
+            if !with_the_variable && answers_without_the_test_variable() != Some(true) {
+                continue;
+            }
+
+            let Some(workspace) = workspace(&format!("table-{}", table.len()), cached) else { return };
+
+            prepare(&workspace);
+
+            let mut setup = setup(&workspace);
+
+            if !with_the_variable {
+                setup.env.retain(|(key, _)| key != "VIS_CLI_TEST");
+            }
+
+            setup.env.extend(env.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())));
+
+            let before = effects(&workspace);
+
+            eprintln!("case: {label} (variable: {with_the_variable})");
+
+            let command: Vec<String> =
+                std::iter::once(VIS.to_owned()).chain(argv.iter().map(|word| (*word).to_owned())).collect();
+            let Some(run) = run_driver(&setup, &command, vec![Step::sleep(0.3)]) else { return };
+            let label = format!("{label} ({} VIS_CLI_TEST)", if with_the_variable { "with" } else { "without" });
+
+            assert_eq!(run.status, DECLINED, "{label}: {:?}", run.terminal);
+            assert_eq!(run.terminal, "", "{label}: nothing is written to the terminal before the hand-over");
+            assert_eq!(run.alt_entered, 0, "{label}: the alternate screen is never entered");
+            assert_eq!(effects(&workspace), before, "{label}: no file is written or changed");
+            // A config that only Node evaluates is user JavaScript (`J`); every other reason is a shape not answered yet (`P`).
+            let kind = if reason == CONFIG_EVALUATED { 'J' } else { 'P' };
+
+            assert_eq!(
+                declines(&workspace),
+                [format!("run\t{kind}\t{reason}")],
+                "{label}: one hand-over, for this reason"
+            );
+            table.push(label);
+        }
+    }
+
+    assert!(table.len() >= 30, "{table:?}");
+}
+
+#[test]
+fn a_terminal_run_without_vis_cli_test_is_answered_when_the_binary_does_not_ask_for_it_and_handed_over_for_it_when_it_does(
+) {
+    let Some(workspace) = workspace("gate", true) else { return };
+    let Some(answered) = answers_without_the_test_variable() else { return };
+    let mut setup = setup(&workspace);
+
+    setup.env.retain(|(key, _)| key != "VIS_CLI_TEST");
+
+    // Either the view is up (a person's run) or the run was handed over for the notices, with nothing written. Both are
+    // checked from outside; the first is the whole point of slice 8, the second is how the slices before it were held back.
+    let steps = vec![Step::sleep(0.6), Step::send("q"), Step::sleep(0.4), Step::send("q")];
+    let before = effects(&workspace);
+    let Some(run) = view(&setup, steps) else { return };
+
+    if answered {
+        assert_eq!(run.status, 0, "{:?}", run.terminal);
+        assert_restored(&run);
+        assert!(run.terminal.contains("Successfully ran"), "{:?}", run.terminal);
+    } else {
+        // Handed over for the notices, with nothing written: the keys the test sent only echo.
+        assert_eq!(run.status, DECLINED, "{:?}", run.terminal);
+        assert!(run.terminal.chars().all(|c| c == 'q'), "{:?}", run.terminal);
+        assert_eq!(run.alt_entered, 0);
+        assert_eq!(effects(&workspace), before);
+        assert_eq!(declines(&workspace), [format!("run\tP\t{NOTICES}")]);
+    }
+}
