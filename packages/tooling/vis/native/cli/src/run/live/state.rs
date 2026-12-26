@@ -19,8 +19,8 @@
 //!
 //! The order of the handlers is the behaviour, quirks included: `?`, `q`, `r`, `R` and `F` are tried before the filter
 //! bar gets a key, so the bar cannot take them as text; closing the bar drops its text; the list ignores the paging
-//! keys. Keys that start something later slices build (`Enter` and `Tab` for the split view, `r` and `R` for reruns,
-//! `i`) are consumed where Node consumes them and do nothing yet.
+//! keys. Keys that start something a later slice builds (`r` and `R` for reruns, `i`) are consumed where Node consumes them and do
+//! nothing yet.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -448,14 +448,15 @@ impl State {
     pub(super) fn apply_restores(&mut self) -> bool {
         let mut applied = false;
 
-        if let (Some(offset), Some(pane)) = (self.restore, &mut self.pane) {
+        // The app's timer fires once: with no scroll view mounted (a task that has printed nothing shows a message) it does nothing.
+        let (restore, restore_list) = (self.restore.take(), self.restore_list.take());
+
+        if let (Some(offset), Some(pane)) = (restore, &mut self.pane) {
             pane.scroll_to(offset);
-            self.restore = None;
         }
 
-        if let (Some(offset), Some(pane)) = (self.restore_list, &mut self.list) {
+        if let (Some(offset), Some(pane)) = (restore_list, &mut self.list) {
             pane.scroll_to(offset);
-            self.restore_list = None;
         }
 
         for pane in [self.pane.as_mut(), self.list.as_mut()].into_iter().flatten() {
@@ -463,6 +464,16 @@ impl State {
         }
 
         applied
+    }
+
+    /// The terminal is below the minimum size: the app returns the notice before it builds any panel, so the scroll views are gone and
+    /// come back mounted anew.
+    pub(super) fn unmount_panels(&mut self) {
+        self.pane = None;
+        self.list = None;
+        self.stacked = None;
+        self.restore = None;
+        self.restore_list = None;
     }
 
     /// `scrollToSelected`: the list's window puts the selected row two rows from its top, as far as the content lets it.

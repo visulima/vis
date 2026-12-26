@@ -10,7 +10,7 @@
 //! random trees laid out by the layout engine itself (`tests/run_tui/corpus/flex.mjs.in`), and the unit test below holds this port to
 //! them: every node's rounded position and size.
 //!
-//! The order of the steps is the engine's (`calculateLayoutImpl`), and so are its quirks: a column that is measured at most
+//! The order of the steps is the engine's (its layout step, then its cache), and so are its quirks: a column that is measured at most
 //! so tall is not clamped to it unless a child grows; the children's flex basis is measured with the container's own
 //! available size, not what the siblings leave; the single flexible child of a container of fixed size has a basis of 0.
 
@@ -162,7 +162,7 @@ fn equal(a: f32, b: f32) -> bool {
     }
 }
 
-/// `YGFloatMax`: an undefined operand gives way to the other.
+/// The larger of two lengths: an undefined operand gives way to the other.
 fn fmax(a: f32, b: f32) -> f32 {
     match (a.is_nan(), b.is_nan()) {
         (false, false) => a.max(b),
@@ -292,7 +292,7 @@ impl Tree {
         Self::leading(&style.margin, axis) + Self::trailing(&style.margin, axis)
     }
 
-    /// `YGNodeBoundAxis`: a size is at least the padding and border of its axis (there are no minimum and maximum sizes).
+    /// A size bound by its box: a size is at least the padding and border of its axis (there are no minimum and maximum sizes).
     fn bound_axis(&self, id: Id, axis: Direction, value: f32) -> f32 {
         fmax(value, self.padding_and_border(id, axis))
     }
@@ -331,7 +331,7 @@ impl Tree {
         self.style(node).align
     }
 
-    /// Lays the tree out in a box of `width` x `height` (`YGNodeCalculateLayout`) and puts it on the cell grid.
+    /// Lays the tree out in a box of `width` x `height`  and puts it on the cell grid.
     pub(super) fn calculate(&mut self, root: Id, width: f32, height: f32) {
         let (mut available_width, mut width_mode) = (width, Mode::Exactly);
         let (mut available_height, mut height_mode) = (height, Mode::Exactly);
@@ -365,7 +365,7 @@ impl Tree {
         self.round(root, 0.0, 0.0);
     }
 
-    /// `YGRoundToPixelGrid` with a scale of 1: a node's edges are rounded in absolute terms, a text node's left edge down and
+    /// The rounding to the cell grid (a scale of 1): a node's edges are rounded in absolute terms, a text node's left edge down and
     /// its right edge up (when its width is not whole).
     fn round(&mut self, id: Id, absolute_left: f32, absolute_top: f32) {
         let layout = self.nodes[id].layout;
@@ -397,7 +397,7 @@ impl Tree {
         }
     }
 
-    /// `YGLayoutNodeInternal`: the cache, then the algorithm.
+    /// The cache of a node's measurements and layout, then the algorithm.
     #[allow(clippy::too_many_arguments)]
     fn layout_node(
         &mut self,
@@ -452,7 +452,7 @@ impl Tree {
         self.nodes[id].measured = (width, height);
     }
 
-    /// `calculateLayoutImpl`.
+    /// The algorithm: measure, flex basis, free space, justify, align, final size.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn layout_impl(
         &mut self,
@@ -954,7 +954,7 @@ impl Tree {
         self.set_measured(id, width, height);
     }
 
-    /// `YGNodeComputeFlexBasisForChild`: how big a child wants to be on the main axis, measured within what its parent has.
+    /// The flex basis of a child: how big a child wants to be on the main axis, measured within what its parent has.
     #[allow(clippy::too_many_arguments)]
     fn compute_basis(
         &mut self,
@@ -1047,7 +1047,7 @@ impl Tree {
     }
 }
 
-/// `YGRoundValueToPixelGrid` with a scale of 1.
+/// A value on the cell grid (a scale of 1).
 fn round_value(value: f32, force_ceil: bool, force_floor: bool) -> f32 {
     let mut fraction = value % 1.0;
 
@@ -1174,7 +1174,7 @@ mod tests {
     }
 
     /// Random trees laid out by the layout engine itself (`tests/run_tui/corpus/flex.mjs.in`): every node's rounded position and size. A handful of
-    /// the trees differ (one in a hundred): text that wraps in a box that has shrunk below the width of its longest word.
+    /// the trees differ (four of 380): text that wraps in a box that has shrunk below the width of its longest word.
     #[test]
     fn the_engine_lays_boxes_out_the_way_the_original_does() {
         let cases: Vec<Value> =
@@ -1209,6 +1209,7 @@ mod tests {
             }
         }
 
-        assert!(wrong.len() * 50 <= cases.len(), "{} of {} trees differ: {wrong:?}", wrong.len(), cases.len());
+        // The trees that differ are known and stay as they are (text wrapping into a box that shrank below its longest word).
+        assert_eq!(wrong, [97, 217, 369, 370], "of {} trees", cases.len());
     }
 }

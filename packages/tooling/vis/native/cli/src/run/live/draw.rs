@@ -10,10 +10,9 @@
 //! dialogs are drawn centred on the whole screen with the half rounded up, over the list, on `#1e1e1e`: the quit
 //! dialog is 50 wide and 9 tall, the help popup 52 wide and as tall as `floor(rows * 0.8)` allows, scrolled.
 //!
-//! What this module does not draw (the caller declines before the view starts, see [`fits`]): a title that wraps, a
-//! footer that wraps, a list that scrolls, a terminal with no room for the dialogs. A resize after the start can
-//! reach those; the frame then degrades (cells are clipped, never out of the buffer) and the rows that differ are the
-//! ones the slice plan lists for the resize slice.
+//! What the frame is made of: the panels and their layout are `scene.rs`'s (the tree of Node's app, laid out by `flex.rs`); this
+//! module has the footer, the dialogs, the help popup and the notice, drawn over what the tree painted. What it does not draw as Node
+//! does is listed in the doc (slice 5): the help popup of a terminal below 14 rows.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -26,7 +25,7 @@ use super::state::{Phase, State};
 /// The smallest terminal the view draws (`MIN_VIEWPORT_WIDTH`, `MIN_VIEWPORT_HEIGHT` of the Node app).
 pub(super) const MIN_COLUMNS: u16 = 40;
 pub(super) const MIN_ROWS: u16 = 10;
-/// The split view's panels go side by side from this many columns (below it Node stacks them: a later slice).
+/// The split view's panels go side by side from this many columns (below it they are stacked).
 pub(super) const SPLIT_MIN_COLUMNS: u16 = 100;
 
 /// The fewest rows the view starts on: the help popup then has three rows of text (at two Node's scrolling shows other
@@ -209,13 +208,8 @@ pub(super) fn is_too_small(columns: u16, rows: u16) -> bool {
 /// rows (14 rows), because Node shows other lines than the top ones of a popup whose window is two rows or fewer (finding 21) and a
 /// view that starts there would have shown one. A terminal below the minimum fits: the notice does not depend on the run (the caller
 /// then asks the same of a usual size, which the terminal is expected to grow to).
-pub(super) fn fits(_state: &State, columns: u16, rows: u16) -> bool {
+pub(super) fn fits(columns: u16, rows: u16) -> bool {
     is_too_small(columns, rows) || rows >= MIN_LIST_ROWS
-}
-
-/// What [`fits`] asks of a run that executes tasks: the same, since nothing about the layout depends on how the run goes.
-pub(super) fn fits_run(state: &State, columns: u16, rows: u16) -> bool {
-    fits(state, columns, rows)
 }
 
 /// Draws `state` over the whole of `area` (a buffer as large as the terminal). `seconds` is what the quit dialog shows
@@ -1063,7 +1057,7 @@ mod tests {
 
     #[test]
     fn the_view_starts_on_every_size_but_one_whose_help_popup_has_no_room_for_its_top_lines() {
-        let at = |columns: u16, rows: u16| fits(&state("5 ms"), columns, rows);
+        let at = |columns: u16, rows: u16| fits(columns, rows);
 
         // The title, the footer and the rows are laid out whatever the size: only the height of the popup decides.
         assert!(at(80, 14) && at(60, 20) && at(40, 14) && at(200, 60));
@@ -1296,12 +1290,8 @@ mod tests {
 
     #[test]
     fn a_run_starts_on_every_size_with_room_for_the_popup() {
-        let state = run_state(&["app:build", "core:build", "docs:build", "utils:build"]);
-
-        assert!(
-            fits_run(&state, 80, 24) && fits_run(&state, 60, 20) && fits_run(&state, 80, 14) && fits_run(&state, 30, 8)
-        );
-        assert!(!fits_run(&state, 80, 13), "the help popup would show other lines than its top ones");
+        assert!(fits(80, 24) && fits(60, 20) && fits(80, 14) && fits(30, 8));
+        assert!(!fits(80, 13), "the help popup would show other lines than its top ones");
     }
 
     #[test]

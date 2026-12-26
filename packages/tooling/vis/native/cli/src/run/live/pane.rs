@@ -149,9 +149,18 @@ impl Pane {
             return;
         }
 
+        // The same key at the same place is the usual case (a lookup by position first keeps this linear).
         self.items = keys
             .iter()
-            .map(|key| (key.clone(), self.items.iter().find(|(old, _)| old == key).map_or(0, |(_, height)| *height)))
+            .enumerate()
+            .map(|(index, key)| {
+                let height = match self.items.get(index) {
+                    Some((old, height)) if old == key => *height,
+                    _ => self.items.iter().find(|(old, _)| old == key).map_or(0, |(_, height)| *height),
+                };
+
+                (key.clone(), height)
+            })
             .collect();
 
         let total: usize = self.items.iter().map(|(_, height)| *height).sum();
@@ -274,7 +283,7 @@ pub(super) struct Run {
 }
 
 /// Merges the cells of a row into runs of one style.
-pub(super) fn runs(row: rich::Line) -> Vec<Run> {
+pub(super) fn runs(row: &[rich::Cell]) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
 
     for cell in row {
@@ -283,7 +292,7 @@ pub(super) fn runs(row: rich::Line) -> Vec<Run> {
                 last.text.push_str(&cell.text);
                 last.width += cell.width;
             }
-            _ => runs.push(Run { text: cell.text, width: cell.width, style: cell.style }),
+            _ => runs.push(Run { text: cell.text.clone(), width: cell.width, style: cell.style }),
         }
     }
 

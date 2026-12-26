@@ -68,9 +68,9 @@ writes the entries the native run then hits); it defaults to `--vis`. `--verbose
 - Slice 4's twins hold the output panel: `navigation-native`, `streaming-resize-native` (without its resize steps), `failing-task-output-native`,
   `output-keys-native`, `dialogs-output-native`, `waiting-output-native`, `streaming-widths-native` (runs that execute tasks, so the replay needs
   the two variables above) and `output-cached`, `split-width-cached` (cached runs). The split view is side by side from 100 columns, so they are
-  captured from 100x30 up; at fewer columns a native `Enter` does nothing yet (slice 5), which the twins do not reach.
-  `corpus/*.mjs.in` are the generators of the three fixtures the Rust unit tests hold the native layout to (`tests/fixtures/output_wrap_corpus.json`,
-  `compact_header_corpus.json` and the width table of `src/run/live/nodewidth.rs`): copy one into `packages/tooling/vis` as `x.mjs` (they import the
+  captured from 100x30 up; below that the stacked layout is slice 5's (its own twins, below).
+  `corpus/*.mjs.in` are the generators of the fixtures the Rust unit tests hold the native layout to (`tests/fixtures/output_wrap_corpus.json`
+  and the width table of `src/run/live/nodewidth.rs`): copy one into `packages/tooling/vis` as `x.mjs` (they import the
   renderer packages from there), run `node x.mjs <output file>`, and keep the result.
 - Slice 5's twins hold the stacked layout (below 100 columns), a list that scrolls and the terminal resized with things open: `stacked-navigation-native`
   (80x24, 80x20, 99x30, 70x24), `stacked-streaming-native` (80x24, 99x30, 70x24), `stacked-cached` (80x24, 80x20, 99x24, 85x30; from 80 columns, where the

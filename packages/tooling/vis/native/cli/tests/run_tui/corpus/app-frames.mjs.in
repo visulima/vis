@@ -24,7 +24,7 @@ add({ ids: nine, running: [], allDone: true, done: nine.map((_, idx) => ({ idx, 
 add({ ids: four, running: [0, 1, 2], filterActive: true, filterText: "co", outputs: { "core:build": lines(12) } }, sizesAll.filter(([c, r]) => [60, 100, 120].includes(c)));
 add({ ids: four, running: [0, 1, 2], statusFilter: "failed" }, sizesAll.filter(([c, r]) => [60, 120].includes(c)));
 add({ ids: four, running: [0, 1, 2], pins: ["core:build", "utils:build"], outputs: { "core:build": lines(12) } }, sizesAll.filter(([c, r]) => [60, 120].includes(c)));
-const sample = new Set(["44x14", "60x24", "80x24", "99x30"]);
+const sample = new Set(["44x14", "60x24", "80x24", "99x30", "120x40"]);
 const keep = process.env.ALL ? cases : cases.filter((cfg) => sample.has(cfg.columns + "x" + cfg.rows));
 const out = [];
 for (const cfg of keep) { try { out.push({ cfg, rows: plain(frame(cfg)).split("\n").map((l) => l.replace(/\s+$/, "")) }); } catch (e) { console.error("failed", JSON.stringify(cfg).slice(0, 200), e.message); } }

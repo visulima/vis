@@ -218,12 +218,12 @@ and `1`, `2`, `7` as Node does, and the `?2026` block per frame.
 in proportion to the output panel's flex basis, which is the terminal's width for a panel with a scroll view in it (and one more
 when it draws its scrollbar: 100x30 gives 28, not 29, then), and as wide as the text for the waiting message and the empty panel,
 where nothing shrinks and the list panel is `floor(cols * 0.4)` wide (48 at 120): the list panel jumps from 34 to 48 columns when
-the panel has no text yet (finding 31). The layout engine computes in single precision, and so does `list_width`.
+the panel has no text yet (finding 31). The layout engine computes in single precision, and so does the port (section 6.5).
 **The compact list's header** is a row with two text boxes, the ` VIS ` badge and ` <title>`, that shrink in proportion to what
 they measure (the title at the width that is there, its widest wrapped row) and are put on the cell grid with a text node's rule (left
 edge down, right edge up): at the widths where they do not fit the badge's last column is the title's first (`2+4 ' VIS'` in the
 captures), the title wraps in a box one column into the padding, and the header is as tall as the tallest text *measured*, so it can
-have a blank row that no text fills (`compact_header`, held to 707 cases of Node's own layout in `tests/fixtures/compact_header_corpus.json`). Vertical (below 100 columns): a box `floor(rows * 0.45)` tall around the list, a box that grows around the panel and the
+have a blank row that no text fills (slice 4 held a hand-written layout of it to 707 cases of Node's own layout; since slice 5 the engine of section 6.5 lays it out and the frame corpus holds it at 44 to 120 columns). Vertical (below 100 columns): a box `floor(rows * 0.45)` tall around the list, a box that grows around the panel and the
   footer, and both of the first two shrink (`flexShrink` 1) when they do not fit, in proportion to what each measures. **What the panel measures is
   its content moved up by the scroll offset** (`marginTop: -offset` of the scroll view) and the height of its scrollbar column, so the list's height
   depends on how far the output is scrolled: at 80x24 with a long output at its bottom the list is 7 rows and the panel 12, with the output at its top the
@@ -419,15 +419,16 @@ written; the captures' emulator would have shown palette 8 as that hex, and the 
 ### 6.5 Layout: the engine Node's renderer uses, not a rule per size
 
 Node's screen is a tree of boxes laid out by the layout engine (`@visulima/tui` is a React-based renderer) and painted in tree order with no background fill. Until slice 4 the native view
-reproduced measured results (the list panel's width at eight widths, the wrapped header at 707 widths); the stacked layout showed that this does not scale: the
+reproduced measured results (the list panel's width at eight widths, the wrapped header at 707 widths: `list_width`, `compact_header` and their fixture, removed in slice 5); the stacked layout showed that this does not scale: the
 list's height is the result of a flex shrink against a panel whose size depends on how far its output is scrolled, the list's scroll view collapses to no row at
 80x24, and its content overflows into the panel beside it. Slice 5 therefore ports the part of the engine the tree uses and builds Node's tree.
 
 - `src/run/live/flex.rs`: the subset of the engine's `calculateLayoutImpl` the view's tree uses (rows and columns, grow and shrink, percent and fixed sizes, padding,
-  border, margin, `justify-content`, `align-items`, text that measures itself, `overflow: scroll`'s sizing), in single precision, with the `AtMost` rules, the
+  border, `justify-content`, `align-items`, text that measures itself, and a negative top margin for the scroll offset), in single precision, with the `AtMost` rules, the
   collapse of a box measured at most nothing, and the rounding to cells (a text node's left edge down and its right edge up). Held to 380 random trees laid out by
-  the layout engine itself (`tests/fixtures/flex_corpus.json`, `corpus/flex.mjs.in`): equal on 99 of 100; what differs is text that wraps in a box that has shrunk below its
-  longest word. Not ported: wrapping, gaps, absolute boxes, minimum and maximum sizes, baselines. the engine's `StretchFlexBasis` erratum is **off** in the renderer's config
+  the layout engine itself (`tests/fixtures/flex_corpus.json`, `corpus/flex.mjs.in`; no margin and no scroll overflow in them, the frame corpus covers the margin):
+  equal on 376, and the four that differ are pinned by index in the test (text that wraps in a box that has shrunk below its longest word). The engine also has
+  the sizing of `overflow: scroll`, which the tree does not use and nothing tests. Not ported: wrapping, gaps, absolute boxes, minimum and maximum sizes, baselines. the engine's `StretchFlexBasis` erratum is **off** in the renderer's config
   (checked: with it on an order of magnitude more of the random trees differ).
 - `src/run/live/scene.rs`: `VisTaskRunnerApp`'s tree for the list, the side-by-side split, the stacked split and fullscreen (`TaskListPanel`, its header, its scroll
   view of rows, the slots' panel, the filter bar; the output panel as boxes of its size; the footer as a box of its height), laid out and painted in tree order
@@ -443,7 +444,7 @@ list's height is the result of a flex shrink against a panel whose size depends 
   the window's component anew, which reports its content again as if it had grown from nothing and follows to the bottom; and crossing the 100-column switch mounts
   both panels anew (finding 37). The app renders on a key, a tick, a resize and a task's news (`State::app_render`); an idle frame measures nothing again.
 - **The oracle.** Node's own app (the real store and components) renders a frame without a terminal once `renderToString` is given a terminal of the size wanted
-  (`corpus/app-probe.tsx.in`, `corpus/app-frames.mjs.in`): `tests/fixtures/app_frames_corpus.json` holds 116 frames over 40 to 99 columns, the four views and
+  (`corpus/app-probe.tsx.in`, `corpus/app-frames.mjs.in`): `tests/fixtures/app_frames_corpus.json` holds 160 frames at 44, 60, 80, 99 and 120 columns, the four views and
   running, done, scrolled, filtered and pinned states, and `the_frames_equal_the_ones_node_draws` holds the tree to them cell for cell except the scrollbar's glyph
   column (below). The whole grid (1,876 frames, 40 to 160 columns, 10 to 40 rows) is equal the same way; about 98% of the frames are equal with the glyphs too.
 
@@ -893,7 +894,7 @@ the real backend (`tty_screen hostile`): none reaches the terminal as a command.
   been a different result (section 6.3).
 - The measured "list panel width" formula was a special case: it holds while the output panel shows a scroll view. With a waiting or empty panel nothing shrinks, and
   a scrollbar adds a column to the basis; the header's wrap needed a model of the layout engine's shrink and rounding (single precision, the text rounding of a node's
-  edges) that 707 cases of Node's own layout now hold.
+  edges) that 707 cases of Node's own layout held then (replaced by the engine of section 6.5 in slice 5).
 - `Text`'s wrap and the width it measures with are not the width it paints with: `getStringWidth` of `@visulima/string` says two for 318 ranges (an em dash, arrows, `•`, `█`,
   Greek and Cyrillic) and the renderer paints one cell.
 - A running task's output must be handed to the view for every task, not only the one on screen: Enter then finds the text Node's store already holds. The first version
@@ -947,7 +948,7 @@ spinner, the `Exiting in N` countdown):
 | the same twins at the new 80x20   | `navigation-cached`, `filter-cached`, `help-cached`, `success-stays-open-native`, `failing-task-native`: exact; `failing-task-output-native`, `dialogs-output-native`, `output-keys-native` (also 80x24): structural | `output-keys-native` at 80x20 differs in the title of its last step, where a 40-second run's duration decides how the title wraps below 82 columns (the harness' known limit) |
 | the same twins at 60x20           | `navigation-cached`, `filter-cached`, `help-cached` and the others          | hand over (summary wider than 60 columns, above)             |
 
-The unit tests hold the layout to Node's own app besides: `the_frames_equal_the_ones_node_draws` (116 frames of the oracle, cell for cell but the glyph column),
+The unit tests hold the layout to Node's own app besides: `the_frames_equal_the_ones_node_draws` (160 frames of the oracle, cell for cell but the glyph column),
 `the_engine_lays_boxes_out_the_way_the_original_does` (380 random trees), and the existing draw and state tests, which pin the slice 2 to 4 behaviour.
 
 **What is native now.** Every layout at every size from 40x10: the list alone, side by side, stacked, fullscreen; a list that scrolls (its window, bar and
@@ -970,7 +971,7 @@ idle machine, one key per read, `stty size` for the task's terminal) and were ru
 
 - The first plan was a formula for the vertical split ("`floor(rows * 0.45)` and measure more sizes"). The list's height turned out to depend on the output's scroll offset
   through a `marginTop` and on the glyph column of the bar, so the engine had to be ported; once it was, the old closed forms (`list_width`, `compact_header`, `split_fits`) were
-  redundant and equal to it, and were removed.
+  redundant, and the replays and the frame corpus held the engine to what they had held, and they were removed.
 - A static render of Node's app is not one layout: it is four to six (React's commits), and the last one is drawn; the first passes show the list 2 rows tall where the last shows 7.
 - The layout engine's default `flexDirection` is column and the renderer's is row: a check of the port written against the raw engine with the default disagreed with it until the direction was set.
 - the layout engine's own layout of every commit (the probe wraps `calculateLayout`) found each rule; looking at frames did not.
@@ -1129,7 +1130,7 @@ Each was seen in the captures (the scenario and step are given) unless it says "
 
 30. **The compact list's header is laid out by a flex shrink over two text boxes that overlap and clip** (`split-width`, `navigation`): the badge's last column is the title's
     first (the badge reads ` VIS` in four cells), the title box reaches one column into the panel's padding, and the header is as tall as the tallest text *measured*, so a
-    third row can be blank (`compact_header`).
+    third row can be blank (laid out by the engine since slice 5).
 31. **The list panel jumps from 34 to 48 columns at 120 when the output panel has no text** (a waiting task, a list with no row: `waiting-output-native`, `output-cached`): the
     shrink depends on the output panel's width basis, which is the terminal's for a panel that holds a scroll view and the text's for the message. The first Enter on a task
     that has printed nothing makes the list wider, and its first line makes it narrower.

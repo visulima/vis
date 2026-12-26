@@ -102,8 +102,14 @@ impl Wrapped {
         }
 
         let rows = Rc::new(rich::wrap(&self.parsed, width));
+        let mut cache = self.cache.borrow_mut();
 
-        self.cache.borrow_mut().insert(width, rows.clone());
+        // A window dragged across many widths asks for many wraps of a text that can be a quarter of a megabyte: keep the latest few.
+        if cache.len() >= 3 {
+            cache.clear();
+        }
+
+        cache.insert(width, rows.clone());
 
         rows
     }
@@ -823,6 +829,8 @@ pub(super) fn settle(state: &mut State, columns: u16, rows: u16) -> Scene {
         return scene;
     }
 
+    debug_assert!(false, "the scroll views did not settle in 60 commits at {columns}x{rows}");
+
     prepare_panes(state, columns, false);
 
     build(state, columns, rows)
@@ -840,6 +848,17 @@ fn write(buffer: &mut Buffer, clip: Rect, x: i32, y: i32, text: &str, style: Sty
 
     let left = i32::from(clip.x).max(i32::from(area.x));
     let right = (i32::from(clip.x) + i32::from(clip.width)).min(i32::from(area.x) + i32::from(area.width));
+
+    // Text that starts inside the clip is written whole (the buffer keeps a cluster of characters together and cuts at the room
+    // there is); only what starts outside it, to the left, is cut a character at a time.
+    if x >= left {
+        if x < right {
+            buffer.set_stringn(x as u16, y as u16, text, (right - x) as usize, Style::reset().patch(style));
+        }
+
+        return;
+    }
+
     let mut column = x;
 
     for character in text.chars() {
@@ -913,11 +932,14 @@ fn paint_node(scene: &Scene, state: &State, id: Id, origin: (i32, i32), clip: Re
             }
             Paint::Rows(wrapped) => {
                 let rows = wrapped.rows(layout.width.max(0.0) as usize);
+                // Only the rows inside the clip are made into runs: the text can be a quarter of a megabyte.
+                let first = (i32::from(clip.y) - y).max(0) as usize;
+                let last = ((i32::from(clip.y) + i32::from(clip.height) - y).max(0) as usize).min(rows.len());
 
-                for (row, line) in rows.iter().enumerate() {
+                for (row, line) in rows.iter().enumerate().take(last).skip(first) {
                     let mut column = x;
 
-                    for run in super::pane::runs(line.clone()) {
+                    for run in super::pane::runs(line) {
                         write(buffer, clip, column, y + row as i32, &run.text, run.style);
                         column += i32::from(run.width);
                     }
@@ -1106,10 +1128,6 @@ pub(super) mod tests {
                 continue;
             }
 
-            if want.len() < got.len() && got[want.len()..].iter().all(String::is_empty) {
-                // the oracle drops trailing blank rows
-            }
-
             // Node lays the scrollbar's glyph column out from an earlier commit's sizes below 100 columns (a stale layout cache of
             // its renderer): the glyphs are left out of the comparison, every other cell is compared.
             let unbar = |rows: Vec<String>| -> Vec<String> {
@@ -1268,5 +1286,62 @@ mod layout_tests {
                 }
             }
         }
+    }
+
+    /// Node's timer that puts the window back runs once; a task that had printed nothing had no scroll view for it to find, so the
+    /// output that comes later opens at the bottom, following.
+    #[test]
+    fn a_timer_that_found_no_scroll_view_does_not_wait_for_one() {
+        use crate::tty::{Key, Name};
+
+        let mut state = running_state(&["app:build", "core:build", "docs:build", "utils:build"], &[0, 1, 2]);
+
+        state.press_all(&[Key::named(Name::Return)], std::time::Instant::now(), 5);
+        frame_text(&mut state, 120, 40);
+        assert!(state.pane.is_none(), "a task with no output shows a message");
+
+        state.set_output(0, long_output(100));
+        frame_text(&mut state, 120, 40);
+
+        let pane = state.pane.as_ref().expect("mounted");
+
+        assert!(pane.offset > 0 && pane.offset == pane.bottom(), "{pane:?}");
+    }
+
+    /// The notice replaces the whole app: the panels are unmounted and come back mounted anew.
+    #[test]
+    fn the_panels_are_mounted_anew_after_the_terminal_was_below_the_minimum() {
+        let mut state = running_state(&["app:build", "core:build", "docs:build", "utils:build"], &[0, 1, 2]);
+
+        state.set_output(0, long_output(100));
+        state.view = View::Split;
+        state.focus = Focus::Output;
+        frame_text(&mut state, 120, 40);
+        state.pane.as_mut().expect("mounted").scroll_to_top();
+        state.app_render = true;
+        frame_text(&mut state, 120, 40);
+        assert_eq!(state.pane.as_ref().map(|pane| pane.offset), Some(0));
+
+        state.unmount_panels();
+        state.app_render = true;
+        frame_text(&mut state, 120, 40);
+
+        let pane = state.pane.as_ref().expect("mounted");
+
+        assert!(pane.offset > 0 && pane.offset == pane.bottom(), "following again: {pane:?}");
+    }
+
+    /// Text is written by clusters of characters: a combining mark stays with its letter and a wide emoji advances two cells.
+    #[test]
+    fn text_is_written_by_grapheme_clusters() {
+        let area = Rect::new(0, 0, 10, 1);
+        let mut buffer = Buffer::empty(area);
+
+        write(&mut buffer, area, 0, 0, "e\u{301}x\u{26a0}\u{fe0f}y", Style::new());
+
+        assert_eq!(buffer[(0, 0)].symbol(), "e\u{301}");
+        assert_eq!(buffer[(1, 0)].symbol(), "x");
+        assert_eq!(buffer[(2, 0)].symbol(), "\u{26a0}\u{fe0f}");
+        assert_eq!(buffer[(4, 0)].symbol(), "y");
     }
 }

@@ -15,12 +15,11 @@
 //! waiting for a slot still start, and the process exits when they are done. A signal sent to the process stops the tasks
 //! and ends it with status 1, with nothing more printed.
 //!
-//! **What is not here.** The keys that belong to the output panel and to running tasks (`Enter` and `Tab` for the split
-//! view, `r` and `R`, `i`) are taken where Node takes them and do nothing yet (slices 4 and 6), so the view only runs
-//! when a person cannot have asked for them: see the gate in `preflight.rs`. Whatever the view does not draw as Node
-//! does is decided *before* it starts, by [`plan`] and [`Plan::run`], and hands the run to Node with nothing written. A
-//! resize after the start draws the same frame at the new size, which differs from Node's where its layout wraps (the
-//! title, the footer's rule for the title) or scrolls; those are the resize slice's rows.
+//! **What is not here.** The keys of reruns and of the interactive mode (`r` and `R`, `i`) are taken where Node takes them and do
+//! nothing yet (slice 6), so the view only runs when a person cannot have asked for them: see the gate in `preflight.rs`. Whatever
+//! the view does not draw as Node does is decided *before* it starts, by [`plan`] and [`Plan::run`], and hands the run to Node with
+//! nothing written. The layout is no part of that decision: every size from 40x10 up is laid out by `scene.rs`, and a resize or
+//! `Enter` can reach any of them.
 //!
 //! The order of effects for an answered run of hits: the service registry, `.vis/last-summary.json` (Node writes it
 //! when the runner ends, before the view waits for a key), then the terminal. For a run that executes tasks: the service
@@ -50,7 +49,7 @@ use super::miss;
 use super::preflight::{decline, Terminal};
 use super::render::describe;
 use super::{print_order_matches_node, Answer, Status};
-use draw::{fits, fits_run, help_box, is_too_small, render, SPLIT_MIN_COLUMNS};
+use draw::{fits, help_box, is_too_small, render, SPLIT_MIN_COLUMNS};
 use exec::Executor;
 use pane::View;
 use sched::Sched;
@@ -163,12 +162,7 @@ pub(super) fn plan(root: &Path, terminal: &Terminal, answer: &Answer, directorie
         state.set_output(row, task.terminal_output.clone());
     }
 
-    if !fits(&state, terminal.columns, terminal.rows) {
-        return decline(reason::RUN_TERMINAL_VIEW);
-    }
-
-    // A terminal below the minimum is waiting to be grown: to a size this run must fit, as the usual one.
-    if is_too_small(terminal.columns, terminal.rows) && !fits(&state, 80, 24) {
+    if !fits(terminal.columns, terminal.rows) {
         return decline(reason::RUN_TERMINAL_VIEW);
     }
 
@@ -216,12 +210,7 @@ pub(super) fn check_run(
         Instant::now(),
     );
 
-    if !fits_run(&state, terminal.columns, terminal.rows) {
-        return decline(reason::RUN_TERMINAL_VIEW);
-    }
-
-    // A terminal below the minimum is waiting to be grown: to a size this run must fit, as the usual one.
-    if is_too_small(terminal.columns, terminal.rows) && !fits_run(&state, 80, 24) {
+    if !fits(terminal.columns, terminal.rows) {
         return decline(reason::RUN_TERMINAL_VIEW);
     }
 
@@ -258,7 +247,9 @@ fn is_small(screen: &Screen) -> bool {
 fn prepare(state: &mut State, screen: &Screen) {
     let (columns, rows) = screen.size().map_or((80, 24), |size| (size.width, size.height));
 
-    if !is_too_small(columns, rows) {
+    if is_too_small(columns, rows) {
+        state.unmount_panels();
+    } else {
         scene::settle(state, columns, rows);
     }
 }
