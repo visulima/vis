@@ -71,6 +71,8 @@
         "__tests__/native/toolchain-use-parity.test.ts": 34,
         "__tests__/native/docker-init-parity.test.ts": 32,
         "__tests__/native/hook-list-parity.test.ts": 32,
-        "__tests__/native/security-sync-parity.test.ts": 31
+        "__tests__/native/toolchain-install-parity.test.ts": 32,
+        "__tests__/native/security-sync-parity.test.ts": 31,
+        "__tests__/staged/recovery-state.test.ts": 31
     }
 }
