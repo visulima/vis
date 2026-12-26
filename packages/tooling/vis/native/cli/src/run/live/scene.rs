@@ -207,6 +207,10 @@ fn task_row(b: &mut Builder, state: &State, index: usize, active: bool, compact:
     let row = &state.rows[index];
     let (icon, icon_style) = match row.phase {
         Phase::Pending => ("  \u{b7}  ".to_owned(), Style::new().fg(GRAY).add_modifier(Modifier::BOLD)),
+        // A long-lived task that is up is a service that is up: a green dot where the others spin.
+        Phase::Running if row.persistent => {
+            ("  \u{25cf}  ".to_owned(), Style::new().fg(Color::Green).add_modifier(Modifier::BOLD))
+        }
         Phase::Running => (
             format!("  {}  ", draw::SPINNER[state.frame % draw::SPINNER.len()]),
             Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD),
@@ -244,6 +248,9 @@ fn task_row(b: &mut Builder, state: &State, index: usize, active: bool, compact:
         };
         let (duration, duration_style) = match row.phase {
             Phase::Pending => ("\u{2026}".to_owned(), draw::dim()),
+            Phase::Running if row.persistent => {
+                ("running".to_owned(), Style::new().fg(Color::Green).add_modifier(Modifier::DIM))
+            }
             Phase::Running => (format_ms(row.elapsed_ms), plain()),
             _ => (row.duration_ms.map_or_else(|| "\u{2014}".to_owned(), format_ms), plain()),
         };

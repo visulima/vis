@@ -1150,6 +1150,48 @@ mod tests {
     }
 
     #[test]
+    fn a_running_long_lived_task_is_a_service_that_is_up_a_dot_and_the_word_running() {
+        let mut state = run_state(&["app:dev", "core:dev"]);
+        let begun = std::time::Instant::now();
+
+        for row in &mut state.rows {
+            row.persistent = true;
+        }
+
+        state.start_tasks(&[0, 1], begun);
+        state.tick(begun + std::time::Duration::from_millis(1234));
+
+        let rows = screen(&state, 80, 24);
+
+        // The dot where a task spins, `running` where its time is, `…` in the cache column; the status counts it as running.
+        assert_eq!(
+            rows[3],
+            row_of(
+                80,
+                &[
+                    (0, "\u{2502}"),
+                    (2, ">"),
+                    (5, "\u{25cf}"),
+                    (9, "app:dev"),
+                    (65, "\u{2026}"),
+                    (71, "running"),
+                    (79, "\u{2502}")
+                ]
+            ),
+            "{}",
+            rows[3]
+        );
+        assert!(rows.iter().any(|row| row.contains("\u{25f7} 2")), "{rows:?}");
+
+        // Once it has ended it is a task like any other, with its time.
+        state.end_task(0, Phase::Success, 5000);
+
+        let rows = screen(&state, 80, 24);
+
+        assert!(rows[3].contains('\u{2713}') && rows[3].contains("5 s"), "{}", rows[3]);
+    }
+
+    #[test]
     fn running_rows_show_the_spinner_and_the_time_pending_rows_a_dot_and_the_slots_panel_lists_the_running() {
         let mut state = run_state(&["app:build", "core:build", "docs:build", "utils:build"]);
         let begun = std::time::Instant::now();

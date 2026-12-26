@@ -264,6 +264,10 @@ pub(crate) fn is_inert_for_cached_run(config: &Map<String, Value>) -> bool {
 /// replaced), each a plain string. A target that declares none is not in the map.
 pub(crate) type DeclaredOutputs = std::collections::BTreeMap<String, Vec<String>>;
 
+/// The targets a terminal run's config makes persistent (`tasks.<target>.options = { persistent: true }`): their tasks are
+/// long-lived and every project that has the target runs it so.
+pub(crate) type Persistent = std::collections::BTreeSet<String>;
+
 /// What a cached `vis run` finds when it looks at the workspace root's `vis.config`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RunConfig {
@@ -351,15 +355,15 @@ pub(crate) fn read_for_cached_run(root: &Path) -> RunConfig {
 
 /// [`read_for_cached_run`] for a run that is on a terminal (`terminal`), which also takes the keys the live view reads:
 /// `tui.autoExit` and `run.quietOnSuccess` (nothing else of `tui` and `run`).
-pub(crate) fn read_run_config(root: &Path, terminal: bool) -> (RunConfig, LiveSettings) {
+pub(crate) fn read_run_config(root: &Path, terminal: bool) -> (RunConfig, LiveSettings, Persistent) {
     use crate::process::reason;
 
-    let declined = |reason| (RunConfig::Declined(reason), LiveSettings::default());
+    let declined = |reason| (RunConfig::Declined(reason), LiveSettings::default(), Persistent::new());
     let above = root.parent().is_some_and(has_vis_config);
 
     match config_file_in(root) {
         None if above => declined(reason::RUN_CONFIG_NOT_INERT),
-        None => (RunConfig::Absent, LiveSettings::default()),
+        None => (RunConfig::Absent, LiveSettings::default(), Persistent::new()),
         Some(_) if above => declined(reason::RUN_CONFIG_NOT_INERT),
         Some(path)
             if !path
@@ -383,9 +387,9 @@ pub(crate) fn read_run_config(root: &Path, terminal: bool) -> (RunConfig, LiveSe
                 };
 
                 match (is_inert_for_cached_run(&keys), tasks) {
-                    (true, None) => (RunConfig::Inert, live),
-                    (true, Some(tasks)) => match crate::config_workspace::declared_outputs(&path, &tasks) {
-                        Some(declared) => (RunConfig::Outputs(declared), live),
+                    (true, None) => (RunConfig::Inert, live, Persistent::new()),
+                    (true, Some(tasks)) => match crate::config_workspace::declared_outputs(&path, &tasks, terminal) {
+                        Some((declared, persistent)) => (RunConfig::Outputs(declared), live, persistent),
                         None => declined(reason::RUN_CONFIG_NOT_INERT),
                     },
                     (false, _) => declined(reason::RUN_CONFIG_NOT_INERT),
@@ -1241,14 +1245,56 @@ mod tests {
         )
         .expect("config");
 
-        let (config, live) = read_run_config(&root, true);
+        let (config, live, persistent) = read_run_config(&root, true);
 
         assert_eq!(config, RunConfig::Inert);
+        assert!(persistent.is_empty());
         assert_eq!(live, LiveSettings { auto_exit_seconds: 2, quiet_on_success: true });
         // Off a terminal the keys stay what they were: a setting that can change a cached run.
         assert_eq!(read_for_cached_run(&root), RunConfig::Declined(crate::process::reason::RUN_CONFIG_NOT_INERT));
 
         fs::write(root.join("vis.config.mjs"), "export default { tui: { autoExit: 'soon' } };").expect("config");
         assert_eq!(read_run_config(&root, true).0, RunConfig::Declined(crate::process::reason::RUN_CONFIG_NOT_INERT));
+    }
+
+    #[test]
+    fn a_target_whose_only_option_is_persistent_is_read_on_a_terminal_and_nowhere_else() {
+        let root = scratch("persistent");
+        let persistent = |source: &str, terminal: bool| {
+            fs::write(root.join("vis.config.mjs"), source).expect("config");
+
+            let (config, _, targets) = read_run_config(&root, terminal);
+
+            (config, targets.into_iter().collect::<Vec<_>>())
+        };
+        let declined = || RunConfig::Declined(crate::process::reason::RUN_CONFIG_NOT_INERT);
+        let one = "export default { tasks: { dev: { options: { persistent: true } } } };";
+
+        assert_eq!(persistent(one, true), (RunConfig::Outputs(DeclaredOutputs::new()), vec!["dev".to_owned()]));
+        // A piped run has no use for long-lived tasks: they are Node's there.
+        assert_eq!(persistent(one, false), (declined(), Vec::new()));
+
+        let mixed = "export default { tasks: { dev: { options: { persistent: true }, outputs: ['dist/**'] }, build: { outputs: ['out'] } } };";
+        let (config, targets) = persistent(mixed, true);
+
+        assert_eq!(targets, vec!["dev".to_owned()]);
+        assert!(matches!(config, RunConfig::Outputs(declared) if declared.len() == 2));
+
+        // Anything but exactly `persistent: true` stays Node's: a false, another option beside it, a preset, a service,
+        // a dependency, a cache setting, a value of another type.
+        for source in [
+            "export default { tasks: { dev: { options: { persistent: false } } } };",
+            "export default { tasks: { dev: { options: { persistent: 1 } } } };",
+            "export default { tasks: { dev: { options: { persistent: true, interactive: false } } } };",
+            "export default { tasks: { dev: { options: { persistent: true, service: { port: 1 } } } } };",
+            "export default { tasks: { dev: { options: {} } } };",
+            "export default { tasks: { dev: { options: true } } };",
+            "export default { tasks: { dev: { preset: 'server' } } };",
+            "export default { tasks: { dev: { options: { persistent: true }, cache: false } } };",
+            "export default { tasks: { dev: { options: { persistent: true }, dependsOn: ['^build'] } } };",
+            "export default { tasks: { dev: { options: { persistent: true }, command: 'x' } } };",
+        ] {
+            assert_eq!(persistent(source, true), (declined(), Vec::new()), "{source}");
+        }
     }
 }

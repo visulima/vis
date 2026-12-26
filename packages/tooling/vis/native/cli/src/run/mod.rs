@@ -435,7 +435,12 @@ struct Probed {
 /// Asks the pinned tools (and Node, for the summary) for their versions, which costs a process each, so it waits
 /// until every task has hit (or, for a task that misses, until just before it starts); they are asked at the same time. Node asks before it starts the clock of the run, so the
 /// time this takes is not part of the run's duration. Then checks that asking changed nothing the hits depended on.
-fn probe_and_recheck(gates: &Gates, target: &str, projects: &[RunProject], hits: &[Finished]) -> Option<Probed> {
+fn probe_and_recheck(
+    gates: &Gates,
+    target: &str,
+    projects: &[RunProject],
+    hits: Option<&[Finished]>,
+) -> Option<Probed> {
     let clock = Instant::now();
     let started = SystemTime::now();
     let pin_binaries = gates.pins.binaries()?;
@@ -461,7 +466,10 @@ fn probe_and_recheck(gates: &Gates, target: &str, projects: &[RunProject], hits:
         let again = TaskKeyer::new(gates.root.to_str()?, target, projects).ok()?;
         let keys = keys_of(&again)?;
 
-        if !lockfile_is_fresh(&gates.root) || keys.iter().ne(hits.iter().map(|hit| &hit.key.hash)) {
+        // A run that keys nothing (long-lived tasks are never looked up) has only the lockfile to check.
+        if !lockfile_is_fresh(&gates.root)
+            || hits.is_some_and(|hits| keys.iter().ne(hits.iter().map(|hit| &hit.key.hash)))
+        {
             return None;
         }
     }
@@ -537,6 +545,12 @@ fn attempt(args: &[String]) -> Option<Decision> {
         return None;
     }
 
+    // A target the config makes persistent is a run of long-lived tasks on a terminal: nothing of it is keyed or looked up.
+    #[cfg(unix)]
+    if gates.terminal.is_some() && gates.persistent.contains(&target) {
+        return plan_persistent(&gates, &target, &settings, &projects, &keyer, started, clock);
+    }
+
     // A run of hits prints its lines in a fixed order (see the module documentation), which is only Node's order for one
     // task or the default three in flight; `--no-cache` skips the lookup altogether.
     let answers_hits = !invocation.no_cache && (ids.len() == 1 || invocation.slots.is_none());
@@ -565,7 +579,7 @@ fn attempt(args: &[String]) -> Option<Decision> {
         return None;
     }
 
-    let probed = probe_and_recheck(&gates, &target, &projects, &hits)?;
+    let probed = probe_and_recheck(&gates, &target, &projects, Some(&hits))?;
 
     // The run ends where the questions began, which is after every task on this one timeline; a wall clock that was
     // set back in between must not put the end before a task's own end.
@@ -752,6 +766,40 @@ fn plan_live(
     };
 
     miss::plan(context).map(|plan| Decision::Live(Box::new(live::Plan::run(checked, plan))))
+}
+
+/// The run of long-lived tasks on a terminal (a target the config makes persistent): every task starts at once on a pty, none
+/// is keyed or looked up, and no entry is ever written. As for any run, everything that hands it to Node is settled before the
+/// service registry or the terminal is touched.
+#[cfg(unix)]
+fn plan_persistent(
+    gates: &Gates,
+    target: &str,
+    settings: &crate::vis_config::LiveSettings,
+    projects: &[RunProject],
+    keyer: &TaskKeyer,
+    started: SystemTime,
+    clock: Instant,
+) -> Option<Decision> {
+    let terminal = gates.terminal.as_ref()?;
+    let prepared = miss::prepare(gates, keyer, None, false)?;
+    let ids: Vec<&str> = keyer.tasks().iter().map(|task| task.id.as_str()).collect();
+    let directories: Vec<&str> = projects.iter().map(|project| project.root.as_str()).collect();
+    let checked = live::check_run(&gates.root, terminal, target, &ids, prepared.slots(), settings, &directories)?;
+    let plan = miss::persistent_plan(miss::Context {
+        gates,
+        target,
+        projects,
+        keyer,
+        prepared,
+        tasks: Vec::new(),
+        no_cache: false,
+        has_glob: false,
+        started,
+        clock,
+    })?;
+
+    Some(Decision::Live(Box::new(live::Plan::persistent(checked, plan))))
 }
 
 #[cfg(not(unix))]

@@ -64,6 +64,10 @@ pub(super) fn exit_summary(state: &State, outputs: &[String], took_ms: u64, quie
             Phase::Hit => format!("   \x1b[32m\u{2713}\x1b[39m  vis run {}\x1b[2m   [local cache]\x1b[22m\n", row.id),
             Phase::Success => format!("   \x1b[32m\u{2713}\x1b[39m  vis run {}\n", row.id),
             Phase::Failure => format!("   \x1b[31m\u{2716}\x1b[39m  vis run {}\n", row.id),
+            // A long-lived task that was still going was alive and well, then asked to stop.
+            Phase::Pending | Phase::Running if row.persistent => {
+                format!("   \x1b[38;5;8m\u{25a0}\x1b[39m  vis run {}\x1b[2m   [stopped]\x1b[22m\n", row.id)
+            }
             Phase::Pending | Phase::Running => {
                 format!("   \x1b[38;5;8m?\x1b[39m  vis run {}\x1b[2m   [skipped]\x1b[22m\n", row.id)
             }
@@ -203,6 +207,30 @@ mod tests {
              \x1b[1m\x1b[7m VIS \x1b[22m\x1b[27m \x1b[1m\x1b[32m\u{2022}\x1b[22m\x1b[39m  Successfully ran target build for 3 projects\n\n   \
              \x1b[32m\u{2713}\x1b[39m  0 tasks completed\x1b[2m  \u{b7}  Took 1 s 597 ms\x1b[22m\n"
         );
+    }
+
+    #[test]
+    fn a_long_lived_task_still_going_is_stopped_and_one_that_ended_is_listed_like_any_task() {
+        let mut state = State::new(
+            "target dev for 2 projects".to_owned(),
+            vec![Row::pending("a:dev"), Row::pending("b:dev")],
+            Settings { slots: 3, auto_exit_seconds: 0 },
+            std::time::Instant::now(),
+        );
+
+        for row in &mut state.rows {
+            row.persistent = true;
+        }
+
+        state.start_tasks(&[0, 1], std::time::Instant::now());
+        state.end_task(0, Phase::Success, 40);
+
+        let text = exit_summary(&state, &["a: up\n".to_owned(), String::new()], 1000, false);
+
+        assert!(text.contains("\u{2713}\x1b[39m  vis run a:dev\n"), "{text:?}");
+        assert!(text.contains("\x1b[38;5;8m\u{25a0}\x1b[39m  vis run b:dev\x1b[2m   [stopped]\x1b[22m\n"), "{text:?}");
+        assert!(text.contains("1 tasks completed"), "only what ended counts: {text:?}");
+        assert!(!text.contains("[skipped]"));
     }
 
     #[test]

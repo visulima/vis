@@ -1,0 +1,98 @@
+{
+    "name": "persistent-ctrl-c-native",
+    "description": "Ctrl-C as a key while the servers run: the view leaves at once, the servers are stopped.",
+    "argv": [
+        "run",
+        "dev"
+    ],
+    "plans": {
+        "app:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "app: dev server listening on :3000"
+            },
+            {
+                "wait": "stop-app"
+            },
+            {
+                "out": "app: stopped"
+            }
+        ],
+        "core:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "core: dev server listening on :3001"
+            },
+            {
+                "wait": "stop-core"
+            },
+            {
+                "out": "core: stopped"
+            }
+        ],
+        "docs:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "docs: dev server listening on :3002"
+            },
+            {
+                "wait": "stop-docs"
+            },
+            {
+                "out": "docs: stopped"
+            }
+        ],
+        "utils:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "utils: dev server listening on :3003"
+            },
+            {
+                "wait": "stop-utils"
+            },
+            {
+                "out": "utils: stopped"
+            }
+        ]
+    },
+    "track_files": true,
+    "sizes": [
+        "120x40"
+    ],
+    "installed": true,
+    "independent": true,
+    "dev_scripts": true,
+    "static_config": "export default { defaultBase: \"main\", tasks: { dev: { options: { persistent: true } } } };\n",
+    "steps": [
+        {
+            "name": "running",
+            "wait": "app:dev.*running",
+            "quiet": 0.5
+        },
+        {
+            "name": "ctrl-c",
+            "send": "<C-c>",
+            "wait_exit": true
+        }
+    ]
+}

@@ -14,19 +14,45 @@
 //! tasks that hit.
 
 use std::collections::VecDeque;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
-use task_runner_core::concurrent::types::ControlMessage;
+use task_runner_core::concurrent::types::{ControlMessage, KillSignal};
 use task_runner_core::{
     lookup_entry, lookup_entry_with_outputs, CacheEntry, CacheLookup, OUTPUTS_ARCHIVE_FILE, OUTPUTS_MANIFEST_FILE,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::exec::{self, Executor, Message};
+use super::exec::{self, Closed, Executor, Message};
 use super::state::{Phase, State};
 use crate::run::miss::{self, Plan};
 use crate::run::output::lossy;
 use crate::run::{Finished, Status};
+
+/// How long the runner gives the others after it killed them for a failure (`KILL_GRACE` of the runner) before it sends SIGKILL.
+const KILL_OTHERS_GRACE: Duration = Duration::from_secs(5);
+
+/// How long the persistent runner gives a task after the view asked it to stop (`escalationTimer` of `runPersistentTasks`) before SIGKILL.
+const STOP_GRACE: Duration = Duration::from_secs(2);
+
+/// Past this the tail of a run of long-lived tasks stops waiting and ends the process groups itself: a server that survives
+/// SIGKILL's turn (a process in an uninterruptible wait) must not keep the person's shell from coming back.
+const STOP_LIMIT: Duration = Duration::from_secs(6);
+
+/// What a run of long-lived tasks (a persistent target) adds to the scheduler: they all start at once, none has a result
+/// by itself, a failure stops the others, and leaving stops them all.
+#[derive(Default)]
+pub(super) struct Persist {
+    /// The runner's kill-others fired: a task ended with a non-zero code and the others got SIGTERM.
+    killing: bool,
+    /// The view was left: the tasks were asked to stop.
+    stopping: bool,
+    /// A stop that came before a task's process was there to take it is asked again when the process starts.
+    stop_on_start: bool,
+    /// When what still goes gets SIGKILL.
+    hard_at: Option<Instant>,
+    /// When the tail gives up waiting.
+    give_up_at: Option<Instant>,
+}
 
 pub(super) struct Sched {
     pub(super) plan: Plan,
@@ -51,6 +77,8 @@ pub(super) struct Sched {
     pub(super) complete: bool,
     /// Why the summary could not be written, for the message Node prints about it (`writeLastRunSummary`).
     pub(super) summary_error: Option<String>,
+    /// Set for a run of long-lived tasks.
+    pub(super) persistent: Option<Persist>,
 }
 
 impl Sched {
@@ -85,6 +113,32 @@ impl Sched {
             aborted: false,
             complete: false,
             summary_error: None,
+            persistent: None,
+        }
+    }
+
+    /// The scheduler of a run of long-lived tasks (a persistent target): `plan` has no key and no result, and writes its summary
+    /// (an empty one, Node's graph has no task) when the run starts, not when it ends.
+    pub(super) fn persistent(plan: Plan) -> Sched {
+        let count = plan.tasks.len();
+        let mut sched = Sched::with(plan, false, vec![false; count]);
+
+        sched.persistent = Some(Persist::default());
+
+        sched
+    }
+
+    /// Whether this is a run of long-lived tasks.
+    pub(super) fn is_persistent(&self) -> bool {
+        self.persistent.is_some()
+    }
+
+    /// The summary of a run of long-lived tasks, which Node writes when its graph (empty) is done, before the servers start,
+    /// and again at every start.
+    pub(super) fn write_start_summary(&mut self) {
+        match self.plan.answer.summary() {
+            Some(summary) => self.summary_error = miss::write_summary(&self.plan.root, &summary).err(),
+            None => self.summary_error = Some("no run id could be made".to_owned()),
         }
     }
 
@@ -97,6 +151,10 @@ impl Sched {
     /// are slots free, its `startTasks` before any of them has a result. A batch whose tasks were all replayed from the
     /// cache has freed its slots again, and the next batch starts at once. Whether anything started.
     pub(super) fn schedule(&mut self, state: &mut State, executor: &Executor, now: Instant) -> bool {
+        if self.persistent.is_some() {
+            return self.start_all(state, executor, now);
+        }
+
         let mut started_any = false;
 
         loop {
@@ -164,6 +222,34 @@ impl Sched {
         }
     }
 
+    /// Starts every long-lived task at once (the runner has no limit of its own), in row order, nothing looked up.
+    fn start_all(&mut self, state: &mut State, executor: &Executor, now: Instant) -> bool {
+        let stopping = self.persistent.as_ref().is_some_and(|persist| persist.stopping);
+
+        if self.aborted || stopping || self.pending.is_empty() {
+            return false;
+        }
+
+        let batch: Vec<usize> = self.pending.drain(..).collect();
+        let (columns, rows) = exec::terminal_size();
+
+        state.start_tasks(&batch, now);
+
+        for index in batch {
+            self.started[index] = (SystemTime::now(), Instant::now());
+            self.running += 1;
+
+            let planned = &mut self.plan.tasks[index];
+            let id = self.plan.keyer.tasks()[index].id.clone();
+            let config =
+                exec::command_of(&planned.script, &planned.directory, planned.environment.clone(), &id, columns, rows);
+
+            self.controls[index] = Some(executor.start(index, config));
+        }
+
+        true
+    }
+
     /// Keys the task `index` again as it starts after the first batch and looks the key up, as Node keys a task when it
     /// starts it: the tasks that ran before it may have changed its files. A key that cannot be reproduced, an entry Node
     /// would replay in a way this view does not (a stored failure, one with outputs to restore) makes the task run.
@@ -223,11 +309,20 @@ impl Sched {
                 Message::Started { index } => {
                     self.alive[index] = true;
                     state.writable[index] = true;
+
+                    // A stop that came before this process was there is asked again now.
+                    if self.persistent.as_ref().is_some_and(|persist| persist.stop_on_start) {
+                        if let Some(control) = &self.controls[index] {
+                            let _ = control.send(exec::terminate());
+                        }
+                    }
                 }
-                Message::Ended { index, code, output, printed } => {
+                Message::Ended { index, code, closed, output, printed } => {
                     state.writable[index] = false;
 
-                    if self.retrying == Some(index) {
+                    if self.persistent.is_some() {
+                        self.finish_persistent(state, index, closed, &output);
+                    } else if self.retrying == Some(index) {
                         self.finish_retry(state, index, code, &output, printed);
                     } else {
                         self.finish_run(state, index, code, &output);
@@ -250,6 +345,60 @@ impl Sched {
         }
 
         changed
+    }
+
+    /// A long-lived task is over: it ended by itself, or was stopped (by the view, or by the runner for another task's failure).
+    /// Node's row is a success when the process exited 0 or a signal ended it, a failure otherwise (`event.killed || exitCode === 0`); no
+    /// failure log is written. A close with a non-zero code stops the others, as the runner's kill-others does.
+    fn finish_persistent(&mut self, state: &mut State, index: usize, closed: Closed, output: &[u16]) {
+        let (_, clock) = self.started[index];
+        let milliseconds = clock.elapsed().as_millis() as u64;
+        let text = lossy(output);
+        let phase = if closed.killed || closed.code == 0 { Phase::Success } else { Phase::Failure };
+
+        self.alive[index] = false;
+        self.controls[index] = None;
+        self.running -= 1;
+        state.set_output(index, text.clone());
+        self.outputs[index] = text;
+        state.end_task(index, phase, milliseconds);
+
+        let Some(persist) = self.persistent.as_mut() else { return };
+
+        if closed.code != 0 && !persist.killing && !persist.stopping {
+            persist.killing = true;
+            persist.stop_on_start = true;
+            persist.hard_at = Some(Instant::now() + KILL_OTHERS_GRACE);
+
+            for control in self.controls.iter().flatten() {
+                let _ = control.send(exec::terminate());
+            }
+        }
+    }
+
+    /// When the scheduler next has something to do by itself (a SIGKILL that is due).
+    pub(super) fn next_deadline(&self) -> Option<Instant> {
+        self.persistent.as_ref().and_then(|persist| persist.hard_at)
+    }
+
+    /// Sends SIGKILL to what still goes once the time a stop was given is up.
+    pub(super) fn escalate(&mut self, now: Instant) {
+        let Some(persist) = self.persistent.as_mut() else { return };
+
+        if persist.hard_at.is_some_and(|at| now >= at) {
+            persist.hard_at = None;
+
+            for (index, control) in self.controls.iter().enumerate() {
+                if let (true, Some(control)) = (self.alive[index], control) {
+                    let _ = control.send(ControlMessage::Kill { index: 0, signal: Some(KillSignal::Kill) });
+                }
+            }
+        }
+    }
+
+    /// Whether the tail has waited long enough for the tasks to stop.
+    pub(super) fn gave_up(&self, now: Instant) -> bool {
+        self.persistent.as_ref().and_then(|persist| persist.give_up_at).is_some_and(|at| now >= at)
     }
 
     /// A task that ran is over: its result, and the log of a failure that has output.
@@ -320,6 +469,15 @@ impl Sched {
 
     /// The next pass over the run (`r`): see the module's note.
     pub(super) fn rerun(&self) -> Sched {
+        if self.persistent.is_some() {
+            let mut next = Sched::persistent(self.plan.fresh_persistent());
+
+            // Node's runner ends its (empty) graph and writes the summary again before the servers start.
+            next.write_start_summary();
+
+            return next;
+        }
+
         Sched::with(self.plan.fresh(), false, self.ran.clone())
     }
 
@@ -339,7 +497,8 @@ impl Sched {
 
         self.complete = true;
 
-        if self.aborted {
+        // The summary of a run of long-lived tasks was written when it started.
+        if self.aborted || self.persistent.is_some() {
             return;
         }
 
@@ -368,7 +527,25 @@ impl Sched {
 
     /// Asks every task that has a process to stop, as Node's kill closure does (SIGTERM to its group). A task that has not
     /// started its process yet is left to start: Node's closure does not exist for it either.
-    pub(super) fn terminate_running(&self) {
+    pub(super) fn terminate_running(&mut self) {
+        if let Some(persist) = self.persistent.as_mut() {
+            // Long-lived tasks are all stopped, and none starts any more: the ones that have no process yet are stopped when it
+            // comes, and SIGKILL follows what ignores the first signal (`killAll` of `runPersistentTasks`).
+            let now = Instant::now();
+
+            persist.stopping = true;
+            persist.stop_on_start = true;
+            persist.hard_at.get_or_insert(now + STOP_GRACE);
+            persist.give_up_at = Some(now + STOP_LIMIT);
+            self.pending.clear();
+
+            for control in self.controls.iter().flatten() {
+                let _ = control.send(exec::terminate());
+            }
+
+            return;
+        }
+
         for (index, control) in self.controls.iter().enumerate() {
             if let (true, Some(control)) = (self.alive[index], control) {
                 let _ = control.send(exec::terminate());

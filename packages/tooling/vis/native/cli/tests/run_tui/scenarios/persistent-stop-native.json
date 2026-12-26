@@ -1,0 +1,138 @@
+{
+    "name": "persistent-stop-native",
+    "description": "Persistent tasks that end by themselves: a task whose server stops (exit 0) is done with a tick and its time; when the last has ended the run is over (`r` works, the title says Completed), and `r` starts every server again.",
+    "argv": [
+        "run",
+        "dev"
+    ],
+    "plans": {
+        "app:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "app: dev server listening on :3000"
+            },
+            {
+                "wait": "stop-app"
+            },
+            {
+                "out": "app: stopped"
+            }
+        ],
+        "core:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "core: dev server listening on :3001"
+            },
+            {
+                "wait": "stop-core"
+            },
+            {
+                "out": "core: stopped"
+            }
+        ],
+        "docs:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "docs: dev server listening on :3002"
+            },
+            {
+                "wait": "stop-docs"
+            },
+            {
+                "out": "docs: stopped"
+            }
+        ],
+        "utils:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "utils: dev server listening on :3003"
+            },
+            {
+                "wait": "stop-utils"
+            },
+            {
+                "out": "utils: stopped"
+            }
+        ]
+    },
+    "track_files": true,
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "installed": true,
+    "independent": true,
+    "dev_scripts": true,
+    "static_config": "export default { defaultBase: \"main\", tasks: { dev: { options: { persistent: true } } } };\n",
+    "steps": [
+        {
+            "name": "running",
+            "wait": "app:dev.*running",
+            "quiet": 0.5
+        },
+        {
+            "name": "stop-app",
+            "release": [
+                "stop-app"
+            ],
+            "wait": "✓.*app:dev",
+            "quiet": 0.3
+        },
+        {
+            "name": "stop-rest",
+            "release": [
+                "stop-core",
+                "stop-docs",
+                "stop-utils"
+            ],
+            "wait": "Completed",
+            "quiet": 0.3
+        },
+        {
+            "name": "close-gates",
+            "close": [
+                "stop-app",
+                "stop-core",
+                "stop-docs",
+                "stop-utils"
+            ],
+            "quiet": 0.2
+        },
+        {
+            "name": "rerun",
+            "send": "r",
+            "wait": "Running target dev",
+            "quiet": 0.5
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

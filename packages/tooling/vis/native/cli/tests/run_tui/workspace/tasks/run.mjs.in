@@ -1,7 +1,7 @@
 // A fake task for the run-tui capture harness. `node run.mjs <project> <target>` plays the plan
 // listed for `<project>:<target>` in `plans.json`: no clock, no randomness. The only thing a plan
 // waits for is a gate file, which the harness creates when a scenario step says so. Ops: out, err, lines, wait,
-// sleep, stdin, raw, pid, fail_unless (exit non-zero unless the gate is open), exit.
+// sleep, stdin, raw, pid, fail_unless (exit non-zero unless the gate is open), listen, ignore_term, exit.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -80,6 +80,14 @@ for (const step of plan) {
         if (!gateOpen(step.fail_unless)) {
             process.exit(step.code ?? 1);
         }
+    } else if ("listen" in step) {
+        // A service: a TCP port that accepts connections until the process ends, which the readiness probe of a service looks for.
+        const { createServer } = await import("node:net");
+
+        createServer().listen(step.listen, "127.0.0.1");
+    } else if ("ignore_term" in step) {
+        // A server that does not stop on SIGTERM: only the harder signal ends it.
+        process.on("SIGTERM", () => {});
     } else if ("exit" in step) {
         process.exit(step.exit);
     }

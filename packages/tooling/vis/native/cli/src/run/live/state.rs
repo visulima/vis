@@ -72,11 +72,24 @@ pub(super) struct Row {
     /// every 100 ms: a frame shows the value of the last tick, not of the moment it is drawn).
     pub(super) started: Option<Instant>,
     pub(super) elapsed_ms: u64,
+    /// A long-lived task (a persistent target: a server, a watcher): a running one is drawn as a service that is up.
+    pub(super) persistent: bool,
+    /// The row says running and no process is behind it: what `R` leaves on a long-lived task (Node's retry finds the task in
+    /// neither list it looks in and starts nothing). The run's counts do not count it as running.
+    pub(super) ghost: bool,
 }
 
 impl Row {
     pub(super) fn pending(id: &str) -> Row {
-        Row { id: id.to_owned(), phase: Phase::Pending, duration_ms: None, started: None, elapsed_ms: 0 }
+        Row {
+            id: id.to_owned(),
+            phase: Phase::Pending,
+            duration_ms: None,
+            started: None,
+            elapsed_ms: 0,
+            persistent: false,
+            ghost: false,
+        }
     }
 
     /// A task that was a cache hit and took `milliseconds`.
@@ -332,7 +345,14 @@ impl State {
         self.count(Phase::Failure)
     }
 
+    /// The tasks the store counts as running (`running`): a started task that has no result. A row that `R` left running on a long-lived
+    /// task is not one of them (it was never started).
     pub(super) fn running(&self) -> usize {
+        self.rows.iter().filter(|row| row.phase == Phase::Running && !row.ghost).count()
+    }
+
+    /// The rows the store's tick updates (every running row, one with no process behind it too).
+    pub(super) fn ticking(&self) -> usize {
         self.count(Phase::Running)
     }
 
@@ -349,6 +369,7 @@ impl State {
             row.phase = Phase::Running;
             row.started = Some(now);
             row.elapsed_ms = 0;
+            row.ghost = false;
         }
     }
 
@@ -623,7 +644,7 @@ impl State {
         self.app_render = true;
 
         for row in &mut self.rows {
-            *row = Row::pending(&row.id);
+            *row = Row { persistent: row.persistent, ..Row::pending(&row.id) };
         }
 
         for (text, version) in self.texts.iter_mut().zip(&mut self.versions) {
@@ -816,7 +837,15 @@ impl State {
         if input == "R" && seen.done {
             if let Some(row) = seen.selected_row.filter(|&row| self.done && self.rows[row].phase == Phase::Failure) {
                 self.request_retry(row, now);
-                self.effects.push(Effect::Retry { row });
+
+                // A long-lived task is found in neither list Node's retry looks it up in: nothing starts, the row stays running with no
+                // process behind it, and the run is marked done again at once (a retry that is over).
+                if self.rows[row].persistent {
+                    self.rows[row].ghost = true;
+                    self.mark_done(now);
+                } else {
+                    self.effects.push(Effect::Retry { row });
+                }
             }
 
             return Flow::Stay;
@@ -1371,6 +1400,36 @@ mod tests {
 
         assert_eq!((state.selected, state.status, state.help, state.quit), (0, Status::All, None, None));
         assert_eq!((state.take_effects(), state.interactive), (Vec::new(), None));
+    }
+
+    #[test]
+    fn the_retry_of_a_long_lived_task_starts_nothing_and_leaves_a_running_row_with_no_process_behind_it() {
+        let mut state = running(&["a:dev", "b:dev"], THREE_SLOTS);
+        let begun = Instant::now();
+
+        for row in &mut state.rows {
+            row.persistent = true;
+        }
+
+        state.start_tasks(&[0, 1], begun);
+        state.end_task(0, Phase::Success, 5);
+        state.end_task(1, Phase::Failure, 5);
+        state.mark_done(begun);
+        state.selected = 1;
+
+        assert_eq!(state.press_all(&[Key::text("R")], begun, 5), Flow::Stay);
+
+        // Node's retry finds the task in neither list it looks in: no effect for the scheduler, the row says running, and the run is
+        // done again at once, with nothing counted as running or failed.
+        assert_eq!(state.take_effects(), Vec::new());
+        assert!(state.done && state.rows[1].phase == Phase::Running && state.rows[1].ghost);
+        assert_eq!((state.running(), state.failed(), state.succeeded()), (0, 0, 1));
+        assert_eq!(state.exit_code(), 0);
+
+        // `r` starts everything again, ghost included; a regular task's retry is untouched.
+        assert_eq!(state.press_all(&[Key::text("r")], begun, 5), Flow::Stay);
+        assert_eq!(state.take_effects(), [Effect::Rerun]);
+        assert!(state.rows.iter().all(|row| row.persistent && !row.ghost && row.phase == Phase::Pending));
     }
 
     fn running(ids: &[&str], settings: Settings) -> State {

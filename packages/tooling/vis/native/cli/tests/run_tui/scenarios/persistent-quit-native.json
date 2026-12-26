@@ -1,0 +1,103 @@
+{
+    "name": "persistent-quit-native",
+    "description": "`q q` while the servers run: every server is stopped, the exit summary lists them as stopped, the status, the files, the processes left.",
+    "argv": [
+        "run",
+        "dev"
+    ],
+    "plans": {
+        "app:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "app: dev server listening on :3000"
+            },
+            {
+                "wait": "stop-app"
+            },
+            {
+                "out": "app: stopped"
+            }
+        ],
+        "core:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "core: dev server listening on :3001"
+            },
+            {
+                "wait": "stop-core"
+            },
+            {
+                "out": "core: stopped"
+            }
+        ],
+        "docs:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "docs: dev server listening on :3002"
+            },
+            {
+                "wait": "stop-docs"
+            },
+            {
+                "out": "docs: stopped"
+            }
+        ],
+        "utils:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "ignore_term": true
+            },
+            {
+                "out": "utils: dev server listening on :3003 (ignores SIGTERM)"
+            },
+            {
+                "wait": "stop-utils"
+            }
+        ]
+    },
+    "track_files": true,
+    "sizes": [
+        "120x40"
+    ],
+    "installed": true,
+    "independent": true,
+    "dev_scripts": true,
+    "static_config": "export default { defaultBase: \"main\", tasks: { dev: { options: { persistent: true } } } };\n",
+    "steps": [
+        {
+            "name": "running",
+            "wait": "app:dev.*running",
+            "quiet": 0.5
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

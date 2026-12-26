@@ -1,6 +1,6 @@
 # Native `vis run` live view: rebuilding the terminal TUI on ratatui
 
-Status: slices 1 to 6 of the rebuild are in the binary, and slice 7 in part (section 10, "Slice 1/2/3/4/5/6/7: what landed"): a `run` on a terminal
+Status: slices 1 to 6 of the rebuild are in the binary, and slice 7 in part: config keys and persistent tasks are native, the service dock is captured and stays Node's (section 10, "Slice 1/2/3/4/5/6/7: what landed"): a `run` on a terminal
 whose tasks are all cache hits, or that executes the ones that miss on ptys, is drawn natively, with the list keys, the
 filters, the help popup, the too-small notice, the live rows, the parallel-slot panel, the failure state, `auto-exit`,
 `quiet-on-success`, Ctrl-C, the output panel (split view side by side from 100 columns and stacked below, fullscreen, scrolling,
@@ -94,6 +94,11 @@ others are noted.
 | `rerun-twice-native`     | `r` twice: the exit summary is printed three times                                                                                                                                                                                         | 120x40                   |
 | `rerun-cache-native`     | a plain run fills the cache while the view is open and `r` still runs every task (tasks that ran on a terminal are never looked up again)                                                                                                | 120x40 80x24             |
 | `rerun-files-native`     | a file of one project, then `.env` of the root, change while a view of hits is open: `r` keys every task again from the files as they are                                                                                                 | 120x40 80x24             |
+| `auto-exit-cached-native`, `auto-exit-keys-native`, `auto-exit-retry-native`, `auto-exit-forms-native`, `auto-exit-false-quiet-native` | slice 7: `tui.autoExit` on a run of hits, what a key, `r` and `R` do to the countdown, `true`, `false` beside `quietOnSuccess` | 80x24 120x40 |
+| `quiet-on-success-cached-native`, `quiet-rerun-native`, `quiet-on-success-failed-native` | slice 7: `run.quietOnSuccess` on hits, stayed in and rerun, and with a failure | 80x24 120x40 |
+| `output-style-quiet-native`, `output-style-cached-native`, `output-style-normal-native`, `output-style-unknown-native`, `output-style-config-native` | slice 7: `--output-style` in its forms; `run.outputStyle` in a config (Node ignores it; no native twin) | 80x24 120x40 |
+| `persistent-basic-native`, `persistent-stop-native`, `persistent-crash-native`, `persistent-quit-native`, `persistent-ctrl-c-native`, `persistent-signal-native`, `persistent-auto-exit-native`, `persistent-retry-auto-exit-native`, `persistent-input-native` | slice 7: a persistent target (`tasks.dev.options.persistent`): the rows, `r`, `R`, a server that ends or crashes, every way out, the countdown, `i` | 120x40 80x24 (some 120x40) |
+| `service-dock`, `service-dock-failure`, `service-dock-crash` | slice 7, Node only (section 3.4): a service a task depends on: booting, ready, focused, its log, a failed boot and `R`, a crash after ready | 120x40 80x24 99x30 |
 
 The scenarios `navigation`, `filter`, `help` and `terminal-too-small` run tasks (gates, a computed config, `--no-preflight`),
 which the native `run` does not read (a computed config, `dependsOn`, `--no-preflight`): they stay the references for what
@@ -105,8 +110,9 @@ measured below). The originals stay the references for the states with running a
 
 **Not captured, and why**
 
-- Persistent tasks and the service dock (`●` rows, the dock panel, `serviceId` output panels): they need a service
-  registry and long-lived fake services; not asked for in this step. Everything about them below is from source.
+- ~~Persistent tasks and the service dock~~ are captured since slice 7 (`persistent-*-native`, `service-dock*`; below and "Slice 7: what landed"). What no capture
+  reaches: a mixed run (a persistent target in some projects only), a persistent task with dependencies, services booted in registry mode (`--services=persistent`),
+  `--fail-fast` with persistent tasks.
 - The OSC title is captured (`ESC ] 0 ; <root package name> BEL`, written once before the alternate screen is entered),
   but the upgrade notice, tips, sponsor line and MCP promo are not: `VIS_CLI_TEST=1` removes them so a run is
   deterministic, and they come from `postCommandPlugin` after the view closes. They stay Node's (section 8).
@@ -181,8 +187,8 @@ and `1`, `2`, `7` as Node does, and the `?2026` block per frame.
   is bold + inverse (captured: columns 9 to 18 on `docs:build`; the mark `>` itself is unstyled, the icon keeps its own
   colour). Icons (width 1, followed by padding so the icon cell run is 5 wide in the style capture):
   `·` pending (default fg), a braille dots spinner `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` running (frame every 100 ms; the harness normalises it),
-  `✓` green bold success, `✖` (U+2716) red bold failure, `—` skipped (source), green `●` for a persistent task that is
-  up (source).
+  `✓` green bold success, `✖` (U+2716) red bold failure, `—` skipped (source), bold green `●` for a persistent task that is
+  up (measured in slice 7: its duration cell says `running`, green and dim, its cache cell `…`; the slots' panel lists it the same way).
   Cache column: `…` while running, `—` when the task did not touch the cache, `Local` for a cache hit (these are the
   strings captured; `Remote` is from source). Duration column: the task's duration, `<D>` in captures.
 - **Parallel-slot panel.** Only when more than one slot is configured (it was at 80x24 and 120x40 with the fixture's default
@@ -298,6 +304,34 @@ have a blank row that no text fills (slice 4 held a hand-written layout of it to
   starts in a pty of the **whole terminal's** size (`executor.ts:324`, `handler.ts:294`); only the task whose panel is on screen
   is resized afterwards, to the panel's size.
 
+### 3.4 The service dock, measured in Node (slice 7, part 3; Node only)
+
+Captured with `service-dock`, `service-dock-failure` and `service-dock-crash` (a project's `project.json` declares `db` as a service on a port and makes its `test` depend on it; `vis run test
+--services=ephemeral` boots it for the run; the fake service is a process that listens on the port once its gate opens). The dock exists only when a task depends on a service that is not already
+running, so **no run the native `run` can read ever has one** (it reads neither a `project.json` nor a `dependsOn`): such a run is Node's, before anything is written
+(`a_service_with_a_task_that_depends_on_it_is_handed_over_before_anything_is_written`). What was measured:
+
+- **The header** says `Running target test for 4 projects and 1 task it depends on...` (the dependency count is part of the description), and the status counts include the service's task:
+  `5 total`, `✓ 1` once it is ready. The service row is **not** in the task list (the list shows only the four tests); its own task is the dock's row.
+- **Three looks.** *Booting* (a service is pending or starting): a single-border panel, cyan, `┌ Services (starting) ─┐` and `└ Tab to focus services ─┘`, one row per service:
+  `>`-column (blank unless the dock has the focus), a 3-wide status cell (`⠷` cyan spinner while starting, `·` gray pending, `●` bold green ready, `✖` bold red failed or crashed), the id in 28 columns (bold + inverse
+  on the active row of the focused dock), then the detail, dim (`db: booting` = the last log line, `running, port 47311` once ready, the error text for a crash, in red and not dim), clipped with `…`.
+  *Ready and not focused*: collapsed to a 3-row single-border gray box holding a pill, `● Services   1 / 1 running  app:db  [Tab ↓]` (a bold green `● Services`, the count, the ready ids dim, `[Tab ↓]` dim).
+  *Crashed* (a service failed or crashed): red border, title `Services (crashed)`, and above the rows a bold red `✖ Service crashed: <id>` with the last three log lines in dim red, indented by 3.
+  *Focused* (`Tab` from the list view): the heavy border `┏━┓┃┗━┛`, white, the title `Services`, bottom title `↑↓ select  Enter logs  Esc back`, or `↑↓ select  Enter logs  R retry  Esc back` when something crashed.
+- **Size.** The dock sits under the task panel and above the footer, outside the panel/output split; the task panel keeps its content and the dock takes the rest in a 2:1 share with a minimum of 6 rows
+  (`flexGrow` 2, `minHeight` 6). 120x40 (38 rows above the footer): booting list 21 rows, dock 17; focused with a finished list: list 17, dock 21; the collapsed pill is 3 rows and the list takes the rest. 80x24 (22 rows):
+  booting list 16, dock 6; focused: list 12, dock 10. 99x30: pill at 3 rows, focused dock from row 14 to 27. The header wraps as the layout engine says (80 columns: two rows).
+- **Keys.** `Tab` from the list view focuses the dock (from the output panel `Tab` goes to the dock first, source: `vis-task-runner-app.tsx`); `↑` `↓` select a service; `Enter` shows the selected service's log in the output panel (side by side at 100 columns and up, stacked below:
+  the title is `• app:db`, the bottom title `⏎ FULLSCREEN  f FOLLOW`, no `i INPUT`: a log has no pty behind it) and `Esc` goes back to the dock, `Esc` again to the list; `R` on a failed or crashed service
+  boots it again (the dock goes `Services (starting)` and `running, port` once up; the tasks that were skipped stay skipped: `service-dock-failure`).
+- **States.** Boot failure (the service exited before its port was up): the dependent task is skipped (`—`), `✗ 1` counts the service, the dock is red with `exited-before-ready` as the detail; a crash after
+  ready: the dock turns red with the service's last lines, the run goes on and ends clean (`✓ 5`, exit status 0: the service's end is not a failed task); leaving the view stops the services (source: `cleanupEphemeralServices` reads their pid files and sends
+  SIGTERM to the groups, SIGKILL after 1.5 s), and no process was left in the captures (`track_files`).
+- **What native would need** for this: the project and target config reader (`project.json`, `options.service`, `dependsOn`, presets), the task graph with dependencies (Node starts a task's dependencies first), the service bootstrap (a Node script
+  that spawns the service detached, waits for its readiness probe and reports through marker lines; or an equivalent), the readiness probe, the retry, the cleanup of the ephemeral directory and pid files, and the dock itself. That is a
+  slice of its own (estimated 8 to 10 days with the dependency graph); until then every such run hands over before any side effect.
+
 ## 4. Input model
 
 One reader. A single thread reads stdin in raw mode and decodes keys; nothing else reads the terminal. In Node the
@@ -383,7 +417,7 @@ the status filter on `running` is the next running task after one ends: finding 
 | rerun / retry loop                                           | yes since slice 6 (`sched.rs`: `rerun`, `retry`; `mod.rs`: `drive`)                                                                                                                         | done in slice 6                                                                         |
 | `task.cache = false` for tasks run on a pty, as Node sets it | n/a                                                                                                                                                                                       | match it (finding 10)                                                                   |
 | exit summary                                                 | yes for a non-terminal run (`render.rs`)                                                                                                                                                  | reuse it, with the status lines and output order Node prints after a TUI                |
-| persistent tasks / service dock                              | no                                                                                                                                                                                        | after slice 7                                                                           |
+| persistent tasks / service dock                              | persistent tasks since slice 7 (`sched.rs`: `Persist`); the dock is Node's                                                                                                                | done / Node (section 3.4)                                                               |
 
 The binary already links the task runner core, `ratatui` 0.30 (crossterm backend) and `portable-pty` (through the core), so
 no new top-level dependency is needed except a terminal emulator for task output, and possibly `unicode-width` if the
@@ -523,8 +557,10 @@ list's height is the result of a flex shrink against a panel whose size depends 
   (`RUN_TERMINAL_NOTICES`). That is the whole switch: no variable exists only for the view, a person does not have it set,
   and slice 8 removes the requirement when the post-command step is solved. (The same variable still sends a run off a
   terminal to Node, as before.)
-- **Persistent tasks, services and the dock**, **`--dry-run` and graph output**, **interactive pickers**: Node, until
-  their own slices. A run that has any of them hands over before any side effect.
+- **Persistent tasks, services and the dock**: a target that a literal config makes persistent (`tasks.<target>.options` exactly `{ persistent: true }`) is a run of
+  long-lived tasks and is native since slice 7 (every project that has the target runs it so). Everything else about them stays Node's and hands over before any side effect:
+  `preset`, any other option, a `service`, `dependsOn`, a `project.json` or overlay that makes a task persistent for some projects only, and the **service dock**, which Node
+  draws only for a service some task depends on (captured, section 3.4, never drawn natively). `--dry-run` and graph output, **interactive pickers**: Node, until their own slices.
 - **Every config key the native `vis_config.rs` cannot read as data** (`INERT_RUN_KEYS` is the existing allow-list).
   Hand-over rules for terminal runs are the existing ones plus: every other key of `tui` and `run` is Node's, `run.outputStyle` included (Node does not read it:
   finding 53). `tui.autoExit` (a boolean, or a whole number of seconds up to 3600) and `run.quietOnSuccess` (a boolean) are read from a literal
@@ -1142,6 +1178,70 @@ a key sent within 200 ms of the dialog opening is ignored.
 **Restore and orphans.** The terminal and the tasks after the new ways out are as before: `tests/run_view_pty.rs` holds a run of hits that closes by itself (countdown to 0) with the output left out, a key that
 cancels it, and the flag (`--output-style=QUIET`, `normal` beside `quietOnSuccess`, `run.outputStyle` handed over before anything is written).
 
+#### Part 2: persistent tasks
+
+**Result** (as part 1; the captures are Node's own):
+
+| scenario (twin)                      | sizes         | what it drives                                                                                                                                                                      | result |
+| ------------------------------------ | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `persistent-basic-native`            | 120x40 80x24  | four servers run: the rows, the output panel, the help popup, `r` and `R` as no keys while they go, `q q`; the empty summary in `.vis/`, no cache entry, no process left            | exact  |
+| `persistent-stop-native`             | 120x40 80x24  | a server that ends by itself (a tick and its time), the last one over: the title says Completed and `r` works, `r` starts every server again                                         | exact  |
+| `persistent-crash-native`            | 120x40 80x24  | one server exits 1: the others are stopped (a tick each), the run is over; `R` on the failed row, its keys, `r`                                                                      | exact  |
+| `persistent-quit-native`             | 120x40        | `q q` with a server that ignores SIGTERM: the summary lists `[stopped]` at once, the process ends when every group is gone                                                           | exact  |
+| `persistent-ctrl-c-native`           | 120x40        | Ctrl-C as a key                                                                                                                                                                      | exact  |
+| `persistent-signal-native`           | 120x40        | SIGINT: restore, status 1, no process left                                                                                                                                           | `screen` and `style` exact; `envelope.tail_before_leave` differs (finding 17, ruled accepted) |
+| `persistent-auto-exit-native`        | 120x40 80x24  | `tui.autoExit = 2`: no countdown while a server goes, the dialog when the last has ended                                                                                             | exact  |
+| `persistent-retry-auto-exit-native`  | 120x40        | `R` on a failed server with `autoExit`: the countdown opens again and the view closes                                                                                                | exact  |
+| `persistent-input-native`            | 120x40 80x24  | `i` on a server that prompts: the keys reach its terminal, Esc leaves the mode                                                                                                       | exact  |
+
+**Which runs are native now.** A terminal run of `vis run <target>` (no flag but `--output-style`) in a workspace the earlier slices answer, whose literal config has a `tasks.<target>` entry
+with `options` exactly `{ persistent: true }` (and nothing in the entry but `outputs` and `description` besides): every project that has the target script runs it as a long-lived task. Everything
+else about a persistent target (a `preset`, another option, a `service`, `dependsOn`, `cache`, `command`, a `project.json` or overlay) hands over before any side effect, and a piped run with the option is Node's too.
+The config is read as data on a terminal only (`declared_outputs(.., persistent_ok)`), and the branch is taken before any lookup, so a cache entry left by an earlier run of the same target is no reason to draw the view of hits.
+
+**What the view does** (`sched.rs`: `Persist`; `state.rs`: `Row::persistent`, `Row::ghost`):
+
+- Nothing is keyed or looked up and no entry is written. The run's summary is the **empty** one Node's runner writes when its (empty) graph ends, before the servers start (`stats.total` 0), and again at every start (`r`);
+  no failure log is written for a failed server (`FailureLogLifeCycle` has no `endTasks`).
+- Every task starts at once, on a pty of the terminal's size, in row order (the runner has no slot limit); the rows are bold green `●` with `running` in the duration cell, the title is `Running target ... for N projects...`,
+  the footer is the running one, the counts say `◷ N` (a running persistent task is in flight). The slots' panel lists the first three.
+- A process that ends is a **success when its exit code is 0 or a signal ended it, a failure otherwise** (`event.killed || exitCode === 0`): `killed` is the runner's flag for a signal, not "vis stopped it", so a server that traps SIGTERM and exits 1 is failed.
+  A close with a non-zero code (a signal's 128+n included) makes the runner stop the others, as `killOthers: ["failure"]` does: SIGTERM at once, SIGKILL after 5 s for what is still there; a task whose process has not started yet is stopped when it does.
+- The run is **over when the last process has closed** (`done`, title `Completed ...`, the done footer, auto-exit's dialog if nothing failed): until then `r` and `R` are no keys, the bar types them.
+- `r` after it: the rows are pending again, the empty summary is written again, every server starts again. The exit summary is printed once for every start, as always.
+- **`R` on a failed server starts nothing** (finding 58, Node's bug, reproduced): the row says running, the counts take it out of the failed (`✓ 3 4 total`, no `◷`), the run is marked done again at once, the footer is the done one with no `R RETRY`, and
+  with `tui.autoExit` and nothing else failed the dialog opens (`persistent-retry-auto-exit-native`). `r` is the way out of that state.
+- **Leaving** (`q q`, the countdown, Ctrl-C as a key): the servers get SIGTERM at once (all of them, and the ones that have no process yet when they get one), SIGKILL 2 s later for what ignores it, the group sweep of the tail (`children::terminate`, SIGKILL 1.5 s
+  later) for what a leader left in its group, and the tail gives up waiting after 6 s and kills the groups itself. The exit summary prints at once (a row still going is gray `■  vis run <id>   [stopped]`, the count says `0 tasks completed`: only what ended counts)
+  and the process ends when the servers have. The status is the rule of section 9 read **after** the kills (`q q` with a server that exits 1 on SIGTERM gives 1 although the summary said `Successfully ran`: Node does the same, finding 59).
+- Signals (SIGINT, SIGTERM, SIGHUP, SIGQUIT) and a panic take slice 3's path: the groups are swept before the terminal is touched.
+
+**Accepted differences.** Node leaves a child that a server forked and that outlives its leader (its timer is dropped and no group sweep follows); native sweeps the group and ends it. Node's escalation after a stop
+is 2 s and ends with the process; native's tail also gives up at 6 s. A close the runner reports for a command that could not start is a failure with code 1, as before. Node's signal path (`killAllPtyProcesses`) sends
+SIGTERM only; native's sweep adds SIGKILL after 1.5 s. The accepted differences of slices 2 to 6 stand.
+
+**Restore and orphans, proved on a real pty** (`tests/run_view_pty.rs`, 8 new tests): `q q` stops three servers and what each started (every pid they wrote is gone), a server that ignores SIGTERM is killed and the view still ends, a child that
+outlives its leader and ignores SIGTERM is swept (the test fails without the sweep: checked by removing it), SIGINT, SIGTERM and SIGHUP, Ctrl-C as a key and a terminal that is gone each give the terminal back and leave no process, a server that fails
+stops the others and the run can start again (`runs` counted per server), the retry starts nothing, and the configs that are not exactly `persistent: true` hand over with nothing written.
+
+**Surprises worth knowing.**
+
+- `R` on a persistent task finds the task in neither list the retry looks it up in; the first reading of the capture said the retried process "never ends", the process never existed.
+- The Opus design review (before the code) caught five things that were not in the first design: `killed` is the runner's signal flag, not the cause; the kill-others rule is `exit_code != 0` (a signal death too) with SIGKILL after 5 s; a stop must reach a task whose process has not started
+  (the runner loses a control message sent before the spawn); the tail would wait for ever on a server that ignores SIGTERM; and the exit status is read after the kills.
+- The harness hung once per long run in `ctrl-c-signal-native` (see part 1): not understood.
+
+#### Part 3: the service dock
+
+Captured (section 3.4) and **not drawn natively**: the dock needs a service that some task depends on, and the native `run` reads neither a project target config nor a `dependsOn`, so no run that starts natively can have one. It hands over before any side effect
+(`a_service_with_a_task_that_depends_on_it_is_handed_over_before_anything_is_written`). The measured layout, keys and states are in section 3.4; the scenarios (`service-dock`, `service-dock-failure`, `service-dock-crash`, at 120x40, 80x24 and 99x30) have no native twin.
+What a native dock needs is listed there and is a slice of its own.
+
+#### What is still Node's for slice 8
+
+Every hand-over reason a terminal run can still hit once `VIS_CLI_TEST` is gone is listed in the final report of this slice; the ones this slice adds or leaves are: a persistent target configured any other way than `options: { persistent: true }`; a mixed run; a service, a `project.json` or overlay, `dependsOn`; registry-mode services; `--fail-fast`, `--no-cache`, `--parallel` and every other flag on a terminal run;
+`run.outputStyle` and every other unknown `tui`/`run` key; and the post-command notices (tips, upgrade, sponsor, MCP promo).
+
 ### First slice that lands with a visible pty diff
 
 Slice 1, held to the `cached-view` scenario: a run whose tasks are all cache hits (a plain run fills the cache first, as in
@@ -1347,6 +1447,15 @@ Each was seen in the captures (the scenario and step are given) unless it says "
     the next `done` opens it again from the start.
 55. **`run.quietOnSuccess` silences the failed tasks' output in the exit summary too**, although its documentation says failures still render: in the view the dump is skipped as a whole
     (`quiet-on-success-failed-native`). A run without a terminal keeps printing failures.
+56. **Persistent tasks are not in the task graph.** The runner's graph is empty (its summary says `total: 0`, written at every start); `runPersistentTasks` starts them all at once afterwards, on ptys, with `killOthers: ["failure"]` (`persistent-basic-native`).
+57. **A persistent row is a service that is up**: bold green `●`, `running` in the duration cell (green, dim), where a task spins and shows its time; the exit summary prints a still-running one as `■  vis run <id>   [stopped]` and the completed count counts only what ended (`persistent-quit-native`).
+58. **`R` on a failed persistent task starts nothing** (`handler.ts` looks the task up in `taskGraph.tasks` and `initialTasks`, a persistent task is in neither): the row is set to running with no process, the run is marked done again at once (title `Completed`, done footer), and it stays so
+    until `r`. The status counts do not include it as running (`persistent-crash-native`, `persistent-retry-auto-exit-native`: with `tui.autoExit` the countdown opens).
+59. **A persistent task's "killed" is the runner's signal flag**, so a server that traps SIGTERM and exits non-zero is a failure; a close with a non-zero code, a signal's `128 + n` too, stops every other server (SIGKILL after 5 s); and the exit status is read after the kills, so
+    `q q` with such a server gives 1 although the summary printed `Successfully ran` (source: `persistent-tasks.ts`, `core/runner.rs`).
+60. **The empty summary**: a persistent run writes `.vis/last-summary.json` with no task (before the servers start and again at each `r`) and no failure log, whatever failed.
+61. **A service dock's states and sizes** (section 3.4): the pill hides the service when it is up and the dock is not focused; a failed boot skips the dependents and leaves them skipped after `R` brings the service up; a service that dies after ready turns the dock red but is no failed task (exit 0).
+62. **Node's cleanup of a persistent run leaks a forked child** that outlives its leader (the escalation timer is dropped when the runner returns, no group is signalled); native sweeps the group.
 
 ## 13. Binary and dependency implications
 

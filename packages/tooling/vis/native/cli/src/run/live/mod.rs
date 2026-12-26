@@ -259,6 +259,17 @@ pub(super) fn check_run(
 }
 
 impl Plan {
+    /// The view of a run of long-lived tasks (a persistent target): every row is one, and the scheduler starts them all at once.
+    pub(super) fn persistent(checked: Checked, plan: miss::Plan) -> Plan {
+        let Checked { mut state, title, started_small, quiet } = checked;
+
+        for row in &mut state.rows {
+            row.persistent = true;
+        }
+
+        Plan { state, title, started_small, sched: Some(Box::new(Sched::persistent(plan))), quiet, rerun: None }
+    }
+
     /// The view of a run that executes the tasks of `plan` (settled by `miss::plan`).
     pub(super) fn run(checked: Checked, plan: miss::Plan) -> Plan {
         let Checked { state, title, started_small, quiet } = checked;
@@ -499,7 +510,7 @@ fn output_target(state: &State, screen: &Screen) -> (Option<usize>, u16, u16) {
 /// left as the person asks. Ends the process itself once it has started the tasks.
 pub(super) fn execute_run(plan: Plan) -> Outcome {
     let Plan { mut state, title, started_small, sched, quiet, .. } = plan;
-    let Some(sched) = sched else { return Outcome::NotStarted };
+    let Some(mut sched) = sched else { return Outcome::NotStarted };
     let Some(executor) = Executor::spawn(sched.plan.tasks.len()) else { return Outcome::NotStarted };
     let Ok(mut screen) = Screen::enter(title.as_deref(), !started_small) else { return Outcome::NotStarted };
 
@@ -507,6 +518,11 @@ pub(super) fn execute_run(plan: Plan) -> Outcome {
     // The store's `startTime`: what `Took` and the title's duration run from.
     state.started = Instant::now();
     miss::raise_open_files_limit();
+
+    // Node's runner ends its graph before it starts the long-lived tasks, and writes the run's summary then.
+    if sched.is_persistent() {
+        sched.write_start_summary();
+    }
 
     let painter = Painter::new(started_small);
 
@@ -582,6 +598,8 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
         let received = d.sched.receive(&mut d.state, &d.executor);
         let started = d.sched.schedule(&mut d.state, &d.executor, now);
 
+        d.sched.escalate(now);
+
         if received || started {
             d.painter.redraw = true;
             d.state.app_render = true;
@@ -625,12 +643,11 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
             break;
         }
 
-        let tick = (d.state.running() > 0)
+        let tick = (d.state.ticking() > 0)
             .then(|| next_tick.saturating_duration_since(Instant::now()) + Duration::from_millis(1));
-        let timeout = match (dialog_timeout(&d.state), tick) {
-            (Some(dialog), Some(tick)) => Some(dialog.min(tick)),
-            (dialog, tick) => dialog.or(tick),
-        };
+        let kill =
+            d.sched.next_deadline().map(|at| at.saturating_duration_since(Instant::now()) + Duration::from_millis(1));
+        let timeout = [dialog_timeout(&d.state), tick, kill].into_iter().flatten().min();
         let mut keys = Vec::new();
         let mut closed = false;
 
@@ -693,6 +710,10 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
 
     sched.terminate_running();
 
+    // Long-lived tasks are swept too, so that what a server left behind in its group (the leader may be gone, its children not)
+    // is stopped as well: SIGKILL after the grace period.
+    let sweep = sched.is_persistent().then(children::terminate);
+
     // The handlers of the view go with the screen and the ones for the tail of the run come in: no signal is let through
     // between them.
     let mut tail = None;
@@ -723,6 +744,10 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
     finish_headless(&mut sched, &mut state, &executor);
     write_error_text(sched.take_summary_error());
 
+    if let Some(sweep) = &sweep {
+        children::finish(sweep);
+    }
+
     drop(tail);
     miss::release_signals();
     std::process::exit(state.exit_code())
@@ -740,8 +765,16 @@ fn finish_headless(sched: &mut Sched, state: &mut State, executor: &Executor) {
         executor.drain();
         sched.receive(state, executor);
         sched.schedule(state, executor, Instant::now());
+        sched.escalate(Instant::now());
 
         if sched.is_over() {
+            break;
+        }
+
+        // A long-lived task that outlives SIGKILL's turn must not keep the shell from coming back.
+        if sched.gave_up(Instant::now()) {
+            children::terminate_all();
+
             break;
         }
 

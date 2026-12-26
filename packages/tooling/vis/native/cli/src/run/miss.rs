@@ -531,7 +531,7 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
         .collect();
 
     // The pinned tools, and Node's version for the summary; asking them can change the keys, which are checked again.
-    let probed = probe_and_recheck(gates, context.target, context.projects, &finished)?;
+    let probed = probe_and_recheck(gates, context.target, context.projects, Some(&finished))?;
 
     // The files a glob lists depend on the Node that lists them; the binary follows only the versions it was compared
     // with (`glob_behaviour_proven`), and a run that stores a glob's files on any other is Node's.
@@ -578,6 +578,84 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
         probes: probed.took,
         projects: context.projects.to_vec(),
     })
+}
+
+/// The plan of a run of long-lived tasks (a target the config makes persistent): the same settled tasks, and no key, entry or
+/// result: Node's runner has an empty graph for them (its summary says so) and the persistent runner starts them all.
+pub(super) fn persistent_plan(context: Context<'_>) -> Option<Plan> {
+    let gates = context.gates;
+    let Prepared { tasks, start_order, slots } = context.prepared;
+    let now = SystemTime::now();
+    // The pinned tools, and Node's version for the summary. No key is made, so none can move.
+    let probed = probe_and_recheck(gates, context.target, context.projects, None)?;
+
+    // Node makes the service registry and the cache directory on every run.
+    if !make_service_registry(gates.services.as_deref()) {
+        return None;
+    }
+
+    if fs::create_dir_all(&gates.cache).is_err() || !gates.cache.is_dir() || !is_writable(&gates.cache) {
+        return decline(reason::RUN_MISS_NOT_WRITABLE);
+    }
+
+    if !nothing_to_sweep(&gates.cache) {
+        return None;
+    }
+
+    Some(Plan {
+        answer: Answer {
+            look: gates.look,
+            tasks: Vec::new(),
+            target: context.target.to_owned(),
+            started: context.started + probed.took,
+            ended: now,
+            milliseconds: 0,
+            arch: gates.arch,
+            platform: gates.platform,
+            node_version: probed.node_version,
+        },
+        root: gates.root.clone(),
+        cache: gates.cache.clone(),
+        tasks,
+        start_order,
+        slots,
+        keyer: context.keyer.clone(),
+        no_cache: false,
+        clock: context.clock,
+        probes: probed.took,
+        projects: context.projects.to_vec(),
+    })
+}
+
+impl Plan {
+    /// The plan of the next start of a run of long-lived tasks (`r`): the same tasks, nothing keyed.
+    pub(super) fn fresh_persistent(&self) -> Plan {
+        let now = SystemTime::now();
+
+        Plan {
+            answer: Answer {
+                look: self.answer.look,
+                tasks: Vec::new(),
+                target: self.answer.target.clone(),
+                started: now,
+                ended: now,
+                milliseconds: 0,
+                arch: self.answer.arch,
+                platform: self.answer.platform,
+                node_version: self.answer.node_version.clone(),
+            },
+            root: self.root.clone(),
+            cache: self.cache.clone(),
+            tasks: self.tasks.iter().map(Planned::again).collect(),
+            start_order: self.start_order.clone(),
+            slots: self.slots,
+            keyer: self.keyer.clone(),
+            no_cache: false,
+            clock: Instant::now(),
+            probes: Duration::ZERO,
+            projects: self.projects.clone(),
+        }
+    }
 }
 
 /// What the task did.

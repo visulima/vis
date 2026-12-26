@@ -1500,3 +1500,285 @@ write(
     sizes=["80x24"],
     **{**CACHED, "static_config": static_config(', run: { outputStyle: "quiet" }')},
 )
+
+
+# Slice 7, part 2: persistent tasks. A target a literal config marks persistent (`tasks.dev.options.persistent`) runs after the
+# graph, on ptys, and never ends by itself.
+PERSIST = 'export default { defaultBase: "main", tasks: { dev: { options: { persistent: true } } } };\n'
+
+
+def serving(name, port, extra=()):
+    """A dev server: a line, its pid written down, a line when ready, then it runs until its stop gate opens."""
+    return [{"pid": True}, {"out": f"{name}: dev server listening on :{port}"}, *extra, {"wait": f"stop-{name}"}, {"out": f"{name}: stopped"}]
+
+
+DEV = {
+    "app:dev": serving("app", 3000),
+    "core:dev": serving("core", 3001),
+    "docs:dev": serving("docs", 3002),
+    "utils:dev": serving("utils", 3003),
+}
+STOPS = [f"stop-{name}" for name in ("app", "core", "docs", "utils")]
+PERSISTENT = {**NATIVE, "argv": ["run", "dev"], "dev_scripts": True, "static_config": PERSIST}
+
+write(
+    "persistent-basic-native",
+    "A target that is persistent in a literal config: every project's `dev` is a long-lived task; what the list, the footer, the summary and the title say while they run and the keys that act on them.",
+    [
+        {"name": "running", "wait": "app:dev.*running", "quiet": 0.5},
+        {"name": "open-output", "send": "<Enter>", "wait": "listening on :3000", "quiet": 0.3},
+        {"name": "back", "send": "<Esc>", "quiet": 0.3},
+        {"name": "help", "send": "?", "wait": "KEYBOARD"},
+        {"name": "help-closed", "send": "?", "quiet": 0.3},
+        {"name": "rerun-key", "send": "rR", "quiet": 0.3},
+        {"name": "quit-dialog", "send": "q", "wait": "Exiting in"},
+        {"name": "confirm-quit", "send": "q", "wait_exit": True},
+    ],
+    plans=with_pid(DEV),
+    track_files=True,
+    sizes=["120x40", "80x24"],
+    **PERSISTENT,
+)
+
+CRASH = {
+    **DEV,
+    "docs:dev": [
+        {"pid": True},
+        {"out": "docs: dev server listening on :3002"},
+        {"wait": "crash-docs"},
+        {"err": "docs: fatal: the dev server crashed"},
+        {"exit": 1},
+    ],
+}
+
+write(
+    "persistent-stop-native",
+    "Persistent tasks that end by themselves: a task whose server stops (exit 0) is done with a tick and its time; when the last has ended the run is over (`r` works, the title says Completed), and `r` starts every server again.",
+    [
+        {"name": "running", "wait": "app:dev.*running", "quiet": 0.5},
+        {"name": "stop-app", "release": ["stop-app"], "wait": "✓.*app:dev", "quiet": 0.3},
+        {"name": "stop-rest", "release": ["stop-core", "stop-docs", "stop-utils"], "wait": "Completed", "quiet": 0.3},
+        {"name": "close-gates", "close": STOPS, "quiet": 0.2},
+        {"name": "rerun", "send": "r", "wait": "Running target dev", "quiet": 0.5},
+        {"name": "quit-dialog", "send": "q", "wait": "Exiting in"},
+        {"name": "confirm-quit", "send": "q", "wait_exit": True},
+    ],
+    plans=with_pid(DEV),
+    track_files=True,
+    sizes=["120x40", "80x24"],
+    **PERSISTENT,
+)
+
+write(
+    "persistent-crash-native",
+    "A persistent task fails: the others are stopped with it (the runner kills the rest on a failure), their rows show a tick, the failed row a cross, the run is over (`R` retries the failed server, `r` starts every server again).",
+    [
+        {"name": "running", "wait": "app:dev.*running", "quiet": 0.5},
+        {"name": "crash", "release": ["crash-docs"], "wait": "Completed", "quiet": 0.5},
+        {"name": "close-gates", "close": ["crash-docs"], "quiet": 0.2},
+        {"name": "retry-docs", "send": "R", "wait": "docs:dev.*running", "quiet": 0.05},
+        {"name": "retry-later", "sleep": 1.5},
+        {"name": "keys-on-the-ghost", "send": "RR", "quiet": 0.3},
+        {"name": "rerun", "send": "r", "wait": "Running target dev", "quiet": 0.5},
+        {"name": "quit-dialog", "send": "q", "wait": "Exiting in"},
+        {"name": "confirm-quit", "send": "q", "wait_exit": True},
+    ],
+    plans=with_pid(CRASH),
+    track_files=True,
+    sizes=["120x40", "80x24"],
+    **PERSISTENT,
+)
+
+write(
+    "persistent-quit-native",
+    "`q q` while the servers run: every server is stopped, the exit summary lists them as stopped, the status, the files, the processes left.",
+    [
+        {"name": "running", "wait": "app:dev.*running", "quiet": 0.5},
+        {"name": "quit-dialog", "send": "q", "wait": "Exiting in"},
+        {"name": "confirm-quit", "send": "q", "wait_exit": True},
+    ],
+    plans=with_pid({**DEV, "utils:dev": [{"pid": True}, {"ignore_term": True}, {"out": "utils: dev server listening on :3003 (ignores SIGTERM)"}, {"wait": "stop-utils"}]}),
+    track_files=True,
+    sizes=["120x40"],
+    **PERSISTENT,
+)
+
+write(
+    "persistent-ctrl-c-native",
+    "Ctrl-C as a key while the servers run: the view leaves at once, the servers are stopped.",
+    [
+        {"name": "running", "wait": "app:dev.*running", "quiet": 0.5},
+        {"name": "ctrl-c", "send": "<C-c>", "wait_exit": True},
+    ],
+    plans=with_pid(DEV),
+    track_files=True,
+    sizes=["120x40"],
+    **PERSISTENT,
+)
+
+write(
+    "persistent-signal-native",
+    "SIGINT sent to the process while the servers run: the terminal is restored, the servers are stopped.",
+    [
+        {"name": "running", "wait": "app:dev.*running", "quiet": 0.5},
+        {"name": "sigint", "signal": "INT", "wait_exit": True},
+    ],
+    plans=with_pid(DEV),
+    track_files=True,
+    sizes=["120x40"],
+    **PERSISTENT,
+)
+
+write(
+    "persistent-auto-exit-native",
+    "`tui.autoExit = 2` with servers: no countdown while they run; when the last has stopped the run is over and the dialog opens.",
+    [
+        {"name": "running", "wait": "app:dev.*running", "quiet": 0.5},
+        {"name": "idle", "sleep": 2.5},
+        {"name": "stop-all", "release": STOPS, "wait": "Exiting in 2", "quiet": 0.1},
+        {"name": "auto-exit", "wait_exit": True},
+    ],
+    plans=with_pid(DEV),
+    track_files=True,
+    sizes=["120x40", "80x24"],
+    **{**PERSISTENT, "static_config": 'export default { defaultBase: "main", tui: { autoExit: 2 }, tasks: { dev: { options: { persistent: true } } } };\n'},
+)
+
+write(
+    "persistent-retry-auto-exit-native",
+    "`R` on a failed long-lived task with `tui.autoExit = 2`: nothing is started (Node's retry finds the task in neither list), the row says running, the run is marked done again at once; does the countdown come back?",
+    [
+        {"name": "running", "wait": "app:dev.*running", "quiet": 0.5},
+        {"name": "crash", "release": ["crash-docs"], "wait": "Completed", "quiet": 0.5},
+        {"name": "settle", "sleep": 0.3},
+        {"name": "retry-docs", "send": "R", "wait": "docs:dev.*running", "quiet": 0.2},
+        {"name": "idle", "sleep": 3.5},
+        {"name": "after", "sleep": 0.2},
+    ],
+    plans=with_pid(CRASH),
+    track_files=True,
+    sizes=["120x40"],
+    **{**PERSISTENT, "static_config": 'export default { defaultBase: "main", tui: { autoExit: 2 }, tasks: { dev: { options: { persistent: true } } } };\n'},
+)
+
+write(
+    "persistent-input-native",
+    "`i` on a server: the keys go to its terminal as for any running task (the dev server's own prompt), Esc leaves the mode.",
+    [
+        {"name": "running", "wait": "app:dev.*running", "quiet": 0.5},
+        {"name": "open-output", "send": "<Enter>", "wait": "your name\\?", "quiet": 0.3},
+        {"name": "interactive-on", "send": "i", "wait": "INTERACTIVE"},
+        {"name": "typed", "send": "bob", "wait": "bob"},
+        {"name": "sent", "send": "<Enter>", "wait": "got: bob"},
+        {"name": "interactive-off", "send": "<Esc>", "wait": "FOLLOW"},
+        {"name": "quit-dialog", "send": "q", "wait": "Exiting in"},
+        {"name": "confirm-quit", "send": "q", "wait_exit": True},
+    ],
+    plans=with_pid({**DEV, "app:dev": [{"out": "app: dev server listening on :3000"}, {"stdin": "app: your name? "}, {"wait": "stop-app"}]}),
+    track_files=True,
+    sizes=["120x40", "80x24"],
+    **PERSISTENT,
+)
+
+
+# Slice 7, part 3: the service dock. A project declares a service (`db`, with a port the readiness probe looks for) that its `test`
+# depends on; `--services=ephemeral` boots it for the run, which is what puts the dock on the screen. Node only: nothing the native
+# `run` reads (a `project.json`, `dependsOn`, a service) reaches this view, so it is Node's before anything is written.
+SERVICE_OVERLAY = {
+    "app": {
+        "targets": {
+            "db": {"command": "node ../../tasks/run.mjs app db", "preset": "server", "options": {"service": {"port": 47311}}},
+            "test": {"dependsOn": ["db"]},
+        }
+    }
+}
+SERVICE_PLANS = {
+    "app:db": [{"pid": True}, {"out": "db: booting"}, {"wait": "boot-db"}, {"listen": 47311}, {"out": "db: ready on :47311"}, {"wait": "stop-db"}],
+    "app:test": [{"out": "app: tests start"}, {"wait": "app"}, {"out": "app: tests done"}],
+    "core:test": [{"out": "core: tests start"}, {"wait": "core"}, {"out": "core: tests done"}],
+    "docs:test": [{"out": "docs: tests start"}, {"wait": "docs"}, {"out": "docs: tests done"}],
+    "utils:test": [{"out": "utils: tests start"}, {"wait": "utils"}, {"out": "utils: tests done"}],
+}
+SERVICE = {
+    "argv": ["run", "test", "--services=ephemeral"],
+    "installed": True,
+    "overlays": SERVICE_OVERLAY,
+    "static_config": 'export default { defaultBase: "main" };\n',
+    "plans": SERVICE_PLANS,
+    "track_files": True,
+}
+
+write(
+    "service-dock",
+    "A service a task depends on is booted for the run (`--services=ephemeral`): the dock shows it starting with its log line, ready as a pill, focused with `Tab`, its log in the output panel with `Enter`, and `Esc` back. Node only.",
+    [
+        {"name": "booting", "wait": "Services \\(starting\\)", "quiet": 0.5},
+        {"name": "ready", "release": ["boot-db"], "wait": "1 / 1 running", "quiet": 0.5},
+        {"name": "tests-done", "release": ["app", "core", "docs", "utils"], "wait": "Completed", "quiet": 0.5},
+        {"name": "focus-dock", "send": "<Tab>", "wait": "Enter logs", "quiet": 0.3},
+        {"name": "service-log", "send": "<Enter>", "wait": "db: ready on", "quiet": 0.3},
+        {"name": "back-to-dock", "send": "<Esc>", "quiet": 0.3},
+        {"name": "back-to-list", "send": "<Esc>", "quiet": 0.3},
+        {"name": "quit-dialog", "send": "q", "wait": "Exiting in"},
+        {"name": "confirm-quit", "send": "q", "wait_exit": True},
+    ],
+    sizes=["120x40", "80x24", "99x30"],
+    **SERVICE,
+)
+
+FAILING_DB = {
+    **SERVICE_PLANS,
+    "app:db": [
+        {"pid": True},
+        {"out": "db: booting"},
+        {"wait": "boot-db"},
+        {"err": "db: FATAL: could not bind 127.0.0.1:47311"},
+        {"fail_unless": "fix-db"},
+        {"listen": 47311},
+        {"out": "db: ready on :47311"},
+        {"wait": "stop-db"},
+    ],
+}
+CRASHING_DB = {
+    **SERVICE_PLANS,
+    "app:db": [
+        {"pid": True},
+        {"out": "db: booting"},
+        {"wait": "boot-db"},
+        {"listen": 47311},
+        {"out": "db: ready on :47311"},
+        {"wait": "crash-db"},
+        {"err": "db: PANIC: out of memory"},
+        {"exit": 1},
+    ],
+}
+
+write(
+    "service-dock-failure",
+    "The service fails while it boots (it exits 1 before its port is up): the dock turns red with the service's last lines under `Service crashed:`, the dependent task never starts, `Tab` focuses the dock (`R retry` is offered), `R` boots it again and it comes up. Node only.",
+    [
+        {"name": "booting", "wait": "Services \\(starting\\)", "quiet": 0.5},
+        {"name": "failed", "release": ["boot-db"], "wait": "Service crashed", "quiet": 0.8},
+        {"name": "focus-dock", "send": "<Tab>", "wait": "R retry", "quiet": 0.3},
+        {"name": "retry", "release": ["fix-db"], "send": "R", "wait": "running, port", "quiet": 0.8},
+        {"name": "quit-dialog", "send": "q", "wait": "Exiting in"},
+        {"name": "confirm-quit", "send": "q", "wait_exit": True},
+    ],
+    sizes=["120x40", "80x24"],
+    **{**SERVICE, "plans": FAILING_DB},
+)
+
+write(
+    "service-dock-crash",
+    "The service is up and then dies (its process exits 1 while the run goes on): what the dock says about it. Node only.",
+    [
+        {"name": "booting", "wait": "Services \\(starting\\)", "quiet": 0.5},
+        {"name": "ready", "release": ["boot-db"], "wait": "1 / 1 running", "quiet": 0.5},
+        {"name": "crash", "release": ["crash-db"], "sleep": 2.0, "quiet": 0.5},
+        {"name": "tests-done", "release": ["app", "core", "docs", "utils"], "wait": "Completed", "quiet": 0.5},
+        {"name": "quit-dialog", "send": "q", "wait": "Exiting in"},
+        {"name": "confirm-quit", "send": "q", "wait_exit": True},
+    ],
+    sizes=["120x40"],
+    **{**SERVICE, "plans": CRASHING_DB},
+)

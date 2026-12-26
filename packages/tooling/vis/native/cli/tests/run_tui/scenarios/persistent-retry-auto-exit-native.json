@@ -1,0 +1,122 @@
+{
+    "name": "persistent-retry-auto-exit-native",
+    "description": "`R` on a failed long-lived task with `tui.autoExit = 2`: nothing is started (Node's retry finds the task in neither list), the row says running, the run is marked done again at once; does the countdown come back?",
+    "argv": [
+        "run",
+        "dev"
+    ],
+    "plans": {
+        "app:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "app: dev server listening on :3000"
+            },
+            {
+                "wait": "stop-app"
+            },
+            {
+                "out": "app: stopped"
+            }
+        ],
+        "core:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "core: dev server listening on :3001"
+            },
+            {
+                "wait": "stop-core"
+            },
+            {
+                "out": "core: stopped"
+            }
+        ],
+        "docs:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "docs: dev server listening on :3002"
+            },
+            {
+                "wait": "crash-docs"
+            },
+            {
+                "err": "docs: fatal: the dev server crashed"
+            },
+            {
+                "exit": 1
+            }
+        ],
+        "utils:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "utils: dev server listening on :3003"
+            },
+            {
+                "wait": "stop-utils"
+            },
+            {
+                "out": "utils: stopped"
+            }
+        ]
+    },
+    "track_files": true,
+    "sizes": [
+        "120x40"
+    ],
+    "installed": true,
+    "independent": true,
+    "dev_scripts": true,
+    "static_config": "export default { defaultBase: \"main\", tui: { autoExit: 2 }, tasks: { dev: { options: { persistent: true } } } };\n",
+    "steps": [
+        {
+            "name": "running",
+            "wait": "app:dev.*running",
+            "quiet": 0.5
+        },
+        {
+            "name": "crash",
+            "release": [
+                "crash-docs"
+            ],
+            "wait": "Completed",
+            "quiet": 0.5
+        },
+        {
+            "name": "settle",
+            "sleep": 0.3
+        },
+        {
+            "name": "retry-docs",
+            "send": "R",
+            "wait": "docs:dev.*running",
+            "quiet": 0.2
+        },
+        {
+            "name": "idle",
+            "sleep": 3.5
+        },
+        {
+            "name": "after",
+            "sleep": 0.2
+        }
+    ]
+}

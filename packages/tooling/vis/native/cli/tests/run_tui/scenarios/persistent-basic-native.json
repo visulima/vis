@@ -1,0 +1,130 @@
+{
+    "name": "persistent-basic-native",
+    "description": "A target that is persistent in a literal config: every project's `dev` is a long-lived task; what the list, the footer, the summary and the title say while they run and the keys that act on them.",
+    "argv": [
+        "run",
+        "dev"
+    ],
+    "plans": {
+        "app:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "app: dev server listening on :3000"
+            },
+            {
+                "wait": "stop-app"
+            },
+            {
+                "out": "app: stopped"
+            }
+        ],
+        "core:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "core: dev server listening on :3001"
+            },
+            {
+                "wait": "stop-core"
+            },
+            {
+                "out": "core: stopped"
+            }
+        ],
+        "docs:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "docs: dev server listening on :3002"
+            },
+            {
+                "wait": "stop-docs"
+            },
+            {
+                "out": "docs: stopped"
+            }
+        ],
+        "utils:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "utils: dev server listening on :3003"
+            },
+            {
+                "wait": "stop-utils"
+            },
+            {
+                "out": "utils: stopped"
+            }
+        ]
+    },
+    "track_files": true,
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "installed": true,
+    "independent": true,
+    "dev_scripts": true,
+    "static_config": "export default { defaultBase: \"main\", tasks: { dev: { options: { persistent: true } } } };\n",
+    "steps": [
+        {
+            "name": "running",
+            "wait": "app:dev.*running",
+            "quiet": 0.5
+        },
+        {
+            "name": "open-output",
+            "send": "<Enter>",
+            "wait": "listening on :3000",
+            "quiet": 0.3
+        },
+        {
+            "name": "back",
+            "send": "<Esc>",
+            "quiet": 0.3
+        },
+        {
+            "name": "help",
+            "send": "?",
+            "wait": "KEYBOARD"
+        },
+        {
+            "name": "help-closed",
+            "send": "?",
+            "quiet": 0.3
+        },
+        {
+            "name": "rerun-key",
+            "send": "rR",
+            "quiet": 0.3
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

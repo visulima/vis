@@ -512,6 +512,14 @@ def prepare_workspace(root: Path, scenario: dict) -> Path:
         data = json.loads(manifest.read_text())
         data.pop("dependencies", None)
         manifest.write_text(json.dumps(data, indent=4) + "\n")
+    if scenario.get("dev_scripts"):  # a `dev` script in every project, for the targets a config marks persistent
+        for name in ("app", "core", "docs", "utils"):
+            manifest = workspace / "packages" / name / "package.json"
+            data = json.loads(manifest.read_text())
+            data.setdefault("scripts", {})["dev"] = f"node ../../tasks/run.mjs {name} dev"
+            manifest.write_text(json.dumps(data, indent=4) + "\n")
+    for project, overlay in scenario.get("overlays", {}).items():  # a project's own targets (`project.json`): services and what depends on them
+        (workspace / "packages" / project / "project.json").write_text(json.dumps({"name": project, **overlay}, indent=4) + "\n")
     if "static_config" in scenario:  # a literal config, which the native `run` can read as data (the default one is computed)
         (workspace / "vis.config.mjs").write_text(scenario["static_config"])
     plans = json.loads((workspace / "tasks" / "plans.json").read_text())

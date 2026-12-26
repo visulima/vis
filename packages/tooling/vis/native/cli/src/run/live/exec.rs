@@ -49,7 +49,15 @@ pub(super) enum Message {
     /// The task is over: its exit code (the runner's, which is `1` for a command that could not start), what its output
     /// is once the terminal buffer has played it, in UTF-16 units, and whether it printed anything at all (a retry that prints
     /// nothing leaves the text of the attempt before it).
-    Ended { index: usize, code: i32, output: Vec<u16>, printed: bool },
+    Ended { index: usize, code: i32, closed: Closed, output: Vec<u16>, printed: bool },
+}
+
+/// What the runner's close event said about the process, as it said it (the run's result may rewrite it when the run is torn
+/// down): the exit code (`128 + n` for a signal) and whether a signal ended it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Closed {
+    pub(super) code: i32,
+    pub(super) killed: bool,
 }
 
 /// A task to run.
@@ -231,6 +239,7 @@ fn feed(
     buffer: &mut TerminalBuffer,
     pid: &mut Option<u32>,
     printed: &mut bool,
+    closed: &mut Option<Closed>,
     messages: &std_mpsc::Sender<Message>,
     index: usize,
 ) -> bool {
@@ -265,7 +274,8 @@ fn feed(
                 buffer.write(&text);
                 buffer.write("\n");
             }
-            ProcessEvent::Close { .. } | ProcessEvent::Error { .. } => {}
+            ProcessEvent::Close { exit_code, killed, .. } => *closed = Some(Closed { code: exit_code, killed }),
+            ProcessEvent::Error { .. } => {}
         }
     }
 
@@ -288,6 +298,7 @@ async fn run_task(start: Start, messages: std_mpsc::Sender<Message>, shared: Arc
     let mut buffer = TerminalBuffer::new(MAX_UNITS);
     let mut pid = None;
     let mut printed = false;
+    let mut closed = None;
     let run = runner.run(sink, control);
     // The text goes out when output arrives and none went out in the last `PUBLISH`, else once that time is up: a chunk that comes
     // after a quiet spell is shown at once (Node commits every chunk, and where the window follows the text depends on how many
@@ -311,7 +322,7 @@ async fn run_task(start: Start, messages: std_mpsc::Sender<Message>, shared: Arc
         tokio::select! {
             result = &mut run => break result,
             Some(mut batch) = stream.next_batch(BATCH) => {
-                let had_text = feed(std::mem::take(&mut batch.events), &mut buffer, &mut pid, &mut printed, &messages, index);
+                let had_text = feed(std::mem::take(&mut batch.events), &mut buffer, &mut pid, &mut printed, &mut closed, &messages, index);
                 let now = tokio::time::Instant::now();
 
                 if !had_text {
@@ -343,7 +354,7 @@ async fn run_task(start: Start, messages: std_mpsc::Sender<Message>, shared: Arc
     };
 
     while let Some(mut batch) = stream.try_next_batch(BATCH) {
-        feed(std::mem::take(&mut batch.events), &mut buffer, &mut pid, &mut printed, &messages, index);
+        feed(std::mem::take(&mut batch.events), &mut buffer, &mut pid, &mut printed, &mut closed, &messages, index);
     }
 
     if let Some(pid) = pid {
@@ -351,7 +362,9 @@ async fn run_task(start: Start, messages: std_mpsc::Sender<Message>, shared: Arc
     }
 
     let code = result.close_events.first().map_or(1, |close| close.exit_code);
-    let _ = messages.send(Message::Ended { index, code, output: buffer.units(), printed });
+    // A command that could not start has no close event of its own to speak of: the runner's result says it ended with 1.
+    let closed = closed.unwrap_or(Closed { code, killed: false });
+    let _ = messages.send(Message::Ended { index, code, closed, output: buffer.units(), printed });
 
     wake();
 }

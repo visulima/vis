@@ -198,16 +198,41 @@ pub(crate) fn task_order(path: &Path) -> Option<Vec<String>> {
 /// block goes through [`TaskConfig::parse`] first, whose refusals are what Node rejects while it loads the workspace.
 /// An entry that sets a `command` would add a target to every project, and `inputs`, `cache` and `dependsOn` change the
 /// key or the run, so any of those is Node's.
-pub(crate) fn declared_outputs(path: &Path, tasks: &Value) -> Option<crate::vis_config::DeclaredOutputs> {
+pub(crate) fn declared_outputs(
+    path: &Path,
+    tasks: &Value,
+    persistent_ok: bool,
+) -> Option<(crate::vis_config::DeclaredOutputs, std::collections::BTreeSet<String>)> {
     let order = task_order(path)?;
+    let mut persistent = std::collections::BTreeSet::new();
+    let mut stripped = tasks.clone();
+
+    // `options: { persistent: true }` and nothing else in it makes the target persistent in every project that has it (a
+    // terminal run only: the long-lived tasks are the live view's). It is taken out before the block is parsed, which refuses
+    // `options`; any other `options` is Node's.
+    for (target, entry) in stripped.as_object_mut()? {
+        let Some(options) = entry.as_object_mut()?.get("options") else { continue };
+
+        if !persistent_ok
+            || options.as_object().is_none_or(|options| {
+                *options != serde_json::Map::from_iter([("persistent".to_owned(), Value::Bool(true))])
+            })
+        {
+            return None;
+        }
+
+        entry.as_object_mut()?.remove("options");
+        persistent.insert(target.clone());
+    }
+
     let mut graph_keys = Map::new();
 
-    graph_keys.insert("tasks".to_owned(), tasks.clone());
+    graph_keys.insert("tasks".to_owned(), stripped.clone());
     TaskConfig::parse(&Value::Object(graph_keys), &order).ok()?;
 
     let mut declared = crate::vis_config::DeclaredOutputs::new();
 
-    for (target, entry) in tasks.as_object()? {
+    for (target, entry) in stripped.as_object()? {
         let entry = entry.as_object()?;
 
         if entry.keys().any(|key| key != "outputs" && key != "description") {
@@ -229,7 +254,7 @@ pub(crate) fn declared_outputs(path: &Path, tasks: &Value) -> Option<crate::vis_
         declared.insert(target.clone(), outputs?);
     }
 
-    Some(declared)
+    Some((declared, persistent))
 }
 
 /// The config of the workspace root, read and vetted for `consumer`, or `None` when Node must answer.

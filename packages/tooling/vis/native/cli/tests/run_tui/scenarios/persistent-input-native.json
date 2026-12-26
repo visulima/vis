@@ -1,0 +1,127 @@
+{
+    "name": "persistent-input-native",
+    "description": "`i` on a server: the keys go to its terminal as for any running task (the dev server's own prompt), Esc leaves the mode.",
+    "argv": [
+        "run",
+        "dev"
+    ],
+    "plans": {
+        "app:dev": [
+            {
+                "pid": true
+            },
+            {
+                "out": "app: dev server listening on :3000"
+            },
+            {
+                "stdin": "app: your name? "
+            },
+            {
+                "wait": "stop-app"
+            }
+        ],
+        "core:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "core: dev server listening on :3001"
+            },
+            {
+                "wait": "stop-core"
+            },
+            {
+                "out": "core: stopped"
+            }
+        ],
+        "docs:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "docs: dev server listening on :3002"
+            },
+            {
+                "wait": "stop-docs"
+            },
+            {
+                "out": "docs: stopped"
+            }
+        ],
+        "utils:dev": [
+            {
+                "pid": true
+            },
+            {
+                "pid": true
+            },
+            {
+                "out": "utils: dev server listening on :3003"
+            },
+            {
+                "wait": "stop-utils"
+            },
+            {
+                "out": "utils: stopped"
+            }
+        ]
+    },
+    "track_files": true,
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "installed": true,
+    "independent": true,
+    "dev_scripts": true,
+    "static_config": "export default { defaultBase: \"main\", tasks: { dev: { options: { persistent: true } } } };\n",
+    "steps": [
+        {
+            "name": "running",
+            "wait": "app:dev.*running",
+            "quiet": 0.5
+        },
+        {
+            "name": "open-output",
+            "send": "<Enter>",
+            "wait": "your name\\?",
+            "quiet": 0.3
+        },
+        {
+            "name": "interactive-on",
+            "send": "i",
+            "wait": "INTERACTIVE"
+        },
+        {
+            "name": "typed",
+            "send": "bob",
+            "wait": "bob"
+        },
+        {
+            "name": "sent",
+            "send": "<Enter>",
+            "wait": "got: bob"
+        },
+        {
+            "name": "interactive-off",
+            "send": "<Esc>",
+            "wait": "FOLLOW"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}
