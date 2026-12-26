@@ -806,14 +806,9 @@ fn every_run_the_view_does_not_draw_exactly_is_handed_over_before_anything_is_wr
         ("CI", ENVIRONMENT, set_variable("CI", "true")),
         ("a registered Node-only variable", UNNAMED, set_variable("VIS_CACHE_DIRECTORY", "/nowhere")),
         (
-            "a title that is wider than the terminal leaves room for (60 columns)",
+            "a terminal narrower than the widest line of the exit summary (60 columns)",
             NOT_DRAWN_LIKE_NODE,
             Box::new(|s: &mut Setup| s.columns = 60),
-        ),
-        (
-            "a footer that would wrap with the widest status summary (77 columns)",
-            NOT_DRAWN_LIKE_NODE,
-            Box::new(|s: &mut Setup| s.columns = 77),
         ),
         (
             "a terminal that reports no size (0x0): Node draws at 80x24",
@@ -849,27 +844,6 @@ fn every_run_the_view_does_not_draw_exactly_is_handed_over_before_anything_is_wr
 
         assert_handed_over(label, &workspace, &before, &run, reason);
     }
-}
-
-#[test]
-fn a_start_below_the_minimum_is_for_a_run_that_fits_the_usual_size() {
-    // Twenty-five projects: the list would scroll at 80x24, where a terminal that is 30x8 is probably going to be grown.
-    let Some(workspace) = workspace("many", false) else { return };
-
-    for index in 0..25 {
-        write(
-            &workspace.root.join(format!("packages/p{index:02}/package.json")),
-            &format!("{{ \"name\": \"p{index:02}\", \"version\": \"1.0.0\", \"scripts\": {{ \"build\": \"echo p{index:02}\" }} }}\n"),
-        );
-    }
-
-    fill(&workspace);
-
-    let before = effects(&workspace);
-    let setup = Setup { rows: 8, columns: 30, ..setup(&workspace) };
-    let Some(run) = view(&setup, vec![Step::sleep(0.3)]) else { return };
-
-    assert_handed_over("30x8 with 28 tasks", &workspace, &before, &run, NOT_DRAWN_LIKE_NODE);
 }
 
 #[test]
@@ -1625,5 +1599,213 @@ fn the_pty_of_a_task_takes_the_size_of_its_panel_as_the_layout_changes() {
     // fullscreen (120 - 2) and back.
     assert_eq!(lines.first().copied(), Some("30 120"), "{sizes:?}");
     assert_eq!(&lines[lines.len().saturating_sub(3)..], ["26 70", "26 118", "26 70"], "{sizes:?}");
+    assert_eq!(survivors(&workspace, 3), Vec::<i32>::new());
+}
+
+// ---- Slice 5: the stacked layout, a list that scrolls, and the terminal resized while the view is open ----
+
+fn cached_projects(tag: &str, count: usize) -> Option<Workspace> {
+    let workspace = workspace(tag, false)?;
+
+    for index in 0..count {
+        write(
+            &workspace.root.join(format!("packages/p{index:02}/package.json")),
+            &format!("{{ \"name\": \"p{index:02}\", \"version\": \"1.0.0\", \"scripts\": {{ \"build\": \"echo p{index:02}\" }} }}\n"),
+        );
+    }
+
+    fill(&workspace);
+
+    Some(workspace)
+}
+
+#[test]
+fn a_run_with_more_tasks_than_rows_starts_natively_and_scrolls_its_list_with_a_bar() {
+    // Twenty-eight tasks do not fit 80x24: Node draws the list in a scroll view with a bar, and so does the view (the start
+    // never asks whether the layout fits: every size from 40x10 up is laid out as Node does).
+    let Some(workspace) = cached_projects("scrolls", 25) else { return };
+    let mut steps = vec![Step::wait("Completed"), Step::sleep(0.2), Step::snapshot("top")];
+
+    // One key per read (the bytes of one read are one input, which `jjj` is not).
+    for _ in 0..12 {
+        steps.push(Step::send("j"));
+        steps.push(Step::sleep(0.08));
+    }
+
+    steps.push(Step::sleep(0.2));
+    steps.push(Step::snapshot("scrolled"));
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+    let top = run.snapshots["top"]["screen"].as_str().unwrap();
+    let scrolled = run.snapshots["scrolled"]["screen"].as_str().unwrap();
+
+    assert!(top.contains("28 total"), "{top}");
+    assert!(top.contains('\u{2588}') || top.contains('\u{2591}'), "a scrollbar: {top}");
+    assert!(top.contains("app:build") && !top.contains("p24:build"), "the first rows are on screen: {top}");
+    assert_ne!(top, scrolled, "moving the selection down moves the window");
+    assert_eq!(run.status, 0);
+    assert_restored(&run);
+}
+
+#[test]
+fn enter_below_100_columns_opens_the_stacked_panel_and_escape_walks_back() {
+    let Some(workspace) = workspace("stacked", true) else { return };
+    let mut steps = vec![
+        Step::wait("Completed"),
+        Step::send("\r").then_wait("full screen"),
+        Step::sleep(0.2),
+        Step::snapshot("stacked"),
+        Step::send("\r").then_wait("BACK"),
+        Step::send("\x1b").then_wait("full screen"),
+        Step::sleep(0.1),
+        Step::send("\x1b"),
+        Step::sleep(0.1),
+        Step::send("\x1b").then_wait("OUTPUT"),
+        Step::sleep(0.2),
+        Step::snapshot("list"),
+    ];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+    let stacked = run.snapshots["stacked"]["screen"].as_str().unwrap();
+    let rows: Vec<&str> = stacked.lines().collect();
+
+    // The panel is under the list, over the whole width (80 columns), and the footer is on the last rows.
+    let panel = rows.iter().position(|row| row.starts_with('\u{250f}')).unwrap_or_else(|| panic!("a panel: {stacked}"));
+
+    assert!(panel >= 6 && rows[panel].chars().count() == 80, "{stacked}");
+    assert!(rows[panel + 1..].iter().any(|row| row.starts_with('\u{2517}')), "{stacked}");
+    assert!(run.snapshots["list"]["screen"].as_str().unwrap().contains("OUTPUT"));
+    assert_eq!(run.status, 0);
+    assert_restored(&run);
+}
+
+#[test]
+fn a_resize_storm_across_every_layout_leaves_the_terminal_as_it_found_it() {
+    // Side by side, stacked, below the minimum and back, thirty times without a pause, with the panel open: nothing is lost,
+    // nothing is left on the terminal, and the last size is drawn.
+    let Some(workspace) = workspace("storm", true) else { return };
+    let mut steps = vec![Step::wait("Completed"), Step::send("\r").then_wait("full screen")];
+    let sizes = [(40, 120), (24, 80), (9, 60), (30, 99), (12, 40), (45, 140), (20, 60), (10, 100), (50, 200), (24, 80)];
+
+    for round in 0..3 {
+        for (rows, columns) in sizes {
+            steps.push(Step::resize(rows, columns));
+
+            if round == 1 {
+                steps.push(Step::sleep(0.01));
+            }
+        }
+    }
+
+    steps.push(Step::resize(24, 80));
+    steps.push(Step::sleep(0.5));
+    steps.push(Step::snapshot("settled"));
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+    let screen = run.snapshots["settled"]["screen"].as_str().unwrap();
+    let rows: Vec<&str> = screen.lines().collect();
+
+    assert!((22..=24).contains(&rows.len()), "{screen}");
+    assert!(rows.iter().all(|row| row.chars().count() <= 80), "{screen}");
+    assert!(screen.contains("full screen") && screen.contains("3 total"), "{screen}");
+    assert_eq!(run.status, 0);
+    assert_restored(&run);
+}
+
+#[test]
+fn a_resize_to_one_cell_draws_the_notice_and_the_view_comes_back() {
+    // (The driver's terminal emulator cannot hold a screen of no rows; 0x0 is drawn by the unit test of `render`.)
+    let Some(workspace) = workspace("nothing", true) else { return };
+    let mut steps = vec![
+        Step::wait("Completed"),
+        Step::resize(1, 1),
+        Step::sleep(0.4),
+        Step::resize(24, 80).then_wait("Completed"),
+        Step::sleep(0.2),
+        Step::snapshot("back"),
+    ];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert!(run.snapshots["back"]["screen"].as_str().unwrap().contains("3 total"));
+    assert_eq!(run.status, 0);
+    assert_restored(&run);
+}
+
+#[test]
+fn a_resize_while_the_help_and_the_quit_dialog_are_open_draws_them_at_the_new_size() {
+    let Some(workspace) = workspace("dialogs", true) else { return };
+    let mut steps = vec![
+        Step::wait("Completed"),
+        Step::send("?").then_wait("KEYBOARD SHORTCUTS"),
+        Step::resize(40, 120),
+        Step::sleep(0.3),
+        Step::snapshot("help-wide"),
+        Step::resize(14, 60),
+        Step::sleep(0.3),
+        Step::snapshot("help-small"),
+        Step::send("\x1b"),
+        Step::send("q").then_wait("Exiting in"),
+        Step::resize(30, 100),
+        Step::sleep(0.3),
+        Step::snapshot("quit-wide"),
+        Step::send("x"),
+    ];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+    let wide = run.snapshots["help-wide"]["screen"].as_str().unwrap();
+    let quit = run.snapshots["quit-wide"]["screen"].as_str().unwrap();
+
+    assert_eq!(wide.lines().count(), 40, "{wide}");
+    assert!(
+        wide.contains("KEYBOARD SHORTCUTS")
+            && run.snapshots["help-small"]["screen"].as_str().unwrap().contains("KEYBOARD")
+    );
+    assert_eq!(quit.lines().count(), 30, "{quit}");
+    assert!(quit.contains("Exiting in"), "{quit}");
+    assert_eq!(run.status, 0);
+    assert_restored(&run);
+}
+
+#[test]
+fn the_pty_of_a_task_takes_the_size_of_its_stacked_panel() {
+    // Below 100 columns Node sizes the viewed task's terminal to the width less the borders and four rows less than the terminal.
+    let watcher = "trap 'stty size >> \"$INIT_CWD/.probe/sizes\"' WINCH; stty size >> \"$INIT_CWD/.probe/sizes\"; \
+                   echo $$ >> \"$INIT_CWD/.probe/pids\"; while :; do sleep 0.1; done";
+    let Some(workspace) = live_workspace("stacked-winch", [watcher, "echo core: done", "echo docs: done"]) else {
+        return;
+    };
+    let steps = vec![
+        Step::wait("Running target build"),
+        Step::sleep(0.8),
+        Step::send("\r"),
+        Step::sleep(0.8),
+        Step::resize(30, 90),
+        Step::sleep(0.8),
+        Step::resize(30, 130),
+        Step::sleep(0.8),
+        Step::send("\x03"),
+    ];
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_restored(&run);
+
+    let sizes = std::fs::read_to_string(workspace.root.join(".probe/sizes")).unwrap_or_default();
+    let lines: Vec<&str> = sizes.lines().collect();
+
+    // 80x24 at the start, then the stacked panel (78 columns, 20 rows), 90 columns stacked (88, 26), 130 columns side by side
+    // (130 - 52 - 2 = 76, 26).
+    assert_eq!(lines.first().copied(), Some("24 80"), "{sizes:?}");
+    assert!(lines.contains(&"20 78"), "{sizes:?}");
+    assert!(lines.contains(&"26 88"), "{sizes:?}");
+    assert_eq!(lines.last().copied(), Some("26 76"), "{sizes:?}");
     assert_eq!(survivors(&workspace, 3), Vec::<i32>::new());
 }
