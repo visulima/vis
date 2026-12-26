@@ -45,6 +45,10 @@
                 "out": "docs: rendering 3 pages"
             },
             {
+                "lines": 30,
+                "prefix": "docs: page"
+            },
+            {
                 "err": "TypeError: Cannot read properties of undefined (reading 'title')"
             },
             {
@@ -154,9 +158,27 @@
             "quiet": 0.8
         },
         {
+            "name": "back-from-docs",
+            "send": "<Tab><Esc>",
+            "wait": "OUTPUT",
+            "quiet": 0.6
+        },
+        {
             "name": "fourth-failure",
-            "send": "<Tab>j<Enter>",
+            "send": "j<Enter>",
+            "wait": "full screen",
             "quiet": 0.8
+        },
+        {
+            "name": "back-from-utils",
+            "send": "<Tab><Esc>",
+            "wait": "OUTPUT",
+            "quiet": 0.6
+        },
+        {
+            "name": "select-docs",
+            "send": "k",
+            "quiet": 0.4
         },
         {
             "name": "retry-held",
@@ -171,6 +193,12 @@
             "quiet": 0.6
         },
         {
+            "name": "open-while-running",
+            "send": "<Enter>",
+            "wait": "docs: page 001",
+            "quiet": 0.6
+        },
+        {
             "name": "retry-fails-again",
             "release": [
                 "docs",
@@ -179,7 +207,25 @@
                 "app"
             ],
             "wait": "Completed",
-            "quiet": 0.8
+            "quiet": 1.0
+        },
+        {
+            "name": "back-to-list",
+            "send": "<Tab><Esc>",
+            "wait": "OUTPUT",
+            "quiet": 0.6
+        },
+        {
+            "name": "docs-after-retry",
+            "send": "jj<Enter>",
+            "wait": "full screen",
+            "quiet": 1.0
+        },
+        {
+            "name": "back-from-docs-again",
+            "send": "<Tab><Esc>",
+            "wait": "OUTPUT",
+            "quiet": 0.6
         },
         {
             "name": "rerun-held",
@@ -203,6 +249,12 @@
             ],
             "wait": "Completed",
             "quiet": 0.8
+        },
+        {
+            "name": "open-after-rerun",
+            "send": "<Enter>",
+            "wait": "full screen",
+            "quiet": 1.0
         },
         {
             "name": "quit-dialog",
