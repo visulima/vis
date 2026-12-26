@@ -497,6 +497,8 @@ enum Filter {
 pub struct Decoder {
     filter: Filter,
     string_length: usize,
+    /// The byte after the `ESC` that opened the string being swallowed (`]`, `P`, `_`, `^` or `X`).
+    opener: u8,
     /// Bytes of a UTF-8 character begun and not yet complete.
     partial: Vec<u8>,
     parser: Parser,
@@ -535,6 +537,7 @@ impl Decoder {
                 b']' | b'P' | b'_' | b'^' | b'X' => {
                     self.filter = Filter::Text;
                     self.string_length = 0;
+                    self.opener = byte;
                 }
                 _ => {
                     clean.push(0x1b);
@@ -616,9 +619,15 @@ impl Decoder {
     }
 
     /// The wait for the rest of a sequence is over: a lone `ESC` is the `Esc` key, the start of a control sequence is
-    /// what it is, and a string that never ended is dropped.
+    /// what it is, and a string that never ended is dropped (unless nothing followed its opener: that was an `Alt` key,
+    /// `Alt-]` for instance, and Node types the character).
     pub fn timed_out(&mut self, keys: &mut Vec<Key>) {
         match self.filter {
+            Filter::Text if self.string_length == 0 => {
+                self.filter = Filter::Ground;
+                self.push(&[0x1b, self.opener], keys);
+                self.parser.flush(keys);
+            }
             Filter::Text | Filter::TextEscape => self.filter = Filter::Ground,
             Filter::Escape => {
                 self.filter = Filter::Ground;
@@ -647,12 +656,17 @@ pub enum Wake {
 pub struct Reader {
     fd: i32,
     decoder: Decoder,
+    /// When the bytes the decoder is holding back arrived: the wait for the rest of a sequence is counted from there, not
+    /// from the start of each call of [`Reader::wait`] (a call that a task's output wakes every few milliseconds would
+    /// otherwise start the 20 ms wait of a lone `ESC` anew every time and the `Esc` key would never come).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pending_since: Option<Instant>,
 }
 
 impl Reader {
     /// A reader on standard input.
     pub fn stdin() -> Self {
-        Reader { fd: 0, decoder: Decoder::default() }
+        Reader { fd: 0, decoder: Decoder::default(), pending_since: None }
     }
 
     /// Waits up to `timeout` (`None`: until something happens) for input and decodes what arrives into `keys`. `wake` are
@@ -662,9 +676,8 @@ impl Reader {
     pub fn wait(&mut self, timeout: Option<Duration>, wake: [Option<i32>; 2], keys: &mut Vec<Key>) -> Wake {
         // A lone `ESC` is the `Esc` key unless the rest of its sequence arrives at once, and a sequence left open is dropped:
         // the decoder's own limit and the caller's are separate deadlines.
-        let now = Instant::now();
-        let caller_deadline = timeout.map(|limit| now + limit);
-        let decoder_deadline = self.decoder.pending_wait().map(|wait| now + wait);
+        let caller_deadline = timeout.map(|limit| Instant::now() + limit);
+        let decoder_deadline = self.decoder_deadline();
         let deadline = match (caller_deadline, decoder_deadline) {
             (Some(caller), Some(decoder)) => Some(caller.min(decoder)),
             (caller, decoder) => caller.or(decoder),
@@ -694,48 +707,69 @@ impl Reader {
                 };
             }
 
-            if (polls[1].revents | polls[2].revents) & libc::POLLIN != 0 {
-                return Wake::Interrupted;
-            }
-
             // A descriptor that cannot be polled (`POLLNVAL`, as `/dev/tty` is on some systems) would make the `read` below
             // block with no timeout: end the view instead.
             if polls[0].revents & libc::POLLNVAL != 0 {
                 return Wake::Closed;
             }
 
-            if ready == 0 {
-                // Only the decoder's own limit ends an open sequence; an earlier limit of the caller is a plain timeout.
-                if decoder_deadline.is_some_and(|end| Instant::now() >= end) {
-                    self.decoder.timed_out(keys);
+            // What the terminal sent is read before anything else is looked at: a task that prints all the time makes the
+            // wake-up descriptors readable at every call, and keys that wait behind them (a `Ctrl-C` among them) would starve.
+            if polls[0].revents != 0 {
+                let mut bytes = [0_u8; 65536];
 
-                    return Wake::Read;
+                // SAFETY: reads at most `bytes.len()` bytes into `bytes`.
+                let read = unsafe { libc::read(self.fd, bytes.as_mut_ptr().cast(), bytes.len()) };
+
+                if read < 0 {
+                    match io::Error::last_os_error().kind() {
+                        io::ErrorKind::Interrupted => return Wake::Interrupted,
+                        io::ErrorKind::WouldBlock => continue,
+                        _ => return Wake::Closed,
+                    }
                 }
 
+                if read == 0 {
+                    return Wake::Closed;
+                }
+
+                self.decoder.feed(&bytes[..read as usize], keys);
+                self.note_pending();
+
+                return Wake::Read;
+            }
+
+            // The time a held-back `ESC` or an open sequence may wait is over, however often the wait was woken meanwhile.
+            if decoder_deadline.is_some_and(|end| Instant::now() >= end) {
+                self.decoder.timed_out(keys);
+                self.note_pending();
+
+                return Wake::Read;
+            }
+
+            if (polls[1].revents | polls[2].revents) & libc::POLLIN != 0 {
+                return Wake::Interrupted;
+            }
+
+            if ready == 0 {
+                // An earlier limit of the caller is a plain timeout.
                 return Wake::Timeout;
             }
-
-            let mut bytes = [0_u8; 1024];
-
-            // SAFETY: reads at most `bytes.len()` bytes into `bytes`.
-            let read = unsafe { libc::read(self.fd, bytes.as_mut_ptr().cast(), bytes.len()) };
-
-            if read < 0 {
-                match io::Error::last_os_error().kind() {
-                    io::ErrorKind::Interrupted => return Wake::Interrupted,
-                    io::ErrorKind::WouldBlock => continue,
-                    _ => return Wake::Closed,
-                }
-            }
-
-            if read == 0 {
-                return Wake::Closed;
-            }
-
-            self.decoder.feed(&bytes[..read as usize], keys);
-
-            return Wake::Read;
         }
+    }
+
+    /// When the decoder's own wait for the rest of a sequence ends, if it is waiting.
+    #[cfg(unix)]
+    fn decoder_deadline(&self) -> Option<Instant> {
+        let wait = self.decoder.pending_wait()?;
+
+        Some(self.pending_since.unwrap_or_else(Instant::now) + wait)
+    }
+
+    /// Notes when what the decoder holds back arrived: now if it holds something, nothing otherwise.
+    #[cfg(unix)]
+    fn note_pending(&mut self) {
+        self.pending_since = self.decoder.pending_wait().map(|_| Instant::now());
     }
 
     /// Windows has no live view yet: its input is always "closed".
@@ -972,6 +1006,91 @@ mod tests {
         decoder.feed(b"[A", &mut keys);
 
         assert_eq!(keys.last(), Some(&named(Name::Up)));
+    }
+
+    #[test]
+    fn an_alt_key_that_opens_a_string_is_typed_when_nothing_follows_it() {
+        let mut decoder = Decoder::default();
+        let mut keys = Vec::new();
+
+        decoder.feed(b"\x1b]", &mut keys);
+        assert_eq!(keys, []);
+        decoder.timed_out(&mut keys);
+        assert_eq!(keys.iter().map(|key| key.input.as_str()).collect::<Vec<_>>(), ["]"], "Alt-] is the character");
+
+        keys.clear();
+        decoder.feed(b"\x1bP", &mut keys);
+        decoder.timed_out(&mut keys);
+        assert_eq!(keys.iter().map(|key| key.input.as_str()).collect::<Vec<_>>(), ["P"]);
+    }
+
+    #[cfg(unix)]
+    mod fds {
+        use super::*;
+
+        fn pipe() -> (i32, i32) {
+            let mut ends = [0_i32; 2];
+
+            // SAFETY: `pipe` fills two descriptors on success.
+            assert_eq!(unsafe { libc::pipe(ends.as_mut_ptr()) }, 0);
+
+            (ends[0], ends[1])
+        }
+
+        fn write(fd: i32, bytes: &[u8]) {
+            // SAFETY: a write of a live slice to a pipe this test owns.
+            assert_eq!(unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) }, bytes.len() as isize);
+        }
+
+        #[test]
+        fn a_lone_escape_is_the_escape_key_even_when_the_wait_is_woken_all_the_time() {
+            let (input, typed) = pipe();
+            let (wake, wake_write) = pipe();
+            let mut reader = Reader { fd: input, decoder: Decoder::default(), pending_since: None };
+            let mut keys = Vec::new();
+
+            write(typed, b"\x1b");
+            // A task that prints all the time keeps the wake-up descriptor readable: it must not be what the wait hears.
+            write(wake_write, b"x");
+
+            assert_eq!(reader.wait(Some(Duration::from_secs(5)), [Some(wake), None], &mut keys), Wake::Read);
+            assert_eq!(keys, [], "the ESC is held back for the rest of a sequence");
+
+            let begun = Instant::now();
+            let mut woken = 0;
+
+            while keys.is_empty() && begun.elapsed() < Duration::from_secs(2) {
+                match reader.wait(Some(Duration::from_secs(5)), [Some(wake), None], &mut keys) {
+                    Wake::Interrupted => {
+                        woken += 1;
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Wake::Read => {}
+                    other => panic!("{other:?}"),
+                }
+            }
+
+            assert_eq!(keys, [named(Name::Escape)], "after {woken} wake-ups");
+            assert!(
+                begun.elapsed() < Duration::from_millis(500),
+                "the wait of 20 ms is not started anew by each wake-up"
+            );
+        }
+
+        #[test]
+        fn what_the_terminal_sent_is_read_before_the_wake_up_descriptor_is_looked_at() {
+            let (input, typed) = pipe();
+            let (wake, wake_write) = pipe();
+            let mut reader = Reader { fd: input, decoder: Decoder::default(), pending_since: None };
+            let mut keys = Vec::new();
+
+            write(wake_write, b"x");
+            write(typed, b"\x03");
+
+            assert_eq!(reader.wait(Some(Duration::from_secs(5)), [Some(wake), None], &mut keys), Wake::Read);
+            assert!(keys.iter().any(Key::is_ctrl_c), "{keys:?}");
+            assert_eq!(reader.wait(Some(Duration::from_secs(5)), [Some(wake), None], &mut keys), Wake::Interrupted);
+        }
     }
 
     #[test]

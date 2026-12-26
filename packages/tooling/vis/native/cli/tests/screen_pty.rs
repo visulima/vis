@@ -322,6 +322,61 @@ fn named_keys_arrive_as_one_key_each_whatever_their_encoding() {
 }
 
 #[test]
+fn a_lone_escape_is_the_escape_key_while_something_wakes_the_wait_every_few_milliseconds() {
+    // The view of a run that executes tasks is woken by whatever they print; the wait for the rest of a sequence is counted
+    // from when the `ESC` arrived, not from the start of each wait, or `Esc` (the way out of the input mode) never came.
+    let steps = vec![
+        Step::wait("ready"),
+        Step::send("\\x1b"),
+        Step::wait("key Escape"),
+        // And the key after it is a key of its own, not an `Alt` key made with the `ESC` before.
+        Step::send("x"),
+        Step::wait("key Text \"x\" ctrl=false meta=false"),
+        Step::send("q"),
+    ];
+    let Some(run) = screen("echo-busy", &Setup::default(), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+}
+
+#[test]
+fn keys_are_read_before_the_wake_up_while_it_is_readable_all_the_time_and_ctrl_c_still_leaves() {
+    // `echo-flood` never empties the descriptor the wait is woken through: it is readable at every call, as the wake-ups of a task
+    // that prints are while the view takes longer than the gap between two of them. The keys must not wait behind it.
+    let mut steps = vec![Step::wait("ready")];
+
+    for _ in 0..20 {
+        steps.push(Step::send("a"));
+        steps.push(Step::sleep(0.02));
+    }
+
+    steps.push(Step::wait("key Text \"a\""));
+    steps.push(Step::send("\\x03"));
+
+    let Some(run) = screen("echo-flood", &Setup::default(), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+}
+
+#[test]
+fn an_alt_key_that_looks_like_the_start_of_a_string_is_typed_once_nothing_follows_it() {
+    let steps = vec![
+        Step::wait("ready"),
+        Step::send("\\x1b]"),
+        Step::wait("key None \"]\""),
+        Step::send("\\x1bP"),
+        Step::wait("key None \"P\""),
+        Step::send("q"),
+    ];
+    let Some(run) = screen("echo", &Setup::default(), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+}
+
+#[test]
 fn the_keys_of_one_read_are_one_input_and_a_sequence_split_across_reads_is_one_key() {
     let steps = vec![
         Step::wait("ready"),

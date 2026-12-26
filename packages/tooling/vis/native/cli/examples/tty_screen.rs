@@ -12,6 +12,8 @@
 //!                    it ignores SIGTERM when `$TTY_CHILD_TRAP` is set) recorded in `children`: what the handlers must stop
 //! tty_screen child-panic  the same, then panics
 //! tty_screen hostile like `echo`, with rows of text that is made of escape sequences, control characters and wide glyphs at the edge
+//! tty_screen echo-busy  like `echo`, and a descriptor the view waits on is written to every few milliseconds (a task that prints)
+//!                       and emptied after each wait; `echo-flood` is the same and is never emptied (it is readable all the time)
 //! ```
 
 #[path = "../src/tty/mod.rs"]
@@ -93,6 +95,36 @@ fn start_child() {
 #[cfg(not(unix))]
 fn start_child() {}
 
+/// A descriptor that a thread writes to every few milliseconds and the screen waits on, as the live view's tasks wake it. The
+/// descriptor to empty after each wait (`None` for a flood, which is never emptied: it is readable all the time).
+#[cfg(unix)]
+fn wake_often(screen: &mut Screen, drained: bool) -> Option<i32> {
+    let mut ends = [0_i32; 2];
+
+    // SAFETY: `pipe` fills two descriptors; both stay open for the life of the process.
+    unsafe {
+        libc::pipe(ends.as_mut_ptr());
+        libc::fcntl(ends[0], libc::F_SETFL, libc::fcntl(ends[0], libc::F_GETFL) | libc::O_NONBLOCK);
+    }
+
+    let writer = ends[1];
+
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(4));
+
+        // SAFETY: a one-byte write to a pipe this process owns (a full pipe already holds a wake-up).
+        unsafe { libc::write(writer, b"x".as_ptr().cast(), 1) };
+    });
+    screen.wake_on(ends[0]);
+
+    drained.then_some(ends[0])
+}
+
+#[cfg(not(unix))]
+fn wake_often(_screen: &mut Screen, _drained: bool) -> Option<i32> {
+    None
+}
+
 fn main() -> ExitCode {
     let mode = std::env::args().nth(1).unwrap_or_default();
     let Ok(mut screen) = Screen::enter(Some("screen-example"), true) else { return ExitCode::from(3) };
@@ -147,8 +179,22 @@ fn main() -> ExitCode {
         }
     }
 
+    #[cfg_attr(not(unix), allow(unused_variables))]
+    let busy =
+        if mode == "echo-busy" || mode == "echo-flood" { wake_often(&mut screen, mode == "echo-busy") } else { None };
+
     'wait: loop {
-        for event in screen.wait(None) {
+        let events = screen.wait(None);
+
+        #[cfg(unix)]
+        if let Some(fd) = busy {
+            let mut bytes = [0_u8; 64];
+
+            // SAFETY: reads into a local buffer from a non-blocking descriptor this process owns.
+            while unsafe { libc::read(fd, bytes.as_mut_ptr().cast(), bytes.len()) } > 0 {}
+        }
+
+        for event in events {
             match event {
                 Event::Key(key)
                     if mode != "hang" && !mode.starts_with("child") && (key.is_ctrl_c() || key.input == "q") =>
@@ -164,7 +210,7 @@ fn main() -> ExitCode {
                     let _ = draw(&mut screen, &last_key);
                 }
                 Event::Key(key) => {
-                    if mode == "echo" || mode == "hostile" {
+                    if mode == "echo" || mode == "echo-busy" || mode == "echo-flood" || mode == "hostile" {
                         last_key = format!("{:?} {:?} ctrl={} meta={}", key.name, key.input, key.ctrl, key.meta);
 
                         let _ = draw(&mut screen, &last_key);
