@@ -2434,11 +2434,26 @@ fn servers() -> [String; 3] {
     [server("app"), server("core"), server("docs")]
 }
 
+/// How many pids the servers had written down when the test looked: what makes "no process survives" mean something (the list is
+/// empty, and the check trivially true, for servers that never got as far as writing theirs).
+fn written_pids(workspace: &Workspace) -> usize {
+    std::fs::read_to_string(workspace.root.join(".probe/pids")).unwrap_or_default().lines().count()
+}
+
+/// A server that fails on its first start only (and runs on afterwards): what a failed start and a start again look like without a race.
+fn failing_once(name: &str) -> String {
+    format!(
+        "echo $$ >> \"$INIT_CWD/.probe/pids\"; echo x >> \"$INIT_CWD/.probe/runs-{name}\"; \
+         if [ \"$(wc -l < \"$INIT_CWD/.probe/runs-{name}\" | tr -d ' ')\" = 1 ]; then echo {name}: boom; exit 3; fi; \
+         echo {name}: listening; sleep 300 & echo $! >> \"$INIT_CWD/.probe/pids\"; wait"
+    )
+}
+
 #[test]
 fn servers_run_as_services_and_q_q_stops_every_one_and_nothing_is_left() {
     let scripts = servers();
     let Some(workspace) = persistent_workspace("p-quit", [&scripts[0], &scripts[1], &scripts[2]]) else { return };
-    let mut steps = vec![Step::wait("app:dev"), Step::wait("running"), Step::sleep(0.5), Step::snapshot("up")];
+    let mut steps = vec![Step::wait("app:dev"), Step::wait("running"), Step::sleep(1.0), Step::snapshot("up")];
 
     steps.extend(quit_steps());
 
@@ -2458,6 +2473,7 @@ fn servers_run_as_services_and_q_q_stops_every_one_and_nothing_is_left() {
         after.contains("Successfully ran target dev for 3 projects") && after.contains("0 tasks completed"),
         "{after:?}"
     );
+    assert_eq!(written_pids(&workspace), 6, "every server and its child had started");
     assert_eq!(survivors(&workspace, 6), Vec::<i32>::new(), "no server, and nothing a server started, survives");
 
     // Nothing is looked up or stored for a server, and the run's summary is the empty one Node writes before they start.
@@ -2471,7 +2487,7 @@ fn a_server_that_ignores_sigterm_is_killed_and_the_view_still_ends() {
         "trap '' TERM; echo $$ >> \"$INIT_CWD/.probe/pids\"; echo core: listening; while :; do sleep 1; done";
     let scripts = servers();
     let Some(workspace) = persistent_workspace("p-stubborn", [&scripts[0], stubborn, &scripts[2]]) else { return };
-    let mut steps = vec![Step::wait("running"), Step::sleep(0.5)];
+    let mut steps = vec![Step::wait("running"), Step::sleep(1.0)];
 
     steps.extend(quit_steps());
 
@@ -2480,6 +2496,7 @@ fn a_server_that_ignores_sigterm_is_killed_and_the_view_still_ends() {
     assert!(!run.timed_out);
     assert_eq!(run.status, 0, "{:?}", run.terminal);
     assert_restored(&run);
+    assert_eq!(written_pids(&workspace), 5, "every server had started, the one that ignores SIGTERM too");
     assert_eq!(survivors(&workspace, 12), Vec::<i32>::new(), "SIGKILL ended what SIGTERM did not");
 }
 
@@ -2487,10 +2504,10 @@ fn a_server_that_ignores_sigterm_is_killed_and_the_view_still_ends() {
 fn a_child_a_server_leaves_behind_when_it_stops_is_stopped_too() {
     // The leader leaves at the first signal; its child ignores it and holds no terminal of its own any more.
     let leaving = "trap 'exit 0' TERM; echo $$ >> \"$INIT_CWD/.probe/pids\"; echo core: listening; \
-                   (trap '' TERM; exec sleep 300 >/dev/null 2>&1 </dev/null) & echo $! >> \"$INIT_CWD/.probe/pids\"; wait";
+                   (trap '' TERM HUP; exec sleep 300 >/dev/null 2>&1 </dev/null) & echo $! >> \"$INIT_CWD/.probe/pids\"; wait";
     let scripts = servers();
     let Some(workspace) = persistent_workspace("p-forked", [&scripts[0], leaving, &scripts[2]]) else { return };
-    let mut steps = vec![Step::wait("running"), Step::sleep(0.5)];
+    let mut steps = vec![Step::wait("running"), Step::sleep(1.0)];
 
     steps.extend(quit_steps());
 
@@ -2498,6 +2515,7 @@ fn a_child_a_server_leaves_behind_when_it_stops_is_stopped_too() {
 
     assert_eq!(run.status, 0, "{:?}", run.terminal);
     assert_restored(&run);
+    assert_eq!(written_pids(&workspace), 6, "every server and the child that outlives its leader had started");
     assert_eq!(survivors(&workspace, 10), Vec::<i32>::new(), "the group is swept, not only its leader");
 }
 
@@ -2541,29 +2559,76 @@ fn every_way_out_of_a_run_of_servers_gives_the_terminal_back_and_leaves_no_proce
 
 #[test]
 fn a_server_that_fails_stops_the_others_and_the_run_is_over_and_can_start_again() {
-    // `docs` fails at once, maybe before the others have a process: they are stopped when they have one.
+    // `docs` fails at once on its first start, maybe before the others have a process: they are stopped when they have one.
     let scripts = servers();
-    let crashing =
-        "echo $$ >> \"$INIT_CWD/.probe/pids\"; echo x >> \"$INIT_CWD/.probe/runs-docs\"; echo docs: boom; exit 3";
-    let Some(workspace) = persistent_workspace("p-crash", [&scripts[0], &scripts[1], crashing]) else { return };
+    let crashing = failing_once("docs");
+    let Some(workspace) = persistent_workspace("p-crash", [&scripts[0], &scripts[1], &crashing]) else { return };
     let mut steps = vec![Step::wait("Completed"), Step::snapshot("over")];
 
-    steps.extend([
-        Step::send("r").then_wait("Running target dev"),
-        Step::wait("Completed"),
-        Step::snapshot("over again"),
-    ]);
+    // `r` starts every server again, and this time `docs` stays up: the run is going again and nothing is failed.
+    steps.extend([Step::send("r").then_wait("Running target dev"), Step::sleep(1.0), Step::snapshot("again")]);
     steps.extend(quit_steps());
 
     let Some(run) = dev(&setup(&workspace), steps) else { return };
     let over = run.snapshots["over"]["screen"].as_str().unwrap();
+    let again = run.snapshots["again"]["screen"].as_str().unwrap();
 
     // The servers that were stopped have a tick (a signal is not a failure), the one that failed a cross, and `R` is offered.
     assert!(over.contains("\u{2716}   docs:dev") && over.contains("\u{2713}   app:dev"), "{over}");
     assert!(over.contains("R RETRY") && over.contains("r RERUN"), "{over}");
-    // `r` starts every server again.
+    assert!(again.contains("\u{25cf}   docs:dev") && !again.contains("\u{2716}"), "{again}");
     assert_eq!(probe(&workspace, "runs-docs").lines().count(), 2, "{:?}", probe(&workspace, "runs-docs"));
-    assert_eq!(run.status, 1, "a failed server is a failed task when the view closes: {:?}", run.terminal);
+    assert_eq!(run.status, 0, "nothing is failed when the view closes: {:?}", run.terminal);
+    assert_restored(&run);
+    assert_eq!(survivors(&workspace, 6), Vec::<i32>::new());
+}
+
+#[test]
+fn a_server_that_is_failed_when_the_view_closes_gives_status_1() {
+    let scripts = servers();
+    let crashing = "echo $$ >> \"$INIT_CWD/.probe/pids\"; echo docs: boom; exit 3";
+    let Some(workspace) = persistent_workspace("p-failed", [&scripts[0], &scripts[1], crashing]) else { return };
+    let mut steps = vec![Step::wait("Completed")];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = dev(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert_eq!(survivors(&workspace, 6), Vec::<i32>::new());
+}
+
+#[test]
+fn leaving_right_after_r_stops_the_servers_it_started_and_starts_none_after_the_view() {
+    let scripts = servers();
+    let crashing = failing_once("docs");
+    let Some(workspace) = persistent_workspace("p-r-leave", [&scripts[0], &scripts[1], &crashing]) else { return };
+    let steps = vec![Step::wait("Completed"), Step::send("r").then_wait("Running target dev"), Step::send("\\x03")];
+    let Some(run) = dev(&setup(&workspace), steps) else { return };
+
+    assert!(!run.timed_out);
+    assert_eq!(run.status, 0, "Ctrl-C as a key: {:?}", run.terminal);
+    assert_restored(&run);
+    assert_eq!(survivors(&workspace, 8), Vec::<i32>::new(), "what the rerun started is stopped");
+}
+
+#[test]
+fn the_countdown_of_auto_exit_runs_only_once_every_server_is_over() {
+    let quick = "echo $$ >> \"$INIT_CWD/.probe/pids\"; echo up; sleep 2";
+    let Some(workspace) = persistent_workspace("p-auto-exit", [quick, quick, quick]) else { return };
+
+    write(
+        &workspace.root.join("vis.config.mjs"),
+        "export default { defaultBase: \"main\", tui: { autoExit: 2 }, tasks: { dev: { options: { persistent: true } } } };\n",
+    );
+
+    let steps =
+        vec![Step::wait("running"), Step::snapshot("going"), Step::wait("Exiting in 2"), Step::wait("Exiting in 1")];
+    let Some(run) = dev(&setup(&workspace), steps) else { return };
+
+    assert!(!run.snapshots["going"]["screen"].as_str().unwrap().contains("Exiting in"), "no countdown while they go");
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
     assert_restored(&run);
     assert_eq!(survivors(&workspace, 6), Vec::<i32>::new());
 }
@@ -2638,4 +2703,25 @@ fn a_service_with_a_task_that_depends_on_it_is_handed_over_before_anything_is_wr
     assert_eq!(run.status, DECLINED, "{:?}", run.terminal);
     assert_eq!(run.terminal, "", "nothing is written before the hand-over");
     assert_eq!(effects(&workspace), before, "no file is written or changed");
+}
+
+#[test]
+fn a_child_left_behind_by_a_server_that_ended_long_before_is_stopped_when_the_view_is_left() {
+    // The leader is done after a second (a tick, its group is gone from the runner's list); its child ignores TERM and HUP, and has
+    // nothing to do with the terminal any more.
+    let leaker = "echo $$ >> \"$INIT_CWD/.probe/pids\"; echo app: listening; \
+                  (trap '' TERM HUP; exec sleep 300 >/dev/null 2>&1 </dev/null) & echo $! >> \"$INIT_CWD/.probe/pids\"; sleep 1";
+    let scripts = servers();
+    let Some(workspace) = persistent_workspace("p-leaker", [leaker, &scripts[1], &scripts[2]]) else { return };
+    let mut steps = vec![Step::wait("running"), Step::sleep(2.5), Step::snapshot("leader gone")];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = dev(&setup(&workspace), steps) else { return };
+
+    assert!(run.snapshots["leader gone"]["screen"].as_str().unwrap().contains("\u{2713}   app:dev"));
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert_eq!(written_pids(&workspace), 6);
+    assert_eq!(survivors(&workspace, 10), Vec::<i32>::new(), "the child of a server that ended is swept too");
 }

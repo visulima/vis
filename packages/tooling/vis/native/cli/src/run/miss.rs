@@ -598,6 +598,8 @@ pub(super) fn persistent_plan(context: Context<'_>) -> Option<Plan> {
         return decline(reason::RUN_MISS_NOT_WRITABLE);
     }
 
+    // Node's background sweep would remove an expired entry while the servers run: a cache that has one is Node's. (The two things
+    // above are what Node does on every run, so a hand-over after them leaves nothing Node would not leave.)
     if !nothing_to_sweep(&gates.cache) {
         return None;
     }

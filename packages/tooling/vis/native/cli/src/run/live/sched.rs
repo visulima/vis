@@ -244,7 +244,7 @@ impl Sched {
             let config =
                 exec::command_of(&planned.script, &planned.directory, planned.environment.clone(), &id, columns, rows);
 
-            self.controls[index] = Some(executor.start(index, config));
+            self.controls[index] = Some(executor.start_long_lived(index, config));
         }
 
         true
@@ -535,7 +535,7 @@ impl Sched {
 
             persist.stopping = true;
             persist.stop_on_start = true;
-            persist.hard_at.get_or_insert(now + STOP_GRACE);
+            persist.hard_at = Some(persist.hard_at.map_or(now + STOP_GRACE, |at| at.min(now + STOP_GRACE)));
             persist.give_up_at = Some(now + STOP_LIMIT);
             self.pending.clear();
 

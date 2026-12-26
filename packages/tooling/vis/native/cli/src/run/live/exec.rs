@@ -65,6 +65,8 @@ struct Start {
     index: usize,
     config: ConcurrentCommandConfig,
     control: mpsc::UnboundedReceiver<ControlMessage>,
+    /// A server or a watcher (a persistent target): its group may outlive its leader, and a start that fails says why in its text.
+    long_lived: bool,
 }
 
 /// The write end of the pipe the view waits on. It is never closed: a late write goes into the pipe, not into a descriptor
@@ -189,6 +191,24 @@ impl Executor {
 
     /// Starts `config` as task `index`. The returned sender asks the runner to stop it, resize its terminal or write to it.
     pub(super) fn start(&self, index: usize, config: ConcurrentCommandConfig) -> mpsc::UnboundedSender<ControlMessage> {
+        self.start_as(index, config, false)
+    }
+
+    /// [`Executor::start`] for a long-lived task.
+    pub(super) fn start_long_lived(
+        &self,
+        index: usize,
+        config: ConcurrentCommandConfig,
+    ) -> mpsc::UnboundedSender<ControlMessage> {
+        self.start_as(index, config, true)
+    }
+
+    fn start_as(
+        &self,
+        index: usize,
+        config: ConcurrentCommandConfig,
+        long_lived: bool,
+    ) -> mpsc::UnboundedSender<ControlMessage> {
         let (control_sender, control) = mpsc::unbounded_channel();
 
         // A text the task before this one published and nobody took (it ended first) is not this task's.
@@ -196,7 +216,7 @@ impl Executor {
             *slot = None;
         }
 
-        let _ = self.starter.send(Start { index, config, control });
+        let _ = self.starter.send(Start { index, config, control, long_lived });
 
         control_sender
     }
@@ -232,14 +252,24 @@ pub(super) fn command_of(
     }
 }
 
+/// What one task's events have shown so far.
+struct Seen {
+    /// The process group, once the runner said the task started and the group was recorded.
+    pid: Option<u32>,
+    /// Anything was printed at all.
+    printed: bool,
+    /// How the process ended, as the runner's close event said.
+    closed: Option<Closed>,
+    /// A server or a watcher: a start that fails says why in the text.
+    long_lived: bool,
+}
+
 /// Takes the events of one batch: the start is recorded and reported, the output goes into the buffer. Whether any event had text
 /// (Node's panel is handed the buffer's text only for those: a start or a close changes nothing in it).
 fn feed(
     events: Vec<ProcessEvent>,
     buffer: &mut TerminalBuffer,
-    pid: &mut Option<u32>,
-    printed: &mut bool,
-    closed: &mut Option<Closed>,
+    seen: &mut Seen,
     messages: &std_mpsc::Sender<Message>,
     index: usize,
 ) -> bool {
@@ -251,7 +281,7 @@ fn feed(
                 if let Some(started) = started {
                     // A sweep that has begun refuses the group: it must not outlive this process.
                     if children::register(started) {
-                        *pid = Some(started);
+                        seen.pid = Some(started);
                     } else {
                         children::kill_group(started);
                     }
@@ -263,18 +293,24 @@ fn feed(
             ProcessEvent::Stdout { text, .. } | ProcessEvent::Stderr { text, .. } => {
                 if !text.is_empty() {
                     had_text = true;
-                    *printed = true;
+                    seen.printed = true;
                 }
 
                 buffer.write(&text);
             }
             ProcessEvent::Lines { text, .. } => {
                 had_text = true;
-                *printed = true;
+                seen.printed = true;
                 buffer.write(&text);
                 buffer.write("\n");
             }
-            ProcessEvent::Close { exit_code, killed, .. } => *closed = Some(Closed { code: exit_code, killed }),
+            ProcessEvent::Close { exit_code, killed, .. } => seen.closed = Some(Closed { code: exit_code, killed }),
+            // The runner could not start the command: Node's runner of long-lived tasks writes its message into the task's text.
+            ProcessEvent::Error { message, .. } if seen.long_lived => {
+                had_text = true;
+                seen.printed = true;
+                buffer.write(&format!("{message}\n"));
+            }
             ProcessEvent::Error { .. } => {}
         }
     }
@@ -289,16 +325,14 @@ fn text_of(buffer: &TerminalBuffer) -> String {
 
 /// Runs one task to its end and reports it.
 async fn run_task(start: Start, messages: std_mpsc::Sender<Message>, shared: Arc<Shared>) {
-    let Start { index, config, control } = start;
+    let Start { index, config, control, long_lived } = start;
     let runner = ConcurrentRunner::new(
         vec![config],
         &ConcurrentRunnerOptions { kill_others: vec![KillOthers::Failure], ..ConcurrentRunnerOptions::default() },
     );
     let (sink, mut stream) = event_channel(CREDITS);
     let mut buffer = TerminalBuffer::new(MAX_UNITS);
-    let mut pid = None;
-    let mut printed = false;
-    let mut closed = None;
+    let mut seen = Seen { pid: None, printed: false, closed: None, long_lived };
     let run = runner.run(sink, control);
     // The text goes out when output arrives and none went out in the last `PUBLISH`, else once that time is up: a chunk that comes
     // after a quiet spell is shown at once (Node commits every chunk, and where the window follows the text depends on how many
@@ -322,7 +356,7 @@ async fn run_task(start: Start, messages: std_mpsc::Sender<Message>, shared: Arc
         tokio::select! {
             result = &mut run => break result,
             Some(mut batch) = stream.next_batch(BATCH) => {
-                let had_text = feed(std::mem::take(&mut batch.events), &mut buffer, &mut pid, &mut printed, &mut closed, &messages, index);
+                let had_text = feed(std::mem::take(&mut batch.events), &mut buffer, &mut seen, &messages, index);
                 let now = tokio::time::Instant::now();
 
                 if !had_text {
@@ -354,17 +388,24 @@ async fn run_task(start: Start, messages: std_mpsc::Sender<Message>, shared: Arc
     };
 
     while let Some(mut batch) = stream.try_next_batch(BATCH) {
-        feed(std::mem::take(&mut batch.events), &mut buffer, &mut pid, &mut printed, &mut closed, &messages, index);
+        feed(std::mem::take(&mut batch.events), &mut buffer, &mut seen, &messages, index);
     }
 
-    if let Some(pid) = pid {
-        children::unregister(pid);
+    if let Some(pid) = seen.pid {
+        // A server's child can outlive it with its output elsewhere and a signal ignored: the group stays recorded while any member
+        // is there, so that leaving the view (or the end of the run) still finds it.
+        // SAFETY: signal 0 only checks that the group has a member.
+        let group_has_members = long_lived && i32::try_from(pid).is_ok_and(|pid| unsafe { libc::kill(-pid, 0) } == 0);
+
+        if !group_has_members {
+            children::unregister(pid);
+        }
     }
 
     let code = result.close_events.first().map_or(1, |close| close.exit_code);
     // A command that could not start has no close event of its own to speak of: the runner's result says it ended with 1.
-    let closed = closed.unwrap_or(Closed { code, killed: false });
-    let _ = messages.send(Message::Ended { index, code, closed, output: buffer.units(), printed });
+    let closed = seen.closed.unwrap_or(Closed { code, killed: false });
+    let _ = messages.send(Message::Ended { index, code, closed, output: buffer.units(), printed: seen.printed });
 
     wake();
 }

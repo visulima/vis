@@ -711,8 +711,9 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
     sched.terminate_running();
 
     // Long-lived tasks are swept too, so that what a server left behind in its group (the leader may be gone, its children not)
-    // is stopped as well: SIGKILL after the grace period.
-    let sweep = sched.is_persistent().then(children::terminate);
+    // is stopped as well: SIGKILL after the grace period. The servers were asked to stop above, once: a second SIGTERM would reach
+    // one that treats it as a request to quit at once.
+    let sweep = sched.is_persistent().then(children::hold);
 
     // The handlers of the view go with the screen and the ones for the tail of the run come in: no signal is let through
     // between them.

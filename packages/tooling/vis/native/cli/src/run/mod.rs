@@ -517,6 +517,7 @@ fn attempt(args: &[String]) -> Option<Decision> {
         return None;
     }
 
+    #[cfg(unix)]
     let settings = crate::vis_config::LiveSettings {
         quiet_on_success: invocation.output_style.unwrap_or(gates.live.quiet_on_success),
         ..gates.live

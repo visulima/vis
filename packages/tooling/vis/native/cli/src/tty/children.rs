@@ -96,6 +96,16 @@ pub struct Sweep {
 /// Begins the sweep: [`register`] refuses from now on, and every recorded group gets SIGTERM (and is remembered). Safe to call
 /// from a signal handler, and more than once.
 pub fn terminate() -> Sweep {
+    sweep(true)
+}
+
+/// Begins a sweep like [`terminate`] but sends nothing: the groups are remembered and no new one is recorded, for a caller that has
+/// asked the tasks to stop itself and only wants [`finish`] to make sure of it (a second SIGTERM can count as "force quit" to a server).
+pub fn hold() -> Sweep {
+    sweep(false)
+}
+
+fn sweep(signal: bool) -> Sweep {
     TERMINATING.store(true, Ordering::SeqCst);
 
     let mut groups = [0_i32; CAPACITY];
@@ -105,8 +115,11 @@ pub fn terminate() -> Sweep {
 
         if pid > 1 {
             groups[index] = pid;
-            // SAFETY: as in `kill_group`.
-            unsafe { libc::kill(-pid, libc::SIGTERM) };
+
+            if signal {
+                // SAFETY: as in `kill_group`.
+                unsafe { libc::kill(-pid, libc::SIGTERM) };
+            }
         }
     }
 
@@ -287,6 +300,34 @@ mod tests {
 
         assert!(std::os::unix::process::ExitStatusExt::signal(&status) == Some(libc::SIGKILL));
         assert!(began.elapsed() >= std::time::Duration::from_millis(u64::from(GRACE_MS)));
+        reset();
+    }
+
+    #[test]
+    fn a_held_sweep_sends_nothing_refuses_late_registrations_and_still_ends_what_ignores_the_stop() {
+        let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        reset();
+
+        // A task that treats a second SIGTERM as "quit now" must get one signal only: the caller's own.
+        let mut leader = lead_a_group("trap '' TERM; while :; do sleep 1; done");
+        let pid = leader.id();
+
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(register(pid));
+
+        let waiter = std::thread::spawn(move || leader.wait());
+        let sweep = hold();
+
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(alive(i32::try_from(pid).expect("pid")), "holding signals nothing");
+        assert!(!register(pid + 1), "the sweep has begun");
+
+        finish(&sweep);
+
+        let status = waiter.join().expect("joined").expect("reaped");
+
+        assert!(std::os::unix::process::ExitStatusExt::signal(&status) == Some(libc::SIGKILL));
         reset();
     }
 
