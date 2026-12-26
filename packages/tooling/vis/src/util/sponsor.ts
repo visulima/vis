@@ -30,7 +30,12 @@ interface SponsorState {
 const readState = (): SponsorState => {
     try {
         if (isAccessibleSync(STATE_FILE)) {
-            return readJsonSync(STATE_FILE) as unknown as SponsorState;
+            const state = readJsonSync(STATE_FILE) as unknown as SponsorState | null;
+
+            // A file that holds `null` is as good as a corrupted one.
+            if (typeof state === "object" && state !== null) {
+                return state;
+            }
         }
     } catch {
         // Corrupted state, reset
@@ -47,6 +52,14 @@ const writeState = (state: SponsorState): void => {
         // Non-critical
     }
 };
+
+/**
+ * Whether the rate limit alone would let the notice show now. A process that wants to know whether the config (the
+ * other opt-out) is worth loading asks this first.
+ */
+// Not `>=`: a `lastShown` that is no number makes the comparison false both ways, and `showSponsorNotice` shows the notice then.
+// eslint-disable-next-line sonarjs/no-inverted-boolean-check -- see above
+const sponsorNoticeIsDue = (now: number = Date.now()): boolean => !(now - readState().lastShown < SPONSOR_INTERVAL_MS);
 
 /**
  * Show the sponsor notice if rate-limits and opt-outs allow.
@@ -87,4 +100,4 @@ const showSponsorNotice = (context: SponsorContext): void => {
 };
 
 export type { SponsorContext };
-export { showSponsorNotice, SPONSOR_INTERVAL_MS, SPONSOR_URL };
+export { showSponsorNotice, SPONSOR_INTERVAL_MS, SPONSOR_URL, sponsorNoticeIsDue };

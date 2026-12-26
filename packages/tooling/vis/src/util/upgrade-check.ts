@@ -62,17 +62,12 @@ const writeCache = (cache: UpgradeCheckCache): void => {
  */
 const fetchLatestVersion = async (packageName: string): Promise<string | undefined> => {
     try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => {
-            controller.abort();
-        }, REGISTRY_TIMEOUT_MS);
-
+        // One deadline for the request and for reading the body: a registry that sends the headers and then stalls
+        // must not hold the caller past it. The timer of `AbortSignal.timeout` does not keep the process alive.
         const response = await fetch(`https://registry.npmjs.org/${packageName}/latest`, {
             headers: { accept: "application/json" },
-            signal: controller.signal,
+            signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS),
         });
-
-        clearTimeout(timeout);
 
         if (!response.ok) {
             return undefined;
@@ -172,6 +167,17 @@ const shouldCheck = (command: string): boolean => {
     return true;
 };
 
+/** How {@link startUpgradeCheck} treats the registry query. */
+interface UpgradeCheckOptions {
+    /**
+     * For a process that exists only to print the notices after a command (the entry the native `vis run` starts, which
+     * cannot overlap the query with the command): the callback waits for the query (it ends within
+     * {@link REGISTRY_TIMEOUT_MS}), and a query that fails is noted in the cache so that the next 24 hours do not
+     * repeat it on every run. A normal run neither waits nor notes, because its query overlaps the command.
+     */
+    settleQuery?: boolean;
+}
+
 /**
  * Runs the background upgrade check. Non-blocking.
  *
@@ -179,7 +185,7 @@ const shouldCheck = (command: string): boolean => {
  * 2. If yes, fetch latest version asynchronously.
  * 3. Return a promise that resolves with the check function to call after command.
  */
-const startUpgradeCheck = (currentVersion: string, command: string): (() => Promise<void>) | undefined => {
+const startUpgradeCheck = (currentVersion: string, command: string, options: UpgradeCheckOptions = {}): (() => Promise<void>) | undefined => {
     if (!shouldCheck(command)) {
         return undefined;
     }
@@ -198,9 +204,15 @@ const startUpgradeCheck = (currentVersion: string, command: string): (() => Prom
     let pendingCache: UpgradeCheckCache | undefined = cache;
 
     // Fire and forget the registry query
-    fetchLatestVersion("@visulima/vis")
+    const query = fetchLatestVersion("@visulima/vis")
         .then((latestVersion) => {
             if (!latestVersion) {
+                if (options.settleQuery) {
+                    // Nothing newer is known: the version in use stands for it until the cooldown is over.
+                    pendingCache = { lastNoticeAt: cache?.lastNoticeAt ?? 0, lastQueryAt: now, latestVersion: cache?.latestVersion ?? currentVersion };
+                    writeCache(pendingCache);
+                }
+
                 return undefined;
             }
 
@@ -219,10 +231,15 @@ const startUpgradeCheck = (currentVersion: string, command: string): (() => Prom
 
     // Return callback that shows notice with whatever data we have
     return async () => {
+        if (options.settleQuery) {
+            await query;
+        }
+
         if (pendingCache) {
             await showUpgradeNotice(currentVersion, pendingCache);
         }
     };
 };
 
+export type { UpgradeCheckOptions };
 export { EXCLUDED_COMMANDS, shouldCheck, startUpgradeCheck };

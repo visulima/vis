@@ -53,7 +53,12 @@ interface TipState {
 const readState = (): TipState => {
     try {
         if (isAccessibleSync(STATE_FILE)) {
-            return readJsonSync(STATE_FILE) as unknown as TipState;
+            const state = readJsonSync(STATE_FILE) as unknown as { perTip?: unknown } | null;
+
+            // A file that holds something else (`null`, a list, no `perTip`) is as good as a corrupted one.
+            if (typeof state === "object" && state !== null && typeof state.perTip === "object" && state.perTip !== null) {
+                return state as unknown as TipState;
+            }
         }
     } catch {
         // Corrupted state, reset

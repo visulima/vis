@@ -61,7 +61,12 @@ interface AiCliCandidate {
 const readState = (): McpPromoteState => {
     try {
         if (isAccessibleSync(STATE_FILE)) {
-            return readJsonSync(STATE_FILE) as unknown as McpPromoteState;
+            const state = readJsonSync(STATE_FILE) as unknown as McpPromoteState | null;
+
+            // A file that holds `null` is as good as a corrupted one.
+            if (typeof state === "object" && state !== null) {
+                return state;
+            }
         }
     } catch {
         // Corrupted state, reset
@@ -367,6 +372,14 @@ const shouldRun = (context: McpPromoteContext): boolean => {
 };
 
 /**
+ * Whether the rate limit alone would let the nudge show now. A process that wants to know whether the config (the
+ * other opt-out) is worth loading asks this first.
+ */
+// Not `>=`: a `lastShown` that is no number makes the comparison false both ways, and `showMcpPromote` shows the nudge then.
+// eslint-disable-next-line sonarjs/no-inverted-boolean-check -- see above
+const mcpPromoteIsDue = (now: number = Date.now()): boolean => !(now - readState().lastShown < MCP_PROMOTE_INTERVAL_MS);
+
+/**
  * Show the vis-mcp promotion notice if rate-limits, opt-outs, and AI-CLI
  * detection all line up. Safe to call after any command — a silent skip
  * is the default outcome.
@@ -414,6 +427,7 @@ export {
     EXCLUDED_COMMANDS,
     mapHasVisMcp,
     MCP_PROMOTE_INTERVAL_MS,
+    mcpPromoteIsDue,
     showMcpPromote,
     VIS_MCP_PACKAGE,
 };

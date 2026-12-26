@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { skipsHeapTuning } from "../../src/heap-tuning-skip";
 
 describe(skipsHeapTuning, () => {
-    it.each([[[]], [["--version"]], [["-v"]], [["completion", "zsh"]], [["dlx", "cowsay"]], [["exec", "tsc"]], [["fmt"]], [["x", "script.ts"]], [["run", "build", "--help"]], [["audit", "-h"]]])(
+    it.each([[[]], [["--version"]], [["-v"]], [["completion", "zsh"]], [["dlx", "cowsay"]], [["exec", "tsc"]], [["fmt"]], [["x", "script.ts"]], [["__post-command", "0", "run", "build"]], [["run", "build", "--help"]], [["audit", "-h"]]])(
         "skips the re-exec for the light invocation %j",
         (args) => {
             expect.assertions(1);

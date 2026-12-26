@@ -57,6 +57,25 @@ void (async () => {
         return;
     }
 
+    // What the native CLI starts after a `vis run` on a terminal: the notices Node prints after a command. Lean on
+    // purpose (no CLI is built) and exits when done: a registry query that is still open must not keep it alive.
+    if (firstArgument === "__post-command") {
+        // The binary stops this process at its own limit; this bounds it when the binary is gone (killed) before that.
+        setTimeout(() => {
+            // eslint-disable-next-line unicorn/no-process-exit -- the step is over whatever is still pending
+            process.exit(0);
+        }, 5000).unref();
+
+        try {
+            const { runPostCommandEntry } = await import("./post-command-entry");
+
+            await runPostCommandEntry(process.argv.slice(3));
+        } finally {
+            // eslint-disable-next-line unicorn/no-process-exit -- the entry ends here whatever is still pending
+            process.exit(0);
+        }
+    }
+
     // Config emitter for the native CLI: evaluates a vis.config and writes it as JSON.
     if (firstArgument === "__emit-config") {
         const { runEmitConfig } = await import("./config/emit");
