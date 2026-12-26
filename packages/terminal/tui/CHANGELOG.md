@@ -1,3 +1,16 @@
+## @visulima/tui [5.1.0-next.3](https://github.com/visulima/vis/compare/@visulima/tui@5.1.0-next.2...@visulima/tui@5.1.0-next.3) (2026-12-26)
+
+### Miscellaneous Chores
+
+* update dependencies and the pnpm pin ([#454](https://github.com/visulima/vis/issues/454)) ([bd0b40f](https://github.com/visulima/vis/commit/bd0b40f210d0b97af695e741351f284a1ae29ffe))
+
+
+### Dependencies
+
+* **@shikijs/themes:** ^4.5.0 → ^4.7.0
+* **@shikijs/langs:** ^4.5.0 → ^4.7.0
+* **shiki:** ^4.5.0 → ^4.7.0
+
 ## @visulima/tui [5.1.0-next.2](https://github.com/visulima/vis/compare/@visulima/tui@5.1.0-next.1...@visulima/tui@5.1.0-next.2) (2026-11-23)
 
 ### Bug Fixes
