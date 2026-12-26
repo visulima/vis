@@ -13,6 +13,12 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 Node's side needs a built package (the `build` script of `packages/tooling/vis`, after `pnpm build:native:debug` in
 `task-runner` and in `vis` once). The default command under test is `node packages/tooling/vis/dist/bin.js`.
 
+On Linux the `env` wrapper needs `VIS_VERSION` only, and the first `npm` on `PATH` must be npm itself: the script a version manager puts
+there is a wrapper the native binary cannot read, so it declines every run (`an npm script-shell setting the binary cannot rule out`).
+Build the package with a Node inside its `engines` range (24 builds it; 26 does not), after `@visulima/tui`, `@visulima/secret-scanner` and
+the addons of `task-runner` and `vis`. A scenario with a process id in its text (`service-dock*`) differs between machines and is not a
+difference of the view. See "Linux (x86_64)" in the design doc for what was measured.
+
 ## Use
 
 ```sh

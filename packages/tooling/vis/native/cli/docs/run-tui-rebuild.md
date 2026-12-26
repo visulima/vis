@@ -1252,6 +1252,53 @@ What a native dock needs is listed there and is a slice of its own.
 Every hand-over reason a terminal run can still hit once `VIS_CLI_TEST` is gone is listed in the final report of this slice; the ones this slice adds or leaves are: a persistent target configured any other way than `options: { persistent: true }`; a mixed run; a service, a `project.json` or overlay, `dependsOn`; registry-mode services; `--fail-fast`, `--no-cache`, `--parallel` and every other flag on a terminal run;
 `run.outputStyle` and every other unknown `tui`/`run` key; and the post-command notices (tips, upgrade, sponsor, MCP promo).
 
+### Linux (x86_64): the replay, measured
+
+The replay of slices 1 to 7 had run on macOS only (an aarch64 container ran the Rust pty tests, not the comparison with Node). This section is the same
+replay on x86_64 Linux (glibc, 12 cores, Node 24.24.0, npm 11.21.3, Python 3.15 with `pyte`), with the binary and `dist` built from one commit (`f50c2e56`).
+The machine was shared: its load average was 40 to 150 during the runs, so the scenarios that differed unexplained were repeated alone. Not measured: an idle machine, musl, zsh,
+and which Node the macOS captures were taken with.
+
+**How to run it on Linux.** Node's side and the native replay are as in `tests/run_tui/README.md`, with two changes: the `env` wrapper needs `VIS_VERSION` and no
+`__CF_USER_TEXT_ENCODING`, and **`PATH` must lead with a real `npm`**. The `npm` a version manager puts first is a shell script; with it the binary
+hands every run to Node (`an npm script-shell setting the binary cannot rule out`, exit 70 under `VIS_PARITY_DECLINE`, measured with `cached-view`). The package's `dist`
+was built after the `dist` of `@visulima/tui` and `@visulima/secret-scanner` and the addons of `task-runner` and `vis` (`build:native:debug`); a bundle built before them died on its
+first hook with two copies of React. The bundle was built once with Node 26.13 (the machine's default, outside the packages' `engines`) and later builds with it failed in the commonjs step
+(`"__moduleExports" is not exported by react/index.js`); with Node 24 the same sources built. Both changed together, so the cause is not isolated.
+
+**Node on Linux against the committed captures** (all 189 scenario/size pairs, one sequential run): equal at `envelope`, `screen` and `style` but for
+the harness' known limits and two things that are not the view's:
+
+- the width of a duration decides how a title wraps (`filter-cached`, `help-cached` and `navigation-cached` at 60x20, `output-keys-native` at 80x20, `streaming-widths-native` at 200x60, `split-width-cached` at 107x30 (it differed again when recaptured alone), `service-dock` at 80x24 and 99x30);
+- the three `service-dock` scenarios (Node only) print the process id of the service in the exit summary, 5 digits in the committed captures and 7 here: they differ on any other machine, whatever the platform;
+- `stdin-interactive-native` and `streaming-resize-native` at 120x40 differed in the sequential run (the task read two keys as one chunk in one; the panel did not open in time in the other) and were equal to the committed captures in two repeats alone; `streaming-resize` at 120x40 missed its first wait in three of four runs at a load of 100 and passed at 60.
+
+**The native view on Linux** (64 twins, 143 scenario/size pairs, one sequential run in list order). The first column holds Node's captures from this machine (repeated where the above says so), the second the committed ones:
+
+| result                                                                                                                         | Linux Node | committed |
+| ------------------------------------------------------------------------------------------------------------------------------ | ---------- | --------- |
+| exact at `envelope`, `screen` and `style`                                                                                      | 123        | 124       |
+| equal with `--mask-bar` (the stacked and resize twins, `dialogs-output-native`, `output-keys-native` 80x20 against Linux Node), as slice 5 says | 12         | 11        |
+| equal but for `envelope.tail_before_leave` (`ctrl-c-signal-native`, `persistent-signal-native`: finding 17, ruled accepted)    | 2          | 2         |
+| `filter-cached`, `help-cached`, `navigation-cached` at 60x20: handed over, exit 70                                              | 3          | 3         |
+| the duration's width wraps a title (Linux Node: `output-keys-native` 80x24, `streaming-widths-native` 200x60, `split-width-cached` 107x30; committed: `output-keys-native` 80x20 and 80x24, `streaming-widths-native` 200x60) | 3 | 3 |
+
+Nothing beyond the known exceptions differed: no layout, colour, key, exit status, summary or process-left difference, and every step's wait matched. The `output-keys-native` 80x24 difference was read from the
+raw streams: its last step shows the done title, which wraps in Node at an 11-character duration (`34 s 577 ms`, `35 s 579 ms`); the native runs that differed held 10 characters (`33 s 47 ms`, `33 s 52 ms`) and the one with 11 (`32 s 852 ms`) was exact.
+
+**The hang of the two signal scenarios did not happen on Linux**, for the native binary or for Node: `ctrl-c-signal-native` was the 12th scenario of the native sequence and `persistent-signal-native` the 36th; in Node's sequence of 85
+`ctrl-c-signal-native` was the 16th, `ctrl-c-signal` the 17th and `persistent-signal-native` the 46th. All ended with status 1 in 0.6 to 2.4 s, with the exit step reached (the harness waits 8 s for it, then kills the group and waits for the child).
+During the native run a watcher looked at `/proc` for a child the harness waited on for 8 s or one that stayed in state D or Z; it never fired. One sequence per side: the macOS hang is reported in every full run there.
+
+**The pty suites** (`run_view_pty` 73, `screen_pty` 22, `tty_pty` 17, `--test-threads=1`, three runs each in the foreground, the first two rounds at a load of 40 to 110): 9 of 9 runs passed. The run of the third round
+that was cut by a restart of the host was run again from its start.
+
+**Shells.** The view, started from an interactive bash on a pty (and once under `script -qefc`), left by `q q`, Ctrl-C, SIGTERM, SIGINT and SIGHUP on a run of hits and on a run with tasks: the prompt came back, `stty -a` was
+identical to the one taken before, the status was the one section 9 gives (0 for `q q` on hits and for Ctrl-C as a key, 1 for SIGTERM and SIGINT and for `q q` while a task goes, 129 for SIGHUP), and no task process was left. zsh is not installed on the machine: not run.
+
+**What stays Node's on this machine.** The version manager's `npm` (above) sends every terminal run to Node. That is the safe direction, it is not specific to Linux (any machine whose first `npm` is a wrapper), and it means that
+on a machine set up that way the native view is not what a person sees. The binary accepts npm 10 and 11 only. With Node 26.13 and its own npm 11.20 first on `PATH`, `cached-view` (the only scenario tried) was native and exact.
+
 ### First slice that lands with a visible pty diff
 
 Slice 1, held to the `cached-view` scenario: a run whose tasks are all cache hits (a plain run fills the cache first, as in
