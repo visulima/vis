@@ -1,3 +1,17 @@
+## @visulima/secret-scanner [3.1.0-next.2](https://github.com/visulima/vis/compare/@visulima/secret-scanner@3.1.0-next.1...@visulima/secret-scanner@3.1.0-next.2) (2026-12-26)
+
+### Bug Fixes
+
+* resolve the open issues on next ([#419](https://github.com/visulima/vis/issues/419)) ([a053a05](https://github.com/visulima/vis/commit/a053a056e098c9be7a88b26ab8b2f7ad4054c007)), closes [#365](https://github.com/visulima/vis/issues/365) [#368](https://github.com/visulima/vis/issues/368) [#369](https://github.com/visulima/vis/issues/369) [#402](https://github.com/visulima/vis/issues/402) [#403](https://github.com/visulima/vis/issues/403) [#404](https://github.com/visulima/vis/issues/404) [#405](https://github.com/visulima/vis/issues/405) [#406](https://github.com/visulima/vis/issues/406) [#407](https://github.com/visulima/vis/issues/407) [#408](https://github.com/visulima/vis/issues/408) [#409](https://github.com/visulima/vis/issues/409) [#410](https://github.com/visulima/vis/issues/410) [#411](https://github.com/visulima/vis/issues/411) [#412](https://github.com/visulima/vis/issues/412) [#413](https://github.com/visulima/vis/issues/413) [#414](https://github.com/visulima/vis/issues/414) [#415](https://github.com/visulima/vis/issues/415) [#416](https://github.com/visulima/vis/issues/416) [#417](https://github.com/visulima/vis/issues/417) [#366](https://github.com/visulima/vis/issues/366) [#367](https://github.com/visulima/vis/issues/367) [#408](https://github.com/visulima/vis/issues/408) [#412](https://github.com/visulima/vis/issues/412) [#407](https://github.com/visulima/vis/issues/407) [#366](https://github.com/visulima/vis/issues/366) [#367](https://github.com/visulima/vis/issues/367) [#414](https://github.com/visulima/vis/issues/414) [#410](https://github.com/visulima/vis/issues/410) [#409](https://github.com/visulima/vis/issues/409) [#411](https://github.com/visulima/vis/issues/411) [#403](https://github.com/visulima/vis/issues/403) [#405](https://github.com/visulima/vis/issues/405) [#369](https://github.com/visulima/vis/issues/369) [#413](https://github.com/visulima/vis/issues/413) [#417](https://github.com/visulima/vis/issues/417) [#416](https://github.com/visulima/vis/issues/416) [#415](https://github.com/visulima/vis/issues/415) [#404](https://github.com/visulima/vis/issues/404) [#406](https://github.com/visulima/vis/issues/406) [#365](https://github.com/visulima/vis/issues/365) [#368](https://github.com/visulima/vis/issues/368) [#402](https://github.com/visulima/vis/issues/402) [#402](https://github.com/visulima/vis/issues/402) [#402](https://github.com/visulima/vis/issues/402) [#402](https://github.com/visulima/vis/issues/402) [#412](https://github.com/visulima/vis/issues/412)
+
+### Miscellaneous Chores
+
+* update dependencies and the pnpm pin ([#454](https://github.com/visulima/vis/issues/454)) ([bd0b40f](https://github.com/visulima/vis/commit/bd0b40f210d0b97af695e741351f284a1ae29ffe))
+
+### Tests
+
+* **secret-scanner:** give git-scan-history tests a timeout that survives a loaded runner ([f3167fe](https://github.com/visulima/vis/commit/f3167fe0c5824e7d4aa90712efed78c85796fa2a))
+
 ## @visulima/secret-scanner [3.1.0-next.1](https://github.com/visulima/vis/compare/@visulima/secret-scanner@3.0.1-next.1...@visulima/secret-scanner@3.1.0-next.1) (2026-11-22)
 
 ### Features
