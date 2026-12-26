@@ -358,6 +358,16 @@ jobs:
               with:
                   toolchain: "stable"
 
+            # The `vis run` tests of the native binary (the live view, the cache hits) start with a plain run that the
+            # binary answers only where it can tell that npm's `script-shell` is unset. That needs an npm that is the one
+            # of an official Node tarball: the Homebrew npm of the macOS image carries a builtin npmrc that moves the
+            # prefix, so every such run was handed to Node there. The Node of the other test job is used here too.
+            - name: "Set up Node 24 for a plain npm"
+              uses: "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" # v7.1.0
+              with:
+                  node-version: "24"
+                  package-manager-cache: false
+
             - name: "Run cargo test + clippy (vis-cli + vis-core)"
               shell: "bash"
               working-directory: "packages/tooling/vis/native"

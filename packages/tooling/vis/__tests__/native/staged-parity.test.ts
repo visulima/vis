@@ -497,8 +497,12 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         it("leaves the backup ref, and the commands of its hint put everything back, when the run is killed in the middle", () => {
             expect.hasAssertions();
 
-            // The command ends its own parent, the binary: nothing of the cleanup runs.
-            const c: Case = { args: QUIET, config: `{ "*.txt": "sh -c 'kill -9 $PPID' sh" }`, unstaged: { "u.txt": "untracked\n" } };
+            // The command ends its own parent, the binary: nothing of the cleanup runs. It does so once the record of the run
+            // names its process group, which the binary writes (a temporary file, then a rename) right after it started the
+            // command: a kill that lands in the middle of that write leaves the temporary file behind, which is a different
+            // case from the one this test is about.
+            const waitForGroup = "n=0; until grep -h -A1 taskGroups .git/vis-staged.state-*.json 2>/dev/null | grep -q [0-9]; do n=$((n+1)); [ $n -gt 200 ] && break; sleep 0.05; done";
+            const c: Case = { args: QUIET, config: JSON.stringify({ "*.txt": `sh -c '${waitForGroup}; kill -9 $PPID' sh` }), unstaged: { "u.txt": "untracked\n" } };
             const [, root] = pairOf(c);
             const before = stateOf(root);
             const killed = harness.runNative(QUIET, root, environmentOf(c));

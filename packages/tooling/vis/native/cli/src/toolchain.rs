@@ -267,6 +267,25 @@ pub(crate) enum Probe {
     Undecided,
 }
 
+/// Starts the command, asking again a few times where the kernel says that the file is busy (`ETXTBSY`): a tool that was
+/// written a moment ago is still open for writing in a process that forked in between, until that child has executed.
+fn spawn_when_not_busy(command: &mut Command) -> Option<std::process::Child> {
+    for attempt in 0..BUSY_ATTEMPTS {
+        match command.spawn() {
+            Ok(child) => return Some(child),
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt + 1 < BUSY_ATTEMPTS => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return None,
+        }
+    }
+
+    None
+}
+
+/// How often a start is made where the file is busy.
+const BUSY_ATTEMPTS: u32 = 20;
+
 /// Runs `<binary> <args>` in the working directory with nothing on stdin and stderr discarded, and waits two seconds
 /// at most.
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -280,7 +299,7 @@ pub(crate) fn probe(binary: &Path, args: &[&str]) -> Probe {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
 
-    let Ok(mut child) = command.spawn() else { return Probe::Failed };
+    let Some(mut child) = spawn_when_not_busy(&mut command) else { return Probe::Failed };
     let Some(stdout) = child.stdout.take() else { return Probe::Undecided };
     let (sender, receiver) = std::sync::mpsc::channel();
 

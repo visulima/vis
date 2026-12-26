@@ -1064,6 +1064,15 @@ describe.skipIf(!lockAvailable || process.platform === "win32")("a run that is k
                 });
             }
 
+            // The run writes the group of the task into its record (a temporary file, then a rename) right after it started the
+            // task: a kill that lands in the middle of that write leaves the temporary file behind, which is a different case
+            // from the one this test is about, so the kill waits until the record names the group.
+            for (let waited = 0; waited < 10_000 && !stateFiles().some((name) => name.endsWith(".json") && /"taskGroups":\s*\[\s*\d/u.test(readFileSync(join(gitDirectory(), name), "utf8"))); waited += 25) {
+                await new Promise((resolve) => {
+                    setTimeout(resolve, 25);
+                });
+            }
+
             // The task is running: kill the run, and the process group of the task it started, which SIGKILL leaves behind.
             child.kill("SIGKILL");
             const group = await groupOf(marker);
