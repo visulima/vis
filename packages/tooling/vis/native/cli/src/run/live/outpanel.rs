@@ -150,6 +150,10 @@ fn frame(
 
 /// The hint on the bottom border (`deriveBottomTitle`).
 fn bottom_title(state: &State, phase: Phase, focused: bool) -> Option<String> {
+    if state.interactive.is_some() {
+        return Some("Esc cancel | Enter send".to_owned());
+    }
+
     let follow = if state.auto_scroll { "" } else { "  PAUSED (f resume)" };
     let running = phase == Phase::Running;
     let fullscreen_hint = state.view == View::Split;
@@ -217,12 +221,18 @@ pub(super) fn draw(state: &State, area: Rect, focused: bool, buffer: &mut Buffer
 
     let task = &state.rows[row];
     let (icon, colour) = look(task.phase, focused);
+    // The input mode's border is yellow where the panel shows text; the message of a task that has printed nothing keeps its own.
+    let waiting = state.text(row).is_empty() && matches!(task.phase, Phase::Pending | Phase::Running);
+    let colour = if state.interactive.is_some() && !waiting { Color::Yellow } else { colour };
     let style = Style::new().fg(colour);
     let top = format!("{icon} {}", task.id);
-    let duration = match task.phase {
-        Phase::Pending => None,
-        Phase::Running => Some(format_ms(task.elapsed_ms)),
-        _ => task.duration_ms.map(format_ms),
+    // `duration ?? elapsed` of the app: a task that has ended shows its duration, one that is running the time of the last tick,
+    // and a task that ran again (`R`) keeps the duration of its first run until it ends, and after that the last tick's time (its
+    // result has no duration).
+    let duration = match (task.phase, task.duration_ms) {
+        (_, Some(duration)) if task.phase != Phase::Pending => Some(format_ms(duration)),
+        (Phase::Pending, _) => None,
+        _ => Some(format_ms(task.elapsed_ms)),
     };
     let bottom = bottom_title(state, task.phase, focused);
 

@@ -87,6 +87,20 @@ pub(super) struct Planned {
     pub(super) entry: Option<CacheEntry>,
 }
 
+impl Planned {
+    /// The same task for another pass over the run: nothing is known about its entry until it is looked up again.
+    fn again(&self) -> Planned {
+        Planned {
+            script: self.script.clone(),
+            project_root: self.project_root.clone(),
+            directory: self.directory.clone(),
+            environment: self.environment.clone(),
+            outputs: self.outputs.clone(),
+            entry: None,
+        }
+    }
+}
+
 /// A run whose tasks do not all hit, settled before anything is printed or started.
 pub(super) struct Plan {
     pub(super) answer: Answer,
@@ -104,6 +118,125 @@ pub(super) struct Plan {
     pub(super) clock: Instant,
     /// How long asking the pinned tools and Node took, which Node does before it starts the clock of the run.
     pub(super) probes: Duration,
+    /// The projects the keyer was made from: a rerun makes a new one (Node's runner hashes the lockfiles, the compiler
+    /// settings and the environment files once for each start of the run).
+    pub(super) projects: Vec<RunProject>,
+}
+
+impl Plan {
+    /// The plan of the next pass over the run (`r`): the same tasks, every one keyed from the files as they are now (a task
+    /// whose key cannot be made again keeps its old one, and runs, for want of a lookup) and looked up when it starts. The
+    /// answer is a new one: its own start time and no result yet.
+    pub(super) fn fresh(&self) -> Plan {
+        let keyer = self
+            .root
+            .to_str()
+            .and_then(|root| TaskKeyer::new(root, &self.answer.target, &self.projects).ok())
+            .filter(|again| again.tasks().len() == self.tasks.len())
+            .unwrap_or_else(|| self.keyer.clone());
+        let now = SystemTime::now();
+        let tasks = (0..self.tasks.len())
+            .map(|index| {
+                let key = keyer.key(index).ok().or_else(|| {
+                    self.answer.tasks.iter().find(|task| task.graph_index == index).map(|task| task.key.clone())
+                });
+
+                key.map(|key| Finished {
+                    key,
+                    graph_index: index,
+                    status: Status::Success,
+                    code: 0,
+                    terminal_output: String::new(),
+                    self_modified: Vec::new(),
+                    restore_skipped: None,
+                    restore_refused: None,
+                    cacheable: true,
+                    started: now,
+                    ended: now,
+                    milliseconds: 0,
+                })
+            })
+            .collect::<Option<Vec<Finished>>>()
+            .unwrap_or_default();
+
+        Plan {
+            answer: Answer {
+                look: self.answer.look,
+                tasks,
+                target: self.answer.target.clone(),
+                started: now,
+                ended: now,
+                milliseconds: 0,
+                arch: self.answer.arch,
+                platform: self.answer.platform,
+                node_version: self.answer.node_version.clone(),
+            },
+            root: self.root.clone(),
+            cache: self.cache.clone(),
+            tasks: self.tasks.iter().map(Planned::again).collect(),
+            start_order: self.start_order.clone(),
+            slots: self.slots,
+            keyer,
+            no_cache: self.no_cache,
+            clock: Instant::now(),
+            probes: Duration::ZERO,
+            projects: self.projects.clone(),
+        }
+    }
+}
+
+/// The plan a view of a run of hits keeps for the rerun (`r`): what [`plan`] settles for a run that executes tasks, made from what
+/// the run of hits has already settled (the keys it found, the tool versions it asked for). Nothing is written or started.
+pub(super) fn rerun_plan(
+    gates: &Gates,
+    projects: &[RunProject],
+    keyer: &TaskKeyer,
+    prepared: Prepared,
+    answer: &Answer,
+) -> Plan {
+    let Prepared { tasks, start_order, slots } = prepared;
+    let now = SystemTime::now();
+
+    Plan {
+        answer: Answer {
+            look: answer.look,
+            tasks: answer
+                .tasks
+                .iter()
+                .map(|task| Finished {
+                    key: task.key.clone(),
+                    graph_index: task.graph_index,
+                    status: Status::Success,
+                    code: 0,
+                    terminal_output: String::new(),
+                    self_modified: Vec::new(),
+                    restore_skipped: None,
+                    restore_refused: None,
+                    cacheable: true,
+                    started: now,
+                    ended: now,
+                    milliseconds: 0,
+                })
+                .collect(),
+            target: answer.target.clone(),
+            started: now,
+            ended: now,
+            milliseconds: 0,
+            arch: answer.arch,
+            platform: answer.platform,
+            node_version: answer.node_version.clone(),
+        },
+        root: gates.root.clone(),
+        cache: gates.cache.clone(),
+        tasks,
+        start_order,
+        slots,
+        keyer: keyer.clone(),
+        no_cache: false,
+        clock: Instant::now(),
+        probes: Duration::ZERO,
+        projects: projects.to_vec(),
+    }
 }
 
 /// What [`prepare`] settles before any task is keyed, so a run it hands to Node costs no file of a project.
@@ -443,6 +576,7 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
         no_cache: context.no_cache,
         clock: context.clock,
         probes: probed.took,
+        projects: context.projects.to_vec(),
     })
 }
 

@@ -15,11 +15,15 @@
 //! waiting for a slot still start, and the process exits when they are done. A signal sent to the process stops the tasks
 //! and ends it with status 1, with nothing more printed.
 //!
-//! **What is not here.** The keys of reruns and of the interactive mode (`r` and `R`, `i`) are taken where Node takes them and do
-//! nothing yet (slice 6), so the view only runs when a person cannot have asked for them: see the gate in `preflight.rs`. Whatever
-//! the view does not draw as Node does is decided *before* it starts, by [`plan`] and [`Plan::run`], and hands the run to Node with
-//! nothing written. The layout is no part of that decision: every size from 40x10 up is laid out by `scene.rs`, and a resize or
-//! `Enter` can reach any of them.
+//! **The keys that act on the run** (slice 6): `i` puts the view in the input mode, where every key is typed into the terminal of
+//! the task shown (`state.rs`); `r` runs every task again and `R` runs the failed task selected again, in place (`sched.rs`). The
+//! view cannot hand the run to Node in the middle, so a view of cache hits keeps what a rerun needs (a [`miss::Plan`]) and
+//! becomes a run that executes tasks at its first `r`: the plan checked that every task can start before anything was written. A
+//! run that was started again prints its exit summary once more for each start, as Node does (see [`drive`]).
+//!
+//! **What decides before the start.** Whatever the view does not draw as Node does is decided *before* it starts, by [`plan`] and
+//! [`Plan::run`], and hands the run to Node with nothing written. The layout is no part of that decision: every size from 40x10 up
+//! is laid out by `scene.rs`, and a resize or `Enter` can reach any of them.
 //!
 //! The order of effects for an answered run of hits: the service registry, `.vis/last-summary.json` (Node writes it
 //! when the runner ends, before the view waits for a key), then the terminal. For a run that executes tasks: the service
@@ -53,7 +57,7 @@ use draw::{fits, help_box, is_too_small, render, SPLIT_MIN_COLUMNS};
 use exec::Executor;
 use pane::View;
 use sched::Sched;
-use state::{Flow, Row, Settings, State};
+use state::{Effect, Flow, Row, Settings, State};
 
 /// A string in a package manifest that makes Node ask a question on a terminal before the run (the offer to alias the
 /// vite client, `src/preflight/vite-client-override.ts`).
@@ -73,6 +77,17 @@ pub(super) struct Plan {
     sched: Option<Box<Sched>>,
     /// `run.quietOnSuccess`: the exit summary leaves out the tasks' output.
     quiet: bool,
+    /// What a view of cache hits needs to run the tasks again (`r`); a run that executes tasks has it in its scheduler.
+    rerun: Option<Box<miss::Plan>>,
+}
+
+impl Plan {
+    /// The view of a run of hits can run the tasks again: `plan` is what that takes.
+    pub(super) fn with_rerun(mut self, plan: miss::Plan) -> Plan {
+        self.rerun = Some(Box::new(plan));
+
+        self
+    }
 }
 
 /// How a started view ended.
@@ -174,7 +189,14 @@ pub(super) fn plan(root: &Path, terminal: &Terminal, answer: &Answer, directorie
         return decline(reason::RUN_TERMINAL_VIEW);
     }
 
-    Some(Plan { state, title, started_small: is_too_small(terminal.columns, terminal.rows), sched: None, quiet: false })
+    Some(Plan {
+        state,
+        title,
+        started_small: is_too_small(terminal.columns, terminal.rows),
+        sched: None,
+        quiet: false,
+        rerun: None,
+    })
 }
 
 /// What the entry checks of a run that executes tasks settled, before the tasks are keyed for good: the first frame and the
@@ -233,7 +255,7 @@ impl Plan {
     pub(super) fn run(checked: Checked, plan: miss::Plan) -> Plan {
         let Checked { state, title, started_small, quiet } = checked;
 
-        Plan { state, title, started_small, sched: Some(Box::new(Sched::new(plan))), quiet }
+        Plan { state, title, started_small, sched: Some(Box::new(Sched::new(plan))), quiet, rerun: None }
     }
 }
 
@@ -328,9 +350,18 @@ impl Painter {
     }
 }
 
-/// Runs the view of a run of hits until the person closes it, then writes the summary on the normal screen.
+/// Runs the view of a run of hits until the person closes it, then writes the summary on the normal screen. `r` runs the tasks again:
+/// the view then goes on as the view of a run that executes tasks ([`drive`]), which ends the process itself.
 pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
-    let Plan { mut state, title, started_small, .. } = plan;
+    let Plan { mut state, title, started_small, mut rerun, .. } = plan;
+    // The thread that runs tasks is made before the terminal is taken over: once it is, there is no handing the run to Node.
+    let mut executor = match &rerun {
+        Some(kit) => match Executor::spawn(kit.tasks.len()) {
+            Some(executor) => Some(executor),
+            None => return Outcome::NotStarted,
+        },
+        None => None,
+    };
     let Ok(mut screen) = Screen::enter(title.as_deref(), !started_small) else { return Outcome::NotStarted };
     let mut painter = Painter::new(started_small);
     let mut broken = false;
@@ -376,6 +407,29 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
 
             leave |= state.press_all(&keys, Instant::now(), help_max) == Flow::Leave;
             painter.redraw = true;
+        }
+
+        // `r`: nothing runs yet, so the view goes on as a run that executes tasks, with every task looked up again.
+        if state.take_effects().contains(&Effect::Rerun) {
+            if let (Some(kit), Some(executor)) = (rerun.take(), executor.take()) {
+                screen.wake_on(executor.wake_fd());
+                miss::raise_open_files_limit();
+                painter.redraw = true;
+
+                drive(
+                    Drive {
+                        sched: Sched::after_hits(*kit),
+                        state,
+                        screen,
+                        painter,
+                        executor,
+                        quiet: false,
+                        reruns: 1,
+                        carried_errors: Vec::new(),
+                    },
+                    leave,
+                );
+            }
         }
 
         if leave {
@@ -431,8 +485,8 @@ fn output_target(state: &State, screen: &Screen) -> (Option<usize>, u16, u16) {
 /// Runs the view of a run that executes tasks: the tasks start as soon as the terminal is taken over, and the view is
 /// left as the person asks. Ends the process itself once it has started the tasks.
 pub(super) fn execute_run(plan: Plan) -> Outcome {
-    let Plan { mut state, title, started_small, sched, quiet } = plan;
-    let Some(mut sched) = sched else { return Outcome::NotStarted };
+    let Plan { mut state, title, started_small, sched, quiet, .. } = plan;
+    let Some(sched) = sched else { return Outcome::NotStarted };
     let Some(executor) = Executor::spawn(sched.plan.tasks.len()) else { return Outcome::NotStarted };
     let Ok(mut screen) = Screen::enter(title.as_deref(), !started_small) else { return Outcome::NotStarted };
 
@@ -441,18 +495,68 @@ pub(super) fn execute_run(plan: Plan) -> Outcome {
     state.started = Instant::now();
     miss::raise_open_files_limit();
 
-    let mut painter = Painter::new(started_small);
+    let painter = Painter::new(started_small);
+
+    drive(
+        Drive { state, screen, painter, executor, sched: *sched, quiet, reruns: 0, carried_errors: Vec::new() },
+        false,
+    )
+}
+
+/// What the loop of a run that executes tasks owns.
+struct Drive {
+    state: State,
+    screen: Screen,
+    painter: Painter,
+    executor: Executor,
+    sched: Sched,
+    quiet: bool,
+    /// How often the run was started again (`r`).
+    reruns: usize,
+    /// What the passes that a rerun replaced could not write (the run summary), for the message Node prints about it.
+    carried_errors: Vec<String>,
+}
+
+impl Drive {
+    /// What the keys of the last read asked for, in the order they came: bytes for a task's terminal, a task to run again, every
+    /// task to run again.
+    fn apply_effects(&mut self) {
+        for effect in self.state.take_effects() {
+            match effect {
+                Effect::Write { row, bytes } => self.sched.write(row, bytes),
+                Effect::Retry { row } => self.sched.retry(&self.executor, row),
+                Effect::Rerun => {
+                    let next = self.sched.rerun();
+
+                    self.carried_errors.extend(self.sched.take_summary_error());
+                    self.sched = next;
+                    self.reruns += 1;
+                }
+            }
+        }
+    }
+}
+
+/// The loop of a run that executes tasks: the view, the scheduler and the keys, until the person closes the view; then the exit
+/// summary, the tail of the run without a view, and the end of the process.
+///
+/// **The exit summary is printed once for every start of the run.** Node's runner calls `startCommand` at each start, which renders
+/// the app again (the same instance: the state of the view stays) and subscribes the printing of the summary to the end of that
+/// instance once more, so after `r` it is printed twice, after two of them three times, each with the time of its own printing.
+/// A retry starts no run and prints nothing more.
+fn drive(mut d: Drive, leave_first: bool) -> ! {
     let mut next_tick = Instant::now() + TICK;
-    let mut synced = output_target(&state, &screen);
+    let mut synced = output_target(&d.state, &d.screen);
     let mut broken = false;
     let mut abandoned = false;
+    let mut leave = leave_first;
 
-    loop {
+    while !leave {
         let now = Instant::now();
 
-        state.set_small(is_small(&screen), now);
+        d.state.set_small(is_small(&d.screen), now);
 
-        if executor.is_dead() {
+        if d.executor.is_dead() {
             broken = true;
 
             break;
@@ -460,66 +564,69 @@ pub(super) fn execute_run(plan: Plan) -> Outcome {
 
         // Take what has ended since the last look, then start what the free slots allow. (The wake-up pipe is emptied
         // first: a message sent after this look wakes the next wait.)
-        executor.drain();
+        d.executor.drain();
 
-        let received = sched.receive(&mut state, &executor);
-        let started = sched.schedule(&mut state, &executor, now);
+        let received = d.sched.receive(&mut d.state, &d.executor);
+        let started = d.sched.schedule(&mut d.state, &d.executor, now);
 
         if received || started {
-            painter.redraw = true;
-            state.app_render = true;
+            d.painter.redraw = true;
+            d.state.app_render = true;
         }
 
-        if sched.is_over() && !state.done {
-            sched.finish();
-            state.mark_done(now);
-            painter.redraw = true;
-            state.app_render = true;
+        if d.sched.is_over() && !d.state.done {
+            d.sched.finish();
+            d.state.mark_done(now);
+            d.painter.redraw = true;
+            d.state.app_render = true;
         }
+
+        // The effect that ends the input mode when the task shown has ended runs after the render that showed it.
+        d.state.sync_interactive();
 
         if now >= next_tick {
             while next_tick <= now {
                 next_tick += TICK;
             }
 
-            state.frame = (now.saturating_duration_since(state.started).as_millis() / TICK.as_millis()) as usize;
+            d.state.frame = (now.saturating_duration_since(d.state.started).as_millis() / TICK.as_millis()) as usize;
 
-            if state.tick(now) {
-                painter.redraw = true;
-                state.app_render = true;
+            if d.state.tick(now) {
+                d.painter.redraw = true;
+                d.state.app_render = true;
             }
         }
 
-        let seconds = state.seconds_left(now);
+        let seconds = d.state.seconds_left(now);
 
         if seconds == Some(0) {
             break;
         }
 
-        painter.note_seconds(seconds);
-        prepare(&mut state, &screen);
+        d.painter.note_seconds(seconds);
+        prepare(&mut d.state, &d.screen);
 
-        if !painter.paint(&mut screen, &state) {
+        if !d.painter.paint(&mut d.screen, &d.state) {
             broken = true;
 
             break;
         }
 
-        let tick = (state.running() > 0)
+        let tick = (d.state.running() > 0)
             .then(|| next_tick.saturating_duration_since(Instant::now()) + Duration::from_millis(1));
-        let timeout = match (dialog_timeout(&state), tick) {
+        let timeout = match (dialog_timeout(&d.state), tick) {
             (Some(dialog), Some(tick)) => Some(dialog.min(tick)),
             (dialog, tick) => dialog.or(tick),
         };
         let mut keys = Vec::new();
         let mut closed = false;
 
-        for event in screen.wait(timeout) {
+        for event in d.screen.wait(timeout) {
             if matches!(event, Event::Resize | Event::Redraw) {
-                state.app_render = true;
+                d.state.app_render = true;
             }
 
-            painter.event(&event, &mut keys, &mut closed);
+            d.painter.event(&event, &mut keys, &mut closed);
         }
 
         if closed {
@@ -528,32 +635,31 @@ pub(super) fn execute_run(plan: Plan) -> Outcome {
             break;
         }
 
-        let mut leave = false;
-
         if !keys.is_empty() {
-            state.set_small(is_small(&screen), Instant::now());
+            d.state.set_small(is_small(&d.screen), Instant::now());
 
-            let help_max = screen.size().map_or(0, |size| help_box(size.width, size.height).max_scroll());
+            let help_max = d.screen.size().map_or(0, |size| help_box(size.width, size.height).max_scroll());
 
-            leave = state.press_all(&keys, Instant::now(), help_max) == Flow::Leave;
-            painter.redraw = true;
+            leave = d.state.press_all(&keys, Instant::now(), help_max) == Flow::Leave;
+            d.painter.redraw = true;
         }
 
+        // What the keys asked for is done even when the same read closes the view: Node's loop has the request by then.
+        d.apply_effects();
+
         // The pty of the task whose output the view would show takes the panel's size when the task or the terminal changes.
-        let target = output_target(&state, &screen);
+        let target = output_target(&d.state, &d.screen);
 
         if target != synced {
             synced = target;
 
             if let (Some(row), columns, rows) = target {
-                sched.resize(row, columns, rows);
+                d.sched.resize(row, columns, rows);
             }
         }
-
-        if leave {
-            break;
-        }
     }
+
+    let Drive { mut state, screen, executor, mut sched, quiet, reruns, mut carried_errors, .. } = d;
 
     if broken || abandoned {
         // The terminal cannot be used (a failed write, or it is gone): nothing is printed, nothing is left running.
@@ -568,8 +674,9 @@ pub(super) fn execute_run(plan: Plan) -> Outcome {
     sched.receive(&mut state, &executor);
 
     // The exit summary shows the rows as they stand now: tasks that are still going are skipped in it.
-    let took = state.started.elapsed().as_millis() as u64;
-    let text = summary::exit_summary(&state, &sched.outputs, took, quiet);
+    let text = |state: &State, sched: &Sched| {
+        summary::exit_summary(state, &sched.outputs, state.started.elapsed().as_millis() as u64, quiet)
+    };
 
     sched.terminate_running();
 
@@ -590,7 +697,14 @@ pub(super) fn execute_run(plan: Plan) -> Outcome {
         std::process::exit(1);
     }
 
-    write_summary_text(&text);
+    for _ in 0..=reruns {
+        write_summary_text(&text(&state, &sched));
+    }
+
+    for error in carried_errors.drain(..) {
+        write_error_text(Some(error));
+    }
+
     write_error_text(sched.take_summary_error());
 
     finish_headless(&mut sched, &mut state, &executor);

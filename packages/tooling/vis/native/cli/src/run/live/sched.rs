@@ -2,6 +2,12 @@
 //! next one starts when a task has ended), replays the ones that hit the cache, takes what the runner thread reports, and
 //! keeps what the run leaves behind: the failure logs while it goes and `.vis/last-summary.json` when the last task is over.
 //!
+//! **A rerun is a new scheduler** ([`Sched::rerun`]): the plan is made again (every task keyed from the files as they are
+//! then) and every task is looked up as it starts, as for a task that begins after the first batch, except a task that ran on a
+//! pty before: Node turns the cache off for the task object itself (`task.cache = false`), so it is never looked up again. **A
+//! retry** ([`Sched::retry`]) is no part of the run: one task is started again by the same command on a pty, nothing is looked up,
+//! no failure log is written, the summary is left as it is and the row ends with no duration.
+//!
 //! What a terminal run leaves differs from a static one in one thing, which is what makes it a separate scheduler: no
 //! entry is ever written. The executor turns the cache off for a task on a pty after its lookup, so a task that ran
 //! says `cacheable: false` in the summary and no self-modified inputs are looked for. The cache is still read, for the
@@ -27,6 +33,10 @@ pub(super) struct Sched {
     pending: VecDeque<usize>,
     running: usize,
     first_batch: bool,
+    /// Tasks that ran (on a pty) in this pass or an earlier one: Node set their cache off for good.
+    ran: Vec<bool>,
+    /// The row of the task that is being retried, if one is.
+    retrying: Option<usize>,
     started: Vec<(SystemTime, Instant)>,
     controls: Vec<Option<UnboundedSender<ControlMessage>>>,
     /// The task has a process (its `Started` message came) and no end yet.
@@ -47,11 +57,26 @@ impl Sched {
     pub(super) fn new(plan: Plan) -> Sched {
         let count = plan.tasks.len();
 
+        Sched::with(plan, true, vec![false; count])
+    }
+
+    /// The scheduler of the run that a view of cache hits becomes at its first `r`: the plan it kept, made again like any rerun's.
+    pub(super) fn after_hits(kit: Plan) -> Sched {
+        let count = kit.tasks.len();
+
+        Sched::with(kit.fresh(), false, vec![false; count])
+    }
+
+    fn with(plan: Plan, first_batch: bool, ran: Vec<bool>) -> Sched {
+        let count = plan.tasks.len();
+
         Sched {
             pending: plan.start_order.iter().copied().collect(),
             plan,
             running: 0,
-            first_batch: true,
+            first_batch,
+            ran,
+            retrying: None,
             started: vec![(SystemTime::now(), Instant::now()); count],
             controls: (0..count).map(|_| None).collect(),
             alive: vec![false; count],
@@ -95,8 +120,17 @@ impl Sched {
                 self.running += 1;
 
                 // The first batch starts right after the plan keyed it, with nothing run in between.
-                let entry =
-                    if self.first_batch { self.plan.tasks[index].entry.take() } else { self.look_up_again(index) };
+                let entry = if self.first_batch {
+                    self.plan.tasks[index].entry.take()
+                } else if self.ran[index] {
+                    // The executor of Node's run turned the cache off for this task when it ran it: no lookup, whatever is stored. The
+                    // key is made again all the same (Node hashes a task as it starts it, and the summary records that hash).
+                    self.key_again(index);
+
+                    None
+                } else {
+                    self.look_up_again(index)
+                };
 
                 match entry {
                     Some(entry) => hits.push((index, entry)),
@@ -105,7 +139,7 @@ impl Sched {
                         let config = exec::command_of(
                             &planned.script,
                             &planned.directory,
-                            std::mem::take(&mut planned.environment),
+                            planned.environment.clone(),
                             &self.plan.answer.tasks[index].key.id,
                             columns,
                             rows,
@@ -152,6 +186,13 @@ impl Sched {
         }
     }
 
+    /// Keys the task `index` again as it starts, without looking anything up.
+    fn key_again(&mut self, index: usize) {
+        if let Ok(key) = self.plan.keyer.key(index) {
+            self.plan.answer.tasks[index].key = key;
+        }
+    }
+
     /// A task that hit the cache is replayed: its lookup was its run.
     fn finish_hit(&mut self, state: &mut State, index: usize, entry: CacheEntry) {
         let (started, clock) = self.started[index];
@@ -179,8 +220,19 @@ impl Sched {
             changed = true;
 
             match message {
-                Message::Started { index } => self.alive[index] = true,
-                Message::Ended { index, code, output } => self.finish_run(state, index, code, &output),
+                Message::Started { index } => {
+                    self.alive[index] = true;
+                    state.writable[index] = true;
+                }
+                Message::Ended { index, code, output, printed } => {
+                    state.writable[index] = false;
+
+                    if self.retrying == Some(index) {
+                        self.finish_retry(state, index, code, &output, printed);
+                    } else {
+                        self.finish_run(state, index, code, &output);
+                    }
+                }
             }
         }
 
@@ -210,6 +262,7 @@ impl Sched {
         task.code = i64::from(code);
         task.status = if code == 0 { Status::Success } else { Status::Failure };
         task.cacheable = false;
+        self.ran[index] = true;
         task.terminal_output.clone_from(&text);
         state.set_output(index, text.clone());
         task.started = started;
@@ -226,6 +279,55 @@ impl Sched {
         }
 
         state.end_task(index, if code == 0 { Phase::Success } else { Phase::Failure }, milliseconds);
+    }
+
+    /// The retried task is over: its result with no times, and its text as the buffer of the retry made it (a retry that printed
+    /// nothing leaves the text of the attempt before). Nothing is recorded in the run's answer, no failure log is written.
+    fn finish_retry(&mut self, state: &mut State, index: usize, code: i32, output: &[u16], printed: bool) {
+        self.retrying = None;
+        self.alive[index] = false;
+        self.controls[index] = None;
+        self.running -= 1;
+
+        if printed {
+            let text = lossy(output);
+
+            state.set_output(index, text.clone());
+            self.outputs[index] = text;
+        }
+
+        state.end_retry(index, if code == 0 { Phase::Success } else { Phase::Failure });
+    }
+
+    /// `R`: the task of `row` runs again, in place (`handler.ts`: `runConcurrently` with `stdin: "pty"` and the size of the
+    /// terminal, no cache, no retry budget): the same command, directory and environment as its first start.
+    pub(super) fn retry(&mut self, executor: &Executor, row: usize) {
+        let (columns, rows) = exec::terminal_size();
+        let planned = &self.plan.tasks[row];
+        let config = exec::command_of(
+            &planned.script,
+            &planned.directory,
+            planned.environment.clone(),
+            &self.plan.keyer.tasks()[row].id,
+            columns,
+            rows,
+        );
+
+        self.retrying = Some(row);
+        self.running += 1;
+        self.controls[row] = Some(executor.start(row, config));
+    }
+
+    /// The next pass over the run (`r`): see the module's note.
+    pub(super) fn rerun(&self) -> Sched {
+        Sched::with(self.plan.fresh(), false, self.ran.clone())
+    }
+
+    /// Types `bytes` into the terminal of the task `row`, if it has a process.
+    pub(super) fn write(&self, row: usize, bytes: Vec<u8>) {
+        if let (true, Some(control)) = (self.alive[row], &self.controls[row]) {
+            let _ = control.send(exec::write(bytes));
+        }
     }
 
     /// `endCommand`: every task is over. The run's summary is written (Node writes it when the runner ends, which is

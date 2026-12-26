@@ -46,9 +46,10 @@ struct Shared {
 pub(super) enum Message {
     /// The task has a process (`None` when it could not be started: its end follows at once).
     Started { index: usize },
-    /// The task is over: its exit code (the runner's, which is `1` for a command that could not start) and what its output
-    /// is once the terminal buffer has played it, in UTF-16 units.
-    Ended { index: usize, code: i32, output: Vec<u16> },
+    /// The task is over: its exit code (the runner's, which is `1` for a command that could not start), what its output
+    /// is once the terminal buffer has played it, in UTF-16 units, and whether it printed anything at all (a retry that prints
+    /// nothing leaves the text of the attempt before it).
+    Ended { index: usize, code: i32, output: Vec<u16>, printed: bool },
 }
 
 /// A task to run.
@@ -182,6 +183,11 @@ impl Executor {
     pub(super) fn start(&self, index: usize, config: ConcurrentCommandConfig) -> mpsc::UnboundedSender<ControlMessage> {
         let (control_sender, control) = mpsc::unbounded_channel();
 
+        // A text the task before this one published and nobody took (it ended first) is not this task's.
+        if let Some(Ok(mut slot)) = self.shared.texts.get(index).map(Mutex::lock) {
+            *slot = None;
+        }
+
         let _ = self.starter.send(Start { index, config, control });
 
         control_sender
@@ -218,14 +224,18 @@ pub(super) fn command_of(
     }
 }
 
-/// Takes the events of one batch: the start is recorded and reported, the output goes into the buffer.
+/// Takes the events of one batch: the start is recorded and reported, the output goes into the buffer. Whether any event had text
+/// (Node's panel is handed the buffer's text only for those: a start or a close changes nothing in it).
 fn feed(
     events: Vec<ProcessEvent>,
     buffer: &mut TerminalBuffer,
     pid: &mut Option<u32>,
+    printed: &mut bool,
     messages: &std_mpsc::Sender<Message>,
     index: usize,
-) {
+) -> bool {
+    let mut had_text = false;
+
     for event in events {
         match event {
             ProcessEvent::Started { pid: started, .. } => {
@@ -241,14 +251,25 @@ fn feed(
                 let _ = messages.send(Message::Started { index });
                 wake();
             }
-            ProcessEvent::Stdout { text, .. } | ProcessEvent::Stderr { text, .. } => buffer.write(&text),
+            ProcessEvent::Stdout { text, .. } | ProcessEvent::Stderr { text, .. } => {
+                if !text.is_empty() {
+                    had_text = true;
+                    *printed = true;
+                }
+
+                buffer.write(&text);
+            }
             ProcessEvent::Lines { text, .. } => {
+                had_text = true;
+                *printed = true;
                 buffer.write(&text);
                 buffer.write("\n");
             }
             ProcessEvent::Close { .. } | ProcessEvent::Error { .. } => {}
         }
     }
+
+    had_text
 }
 
 /// The text of the buffer as the view shows it (a lone surrogate is a replacement character).
@@ -266,11 +287,22 @@ async fn run_task(start: Start, messages: std_mpsc::Sender<Message>, shared: Arc
     let (sink, mut stream) = event_channel(CREDITS);
     let mut buffer = TerminalBuffer::new(MAX_UNITS);
     let mut pid = None;
+    let mut printed = false;
     let run = runner.run(sink, control);
-    // Armed by the first output after a hand-over: the text goes out at most every `PUBLISH`, and a task that is quiet costs nothing.
+    // The text goes out when output arrives and none went out in the last `PUBLISH`, else once that time is up: a chunk that comes
+    // after a quiet spell is shown at once (Node commits every chunk, and where the window follows the text depends on how many
+    // rows each commit adds), a burst costs one hand-over per `PUBLISH`, and a task that is quiet costs nothing.
     let timer = tokio::time::sleep(PUBLISH);
     let mut armed = false;
     let mut dirty = false;
+    let mut last: Option<tokio::time::Instant> = None;
+    let publish = |buffer: &TerminalBuffer| {
+        if let Some(Ok(mut slot)) = shared.texts.get(index).map(Mutex::lock) {
+            *slot = Some(text_of(buffer));
+        }
+
+        wake();
+    };
 
     tokio::pin!(timer);
     tokio::pin!(run);
@@ -279,31 +311,39 @@ async fn run_task(start: Start, messages: std_mpsc::Sender<Message>, shared: Arc
         tokio::select! {
             result = &mut run => break result,
             Some(mut batch) = stream.next_batch(BATCH) => {
-                feed(std::mem::take(&mut batch.events), &mut buffer, &mut pid, &messages, index);
-                dirty = true;
+                let had_text = feed(std::mem::take(&mut batch.events), &mut buffer, &mut pid, &mut printed, &messages, index);
+                let now = tokio::time::Instant::now();
 
-                if !armed {
-                    timer.as_mut().reset(tokio::time::Instant::now() + PUBLISH);
-                    armed = true;
+                if !had_text {
+                    // A start, a close: nothing in the text changed, and nothing is handed over (a retry keeps the text it had until it prints).
+                } else if last.is_none_or(|at| now.duration_since(at) >= PUBLISH) {
+                    publish(&buffer);
+                    last = Some(now);
+                    dirty = false;
+                    armed = false;
+                } else {
+                    dirty = true;
+
+                    if !armed {
+                        timer.as_mut().reset(last.map_or(now, |at| at + PUBLISH));
+                        armed = true;
+                    }
                 }
             }
             () = &mut timer, if armed => {
                 armed = false;
 
                 if dirty {
-                    if let Some(Ok(mut slot)) = shared.texts.get(index).map(Mutex::lock) {
-                        *slot = Some(text_of(&buffer));
-                    }
-
+                    publish(&buffer);
+                    last = Some(tokio::time::Instant::now());
                     dirty = false;
-                    wake();
                 }
             }
         }
     };
 
     while let Some(mut batch) = stream.try_next_batch(BATCH) {
-        feed(std::mem::take(&mut batch.events), &mut buffer, &mut pid, &messages, index);
+        feed(std::mem::take(&mut batch.events), &mut buffer, &mut pid, &mut printed, &messages, index);
     }
 
     if let Some(pid) = pid {
@@ -311,7 +351,7 @@ async fn run_task(start: Start, messages: std_mpsc::Sender<Message>, shared: Arc
     }
 
     let code = result.close_events.first().map_or(1, |close| close.exit_code);
-    let _ = messages.send(Message::Ended { index, code, output: buffer.units() });
+    let _ = messages.send(Message::Ended { index, code, output: buffer.units(), printed });
 
     wake();
 }
@@ -325,6 +365,11 @@ pub(super) fn terminal_size() -> (u16, u16) {
 /// A `ControlMessage` that asks a running task to stop as Node's kill closure does: SIGTERM to its process group.
 pub(super) fn terminate() -> ControlMessage {
     ControlMessage::Kill { index: 0, signal: None }
+}
+
+/// A `ControlMessage` that types `bytes` into the task's terminal.
+pub(super) fn write(bytes: Vec<u8>) -> ControlMessage {
+    ControlMessage::Write { index: 0, data: bytes }
 }
 
 /// A `ControlMessage` that resizes the task's pty.

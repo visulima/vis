@@ -550,13 +550,30 @@ fn output_panel(b: &mut Builder, input: &Inputs) -> (Id, Sv, Option<Id>) {
                 }),
                 &[sv],
             );
+            let mut inside = vec![wrap];
+
+            // The input mode's banner: one row (or more where it wraps) under the text, inside the border, that does not shrink.
+            if input.state.interactive.is_some() {
+                let words =
+                    b.text("INTERACTIVE | keystrokes forwarded to task | Esc to exit", bold().fg(Color::Yellow));
+
+                inside.push(b.node(
+                    flex_style(|s| {
+                        s.shrink = 0.0;
+                        s.justify = Justify::Center;
+                        s.padding = [1.0, 0.0, 1.0, 0.0];
+                    }),
+                    &[words],
+                ));
+            }
+
             let id = b.node(
                 flex_style(|s| {
                     s.direction = Direction::Column;
                     s.grow = 1.0;
                     s.border = border;
                 }),
-                &[wrap],
+                &inside,
             );
 
             (id, handles, Some(text))
@@ -1329,6 +1346,162 @@ mod layout_tests {
         let pane = state.pane.as_ref().expect("mounted");
 
         assert!(pane.offset > 0 && pane.offset == pane.bottom(), "following again: {pane:?}");
+    }
+
+    #[test]
+    fn the_input_mode_banner_sits_in_the_row_above_the_panels_bottom_border() {
+        for (columns, rows, lines) in [
+            (120, 40, 2),
+            (80, 24, 2),
+            (99, 30, 2),
+            (70, 24, 2),
+            (60, 20, 2),
+            (120, 40, 60),
+            (80, 24, 60),
+            (99, 30, 60),
+            (70, 24, 60),
+        ] {
+            let mut state = tests::running_state(&["app:build", "core:build", "docs:build", "utils:build"], &[0, 1, 2]);
+
+            state.set_output(1, (0..lines).map(|line| format!("core: line {line}\n")).collect());
+            state.selected = 1;
+            state.view = View::Split;
+            state.focus = Focus::Output;
+            state.writable[1] = true;
+            state.interactive = Some(1);
+
+            let frame = tests::frame_text(&mut state, columns, rows);
+            let banner = frame.iter().position(|row| row.contains("INTERACTIVE")).expect("the banner is drawn");
+
+            assert!(frame[banner + 1].contains("Esc cancel | Enter send"), "{columns}x{rows}:\n{}", frame.join("\n"));
+            assert!(!frame[banner].contains("Esc cancel"), "{columns}x{rows}:\n{}", frame.join("\n"));
+        }
+    }
+
+    #[test]
+    fn the_banner_stays_above_the_border_as_the_mode_starts_and_the_text_grows() {
+        for (columns, rows) in [(80, 24), (120, 40), (99, 30), (70, 24)] {
+            let mut state = tests::running_state(&["app:build", "core:build", "docs:build", "utils:build"], &[0, 1, 2]);
+
+            state.set_output(1, "core: compiling 12 files\ncore: your name? ".to_owned());
+            state.selected = 1;
+            state.view = View::Split;
+            state.focus = Focus::Output;
+            state.writable[1] = true;
+
+            let before = tests::frame_text(&mut state, columns, rows);
+
+            state.interactive = Some(1);
+
+            let mut text = String::from("core: compiling 12 files\ncore: your name? bob\ngot: bob\ncore: keys> ");
+
+            for step in 0..60 {
+                text.push_str(&format!("\"\\u001b[{step}\" "));
+
+                state.set_output(1, text.clone());
+                state.app_render = true;
+
+                tests::frame_text(&mut state, columns, rows);
+                tests::frame_text(&mut state, columns, rows);
+
+                let frame = tests::frame_text(&mut state, columns, rows);
+                let banner = frame.iter().position(|row| row.contains("INTERACTIVE")).expect("the banner is drawn");
+
+                assert!(
+                    frame[banner + 1].contains("Esc cancel | Enter send") && !frame[banner].contains("Esc cancel"),
+                    "{columns}x{rows} step {step}:\nbefore:\n{}\nnow:\n{}",
+                    before.join("\n"),
+                    frame.join("\n")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_banner_stays_above_the_border_while_the_raw_keys_come_in() {
+        let tokens = [
+            "\\u001b[A",
+            "\\u001b[B",
+            "\\u001b[C",
+            "\\u001b[D",
+            "\\u001b[H",
+            "\\u001b[F",
+            "\\u001b[5~",
+            "\\u001b[6~",
+            "\\u001b[3~",
+            "\\t",
+            "\\t",
+            "\\u007f",
+            "\\u007f",
+            "\\u0001",
+            "\\u000b",
+            "\\n",
+            "\\u0004",
+            "\\u0003",
+            "q",
+            "?",
+            "j",
+            "i",
+            "r",
+            "R",
+            "F",
+            "1",
+            " ",
+            "/",
+            "\u{e9}",
+            "\u{65e5}",
+            "j",
+            "\\r",
+            "\\u001b[A",
+            "\\u001b[A",
+            "\\r",
+            "paste me",
+            "!",
+        ];
+
+        for (columns, rows) in [(80, 24), (120, 40)] {
+            let mut state = tests::running_state(&["app:build", "core:build", "docs:build", "utils:build"], &[0, 1, 2]);
+
+            state.end_task(2, Phase::Success, 5);
+            state.start_tasks(&[3], std::time::Instant::now());
+            state.end_task(3, Phase::Success, 5);
+            state.set_output(1, "core: compiling 12 files\r\ncore: your name? ".to_owned());
+            state.selected = 1;
+            state.view = View::Split;
+            state.focus = Focus::Output;
+            state.writable[1] = true;
+            tests::frame_text(&mut state, columns, rows);
+            state.interactive = Some(1);
+            state.app_render = true;
+            tests::frame_text(&mut state, columns, rows);
+
+            let mut text = String::from("core: compiling 12 files\ncore: your name? bob\n\ngot: bob\ncore: keys> ");
+
+            for (step, token) in tokens.iter().enumerate() {
+                text.push_str(&format!("\"{token}\" "));
+                state.set_output(1, text.clone());
+                state.app_render = true;
+
+                let frame = tests::frame_text(&mut state, columns, rows);
+                let banner = frame.iter().position(|row| row.contains("INTERACTIVE")).expect("the banner is drawn");
+
+                assert!(
+                    frame[banner + 1].contains("Esc cancel | Enter send") && !frame[banner].contains("Esc cancel"),
+                    "{columns}x{rows} step {step} {token}:\n{}",
+                    frame.join("\n")
+                );
+            }
+
+            // What the task prints once it has the last key arrives as a chunk of its own (Node commits every chunk).
+            text.push_str("\r\nraw: done\r\n");
+            state.set_output(1, text.clone());
+            state.app_render = true;
+
+            let frame = tests::frame_text(&mut state, columns, rows);
+
+            assert!(frame.iter().any(|row| row.contains("raw: done")), "{columns}x{rows}:\n{}", frame.join("\n"));
+            assert!(state.pane.as_ref().is_some_and(|pane| pane.offset == pane.bottom()), "followed to the bottom");
+        }
     }
 
     /// Text is written by clusters of characters: a combining mark stays with its letter and a wide emoji advances two cells.

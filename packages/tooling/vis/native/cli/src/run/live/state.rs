@@ -19,8 +19,12 @@
 //!
 //! The order of the handlers is the behaviour, quirks included: `?`, `q`, `r`, `R` and `F` are tried before the filter
 //! bar gets a key, so the bar cannot take them as text; closing the bar drops its text; the list ignores the paging
-//! keys. Keys that start something a later slice builds (`r` and `R` for reruns, `i`) are consumed where Node consumes them and do
-//! nothing yet.
+//! keys. `r` and `R` are consumed only once the run is over (Node's `state.done`): while it goes they fall through, and the filter
+//! bar takes them as text.
+//!
+//! **What a key asks of the outside world is an [`Effect`]**, collected in order and applied by the loop that owns the scheduler:
+//! bytes for a task's terminal (the input mode, `i`), a rerun of every task (`r`), the retry of one (`R`). The state changes a
+//! request makes to the store (`requestRerun`, `requestRetry`) are made here, at once, as Node's store makes them.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -123,6 +127,17 @@ impl Status {
     }
 }
 
+/// What a key asks the owner of the scheduler to do, in the order the keys came.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Effect {
+    /// Bytes for the terminal of the task `row` (the input mode).
+    Write { row: usize, bytes: Vec<u8> },
+    /// Run every task again (`r`): the store was reset already.
+    Rerun,
+    /// Run the failed task `row` again, in place (`R`): its row was set to running already.
+    Retry { row: usize },
+}
+
 /// How far a key got.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Flow {
@@ -155,6 +170,14 @@ pub(super) struct Seen {
     auto_scroll: bool,
     /// The task whose output the panel shows is running (`i` is its key then).
     output_running: bool,
+    /// The row whose output the panel shows (`outputTaskId`): where the input mode sends its bytes.
+    output_row: Option<usize>,
+    /// The row the input mode is on, if it is (which of the two handlers is active).
+    interactive: Option<usize>,
+    /// All tasks are over (`state.done`): `r` and `R` act only then.
+    done: bool,
+    /// The selected row (in the filtered list), for `R`.
+    selected_row: Option<usize>,
 }
 
 /// What the run is configured with that the view shows or acts on.
@@ -201,6 +224,13 @@ pub(super) struct State {
     /// What each task printed so far, as its terminal buffer holds it, and how often that changed.
     texts: Vec<String>,
     versions: Vec<u64>,
+    /// The input mode is on, for this row's task (`interactiveMode`; the row is where `i` was pressed, which Node does not
+    /// remember: see [`State::sync_interactive`]).
+    pub(super) interactive: Option<usize>,
+    /// The rows whose task has a process that is still there: Node's `stdinRegistry` (an entry from the task's start to its close).
+    pub(super) writable: Vec<bool>,
+    /// What the keys of the last read asked for, in order.
+    effects: Vec<Effect>,
     /// The scroll view of the output panel while it is mounted, and the rows it shows.
     pub(super) pane: Option<Pane>,
     /// The text of the panel's task, parsed (a cache the layout fills: the task, its version, the wrapped rows by width).
@@ -247,6 +277,9 @@ impl State {
             auto_scroll: true,
             texts: vec![String::new(); count],
             versions: vec![0; count],
+            interactive: None,
+            writable: vec![false; count],
+            effects: Vec::new(),
             pane: None,
             wrapped: RefCell::new(None),
             list: None,
@@ -533,6 +566,116 @@ impl State {
         true
     }
 
+    /// The handler of the input mode (`useInput` with `isActive: interactiveMode`): `Esc` leaves and is never forwarded; any other
+    /// key is turned into the bytes a terminal would send and queued for the task of the row `started_on`.
+    ///
+    /// Node writes to `stdinRegistry.get(outputTaskId)` of the frame that was drawn. One thing differs on purpose: Node's mode
+    /// goes on when the panel comes to show *another* running task (with the status filter on `running`, a task that ends
+    /// leaves the list and the same position holds the next one), and what is typed then, a password for instance, would go to a
+    /// task the person never chose. Here the mode ends instead, and the key is dropped.
+    fn press_interactive(&mut self, seen: &Seen, started_on: usize, key: &Key) {
+        if key.name == Name::Escape {
+            self.interactive = None;
+
+            return;
+        }
+
+        if seen.output_row != Some(started_on) || !self.writable[started_on] {
+            self.interactive = None;
+
+            return;
+        }
+
+        if let Some(bytes) = forwarded(key) {
+            self.effects.push(Effect::Write { row: started_on, bytes });
+        }
+    }
+
+    /// The effect of `useEffect` that ends the input mode when the task shown is not running any more (and, here, when the
+    /// panel shows a task other than the one the mode began on). Run before a frame is drawn.
+    pub(super) fn sync_interactive(&mut self) {
+        let Some(row) = self.interactive else { return };
+
+        if self.rows[row].phase != Phase::Running || self.output_row() != Some(row) {
+            self.interactive = None;
+            self.app_render = true;
+        }
+    }
+
+    /// What the keys of the last read asked for.
+    pub(super) fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
+    }
+
+    /// `requestRerun`: every row is pending again, nothing has been printed, the clock starts over and the view is the list. What
+    /// stays is what the store does not reset: the selection, the pins, both filters, which panel has the focus, the follow switch
+    /// and where the windows were saved.
+    fn request_rerun(&mut self, now: Instant) {
+        self.app_render = true;
+
+        for row in &mut self.rows {
+            *row = Row::pending(&row.id);
+        }
+
+        for (text, version) in self.texts.iter_mut().zip(&mut self.versions) {
+            text.clear();
+            *version += 1;
+        }
+
+        *self.wrapped.borrow_mut() = None;
+        self.started = now;
+        self.done = false;
+        self.end_ms = 0;
+        self.quit = None;
+        self.interactive = None;
+
+        // The list view stays where it is; the other views are replaced by it, and the panels come back mounted anew with no
+        // `scrollTo` of the app's after them.
+        if self.view != View::List {
+            self.view = View::List;
+            self.pane = None;
+            self.list = None;
+            self.stacked = None;
+        }
+
+        self.restore = None;
+        self.restore_list = None;
+    }
+
+    /// `requestRetry`: the row runs again (its time starts from 0 and the duration it had stays until the task ends, which is what
+    /// the panel's title shows meanwhile), the run is not done, the mode is off and the output stays until the task prints.
+    fn request_retry(&mut self, row: usize, now: Instant) {
+        self.app_render = true;
+
+        let task = &mut self.rows[row];
+
+        task.phase = Phase::Running;
+        task.started = Some(now);
+        task.elapsed_ms = 0;
+        self.done = false;
+        self.end_ms = 0;
+        self.quit = None;
+        self.interactive = None;
+    }
+
+    /// `endTasks` for the retried task: its result with no times (the row has no duration), and the selection goes to the first
+    /// failed row when it failed again.
+    pub(super) fn end_retry(&mut self, index: usize, phase: Phase) {
+        self.app_render = true;
+
+        let row = &mut self.rows[index];
+
+        row.phase = phase;
+        row.duration_ms = None;
+        row.started = None;
+
+        if phase == Phase::Failure {
+            if let Some(first) = self.rows.iter().position(|row| row.phase == Phase::Failure) {
+                self.selected = first;
+            }
+        }
+    }
+
     /// What the handlers of the next read will see.
     fn seen(&self) -> Seen {
         Seen {
@@ -548,6 +691,10 @@ impl State {
             focus: self.focus,
             auto_scroll: self.auto_scroll,
             output_running: self.output_row().is_some_and(|row| self.rows[row].phase == Phase::Running),
+            output_row: self.output_row(),
+            interactive: self.interactive,
+            done: self.done,
+            selected_row: self.visible().get(self.selected).copied(),
         }
     }
 
@@ -569,6 +716,14 @@ impl State {
 
     /// One key press.
     fn press(&mut self, seen: &Seen, key: &Key, now: Instant, help_max: usize) -> Flow {
+        // While the input mode is on the app's own handler is switched off and the one that forwards keys is the only one: even
+        // `Ctrl-C` is the task's then (a byte for its terminal), and it works below the minimum size too.
+        if let Some(row) = seen.interactive {
+            self.press_interactive(seen, row, key);
+
+            return Flow::Stay;
+        }
+
         // Ctrl-C leaves at once, whatever is open.
         if key.is_ctrl_c() {
             return Flow::Leave;
@@ -633,8 +788,26 @@ impl State {
             return Flow::Stay;
         }
 
-        // `r` reruns every task and `R` retries the selected failed one: later slices. Node's bar cannot take either as text.
-        if input == "r" || input == "R" {
+        // `r` reruns every task and `R` retries the selected failed one, once the run is over: while it goes they are not
+        // taken, and fall through (to the bar, which then types them).
+        // The keys are taken for the state the read began with (`seen`), and acted on only while the run is over *now*: a second request
+        // in the same read (`R`, an arrow, `r`) finds the run started again by the first and is dropped, where Node would do it after
+        // the first ends. Two requests would run one task twice.
+        if input == "r" && seen.done {
+            if self.done {
+                self.request_rerun(now);
+                self.effects.push(Effect::Rerun);
+            }
+
+            return Flow::Stay;
+        }
+
+        if input == "R" && seen.done {
+            if let Some(row) = seen.selected_row.filter(|&row| self.done && self.rows[row].phase == Phase::Failure) {
+                self.request_retry(row, now);
+                self.effects.push(Effect::Retry { row });
+            }
+
             return Flow::Stay;
         }
 
@@ -665,10 +838,12 @@ impl State {
             return Flow::Stay;
         }
 
-        // `i` starts the interactive mode while the task of an output view runs: a later slice, so the key is taken and nothing happens.
+        // `i` starts the input mode while the task of an output view runs.
         let in_output = seen.view == View::Fullscreen || (seen.view == View::Split && seen.focus == Focus::Output);
 
         if input == "i" && seen.output_running && in_output {
+            self.interactive = seen.output_row;
+
             return Flow::Stay;
         }
 
@@ -767,6 +942,43 @@ impl State {
 
         Flow::Stay
     }
+}
+
+/// The bytes the input mode writes for a key, as the handler of `vis-task-runner-app.tsx` chooses them, first match first:
+/// `Enter` is a carriage return, an arrow is `ESC [` and its letter whatever modifier it has, `Backspace` (and `Ctrl-H`) is
+/// `DEL`, `Delete`, `Tab` (and `Shift-Tab`), `Home`, `End` and the paging keys their sequences; `Ctrl` and a letter is the
+/// control byte (and `Ctrl` with anything else is dropped); any other key that has text is that text as it stands (an `Alt`
+/// key loses its `ESC`, a paste or a run of keys read together is one write). A key with no text and no byte (a function
+/// key) is nothing.
+fn forwarded(key: &Key) -> Option<Vec<u8>> {
+    let sequence: Option<&str> = match key.name {
+        Name::Return => Some("\r"),
+        Name::Up => Some("\x1b[A"),
+        Name::Down => Some("\x1b[B"),
+        Name::Right => Some("\x1b[C"),
+        Name::Left => Some("\x1b[D"),
+        Name::Backspace => Some("\x7f"),
+        Name::Delete => Some("\x1b[3~"),
+        Name::Tab => Some("\t"),
+        Name::Home => Some("\x1b[H"),
+        Name::End => Some("\x1b[F"),
+        Name::PageUp => Some("\x1b[5~"),
+        Name::PageDown => Some("\x1b[6~"),
+        _ => None,
+    };
+
+    if let Some(sequence) = sequence {
+        return Some(sequence.as_bytes().to_vec());
+    }
+
+    if key.ctrl && !key.input.is_empty() {
+        // `toUpperCase().codePointAt(0)` between `A` and `Z`.
+        let letter = key.input.chars().next()?.to_ascii_uppercase();
+
+        return letter.is_ascii_uppercase().then(|| vec![letter as u8 - b'A' + 1]);
+    }
+
+    (!key.input.is_empty()).then(|| key.input.as_bytes().to_vec())
 }
 
 #[cfg(test)]
@@ -911,9 +1123,19 @@ mod tests {
         assert_eq!(state.status, Status::All);
         assert_eq!(state.pins, [None, None]);
 
+        // Once the run is over `r` and `R` are the keys that act on it (`r` reruns, `R` has no failed row selected here): the bar
+        // does not take them. While the run goes they fall through and the bar types them.
+        press(&mut state, &text("R"));
+        assert_eq!(state.take_effects(), Vec::new());
+        assert_eq!(state.filter_text, "jk12F0 ");
+        press(&mut state, &text("r"));
+        assert_eq!(state.take_effects(), vec![Effect::Rerun]);
+        assert_eq!(state.filter_text, "jk12F0 ");
+        assert!(!state.done, "the rerun started");
         press(&mut state, &text("r"));
         press(&mut state, &text("R"));
-        assert_eq!(state.filter_text, "jk12F0 ");
+        assert_eq!(state.filter_text, "jk12F0 rR", "while the run goes the bar takes them");
+        assert_eq!(state.take_effects(), Vec::new());
         press(&mut state, &text("?"));
         assert_eq!(state.help, Some(0), "? opens the help from the bar");
         press(&mut state, &Key::named(Name::Escape));
@@ -1115,7 +1337,7 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_c_leaves_from_everywhere_and_the_keys_for_later_slices_do_nothing() {
+    fn ctrl_c_leaves_from_everywhere_and_the_keys_that_find_nothing_to_act_on_do_nothing() {
         for setup in [0, 1, 2, 3] {
             let mut state = fresh();
 
@@ -1131,11 +1353,13 @@ mod tests {
 
         let mut state = fresh();
 
-        for key in [Key::text("r"), Key::text("R"), Key::text("i"), Key::named(Name::Return), Key::named(Name::Tab)] {
+        // `R` with no failed row selected, `i` outside an output view, Enter and Tab on a list: nothing happens, nothing is asked.
+        for key in [Key::text("R"), Key::text("i"), Key::named(Name::Return), Key::named(Name::Tab)] {
             assert_eq!(press(&mut state, &key), Flow::Stay);
         }
 
         assert_eq!((state.selected, state.status, state.help, state.quit), (0, Status::All, None, None));
+        assert_eq!((state.take_effects(), state.interactive), (Vec::new(), None));
     }
 
     fn running(ids: &[&str], settings: Settings) -> State {
@@ -1461,6 +1685,7 @@ mod tests {
         press(&mut state, &Key::named(Name::Return));
         press(&mut state, &text("i"));
         assert_eq!((state.view, state.focus), (View::Split, Focus::Output));
+        assert_eq!(state.interactive, Some(0));
     }
 
     #[test]
@@ -1478,5 +1703,384 @@ mod tests {
             Some(3),
             "the 200 columns wrap into three rows, with no blank one"
         );
+    }
+
+    // ------------------------------------------------------------------------------------------------ slice 6
+
+    /// Four tasks of which `core:build` and `utils:build` run, the panel of `core:build` is open and focused.
+    fn running_in_the_panel() -> State {
+        let begun = Instant::now();
+        let mut state = State::new(
+            "target build for 4 projects".to_owned(),
+            ["app:build", "core:build", "docs:build", "utils:build"].iter().map(|id| Row::pending(id)).collect(),
+            Settings { slots: 3, auto_exit_seconds: 0 },
+            begun,
+        );
+
+        state.start_tasks(&[0, 1, 2], begun);
+        state.end_task(0, Phase::Success, 5);
+        state.end_task(2, Phase::Failure, 7);
+        state.selected = 1;
+        state.view = View::Split;
+        state.focus = Focus::Output;
+        state.writable[1] = true;
+        state.set_output(1, "core: your name? ".to_owned());
+
+        state
+    }
+
+    fn written(state: &mut State) -> Vec<Vec<u8>> {
+        state
+            .take_effects()
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::Write { row: 1, bytes } => Some(bytes),
+                Effect::Write { row, .. } => panic!("a write for row {row}"),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_bytes_each_key_is_forwarded_as() {
+        let named = |name| forwarded(&Key::named(name));
+        let bytes = |text: &str| Some(text.as_bytes().to_vec());
+
+        assert_eq!(forwarded(&Key { input: "\r".into(), name: Name::Return, ..Key::default() }), bytes("\r"));
+        assert_eq!(named(Name::Up), bytes("\x1b[A"));
+        assert_eq!(named(Name::Down), bytes("\x1b[B"));
+        assert_eq!(named(Name::Right), bytes("\x1b[C"));
+        assert_eq!(named(Name::Left), bytes("\x1b[D"));
+        assert_eq!(named(Name::Backspace), bytes("\x7f"));
+        assert_eq!(named(Name::Delete), bytes("\x1b[3~"));
+        assert_eq!(named(Name::Tab), bytes("\t"));
+        assert_eq!(named(Name::Home), bytes("\x1b[H"));
+        assert_eq!(named(Name::End), bytes("\x1b[F"));
+        assert_eq!(named(Name::PageUp), bytes("\x1b[5~"));
+        assert_eq!(named(Name::PageDown), bytes("\x1b[6~"));
+
+        // An arrow is an arrow whatever its modifier; a key with no byte and no text is nothing.
+        assert_eq!(forwarded(&Key { name: Name::Up, ctrl: true, meta: true, ..Key::default() }), bytes("\x1b[A"));
+        assert_eq!(named(Name::Other), None);
+        assert_eq!(forwarded(&Key::default()), None);
+
+        // Ctrl and a letter is its control byte (Ctrl-C included); Ctrl and anything else is dropped.
+        assert_eq!(forwarded(&Key::ctrl('a')), Some(vec![1]));
+        assert_eq!(forwarded(&Key::ctrl('c')), Some(vec![3]));
+        assert_eq!(forwarded(&Key::ctrl('z')), Some(vec![26]));
+        assert_eq!(forwarded(&Key { input: "\\".into(), name: Name::Text, ctrl: true, meta: false }), None);
+        assert_eq!(forwarded(&Key { input: " ".into(), name: Name::Text, ctrl: true, meta: false }), None);
+        assert_eq!(forwarded(&Key { input: "]".into(), name: Name::Text, ctrl: true, meta: false }), None);
+
+        // Text is written as it is: a letter, an Alt letter (its ESC is not text), a paste, a character beyond Latin-1.
+        assert_eq!(forwarded(&Key::text("q")), bytes("q"));
+        assert_eq!(forwarded(&Key { input: "j".into(), meta: true, ..Key::default() }), bytes("j"));
+        assert_eq!(forwarded(&Key::text("paste me\nline two")), bytes("paste me\nline two"));
+        assert_eq!(forwarded(&Key::text("\u{65e5}\u{672c}")), bytes("\u{65e5}\u{672c}"));
+        assert_eq!(forwarded(&Key { input: "\n".into(), name: Name::Enter, ..Key::default() }), bytes("\n"));
+        assert_eq!(forwarded(&Key { input: " ".into(), name: Name::Space, ..Key::default() }), bytes(" "));
+    }
+
+    #[test]
+    fn i_starts_the_input_mode_only_on_a_running_task_in_an_output_view() {
+        let mut state = running_in_the_panel();
+
+        press(&mut state, &text("i"));
+        assert_eq!(state.interactive, Some(1));
+
+        // Not on a task that is not running (row 0 passed).
+        let mut state = running_in_the_panel();
+
+        state.selected = 0;
+        press(&mut state, &text("i"));
+        assert_eq!(state.interactive, None);
+
+        // Not from the list: not in the list view, not in the split view with the list focused.
+        let mut state = running_in_the_panel();
+
+        state.focus = Focus::Tasks;
+        press(&mut state, &text("i"));
+        assert_eq!(state.interactive, None);
+        state.view = View::List;
+        press(&mut state, &text("i"));
+        assert_eq!(state.interactive, None);
+
+        // Fullscreen is an output view.
+        state.view = View::Fullscreen;
+        press(&mut state, &text("i"));
+        assert_eq!(state.interactive, Some(1));
+
+        // In the filter bar it is text; under the help popup and the quit dialog it is theirs.
+        let mut state = running_in_the_panel();
+
+        state.filter_active = true;
+        press(&mut state, &text("i"));
+        assert_eq!((state.interactive, state.filter_text.as_str()), (None, "i"));
+
+        let mut state = running_in_the_panel();
+
+        state.help = Some(0);
+        press(&mut state, &text("i"));
+        assert_eq!(state.interactive, None);
+    }
+
+    #[test]
+    fn while_the_mode_is_on_every_key_but_esc_goes_to_the_task_and_nothing_else_acts() {
+        let mut state = running_in_the_panel();
+
+        press(&mut state, &text("i"));
+
+        // The keys the app would take: q, ?, r, j, Tab, Enter, Ctrl-C, F, /.
+        for key in [
+            text("q"),
+            text("?"),
+            text("r"),
+            text("j"),
+            text("F"),
+            text("/"),
+            Key::named(Name::Tab),
+            Key { input: "\r".into(), name: Name::Return, ..Key::default() },
+            Key::ctrl('c'),
+            Key::ctrl('d'),
+        ] {
+            assert_eq!(press(&mut state, &key), Flow::Stay, "{key:?} does not leave the view");
+        }
+
+        assert_eq!(
+            written(&mut state),
+            [&b"q"[..], b"?", b"r", b"j", b"F", b"/", b"\t", b"\r", &[3], &[4]].map(<[u8]>::to_vec),
+        );
+        assert_eq!(
+            (state.view, state.help, state.quit.is_some(), state.filter_active, state.selected, state.interactive),
+            (View::Split, None, false, false, 1, Some(1)),
+            "the view is as it was"
+        );
+
+        // Esc leaves the mode and is not forwarded; then the app's keys work again.
+        press(&mut state, &Key::named(Name::Escape));
+        assert_eq!((state.interactive, written(&mut state)), (None, Vec::<Vec<u8>>::new()));
+        press(&mut state, &text("q"));
+        assert!(state.quit.is_some());
+    }
+
+    #[test]
+    fn the_mode_works_below_the_minimum_size_and_forwards_alt_escape_as_an_escape_key_to_leave() {
+        let mut state = running_in_the_panel();
+
+        press(&mut state, &text("i"));
+        state.set_small(true, Instant::now());
+        press(&mut state, &text("x"));
+        assert_eq!(written(&mut state), [b"x".to_vec()]);
+        press(&mut state, &Key { input: "\u{1b}".into(), name: Name::Escape, meta: true, ctrl: false });
+        assert_eq!(state.interactive, None, "Alt-Esc is the escape key as well");
+    }
+
+    #[test]
+    fn the_keys_of_one_read_are_forwarded_by_the_handler_the_read_started_with() {
+        // `Esc` then `x` in one read: the handler of the mode is the only one the read has, so `x` is still the task's.
+        let mut state = running_in_the_panel();
+
+        press(&mut state, &text("i"));
+        state.press_all(&[Key::named(Name::Escape), text("x")], Instant::now(), 5);
+        assert_eq!((state.interactive, written(&mut state)), (None, vec![b"x".to_vec()]));
+
+        // `i` then `x` in one read: the app's handler has both, and `x` is nothing to it.
+        let mut state = running_in_the_panel();
+
+        state.press_all(&[text("i"), text("x")], Instant::now(), 5);
+        assert_eq!((state.interactive, written(&mut state)), (Some(1), Vec::<Vec<u8>>::new()));
+    }
+
+    #[test]
+    fn a_task_that_has_no_terminal_yet_or_any_more_ends_the_mode_and_gets_nothing() {
+        let mut state = running_in_the_panel();
+
+        press(&mut state, &text("i"));
+        state.writable[1] = false;
+        press(&mut state, &text("x"));
+        assert_eq!((state.interactive, written(&mut state)), (None, Vec::<Vec<u8>>::new()));
+
+        // The mode ends by itself when the task shown is over.
+        let mut state = running_in_the_panel();
+
+        press(&mut state, &text("i"));
+        state.end_task(1, Phase::Success, 3);
+        state.sync_interactive();
+        assert_eq!(state.interactive, None);
+    }
+
+    #[test]
+    fn keys_never_follow_the_panel_to_another_task() {
+        // With the status filter on `running`, a task that ends leaves the list and the same position holds the next running one.
+        let mut state = running_in_the_panel();
+
+        state.rows[3].phase = Phase::Running;
+        state.writable[3] = true;
+        state.status = Status::Running;
+        state.selected = 0;
+        assert_eq!(state.output_row(), Some(1));
+
+        press(&mut state, &text("i"));
+        assert_eq!(state.interactive, Some(1));
+        state.end_task(1, Phase::Success, 3);
+        state.writable[1] = false;
+        assert_eq!(state.output_row(), Some(3), "the panel shows the other running task now");
+        state.sync_interactive();
+        assert_eq!(state.interactive, None, "the mode ended with the task it began on");
+
+        // And a key already read against the old frame is dropped as well, not typed into the other task.
+        let mut state = running_in_the_panel();
+
+        state.rows[3].phase = Phase::Running;
+        state.writable[3] = true;
+        state.status = Status::Running;
+        state.selected = 0;
+        press(&mut state, &text("i"));
+        state.end_task(1, Phase::Success, 3);
+        state.writable[1] = false;
+        press(&mut state, &text("secret"));
+        assert_eq!(state.take_effects(), Vec::new());
+    }
+
+    #[test]
+    fn r_reruns_when_the_run_is_over_and_keeps_what_the_store_keeps() {
+        let mut state = running_in_the_panel();
+
+        // Nothing is over yet: `r` and `R` are not taken.
+        press(&mut state, &text("r"));
+        press(&mut state, &text("R"));
+        assert_eq!(state.take_effects(), Vec::new());
+
+        state.end_task(1, Phase::Success, 9);
+        state.mark_done(Instant::now());
+        state.pins = [Some(2), None];
+        state.status = Status::All;
+        state.filter_text = "o".to_owned();
+        state.auto_scroll = false;
+        state.selected = 1;
+        state.set_output(0, "app: out".to_owned());
+
+        let before = state.started;
+
+        press(&mut state, &text("r"));
+        assert_eq!(state.take_effects(), [Effect::Rerun]);
+        assert!(state.rows.iter().all(|row| row.phase == Phase::Pending && row.duration_ms.is_none()));
+        assert!(!state.done && state.end_ms == 0 && state.started > before);
+        assert_eq!((0..4).map(|row| state.text(row).to_owned()).collect::<Vec<_>>(), ["", "", "", ""]);
+        assert_eq!(state.view, View::List, "the view is the list again");
+        assert!(state.pane.is_none() && state.list.is_none());
+        // What stays.
+        assert_eq!(
+            (state.selected, state.pins, state.filter_text.as_str(), state.focus, state.auto_scroll),
+            (1, [Some(2), None], "o", Focus::Output, false)
+        );
+    }
+
+    #[test]
+    fn r_works_from_the_bar_the_split_view_and_below_the_minimum_size_and_is_one_request_per_read() {
+        let mut state = fresh();
+
+        state.filter_active = true;
+        press(&mut state, &text("r"));
+        assert_eq!(state.take_effects(), [Effect::Rerun]);
+        assert!(state.filter_active, "the bar stays open");
+
+        let mut state = fresh();
+
+        state.set_small(true, Instant::now());
+        press(&mut state, &text("r"));
+        assert_eq!(state.take_effects(), [Effect::Rerun]);
+
+        // Two `r` in one read are one input, which no handler acts on.
+        let mut state = fresh();
+
+        press(&mut state, &text("rr"));
+        assert_eq!(state.take_effects(), Vec::new());
+    }
+
+    #[test]
+    fn capital_r_retries_the_selected_failed_task_in_place() {
+        let mut state = running_in_the_panel();
+
+        state.end_task(1, Phase::Success, 9);
+        state.mark_done(Instant::now());
+        state.selected = 2;
+        assert_eq!(state.rows[2].phase, Phase::Failure);
+        state.rows[2].elapsed_ms = 1234;
+        state.set_output(2, "docs: failed\n".to_owned());
+
+        // Not a failed row: nothing.
+        state.selected = 0;
+        press(&mut state, &text("R"));
+        assert_eq!(state.take_effects(), Vec::new());
+        assert!(state.done);
+
+        state.selected = 2;
+        press(&mut state, &text("R"));
+        assert_eq!(state.take_effects(), [Effect::Retry { row: 2 }]);
+        assert_eq!(state.rows[2].phase, Phase::Running);
+        assert_eq!(
+            (state.rows[2].elapsed_ms, state.rows[2].duration_ms),
+            (0, Some(7)),
+            "the old duration stays until it ends"
+        );
+        assert!(!state.done);
+        assert_eq!(state.text(2), "docs: failed\n", "the text stays until the task prints");
+        assert_eq!((state.failed(), state.succeeded(), state.running()), (0, 2, 1));
+
+        // While it runs `r` and `R` are not taken.
+        press(&mut state, &text("r"));
+        press(&mut state, &text("R"));
+        assert_eq!(state.take_effects(), Vec::new());
+
+        // It fails again: no duration, the selection goes to the first failed row.
+        state.selected = 3;
+        state.end_retry(2, Phase::Failure);
+        assert_eq!((state.rows[2].phase, state.rows[2].duration_ms, state.selected), (Phase::Failure, None, 2));
+        state.mark_done(Instant::now());
+        assert!(state.done);
+    }
+
+    #[test]
+    fn a_second_request_in_the_read_of_the_first_is_dropped() {
+        // `R`, an arrow and `r` in one read: all see the run as over, but only the first finds it so.
+        let mut state = running_in_the_panel();
+
+        state.end_task(1, Phase::Success, 9);
+        state.mark_done(Instant::now());
+        state.selected = 2;
+        state.press_all(&[text("R"), Key::named(Name::Down), text("r")], Instant::now(), 5);
+        assert_eq!(state.take_effects(), [Effect::Retry { row: 2 }]);
+        assert_eq!(state.rows[2].phase, Phase::Running, "the retry is not undone by a rerun");
+        assert_eq!(state.rows[0].phase, Phase::Success);
+
+        // Two reruns in one read are one.
+        let mut state = fresh();
+
+        state.press_all(&[text("r"), Key::named(Name::Left), text("r")], Instant::now(), 5);
+        assert_eq!(state.take_effects(), [Effect::Rerun]);
+
+        // And the dropped key is not typed into an open bar either.
+        let mut state = fresh();
+
+        state.filter_active = true;
+        state.press_all(&[text("r"), Key::named(Name::Left), text("R")], Instant::now(), 5);
+        assert_eq!(state.take_effects(), vec![Effect::Rerun]);
+        assert_eq!(state.filter_text, "");
+    }
+
+    #[test]
+    fn a_retry_that_passes_ends_the_run_clean_and_opens_the_auto_exit_dialog_again() {
+        let mut state = running_in_the_panel();
+
+        state.settings.auto_exit_seconds = 2;
+        state.end_task(1, Phase::Success, 9);
+        state.mark_done(Instant::now());
+        assert!(state.quit.is_none(), "a failed run does not count down");
+        state.selected = 2;
+        press(&mut state, &text("R"));
+        state.end_retry(2, Phase::Success);
+        state.mark_done(Instant::now());
+        assert!(state.quit.is_some(), "a clean run does");
     }
 }

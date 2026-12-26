@@ -580,12 +580,19 @@ fn attempt(args: &[String]) -> Option<Decision> {
         return decline(reason::RUN_TERMINAL_RUN);
     }
 
+    // The view of a run of hits can run its tasks again (`r`), and then it is a run that executes tasks that cannot be handed to
+    // Node: everything such a run needs is settled now, before anything is written (a workspace whose tasks the binary could
+    // not start is Node's from the first key).
+    #[cfg(unix)]
+    let rerun = if gates.terminal.is_some() { Some(miss::prepare(&gates, &keyer, None, false)?) } else { None };
+
     let restores = Restores::plan(&gates, keyer.tasks(), &answer.tasks)?;
 
     #[cfg(unix)]
-    if let Some(terminal) = &gates.terminal {
+    if let (Some(terminal), Some(rerun)) = (&gates.terminal, rerun) {
         let directories: Vec<&str> = projects.iter().map(|project| project.root.as_str()).collect();
         let plan = live::plan(&gates.root, terminal, &answer, &directories)?;
+        let plan = plan.with_rerun(miss::rerun_plan(&gates, &projects, &keyer, rerun, &answer));
 
         return Some(Decision::View(answer, gates.services, Box::new(plan)));
     }
