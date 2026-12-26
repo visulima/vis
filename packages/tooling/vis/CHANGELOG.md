@@ -1,3 +1,156 @@
+## @visulima/vis [8.0.0-next.15](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.14...@visulima/vis@8.0.0-next.15) (2026-12-26)
+
+### Features
+
+* **vis:** add a full-screen terminal session with Node's escape contract ([912a3a3](https://github.com/visulima/vis/commit/912a3a39bc864844db5e2fccac09258b183b04e9))
+* **vis:** add an inline ratatui spinner and y/N prompt spike to the native CLI ([6720418](https://github.com/visulima/vis/commit/672041855071f47217dd7e313f06a0139eccf346))
+* **vis:** answer `advisories prune --db` in the native binary ([36ee271](https://github.com/visulima/vis/commit/36ee271c21d567117c26f79a1732d4992c69a0f0))
+* **vis:** answer `docker init` and `docker prune` natively ([c84180d](https://github.com/visulima/vis/commit/c84180d292ec9c9834732743b4b63b88c36a8af7))
+* **vis:** answer `hook add secrets` natively ([3104001](https://github.com/visulima/vis/commit/3104001f602d613158a36d5b4f8679bf57b5584c))
+* **vis:** answer `import --dry-run` natively ([#447](https://github.com/visulima/vis/issues/447)) ([9235ba1](https://github.com/visulima/vis/commit/9235ba14ff09a5576f67a33d7630cdae0d915726))
+* **vis:** answer `split --dry-run` natively ([#445](https://github.com/visulima/vis/issues/445)) ([4f748a2](https://github.com/visulima/vis/commit/4f748a2df7ce104a85508e21a45e2eedb17db025))
+* **vis:** answer `toolchain detect` and `toolchain which` natively ([#446](https://github.com/visulima/vis/issues/446)) ([a91aca1](https://github.com/visulima/vis/commit/a91aca18a562b7bdffebfcb07b9ad5d815aa8afa))
+* **vis:** answer `version` and `completion` natively ([b03a0a7](https://github.com/visulima/vis/commit/b03a0a7c9862ba147f6d72eeb62c0ca815fb97d3))
+* **vis:** answer `vis advisories bloom sync` in the native binary ([75bae43](https://github.com/visulima/vis/commit/75bae439c70d3a97be836a42e44a9adbef8b0724))
+* **vis:** answer `vis advisories status` in the native binary ([49adeee](https://github.com/visulima/vis/commit/49adeee9685b62c93bd61b145da7e19d3e5ad076))
+* **vis:** answer `vis advisories sync --format json` in the native binary ([c26c309](https://github.com/visulima/vis/commit/c26c3097a89e548933578825ffe2542b7caf3c64))
+* **vis:** answer `vis create --list` and the local templates natively ([#465](https://github.com/visulima/vis/issues/465)) ([25d7ba7](https://github.com/visulima/vis/commit/25d7ba754870bb6435f77202e6d3b499846d0ea7))
+* **vis:** answer `vis docker lint` in the native binary ([#467](https://github.com/visulima/vis/issues/467)) ([9afb0e0](https://github.com/visulima/vis/commit/9afb0e0478b3ae47e06140913b793db7b9b84df5))
+* **vis:** answer `vis docker scaffold --no-prune-lockfile` in the native binary ([184f18e](https://github.com/visulima/vis/commit/184f18ea6b942dce67683f719922c9091a893c1e))
+* **vis:** answer `vis toolchain install` in the native binary ([d210b3d](https://github.com/visulima/vis/commit/d210b3d17fa75c3b7eb9c88ddfb3b5a404b7114b))
+* **vis:** answer `vis toolchain status` in the native binary ([ca27a35](https://github.com/visulima/vis/commit/ca27a35b655907c32aa83ce79896a0918f21c776))
+* **vis:** answer `vis toolchain use` in the native binary ([c06a223](https://github.com/visulima/vis/commit/c06a223c44f14c9c8940869a8dabcc98a668c88e))
+* **vis:** answer cache verify natively ([43487e4](https://github.com/visulima/vis/commit/43487e465ed9ceb8925ba986319a4cff8e4a1189))
+* **vis:** answer the husky branch of `vis hook migrate` in the native binary ([42c2cb2](https://github.com/visulima/vis/commit/42c2cb2f00074add691bf3e3c1f0cb9f6259f014))
+* **vis:** answer the prek branch of `vis hook migrate` in the native binary ([9790e91](https://github.com/visulima/vis/commit/9790e91dfa1c0dbbd4914b1cd801ab561038e89f))
+* **vis:** answer what `vis import` refuses before it starts git in the native binary ([b7cc32c](https://github.com/visulima/vis/commit/b7cc32c88cd5dbedada5d4345d498b16672eda95))
+* **vis:** answer what `vis split` refuses before it starts git in the native binary ([a4c65a2](https://github.com/visulima/vis/commit/a4c65a241e6d41be6a7db03549fc1fee365a32a3))
+* **vis:** back up `vis staged` under a private per-worktree ref instead of a stash entry ([#463](https://github.com/visulima/vis/issues/463)) ([91b6d9f](https://github.com/visulima/vis/commit/91b6d9fcbf211c7ae9e9ee83216cd882d7996b56))
+* **vis:** draw a fully cached `vis run` on the alternate screen natively ([c8f9c84](https://github.com/visulima/vis/commit/c8f9c844a73546954738fa527c02be883a5705ad))
+* **vis:** draw the output panel in the native view of a terminal run ([e661035](https://github.com/visulima/vis/commit/e66103592d06263e3d052014106d11c078d39ed5))
+* **vis:** hide and restore the unstaged hunks of partially staged files in the native `vis staged` ([589a82c](https://github.com/visulima/vis/commit/589a82c032019ccd2c565bccce93bacee0342893))
+* **vis:** lay the native live view out with the engine of Node's renderer ([3b0d502](https://github.com/visulima/vis/commit/3b0d5020e027cee1ff79300c2fc40dba54b456d9))
+* **vis:** navigate, filter and ask for help in the native view of a cached `vis run` ([ad60caf](https://github.com/visulima/vis/commit/ad60caf8000c12af72cf3fd33b27b1560c51c13b))
+* **vis:** parse `vis cache clean` and `vis cache prune` in the native binary with the manifest's argument tree ([c76a40b](https://github.com/visulima/vis/commit/c76a40bc73750ea98f5f003ffc1b10e77ef53058))
+* **vis:** parse `vis cache hash` and `vis cache why` in the native binary with the manifest's argument tree ([5c463d4](https://github.com/visulima/vis/commit/5c463d48cd3bc49644cb7573f5d6be411b3d6b9b))
+* **vis:** parse `vis cache list`, `vis cache size` and `vis cache verify` in the native binary with the manifest's argument tree ([39cacf9](https://github.com/visulima/vis/commit/39cacf95141d1431cddcc5fb309eaaafb640aff4))
+* **vis:** parse the arguments of `vis list` in the native binary with a tree built from the manifest ([#462](https://github.com/visulima/vis/issues/462)) ([39adc37](https://github.com/visulima/vis/commit/39adc37b4d00278d3e231748ca0dd1cfd85738b8))
+* **vis:** print parallel `vis staged` output in declaration order and run writers of one file in order ([#460](https://github.com/visulima/vis/issues/460)) ([256cce3](https://github.com/visulima/vis/commit/256cce3f9873709cbe0ebf2f42468bb9f5339017))
+* **vis:** prune the pnpm lockfile of `vis docker scaffold` in the native binary ([26a702a](https://github.com/visulima/vis/commit/26a702a96e229b240ccd1d4f36e0294da50f43cc))
+* **vis:** record a recovery state per `vis staged` run and report a leftover one on the next run ([c3e63b5](https://github.com/visulima/vis/commit/c3e63b501c7f63a76fe5c27e1fa92d66097f64db))
+* **vis:** restore what a killed `vis staged` run hid and drop its backup after two clean looks ([e7657db](https://github.com/visulima/vis/commit/e7657dbe8e83e260cd73abc03a622c13b36fe61f))
+* **vis:** run the tasks that miss on ptys in the native view of a terminal run ([21c8ff1](https://github.com/visulima/vis/commit/21c8ff1b60bfa8d0a02143a8039c49181513bd15))
+* **vis:** stop the task groups of a live view on every way out of it ([e895573](https://github.com/visulima/vis/commit/e895573bf69f11bf3b67fbb76b0d0fde7ce112b2))
+* **vis:** take a per-worktree run lock in `vis staged`, in Node and in the native binary ([#456](https://github.com/visulima/vis/issues/456)) ([62b0002](https://github.com/visulima/vis/commit/62b0002b1a3300d13c6265da32b4abc1004ab4fc))
+* **vis:** tell the native argument tree which commands hand unknown tokens to their handler ([#464](https://github.com/visulima/vis/issues/464)) ([b8b9850](https://github.com/visulima/vis/commit/b8b985091e79265e8b3f19ad03b08a80d3f312bb))
+* **vis:** type into a running task, run every task again and retry a failed one in the native live view ([20afac0](https://github.com/visulima/vis/commit/20afac0c7a95e6593344deaaceb12270a10ce487))
+
+### Bug Fixes
+
+* resolve the open issues on next ([#419](https://github.com/visulima/vis/issues/419)) ([a053a05](https://github.com/visulima/vis/commit/a053a056e098c9be7a88b26ab8b2f7ad4054c007)), closes [#365](https://github.com/visulima/vis/issues/365) [#368](https://github.com/visulima/vis/issues/368) [#369](https://github.com/visulima/vis/issues/369) [#402](https://github.com/visulima/vis/issues/402) [#403](https://github.com/visulima/vis/issues/403) [#404](https://github.com/visulima/vis/issues/404) [#405](https://github.com/visulima/vis/issues/405) [#406](https://github.com/visulima/vis/issues/406) [#407](https://github.com/visulima/vis/issues/407) [#408](https://github.com/visulima/vis/issues/408) [#409](https://github.com/visulima/vis/issues/409) [#410](https://github.com/visulima/vis/issues/410) [#411](https://github.com/visulima/vis/issues/411) [#412](https://github.com/visulima/vis/issues/412) [#413](https://github.com/visulima/vis/issues/413) [#414](https://github.com/visulima/vis/issues/414) [#415](https://github.com/visulima/vis/issues/415) [#416](https://github.com/visulima/vis/issues/416) [#417](https://github.com/visulima/vis/issues/417) [#366](https://github.com/visulima/vis/issues/366) [#367](https://github.com/visulima/vis/issues/367) [#408](https://github.com/visulima/vis/issues/408) [#412](https://github.com/visulima/vis/issues/412) [#407](https://github.com/visulima/vis/issues/407) [#366](https://github.com/visulima/vis/issues/366) [#367](https://github.com/visulima/vis/issues/367) [#414](https://github.com/visulima/vis/issues/414) [#410](https://github.com/visulima/vis/issues/410) [#409](https://github.com/visulima/vis/issues/409) [#411](https://github.com/visulima/vis/issues/411) [#403](https://github.com/visulima/vis/issues/403) [#405](https://github.com/visulima/vis/issues/405) [#369](https://github.com/visulima/vis/issues/369) [#413](https://github.com/visulima/vis/issues/413) [#417](https://github.com/visulima/vis/issues/417) [#416](https://github.com/visulima/vis/issues/416) [#415](https://github.com/visulima/vis/issues/415) [#404](https://github.com/visulima/vis/issues/404) [#406](https://github.com/visulima/vis/issues/406) [#365](https://github.com/visulima/vis/issues/365) [#368](https://github.com/visulima/vis/issues/368) [#402](https://github.com/visulima/vis/issues/402) [#402](https://github.com/visulima/vis/issues/402) [#402](https://github.com/visulima/vis/issues/402) [#402](https://github.com/visulima/vis/issues/402) [#412](https://github.com/visulima/vis/issues/412)
+* **vis:** build the screen example on Windows, where tasks of the live view are not started ([950275f](https://github.com/visulima/vis/commit/950275f42ee59b18ca907067cb818dea5d2a8d8f))
+* **vis:** check the hidden hunks file by file and undo a three-way merge that fails ([df97f93](https://github.com/visulima/vis/commit/df97f935d047684b8ecb4917b0c9e8d2e7c33102))
+* **vis:** close the native parity gaps behind the failing native tests ([#472](https://github.com/visulima/vis/issues/472)) ([0a00097](https://github.com/visulima/vis/commit/0a00097c217be329469e793ea028a10638ca5b53))
+* **vis:** end the whole process tree of a `vis staged` task when the native run is cancelled ([#461](https://github.com/visulima/vis/issues/461)) ([e67b3fb](https://github.com/visulima/vis/commit/e67b3fb8042cf66e7cbaf38d77dc7c1d5abcb52e))
+* **vis:** end the whole process tree of a `vis staged` task when the run is cancelled ([#455](https://github.com/visulima/vis/issues/455)) ([9792dd1](https://github.com/visulima/vis/commit/9792dd19dbafba03a5013d87e078715ba4ff2cd2))
+* **vis:** fail a --hide-all run whose stash cannot be made or cannot be put back ([b78ecee](https://github.com/visulima/vis/commit/b78ecee90dc68e3af97a7c023bd130c38d2866a7))
+* **vis:** harden the release lockfile sync and generated workflow, and clear the preflight after a no-op pnpm install ([#372](https://github.com/visulima/vis/issues/372)) ([ffb9922](https://github.com/visulima/vis/commit/ffb9922ff580239b0e7a681bbc1a8a5f5a534221)), closes [#365](https://github.com/visulima/vis/issues/365) [#369](https://github.com/visulima/vis/issues/369)
+* **vis:** keep the hidden unstaged edit when a staged run returns early ([71da623](https://github.com/visulima/vis/commit/71da623ee74fae51cdab185760ea3502b3c1e25b))
+* **vis:** keep the live view's panels as Node's are when a timer finds none, the terminal is too small or a window is dragged ([52751ec](https://github.com/visulima/vis/commit/52751ece969d323a8aba3b1c5cbb6de8f95d6854))
+* **vis:** keep the unstaged hunks of a run without a backup in a patch file until they are back ([7681518](https://github.com/visulima/vis/commit/768151851204f6c9e9e342ca0f158b6c9fc6c057))
+* **vis:** lay the output panel out the way Node does where a review found it did not ([c65d3f3](https://github.com/visulima/vis/commit/c65d3f3181ede4ac9607935f763eefe1423ccd90))
+* **vis:** let a held-back Esc time out while tasks wake the view, and read keys before the wake-up ([6e070cf](https://github.com/visulima/vis/commit/6e070cf9fbacaf3b33758efe3f4e3da8d695a239))
+* **vis:** make the native Rust and test jobs hold on all three platforms ([#473](https://github.com/visulima/vis/issues/473)) ([5ce06d0](https://github.com/visulima/vis/commit/5ce06d02eb600bbf88debb2977f0f6d5b85587d7))
+* **vis:** make the outside-CI parity assertions unconditional ([2027f18](https://github.com/visulima/vis/commit/2027f189e412702ca4f5fdb9dbe718000a34277d))
+* **vis:** merge the hidden unstaged hunks three ways without staging them ([9cd0d89](https://github.com/visulima/vis/commit/9cd0d89a3f70995891a405b7bbf4b8cdcea4d8bf))
+* **vis:** put a hidden unstaged insertion back where it was written and tell a hunk that is back by its content ([7b61e5b](https://github.com/visulima/vis/commit/7b61e5b922c7251db1be65b254836578b0ba081d))
+* **vis:** put the hidden unstaged hunks back when the preparation of a staged run fails ([1331c48](https://github.com/visulima/vis/commit/1331c48c686ca4886544cf156f4ec31a3f7e7d0b))
+* **vis:** say that the stash is kept and why it no longer applies when --hide-all meets --revert ([f529f15](https://github.com/visulima/vis/commit/f529f15458876eb8b0e358b6f5eed3f9566e6407))
+* **vis:** wait for the package manager's pipes and refuse a linked dispatcher directory in the native `hook migrate` ([5d2d796](https://github.com/visulima/vis/commit/5d2d79625ac2f5981c8e36dc9aac125ab16595f0))
+* **vis:** write the prune warning first and read COLUMNS the way pail does ([6f48c4b](https://github.com/visulima/vis/commit/6f48c4bc9e6bc3ca25b97126c0e8a92d2af88ed8))
+
+### Documentation
+
+* **vis:** design the native rebuild of the `vis run` terminal live view ([25de338](https://github.com/visulima/vis/commit/25de338cb97e1610d36377d83eec3953dfdee2e7))
+* **vis:** record what slice 3 of the native live view did, measured and not ([5af6233](https://github.com/visulima/vis/commit/5af62332795fc4454965492529e024502fd5879d))
+* **vis:** record what slice 4 of the native live view did, measured and not ([dcb77a5](https://github.com/visulima/vis/commit/dcb77a5668683c310cbe8c6b2e37fb9b5d760500))
+* **vis:** record what slice 5 of the native live view did, measured and not ([72a2b92](https://github.com/visulima/vis/commit/72a2b92b38b2bbfda9e1ac80ce051046a4765711))
+* **vis:** record what slice 6 of the native live view did, measured and not ([6cfd924](https://github.com/visulima/vis/commit/6cfd9248477976dbd8bafd86bf597923a3ec79b6))
+* **vis:** record where a hidden replacement or deletion can still be put back in the wrong place ([2f2aa9b](https://github.com/visulima/vis/commit/2f2aa9b80d2b065c7c9d5e438a26cdc74b7c9d05))
+
+### Styles
+
+* **vis:** clear the formatter and lint failures on the native routes ([3089c60](https://github.com/visulima/vis/commit/3089c604b4963f2ef78dd4510de307b3d1b71fcd))
+* **vis:** clear the lint errors of the toolchain port ([#448](https://github.com/visulima/vis/issues/448)) ([a30dfe9](https://github.com/visulima/vis/commit/a30dfe9adbdad1071a4f7b62b09476b1939d4bfa))
+
+### Miscellaneous Chores
+
+* update dependencies and the pnpm pin ([#454](https://github.com/visulima/vis/issues/454)) ([bd0b40f](https://github.com/visulima/vis/commit/bd0b40f210d0b97af695e741351f284a1ae29ffe))
+
+### Code Refactoring
+
+* **vis:** answer `vis add` natively outside CI ([40b13e4](https://github.com/visulima/vis/commit/40b13e4e6ac9f97ebfe0bf499f0fca16607c79de))
+* **vis:** answer `vis check` natively outside CI ([a1229b4](https://github.com/visulima/vis/commit/a1229b4e0912b473cd6b8d5c03466d0620fdf2b1))
+* **vis:** answer `vis hook list` and `vis hook uninstall` natively outside CI ([6fdab0a](https://github.com/visulima/vis/commit/6fdab0afac352b68096e9c1226f23df91dd1bdb9))
+* **vis:** answer `vis ignore` natively outside CI ([78eac7c](https://github.com/visulima/vis/commit/78eac7cc2212358ba20890c092eb3fe0d737ea74))
+* **vis:** answer `vis implode` natively outside CI ([b8c8ced](https://github.com/visulima/vis/commit/b8c8ced8a5d74309aa980d4030d448f01a6f3ac0))
+* **vis:** answer `vis install` natively outside CI ([ff7d11f](https://github.com/visulima/vis/commit/ff7d11fec2ba1799aae6c38997e2c7fb6c829d7f))
+* **vis:** answer `vis replay` natively outside CI ([e09e7bd](https://github.com/visulima/vis/commit/e09e7bdc4bec7865f0bc7f16040a28c43eff7647))
+* **vis:** answer `vis secrets` natively outside CI ([e032131](https://github.com/visulima/vis/commit/e032131c48d37d7f58eb0b7161f47698124aad5b))
+* **vis:** answer `vis up` natively outside CI ([2e0f6da](https://github.com/visulima/vis/commit/2e0f6daad0ff91ccdde24f8ba40efba60b803c45))
+* **vis:** answer the `vis cache` subcommands natively outside CI ([da24dd0](https://github.com/visulima/vis/commit/da24dd06a18ea3f14d27c0373760e494dafd6fc8))
+* **vis:** drop the unused binding the panic hook kept for non-unix builds ([e1691c5](https://github.com/visulima/vis/commit/e1691c5bfc58836f09b8019e062cf7f12bf64b91))
+* **vis:** name the planned write apart from the function that does it ([d743924](https://github.com/visulima/vis/commit/d7439242b29a4b64402a896530ae325ff13d9e9a))
+* **vis:** name the replacement install command of the native `hook migrate` once ([d93bb22](https://github.com/visulima/vis/commit/d93bb229ff5d0f5cb73bbbe736d98d58e1b1ca0d))
+* **vis:** parse `vis check` in the native binary with the manifest's argument tree ([6dbdd2e](https://github.com/visulima/vis/commit/6dbdd2ed5790941c0935b799e249afc71f73e447))
+* **vis:** parse `vis hook list`, `vis hook uninstall` and `vis replay` in the native binary with the manifest's argument tree ([571284a](https://github.com/visulima/vis/commit/571284a14ef93f8f7a961e3852e0b7edd0343325))
+* **vis:** parse `vis ignore` in the native binary with the manifest's argument tree ([fe6ff36](https://github.com/visulima/vis/commit/fe6ff367902bec49f67dd83449f93bde6c5d719d))
+* **vis:** parse `vis implode` in the native binary with the manifest's argument tree ([c974b8c](https://github.com/visulima/vis/commit/c974b8cd335e33a7315758f8a7a9e6071ace2c91))
+* **vis:** parse `vis install` and `vis add` in the native binary with the manifest's argument tree ([7e024df](https://github.com/visulima/vis/commit/7e024dfec31db91d04e359ba4f1cb8278459b24a))
+* **vis:** parse `vis run`, `vis exec` and `vis dlx` in the native binary with the manifest's argument tree ([e08a6b1](https://github.com/visulima/vis/commit/e08a6b1ecfb9f9bfa1ff1585d10c0598ae73a893))
+* **vis:** parse `vis secrets` in the native binary with the manifest's argument tree ([b7a13fe](https://github.com/visulima/vis/commit/b7a13fed36a4f8b6f33828cccdcd03944ca96894))
+* **vis:** tidy the advisories prune plan comment and one weak test ([64b1ed7](https://github.com/visulima/vis/commit/64b1ed75d62e2838248ea207ffbe6f875a799382))
+* **vis:** tidy the staged restore fields and comments ([b11c470](https://github.com/visulima/vis/commit/b11c47086b6f5ee0986339b9f6b82c1467f4b658))
+* **vis:** trim the docker init output path and a duplicate test ([d117008](https://github.com/visulima/vis/commit/d117008fae08f16910305a69c933f48a86874225))
+
+### Tests
+
+* **vis:** add a pty capture harness and reference captures for the run live view ([a83de64](https://github.com/visulima/vis/commit/a83de64544b8bea11770569138ee1714f4867776))
+* **vis:** capture cached-view at the sizes that decide the layout rules ([8e1a27b](https://github.com/visulima/vis/commit/8e1a27b85a5ef2a4d386c45105ad1d89fcda0938))
+* **vis:** capture runs that execute tasks on a fixture the native run can answer ([1951451](https://github.com/visulima/vis/commit/1951451d74b2e2b55f224a807857465a72633e7f))
+* **vis:** capture the cached list views, their keys and the sizes that decide their layout ([4c44271](https://github.com/visulima/vis/commit/4c44271d5f510c818665a6e96c5324f8bbe8100d))
+* **vis:** capture the input mode, the rerun and the retry in Node and replay them ([eea366c](https://github.com/visulima/vis/commit/eea366c0572231f00089ca331ba4d1bc2010d37a))
+* **vis:** capture the output panel of the terminal run on a fixture the native run can answer ([a2043d7](https://github.com/visulima/vis/commit/a2043d7551c3f03651f683634353a9257d95ef12))
+* **vis:** capture the stacked layout and the resized view in Node and replay them ([aefc6d7](https://github.com/visulima/vis/commit/aefc6d7c2d018d28dc51c252a62c84c64e4fb33b))
+* **vis:** cover a dotted hooks directory and two paths the hook add parity hands over ([4db3cd7](https://github.com/visulima/vis/commit/4db3cd7d8d86a24bfaefaf003fa37795762026d2))
+* **vis:** cover format characters in cache verify names and task ids ([de4f454](https://github.com/visulima/vis/commit/de4f454b2a7aac3231b312598046eaa86c3fd6d5))
+* **vis:** cover more words that are no shell in the completion parity test ([99a4144](https://github.com/visulima/vis/commit/99a41447ff3120cbf15137f36eedc30852688f39))
+* **vis:** drop an assertion that proved nothing in the recovery-state workflow test ([f27383a](https://github.com/visulima/vis/commit/f27383a7beea3aa8f7704d2f2a64d899fedef0c3))
+* **vis:** hold a colour reply cut after its ESC to the wait of a lone ESC without a sleep ([21e7bf8](https://github.com/visulima/vis/commit/21e7bf8773bb17ad5333b8da019e7854b9a90a21))
+* **vis:** hold the input mode, the rerun and the retry to a real terminal ([0ca68e9](https://github.com/visulima/vis/commit/0ca68e997b574fbe9bb73948ff5b90632c0d5cc8))
+* **vis:** hold the narrow side-by-side captures to the width at which the slots' waiting row fits ([b15afd5](https://github.com/visulima/vis/commit/b15afd5859b1888be1a63159f2826ceed5111565))
+* **vis:** hold the view to a resize storm, dialogs resized open and the stacked panel on a pty ([aae2538](https://github.com/visulima/vis/commit/aae253895ca25ef2e9378c8d747b8ded52d37efa))
+* **vis:** make a run whose driver was stalled between cut key writes no failure of the view ([a467dd1](https://github.com/visulima/vis/commit/a467dd15dd2b223a258a1fb26f83ca0936401f18))
+* **vis:** make every cut key or reply of the pty tests count only when the driver wrote it in time ([1448a0e](https://github.com/visulima/vis/commit/1448a0ec9b3ccebf466ad0dd49cc307afc65debd))
+* **vis:** make the cached-view fixture one the native run can answer ([775a756](https://github.com/visulima/vis/commit/775a756e9ac3c60bdc8972819e529a2f23d357ba))
+* **vis:** name the live directories of the cache verify parity cases ([53625b9](https://github.com/visulima/vis/commit/53625b9db09be1eb339e8541c33b4a3394475dc3))
+* **vis:** name the npm a handed-over plain run looked for in the failure of the view tests ([4cf989c](https://github.com/visulima/vis/commit/4cf989c78548dbd4ee8508ea82be9c32c9ac2176))
+* **vis:** read a hung-up terminal's settings only where the platform still answers ([3b4d638](https://github.com/visulima/vis/commit/3b4d638b5d1658227aca4d5f8d2fffa80db10d55))
+* **vis:** record the prek branch of `vis hook migrate` in a golden corpus ([109585d](https://github.com/visulima/vis/commit/109585d04c641859ed4924dceeacd9dbbfb16359))
+* **vis:** word one completion parity test title plainly ([4b87f5b](https://github.com/visulima/vis/commit/4b87f5b9fb441111b91d9f4b5a82230c889165b6))
+* **vis:** write the parts of a cut key as soon as the child has read the one before ([b2d8830](https://github.com/visulima/vis/commit/b2d88300bc96e92da187fac5c83a4886c05e4015))
+
+### Continuous Integration
+
+* stream the vis test output and fix the stale expectations that keep Test red ([#471](https://github.com/visulima/vis/issues/471)) ([6ddbb53](https://github.com/visulima/vis/commit/6ddbb536690cd9a998f5f069c79b1e1d40229c60))
+
+
+### Dependencies
+
+* **@visulima/secret-scanner:** upgraded to 3.1.0-next.2
+* **@visulima/task-runner:** upgraded to 4.0.0-next.9
+* **@visulima/tui:** upgraded to 5.1.0-next.3
+
 ## @visulima/vis [8.0.0-next.14](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.13...@visulima/vis@8.0.0-next.14) (2026-12-13)
 
 ### Features
