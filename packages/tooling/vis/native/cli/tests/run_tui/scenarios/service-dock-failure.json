@@ -1,0 +1,148 @@
+{
+    "name": "service-dock-failure",
+    "description": "The service fails while it boots (it exits 1 before its port is up): the dock turns red with the service's last lines under `Service crashed:`, the dependent task never starts, `Tab` focuses the dock (`R retry` is offered), `R` boots it again and it comes up. Node only.",
+    "argv": [
+        "run",
+        "test",
+        "--services=ephemeral"
+    ],
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "installed": true,
+    "overlays": {
+        "app": {
+            "targets": {
+                "db": {
+                    "command": "node ../../tasks/run.mjs app db",
+                    "preset": "server",
+                    "options": {
+                        "service": {
+                            "port": 47311
+                        }
+                    }
+                },
+                "test": {
+                    "dependsOn": [
+                        "db"
+                    ]
+                }
+            }
+        }
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "plans": {
+        "app:db": [
+            {
+                "pid": true
+            },
+            {
+                "out": "db: booting"
+            },
+            {
+                "wait": "boot-db"
+            },
+            {
+                "err": "db: FATAL: could not bind 127.0.0.1:47311"
+            },
+            {
+                "fail_unless": "fix-db"
+            },
+            {
+                "listen": 47311
+            },
+            {
+                "out": "db: ready on :47311"
+            },
+            {
+                "wait": "stop-db"
+            }
+        ],
+        "app:test": [
+            {
+                "out": "app: tests start"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: tests done"
+            }
+        ],
+        "core:test": [
+            {
+                "out": "core: tests start"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: tests done"
+            }
+        ],
+        "docs:test": [
+            {
+                "out": "docs: tests start"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: tests done"
+            }
+        ],
+        "utils:test": [
+            {
+                "out": "utils: tests start"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: tests done"
+            }
+        ]
+    },
+    "track_files": true,
+    "steps": [
+        {
+            "name": "booting",
+            "wait": "Services \\(starting\\)",
+            "quiet": 0.5
+        },
+        {
+            "name": "failed",
+            "release": [
+                "boot-db"
+            ],
+            "wait": "Service crashed",
+            "quiet": 0.8
+        },
+        {
+            "name": "focus-dock",
+            "send": "<Tab>",
+            "wait": "R retry",
+            "quiet": 0.3
+        },
+        {
+            "name": "retry",
+            "release": [
+                "fix-db"
+            ],
+            "send": "R",
+            "wait": "running, port",
+            "quiet": 0.8
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

@@ -1,0 +1,702 @@
+{
+ "format": 1,
+ "scenario": "service-dock-failure",
+ "size": "120x40",
+ "argv": [
+  "vis",
+  "run",
+  "test",
+  "--services=ephemeral"
+ ],
+ "exit": {
+  "status": 1,
+  "signal": null
+ },
+ "alt_screen_entered": 1,
+ "terminal_queries": [
+  "OSC 10 ?",
+  "OSC 11 ?",
+  "OSC 12 ?",
+  "OSC 4;0 ?",
+  "OSC 4;1 ?",
+  "OSC 4;10 ?",
+  "OSC 4;11 ?",
+  "OSC 4;12 ?",
+  "OSC 4;13 ?",
+  "OSC 4;14 ?",
+  "OSC 4;15 ?",
+  "OSC 4;2 ?",
+  "OSC 4;3 ?",
+  "OSC 4;4 ?",
+  "OSC 4;5 ?",
+  "OSC 4;6 ?",
+  "OSC 4;7 ?",
+  "OSC 4;8 ?",
+  "OSC 4;9 ?"
+ ],
+ "title": "run-tui-fixture",
+ "title_writes": 1,
+ "palette": [
+  {
+   "fg": "white"
+  },
+  {
+   "attrs": [
+    "bold",
+    "inverse"
+   ]
+  },
+  {
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "brightblack",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "white",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "brightblack"
+  },
+  {
+   "fg": "cyan"
+  },
+  {
+   "fg": "cyan",
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "red"
+  },
+  {
+   "fg": "red",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "red",
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "green",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "green",
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e"
+  },
+  {
+   "bg": "1e1e1e"
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "white",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "step": 0,
+   "name": "booting",
+   "input": {
+    "wait": "Services \\(starting\\)"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "120x40",
+   "cursor": {
+    "row": 39,
+    "col": 119,
+    "hidden": true
+   },
+   "bytes": 288508,
+   "files": {
+    "cache_entries": 0
+   },
+   "rows": [
+    "┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐",
+    "│  VIS  Running target test for 4 projects and 1 task it depends on...                               Cache    Duration │",
+    "│                                                                                                                      │",
+    "│ >  ·   app:test                                                                                        …           … │",
+    "│    ⠷   core:test                                                                                       …         <D> │",
+    "│    ⠷   docs:test                                                                                       …         <D> │",
+    "│    ·   utils:test                                                                                      …           … │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│",
+    "│                                                                                                                      │",
+    "│    ⠷   core:test                                                                                       …         <D> │",
+    "│    ⠷   docs:test                                                                                       …         <D> │",
+    "│    ·   Waiting for task...                                                                                           │",
+    "│                                                                                                                      │",
+    "└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘",
+    "┌ Services (starting) ─────────────────────────────────────────────────────────────────────────────────────────────────┐",
+    "│   ⠷  app:db                       db: booting                                                                        │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "└ Tab to focus services ───────────────────────────────────────────────────────────────────────────────────────────────┘",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    " q QUIT  ? HELP  ↑↓   NAV  / FILTER  F STATUS  ⏎ OUTPUT                                                     ◷ 3 5 total"
+   ],
+   "styles": [
+    "0:120:0",
+    "0:1:0 2:5:1 101:5:2 110:8:2 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 3:5:3 9:8:1 105:1:2 117:1:2 119:1:0",
+    "0:1:0 3:5:4 105:1:2 119:1:0",
+    "0:1:0 3:5:4 105:1:2 119:1:0",
+    "0:1:0 3:5:3 105:1:2 117:1:2 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 1:118:5 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 3:5:4 105:1:2 119:1:0",
+    "0:1:0 3:5:4 105:1:2 119:1:0",
+    "0:1:0 3:5:3 9:19:2 119:1:0",
+    "0:1:0 119:1:0",
+    "0:120:0",
+    "0:1:6 22:98:6",
+    "0:1:6 4:1:6 35:12:7 119:1:6",
+    "0:1:6 119:1:6",
+    "0:1:6 119:1:6",
+    "0:1:6 119:1:6",
+    "0:1:6 119:1:6",
+    "0:1:6 119:1:6",
+    "0:1:6 119:1:6",
+    "0:1:6 119:1:6",
+    "0:1:6 119:1:6",
+    "0:1:6 119:1:6",
+    "0:1:6 119:1:6",
+    "0:1:6 119:1:6",
+    "0:1:6 119:1:6",
+    "0:1:6 119:1:6",
+    "0:1:6 119:1:6",
+    "0:1:6 24:96:6",
+    "0:120:5",
+    "1:1:4 3:4:2 9:1:4 11:4:2 17:2:4 22:3:2 27:1:4 29:6:2 37:1:4 39:6:2 47:1:4 49:6:2 108:3:6 112:7:2"
+   ]
+  },
+  {
+   "step": 1,
+   "name": "failed",
+   "input": {
+    "release": [
+     "boot-db"
+    ],
+    "wait": "Service crashed"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "120x40",
+   "cursor": {
+    "row": 39,
+    "col": 119,
+    "hidden": true
+   },
+   "bytes": 304531,
+   "files": {
+    "last-failures/app%3Adb.json": {
+     "rev": 0,
+     "command": "node \"/var/folders/rv/9kbl_ynn2cd00637wnt5mmf80000gp/T/vis-services-AkkSVR/bootstrap.mjs\" \"/var/folders/rv/9kbl_ynn2cd00637wnt5mmf80000gp/T/vis-services-AkkSVR/app_db.json\"",
+     "cwd": "packages/app",
+     "status": "failure",
+     "taskId": "app:db",
+     "exitCode": null,
+     "terminalOutput": "[[VIS_BOOT]]{\"event\":\"started\",\"pid\":73039,\"id\":\"app:db\"}\ndb: booting\n[[VIS_BOOT]]{\"code\":1,\"event\":\"failed\",\"reason\":\"exited-before-ready\",\"signal\":null,\"id\":\"app:db\"}\ndb: FATAL: could not bind 127.0.0.1:47311\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "3": "│ >  —   app:test                                                                                       —          <D> │",
+    "6": "│    ⠷   utils:test                                                                                      …         <D> │",
+    "18": "│    ⠷   utils:test                                                                                      …         <D> │",
+    "21": "┌ Services (crashed) ──────────────────────────────────────────────────────────────────────────────────────────────────┐",
+    "22": "│  ✖ Service crashed: app:db                                                                                           │",
+    "23": "│     db: booting                                                                                                      │",
+    "24": "│     db: FATAL: could not bind 127.0.0.1:47311                                                                        │",
+    "25": "│   ✖  app:db                       exited-before-ready                                                                │",
+    "39": " q QUIT  ? HELP  ↑↓   NAV  / FILTER  F STATUS  ⏎ OUTPUT                                                 ✗ 1 ◷ 2 5 total"
+   },
+   "styles_changed": {
+    "3": "0:1:0 3:5:3 9:8:1 104:1:2 119:1:0",
+    "6": "0:1:0 3:5:4 105:1:2 119:1:0",
+    "18": "0:1:0 3:5:4 105:1:2 119:1:0",
+    "21": "0:1:8 21:99:8",
+    "22": "0:1:8 3:25:9 119:1:8",
+    "23": "0:1:8 3:14:10 119:1:8",
+    "24": "0:1:8 3:44:10 119:1:8",
+    "25": "0:1:8 4:1:9 35:20:8 119:1:8",
+    "26": "0:1:8 119:1:8",
+    "27": "0:1:8 119:1:8",
+    "28": "0:1:8 119:1:8",
+    "29": "0:1:8 119:1:8",
+    "30": "0:1:8 119:1:8",
+    "31": "0:1:8 119:1:8",
+    "32": "0:1:8 119:1:8",
+    "33": "0:1:8 119:1:8",
+    "34": "0:1:8 119:1:8",
+    "35": "0:1:8 119:1:8",
+    "36": "0:1:8 119:1:8",
+    "37": "0:1:8 24:96:8",
+    "39": "1:1:4 3:4:2 9:1:4 11:4:2 17:2:4 22:3:2 27:1:4 29:6:2 37:1:4 39:6:2 47:1:4 49:6:2 104:3:9 108:3:6 112:7:2"
+   }
+  },
+  {
+   "step": 2,
+   "name": "focus-dock",
+   "input": {
+    "send": "<Tab>",
+    "wait": "R retry"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "120x40",
+   "cursor": {
+    "row": 39,
+    "col": 119,
+    "hidden": true
+   },
+   "bytes": 351444,
+   "files": {
+    "last-failures/app%3Adb.json": {
+     "rev": 0,
+     "command": "node \"/var/folders/rv/9kbl_ynn2cd00637wnt5mmf80000gp/T/vis-services-AkkSVR/bootstrap.mjs\" \"/var/folders/rv/9kbl_ynn2cd00637wnt5mmf80000gp/T/vis-services-AkkSVR/app_db.json\"",
+     "cwd": "packages/app",
+     "status": "failure",
+     "taskId": "app:db",
+     "exitCode": null,
+     "terminalOutput": "[[VIS_BOOT]]{\"event\":\"started\",\"pid\":73039,\"id\":\"app:db\"}\ndb: booting\n[[VIS_BOOT]]{\"code\":1,\"event\":\"failed\",\"reason\":\"exited-before-ready\",\"signal\":null,\"id\":\"app:db\"}\ndb: FATAL: could not bind 127.0.0.1:47311\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "3": "│    —   app:test                                                                                       —          <D> │",
+    "21": "┏ Services (crashed) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓",
+    "22": "┃  ✖ Service crashed: app:db                                                                                           ┃",
+    "23": "┃     db: booting                                                                                                      ┃",
+    "24": "┃     db: FATAL: could not bind 127.0.0.1:47311                                                                        ┃",
+    "25": "┃ > ✖  app:db                       exited-before-ready                                                                ┃",
+    "26": "┃                                                                                                                      ┃",
+    "27": "┃                                                                                                                      ┃",
+    "28": "┃                                                                                                                      ┃",
+    "29": "┃                                                                                                                      ┃",
+    "30": "┃                                                                                                                      ┃",
+    "31": "┃                                                                                                                      ┃",
+    "32": "┃                                                                                                                      ┃",
+    "33": "┃                                                                                                                      ┃",
+    "34": "┃                                                                                                                      ┃",
+    "35": "┃                                                                                                                      ┃",
+    "36": "┃                                                                                                                      ┃",
+    "37": "┗ ↑↓ select  Enter logs  R retry  Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛"
+   },
+   "styles_changed": {
+    "0": "0:120:5",
+    "1": "0:1:5 2:5:1 101:5:2 110:8:2 119:1:5",
+    "2": "0:1:5 119:1:5",
+    "3": "0:1:5 3:5:3 104:1:2 119:1:5",
+    "4": "0:1:5 3:5:4 105:1:2 119:1:5",
+    "5": "0:1:5 3:5:4 105:1:2 119:1:5",
+    "6": "0:1:5 3:5:4 105:1:2 119:1:5",
+    "7": "0:1:5 119:1:5",
+    "8": "0:1:5 119:1:5",
+    "9": "0:1:5 119:1:5",
+    "10": "0:1:5 119:1:5",
+    "11": "0:1:5 119:1:5",
+    "12": "0:1:5 119:1:5",
+    "13": "0:1:5 119:1:5",
+    "14": "0:120:5",
+    "15": "0:1:5 119:1:5",
+    "16": "0:1:5 3:5:4 105:1:2 119:1:5",
+    "17": "0:1:5 3:5:4 105:1:2 119:1:5",
+    "18": "0:1:5 3:5:4 105:1:2 119:1:5",
+    "19": "0:1:5 119:1:5",
+    "20": "0:120:5",
+    "25": "0:1:8 4:1:9 7:6:1 35:20:8 119:1:8",
+    "37": "0:1:8 43:77:8"
+   }
+  },
+  {
+   "step": 3,
+   "name": "retry",
+   "input": {
+    "send": "R",
+    "release": [
+     "fix-db"
+    ],
+    "wait": "running, port"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "120x40",
+   "cursor": {
+    "row": 39,
+    "col": 119,
+    "hidden": true
+   },
+   "bytes": 370146,
+   "files": {
+    "last-failures/app%3Adb.json": {
+     "rev": 0,
+     "command": "node \"/var/folders/rv/9kbl_ynn2cd00637wnt5mmf80000gp/T/vis-services-AkkSVR/bootstrap.mjs\" \"/var/folders/rv/9kbl_ynn2cd00637wnt5mmf80000gp/T/vis-services-AkkSVR/app_db.json\"",
+     "cwd": "packages/app",
+     "status": "failure",
+     "taskId": "app:db",
+     "exitCode": null,
+     "terminalOutput": "[[VIS_BOOT]]{\"event\":\"started\",\"pid\":73039,\"id\":\"app:db\"}\ndb: booting\n[[VIS_BOOT]]{\"code\":1,\"event\":\"failed\",\"reason\":\"exited-before-ready\",\"signal\":null,\"id\":\"app:db\"}\ndb: FATAL: could not bind 127.0.0.1:47311\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "21": "┏ Services ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓",
+    "22": "┃ > ●  app:db                       running, port 47311                                                                ┃",
+    "23": "┃                                                                                                                      ┃",
+    "24": "┃                                                                                                                      ┃",
+    "25": "┃                                                                                                                      ┃",
+    "37": "┗ ↑↓ select  Enter logs  Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛"
+   },
+   "styles_changed": {
+    "21": "0:1:5 11:109:5",
+    "22": "0:1:5 4:1:11 7:6:1 35:20:12 119:1:5",
+    "23": "0:1:5 119:1:5",
+    "24": "0:1:5 119:1:5",
+    "25": "0:1:5 119:1:5",
+    "26": "0:1:5 119:1:5",
+    "27": "0:1:5 119:1:5",
+    "28": "0:1:5 119:1:5",
+    "29": "0:1:5 119:1:5",
+    "30": "0:1:5 119:1:5",
+    "31": "0:1:5 119:1:5",
+    "32": "0:1:5 119:1:5",
+    "33": "0:1:5 119:1:5",
+    "34": "0:1:5 119:1:5",
+    "35": "0:1:5 119:1:5",
+    "36": "0:1:5 119:1:5",
+    "37": "0:1:5 34:86:5"
+   }
+  },
+  {
+   "step": 4,
+   "name": "quit-dialog",
+   "input": {
+    "send": "q",
+    "wait": "Exiting in"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "120x40",
+   "cursor": {
+    "row": 39,
+    "col": 119,
+    "hidden": true
+   },
+   "bytes": 366634,
+   "files": {
+    "last-failures/app%3Adb.json": {
+     "rev": 0,
+     "command": "node \"/var/folders/rv/9kbl_ynn2cd00637wnt5mmf80000gp/T/vis-services-AkkSVR/bootstrap.mjs\" \"/var/folders/rv/9kbl_ynn2cd00637wnt5mmf80000gp/T/vis-services-AkkSVR/app_db.json\"",
+     "cwd": "packages/app",
+     "status": "failure",
+     "taskId": "app:db",
+     "exitCode": null,
+     "terminalOutput": "[[VIS_BOOT]]{\"event\":\"started\",\"pid\":73039,\"id\":\"app:db\"}\ndb: booting\n[[VIS_BOOT]]{\"code\":1,\"event\":\"failed\",\"reason\":\"exited-before-ready\",\"signal\":null,\"id\":\"app:db\"}\ndb: FATAL: could not bind 127.0.0.1:47311\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "16": "│    ⠷   core:test                 ╭────────────────────────────────────────────────╮                    …         <D> │",
+    "17": "│    ⠷   docs:test                 │                                                │                    …         <D> │",
+    "18": "│    ⠷   utils:test                │  Exiting in 2…                                 │                    …         <D> │",
+    "19": "│                                  │                                                │                                  │",
+    "20": "└──────────────────────────────────│  Stay to explore the results interactively.    │──────────────────────────────────┘",
+    "21": "┏ Services ━━━━━━━━━━━━━━━━━━━━━━━━│                                                │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓",
+    "22": "┃ > ●  app:db                      │        Press q to exit, any key to stay        │                                  ┃",
+    "23": "┃                                  │                                                │                                  ┃",
+    "24": "┃                                  ╰────────────────────────────────────────────────╯                                  ┃"
+   },
+   "styles_changed": {
+    "16": "0:1:5 3:5:4 35:50:13 105:1:2 119:1:5",
+    "17": "0:1:5 3:5:4 35:1:13 36:48:14 84:1:13 105:1:2 119:1:5",
+    "18": "0:1:5 3:5:4 35:1:13 36:2:14 38:13:15 51:33:14 84:1:13 105:1:2 119:1:5",
+    "19": "0:1:5 35:1:13 36:48:14 84:1:13 119:1:5",
+    "20": "0:35:5 35:1:13 36:2:14 38:42:16 80:4:14 84:1:13 85:35:5",
+    "21": "0:1:5 11:24:5 35:1:13 36:48:14 84:1:13 85:35:5",
+    "22": "0:1:5 4:1:11 7:6:1 35:1:13 36:8:14 44:6:16 50:1:17 51:10:18 61:7:17 68:8:18 76:8:14 84:1:13 119:1:5",
+    "23": "0:1:5 35:1:13 36:48:14 84:1:13 119:1:5",
+    "24": "0:1:5 35:50:13 119:1:5"
+   }
+  },
+  {
+   "step": 5,
+   "name": "confirm-quit",
+   "input": {
+    "send": "q",
+    "wait_exit": true
+   },
+   "reached": true,
+   "alive": false,
+   "screen": "main",
+   "size": "120x40",
+   "cursor": {
+    "row": 23,
+    "col": 0,
+    "hidden": false
+   },
+   "bytes": 8888,
+   "scrollback": [],
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 4,
+      "skipped": 1,
+      "succeeded": 0,
+      "total": 5
+     },
+     "tasks": [
+      {
+       "taskId": "app:db",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 1,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "app:test",
+       "cacheStatus": "SKIPPED",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 143,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 143,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 143,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      0,
+      32
+     ]
+    },
+    "last-failures/app%3Adb.json": {
+     "rev": 0,
+     "command": "node \"/var/folders/rv/9kbl_ynn2cd00637wnt5mmf80000gp/T/vis-services-AkkSVR/bootstrap.mjs\" \"/var/folders/rv/9kbl_ynn2cd00637wnt5mmf80000gp/T/vis-services-AkkSVR/app_db.json\"",
+     "cwd": "packages/app",
+     "status": "failure",
+     "taskId": "app:db",
+     "exitCode": null,
+     "terminalOutput": "[[VIS_BOOT]]{\"event\":\"started\",\"pid\":73039,\"id\":\"app:db\"}\ndb: booting\n[[VIS_BOOT]]{\"code\":1,\"event\":\"failed\",\"reason\":\"exited-before-ready\",\"signal\":null,\"id\":\"app:db\"}\ndb: FATAL: could not bind 127.0.0.1:47311\n"
+    },
+    "last-failures/core%3Atest.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs core test",
+     "cwd": "packages/core",
+     "status": "failure",
+     "taskId": "core:test",
+     "exitCode": null,
+     "terminalOutput": "core: tests start\n"
+    },
+    "last-failures/docs%3Atest.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs test",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:test",
+     "exitCode": null,
+     "terminalOutput": "docs: tests start\n"
+    },
+    "last-failures/utils%3Atest.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs utils test",
+     "cwd": "packages/utils",
+     "status": "failure",
+     "taskId": "utils:test",
+     "exitCode": null,
+     "terminalOutput": "utils: tests start\n"
+    },
+    "cache_entries": 0
+   },
+   "rows": [
+    "",
+    "   ✖  vis run app:db",
+    "   —  vis run app:test   [skipped]",
+    "   ?  vis run core:test   [skipped]",
+    "   ?  vis run docs:test   [skipped]",
+    "   ?  vis run utils:test   [skipped]",
+    "",
+    " VIS  •  Ran target test for 4 projects and 1 task it depends on",
+    "",
+    "   1 task failed:",
+    "      ✖  app:db",
+    "       Took        <D>",
+    "",
+    "  —  vis run app:test",
+    "",
+    "     Skipped: upstream dependency failed (app:db)",
+    "",
+    "  ✖  vis run app:db",
+    "",
+    "     [[VIS_BOOT]]{\"event\":\"started\",\"pid\":73039,\"id\":\"app:db\"}",
+    "     db: booting",
+    "     [[VIS_BOOT]]{\"code\":1,\"event\":\"failed\",\"reason\":\"exited-before-ready\",\"signal\":null,\"id\":\"app:db\"}",
+    "     db: FATAL: could not bind 127.0.0.1:47311",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    ""
+   ],
+   "styles": [
+    "",
+    "3:1:8",
+    "3:1:5 22:12:2",
+    "3:1:5 23:12:2",
+    "3:1:5 23:12:2",
+    "3:1:5 24:12:2",
+    "",
+    "0:5:1 6:1:9",
+    "",
+    "3:1:8",
+    "6:1:8",
+    "3:19:2",
+    "",
+    "0:21:3",
+    "",
+    "",
+    "",
+    "0:19:9",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    ""
+   ]
+  }
+ ],
+ "survivors": [],
+ "envelope": {
+  "enter_alt_screen_at": 20,
+  "head": "\u001b]0;run-tui-fixture\u0007\u001b[?1049h\u001b[1;1H\u001b[?25l\u001b]10;?\u0007\u001b]11;?\u0007\u001b]12;?\u0007\u001b]4;0;?\u0007\u001b]4;1;?\u0007\u001b]4;2;?\u0007\u001b]4;3;?\u0007\u001b]4;4;?\u0007\u001b]4;5;?\u0007\u001b]4;6;?\u0007\u001b]4;7;?\u0007\u001b]4;8;?\u0007\u001b]4;9;?\u0007\u001b]4;10;?\u0007\u001b]4;11;?\u0007\u001b]4;12;?\u0007\u001b]4;13;?\u0007\u001b]4;14;?\u0007\u001b]4;15;?\u0007\u001b[?2026h",
+  "leave_alt_screen_at_from_end": 876,
+  "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
+  "after_leave_sha256": "797dad19aa8d5aab",
+  "total_bytes": 1690151
+ }
+}

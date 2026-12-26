@@ -1,0 +1,1026 @@
+{
+ "format": 1,
+ "scenario": "service-dock",
+ "size": "80x24",
+ "argv": [
+  "vis",
+  "run",
+  "test",
+  "--services=ephemeral"
+ ],
+ "exit": {
+  "status": 0,
+  "signal": null
+ },
+ "alt_screen_entered": 1,
+ "terminal_queries": [
+  "OSC 10 ?",
+  "OSC 11 ?",
+  "OSC 12 ?",
+  "OSC 4;0 ?",
+  "OSC 4;1 ?",
+  "OSC 4;10 ?",
+  "OSC 4;11 ?",
+  "OSC 4;12 ?",
+  "OSC 4;13 ?",
+  "OSC 4;14 ?",
+  "OSC 4;15 ?",
+  "OSC 4;2 ?",
+  "OSC 4;3 ?",
+  "OSC 4;4 ?",
+  "OSC 4;5 ?",
+  "OSC 4;6 ?",
+  "OSC 4;7 ?",
+  "OSC 4;8 ?",
+  "OSC 4;9 ?"
+ ],
+ "title": "run-tui-fixture",
+ "title_writes": 1,
+ "palette": [
+  {
+   "fg": "white"
+  },
+  {
+   "attrs": [
+    "bold",
+    "inverse"
+   ]
+  },
+  {
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "brightblack",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "white",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "brightblack"
+  },
+  {
+   "fg": "cyan"
+  },
+  {
+   "fg": "cyan",
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "green",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "green"
+  },
+  {
+   "fg": "green",
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e"
+  },
+  {
+   "bg": "1e1e1e"
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "white",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "step": 0,
+   "name": "booting",
+   "input": {
+    "wait": "Services \\(starting\\)"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 145025,
+   "files": {
+    "cache_entries": 0
+   },
+   "rows": [
+    "┌──────────────────────────────────────────────────────────────────────────────┐",
+    "│  VIS Running target test for 4 projects and 1 task it       Cache   Duration │",
+    "│     depends on...                                                            │",
+    "│                                                                              │",
+    "│ >  ·   app:test                                                …           … │",
+    "│    ⠷   core:test                                               …         <D> │",
+    "│    ⠷   docs:test                                               …         <D> │",
+    "│    ·   utils:test                                              …           … │",
+    "│                                                                              │",
+    "│──────────────────────────────────────────────────────────────────────────────│",
+    "│                                                                              │",
+    "│    ⠷   core:test                                               …         <D> │",
+    "│    ⠷   docs:test                                               …         <D> │",
+    "│    ·   Waiting for task...                                                   │",
+    "│                                                                              │",
+    "└──────────────────────────────────────────────────────────────────────────────┘",
+    "┌ Services (starting) ─────────────────────────────────────────────────────────┐",
+    "│   ⠷  app:db                       db: booting                                │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "└ Tab to focus services ───────────────────────────────────────────────────────┘",
+    "────────────────────────────────────────────────────────────────────────────────",
+    " q QUIT  ? HELP  ↑↓   NAV  / FILTER  F STATUS  ⏎ OUTPUT             ◷ 3 5 total"
+   ],
+   "styles": [
+    "0:80:0",
+    "0:1:0 2:4:1 62:5:2 70:8:2 79:1:0",
+    "0:1:0 79:1:0",
+    "0:1:0 79:1:0",
+    "0:1:0 3:5:3 9:8:1 65:1:2 77:1:2 79:1:0",
+    "0:1:0 3:5:4 65:1:2 79:1:0",
+    "0:1:0 3:5:4 65:1:2 79:1:0",
+    "0:1:0 3:5:3 65:1:2 77:1:2 79:1:0",
+    "0:1:0 79:1:0",
+    "0:1:0 1:78:5 79:1:0",
+    "0:1:0 79:1:0",
+    "0:1:0 3:5:4 65:1:2 79:1:0",
+    "0:1:0 3:5:4 65:1:2 79:1:0",
+    "0:1:0 3:5:3 9:19:2 79:1:0",
+    "0:1:0 79:1:0",
+    "0:80:0",
+    "0:1:6 22:58:6",
+    "0:1:6 4:1:6 35:12:7 79:1:6",
+    "0:1:6 79:1:6",
+    "0:1:6 79:1:6",
+    "0:1:6 79:1:6",
+    "0:1:6 24:56:6",
+    "0:80:5",
+    "1:1:4 3:4:2 9:1:4 11:4:2 17:2:4 22:3:2 27:1:4 29:6:2 37:1:4 39:6:2 47:1:4 49:6:2 68:3:6 72:7:2"
+   ]
+  },
+  {
+   "step": 1,
+   "name": "ready",
+   "input": {
+    "release": [
+     "boot-db"
+    ],
+    "wait": "1 / 1 running"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 181863,
+   "files": {
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "4": "│ >  ⠷   app:test                                                …         <D> │",
+    "9": "│                                                                              │",
+    "11": "│                                                                              │",
+    "12": "│──────────────────────────────────────────────────────────────────────────────│",
+    "13": "│                                                                              │",
+    "14": "│ >  ⠷   app:test                                                …         <D> │",
+    "15": "│    ⠷   core:test                                               …         <D> │",
+    "16": "│    ⠷   docs:test                                               …         <D> │",
+    "17": "│                                                                              │",
+    "18": "└──────────────────────────────────────────────────────────────────────────────┘",
+    "19": "┌──────────────────────────────────────────────────────────────────────────────┐",
+    "20": "│ ● Services   1 / 1 running  app:db  [Tab ↓]                                  │",
+    "21": "└──────────────────────────────────────────────────────────────────────────────┘",
+    "23": " q QUIT  ? HELP  ↑↓   NAV  / FILTER  F STATUS  ⏎ OUTPUT         ✓ 1 ◷ 3 5 total"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:4 9:8:1 65:1:2 79:1:0",
+    "9": "0:1:0 79:1:0",
+    "11": "0:1:0 79:1:0",
+    "12": "0:1:0 1:78:5 79:1:0",
+    "13": "0:1:0 79:1:0",
+    "14": "0:1:0 3:5:4 9:8:1 65:1:2 79:1:0",
+    "15": "0:1:0 3:5:4 65:1:2 79:1:0",
+    "16": "0:1:0 3:5:4 65:1:2 79:1:0",
+    "17": "0:1:0 79:1:0",
+    "18": "0:80:0",
+    "19": "0:80:5",
+    "20": "0:1:5 2:10:8 28:17:2 79:1:5",
+    "21": "0:80:5",
+    "23": "1:1:4 3:4:2 9:1:4 11:4:2 17:2:4 22:3:2 27:1:4 29:6:2 37:1:4 39:6:2 47:1:4 49:6:2 64:3:8 68:3:6 72:7:2"
+   }
+  },
+  {
+   "step": 2,
+   "name": "tests-done",
+   "input": {
+    "release": [
+     "app",
+     "core",
+     "docs",
+     "utils"
+    ],
+    "wait": "Completed"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 16172,
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 0,
+      "skipped": 0,
+      "succeeded": 5,
+      "total": 5
+     },
+     "tasks": [
+      {
+       "taskId": "app:db",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "app:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "1": "│  VIS Completed target test for 4 projects and 1 task it       Cache Duration │",
+    "2": "│     depends on (<D>       )                                                  │",
+    "4": "│ >  ✓   app:test                                               —          <D> │",
+    "5": "│    ✓   core:test                                              —          <D> │",
+    "6": "│    ✓   docs:test                                              —          <D> │",
+    "7": "│    ✓   utils:test                                             —          <D> │",
+    "12": "│                                                                              │",
+    "14": "│                                                                              │",
+    "15": "│                                                                              │",
+    "16": "│                                                                              │",
+    "23": " q QUIT  r RERUN  ? HELP  ↑↓   NAV  F FILTER  ⏎ OUTPUT              ✓ 5 5 total"
+   },
+   "styles_changed": {
+    "0": "0:80:9",
+    "1": "0:1:9 2:4:1 64:5:2 70:8:2 79:1:9",
+    "2": "0:1:9 79:1:9",
+    "3": "0:1:9 79:1:9",
+    "4": "0:1:9 3:5:8 9:8:1 64:1:2 79:1:9",
+    "5": "0:1:9 3:5:8 64:1:2 79:1:9",
+    "6": "0:1:9 3:5:8 64:1:2 79:1:9",
+    "7": "0:1:9 3:5:8 64:1:2 79:1:9",
+    "8": "0:1:9 79:1:9",
+    "9": "0:1:9 79:1:9",
+    "10": "0:1:9 79:1:9",
+    "11": "0:1:9 79:1:9",
+    "12": "0:1:9 79:1:9",
+    "13": "0:1:9 79:1:9",
+    "14": "0:1:9 79:1:9",
+    "15": "0:1:9 79:1:9",
+    "16": "0:1:9 79:1:9",
+    "17": "0:1:9 79:1:9",
+    "18": "0:80:9",
+    "23": "1:1:4 3:4:2 9:1:4 11:5:2 18:1:4 20:4:2 26:2:4 31:3:2 36:1:4 38:6:2 46:1:4 48:6:2 68:3:8 72:7:2"
+   }
+  },
+  {
+   "step": 3,
+   "name": "focus-dock",
+   "input": {
+    "send": "<Tab>",
+    "wait": "Enter logs"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 3902,
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 0,
+      "skipped": 0,
+      "succeeded": 5,
+      "total": 5
+     },
+     "tasks": [
+      {
+       "taskId": "app:db",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "app:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "4": "│    ✓   app:test                                               —          <D> │",
+    "11": "└──────────────────────────────────────────────────────────────────────────────┘",
+    "12": "┏ Services ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓",
+    "13": "┃ > ●  app:db                       running, port 47311                        ┃",
+    "14": "┃                                                                              ┃",
+    "15": "┃                                                                              ┃",
+    "16": "┃                                                                              ┃",
+    "17": "┃                                                                              ┃",
+    "18": "┃                                                                              ┃",
+    "19": "┃                                                                              ┃",
+    "20": "┃                                                                              ┃",
+    "21": "┗ ↑↓ select  Enter logs  Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛"
+   },
+   "styles_changed": {
+    "4": "0:1:9 3:5:8 64:1:2 79:1:9",
+    "11": "0:80:9",
+    "12": "0:1:5 11:69:5",
+    "13": "0:1:5 4:1:8 7:6:1 35:20:10 79:1:5",
+    "14": "0:1:5 79:1:5",
+    "15": "0:1:5 79:1:5",
+    "16": "0:1:5 79:1:5",
+    "17": "0:1:5 79:1:5",
+    "18": "0:1:5 79:1:5",
+    "19": "0:1:5 79:1:5",
+    "20": "0:1:5 79:1:5",
+    "21": "0:1:5 34:46:5"
+   }
+  },
+  {
+   "step": 4,
+   "name": "service-log",
+   "input": {
+    "send": "<Enter>",
+    "wait": "db: ready on"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 4215,
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 0,
+      "skipped": 0,
+      "succeeded": 5,
+      "total": 5
+     },
+     "tasks": [
+      {
+       "taskId": "app:db",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "app:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "1": "│  VIS Completed target test for 4 projects and 1 task it depends on (<D> 363  │",
+    "2": "│     ms)                                                                      │",
+    "4": "│    ✓   app:test                                                              │",
+    "5": "│    ✓   core:test                                                             │",
+    "6": "│    ✓   docs:test                                                             │",
+    "7": "│    ✓   utils:test                                                            │",
+    "9": "└──────────────────────────────────────────────────────────────────────────────┘",
+    "10": "┏ • app:db ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓",
+    "11": "┃                                                                              ┃",
+    "12": "┃  db: booting                                                                 ┃",
+    "13": "┃  db: ready on :47311                                                         ┃",
+    "18": "┗ ⏎ FULLSCREEN  f FOLLOW ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛",
+    "19": "┌──────────────────────────────────────────────────────────────────────────────┐",
+    "20": "│ ● Services   1 / 1 running  app:db  [Tab ↓]                                  │",
+    "21": "└──────────────────────────────────────────────────────────────────────────────┘",
+    "23": " q QUIT  r RERUN  ? HELP  ↑↓   NAV  F FILTER  ⏎ FULLSCREEN          ✓ 5 5 total"
+   },
+   "styles_changed": {
+    "1": "0:1:9 2:4:1 79:1:9",
+    "4": "0:1:9 3:5:8 79:1:9",
+    "5": "0:1:9 3:5:8 79:1:9",
+    "6": "0:1:9 3:5:8 79:1:9",
+    "7": "0:1:9 3:5:8 79:1:9",
+    "9": "0:80:9",
+    "10": "0:1:0 11:69:0",
+    "11": "0:1:0 79:1:0",
+    "12": "0:1:0 79:1:0",
+    "13": "0:1:0 79:1:0",
+    "14": "0:1:0 79:1:0",
+    "15": "0:1:0 79:1:0",
+    "16": "0:1:0 79:1:0",
+    "17": "0:1:0 79:1:0",
+    "18": "0:1:0 25:55:0",
+    "19": "0:80:5",
+    "20": "0:1:5 2:10:8 28:17:2 79:1:5",
+    "21": "0:80:5",
+    "23": "1:1:4 3:4:2 9:1:4 11:5:2 18:1:4 20:4:2 26:2:4 31:3:2 36:1:4 38:6:2 46:1:4 48:10:2 68:3:8 72:7:2"
+   }
+  },
+  {
+   "step": 5,
+   "name": "back-to-dock",
+   "input": {
+    "send": "<Esc>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 4057,
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 0,
+      "skipped": 0,
+      "succeeded": 5,
+      "total": 5
+     },
+     "tasks": [
+      {
+       "taskId": "app:db",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "app:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "1": "│  VIS Completed target test for 4 projects and 1 task it       Cache Duration │",
+    "2": "│     depends on (<D>       )                                                  │",
+    "4": "│    ✓   app:test                                               —          <D> │",
+    "5": "│    ✓   core:test                                              —          <D> │",
+    "6": "│    ✓   docs:test                                              —          <D> │",
+    "7": "│    ✓   utils:test                                             —          <D> │",
+    "9": "│                                                                              │",
+    "10": "│                                                                              │",
+    "11": "└──────────────────────────────────────────────────────────────────────────────┘",
+    "12": "┏ Services ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓",
+    "13": "┃ > ●  app:db                       running, port 47311                        ┃",
+    "18": "┃                                                                              ┃",
+    "19": "┃                                                                              ┃",
+    "20": "┃                                                                              ┃",
+    "21": "┗ ↑↓ select  Enter logs  Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛",
+    "23": " q QUIT  r RERUN  ? HELP  ↑↓   NAV  F FILTER  ⏎ OUTPUT              ✓ 5 5 total"
+   },
+   "styles_changed": {
+    "1": "0:1:9 2:4:1 64:5:2 70:8:2 79:1:9",
+    "4": "0:1:9 3:5:8 64:1:2 79:1:9",
+    "5": "0:1:9 3:5:8 64:1:2 79:1:9",
+    "6": "0:1:9 3:5:8 64:1:2 79:1:9",
+    "7": "0:1:9 3:5:8 64:1:2 79:1:9",
+    "9": "0:1:9 79:1:9",
+    "10": "0:1:9 79:1:9",
+    "11": "0:80:9",
+    "12": "0:1:5 11:69:5",
+    "13": "0:1:5 4:1:8 7:6:1 35:20:10 79:1:5",
+    "14": "0:1:5 79:1:5",
+    "15": "0:1:5 79:1:5",
+    "16": "0:1:5 79:1:5",
+    "17": "0:1:5 79:1:5",
+    "18": "0:1:5 79:1:5",
+    "19": "0:1:5 79:1:5",
+    "20": "0:1:5 79:1:5",
+    "21": "0:1:5 34:46:5",
+    "23": "1:1:4 3:4:2 9:1:4 11:5:2 18:1:4 20:4:2 26:2:4 31:3:2 36:1:4 38:6:2 46:1:4 48:6:2 68:3:8 72:7:2"
+   }
+  },
+  {
+   "step": 6,
+   "name": "back-to-list",
+   "input": {
+    "send": "<Esc>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 3892,
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 0,
+      "skipped": 0,
+      "succeeded": 5,
+      "total": 5
+     },
+     "tasks": [
+      {
+       "taskId": "app:db",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "app:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "4": "│ >  ✓   app:test                                               —          <D> │",
+    "11": "│                                                                              │",
+    "12": "│                                                                              │",
+    "13": "│                                                                              │",
+    "14": "│                                                                              │",
+    "15": "│                                                                              │",
+    "16": "│                                                                              │",
+    "17": "│                                                                              │",
+    "18": "└──────────────────────────────────────────────────────────────────────────────┘",
+    "19": "┌──────────────────────────────────────────────────────────────────────────────┐",
+    "20": "│ ● Services   1 / 1 running  app:db  [Tab ↓]                                  │",
+    "21": "└──────────────────────────────────────────────────────────────────────────────┘"
+   },
+   "styles_changed": {
+    "4": "0:1:9 3:5:8 9:8:1 64:1:2 79:1:9",
+    "11": "0:1:9 79:1:9",
+    "12": "0:1:9 79:1:9",
+    "13": "0:1:9 79:1:9",
+    "14": "0:1:9 79:1:9",
+    "15": "0:1:9 79:1:9",
+    "16": "0:1:9 79:1:9",
+    "17": "0:1:9 79:1:9",
+    "18": "0:80:9",
+    "19": "0:80:5",
+    "20": "0:1:5 2:10:8 28:17:2 79:1:5",
+    "21": "0:80:5"
+   }
+  },
+  {
+   "step": 7,
+   "name": "quit-dialog",
+   "input": {
+    "send": "q",
+    "wait": "Exiting in"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 4532,
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 0,
+      "skipped": 0,
+      "succeeded": 5,
+      "total": 5
+     },
+     "tasks": [
+      {
+       "taskId": "app:db",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "app:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "8": "│              ╭────────────────────────────────────────────────╮              │",
+    "9": "│              │                                                │              │",
+    "10": "│              │  Exiting in 3…                                 │              │",
+    "11": "│              │                                                │              │",
+    "12": "│              │  Stay to explore the results interactively.    │              │",
+    "13": "│              │                                                │              │",
+    "14": "│              │        Press q to exit, any key to stay        │              │",
+    "15": "│              │                                                │              │",
+    "16": "│              ╰────────────────────────────────────────────────╯              │"
+   },
+   "styles_changed": {
+    "8": "0:1:9 15:50:11 79:1:9",
+    "9": "0:1:9 15:1:11 16:48:12 64:1:11 79:1:9",
+    "10": "0:1:9 15:1:11 16:2:12 18:13:13 31:33:12 64:1:11 79:1:9",
+    "11": "0:1:9 15:1:11 16:48:12 64:1:11 79:1:9",
+    "12": "0:1:9 15:1:11 16:2:12 18:42:14 60:4:12 64:1:11 79:1:9",
+    "13": "0:1:9 15:1:11 16:48:12 64:1:11 79:1:9",
+    "14": "0:1:9 15:1:11 16:8:12 24:6:14 30:1:15 31:10:16 41:7:15 48:8:16 56:8:12 64:1:11 79:1:9",
+    "15": "0:1:9 15:1:11 16:48:12 64:1:11 79:1:9",
+    "16": "0:1:9 15:50:11 79:1:9"
+   }
+  },
+  {
+   "step": 8,
+   "name": "confirm-quit",
+   "input": {
+    "send": "q",
+    "wait_exit": true
+   },
+   "reached": true,
+   "alive": false,
+   "screen": "main",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 0,
+    "hidden": false
+   },
+   "bytes": 1210,
+   "scrollback": [
+    "",
+    "   ✓  vis run app:db",
+    "   ✓  vis run app:test",
+    "   ✓  vis run core:test",
+    "   ✓  vis run docs:test",
+    "   ✓  vis run utils:test",
+    "",
+    " VIS  •  Successfully ran target test for 4 projects and 1 task it depends on",
+    "",
+    "   ✓  5 tasks completed  ·  Took        <D>",
+    "",
+    "  ✓  vis run app:db",
+    "",
+    "     [[VIS_BOOT]]{\"event\":\"started\",\"pid\":76073,\"id\":\"app:db\"}"
+   ],
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 0,
+      "skipped": 0,
+      "succeeded": 5,
+      "total": 5
+     },
+     "tasks": [
+      {
+       "taskId": "app:db",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "app:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:test",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "cache_entries": 0
+   },
+   "rows": [
+    "     db: booting",
+    "     db: ready on :47311",
+    "     [[VIS_BOOT]]{\"event\":\"ready\",\"host\":\"127.0.0.1\",\"port\":47311,\"id\":\"app:db\"}",
+    "",
+    "  ✓  vis run app:test",
+    "",
+    "     app: tests start",
+    "     app: tests done",
+    "",
+    "  ✓  vis run core:test",
+    "",
+    "     core: tests start",
+    "     core: tests done",
+    "",
+    "  ✓  vis run docs:test",
+    "",
+    "     docs: tests start",
+    "     docs: tests done",
+    "",
+    "  ✓  vis run utils:test",
+    "",
+    "     utils: tests start",
+    "     utils: tests done",
+    ""
+   ],
+   "styles": [
+    "",
+    "",
+    "",
+    "",
+    "0:21:8",
+    "",
+    "",
+    "",
+    "",
+    "0:22:8",
+    "",
+    "",
+    "",
+    "",
+    "0:22:8",
+    "",
+    "",
+    "",
+    "",
+    "0:23:8",
+    "",
+    "",
+    "",
+    ""
+   ]
+  }
+ ],
+ "survivors": [],
+ "envelope": {
+  "enter_alt_screen_at": 20,
+  "head": "\u001b]0;run-tui-fixture\u0007\u001b[?1049h\u001b[1;1H\u001b[?25l\u001b]10;?\u0007\u001b]11;?\u0007\u001b]12;?\u0007\u001b]4;0;?\u0007\u001b]4;1;?\u0007\u001b]4;2;?\u0007\u001b]4;3;?\u0007\u001b]4;4;?\u0007\u001b]4;5;?\u0007\u001b]4;6;?\u0007\u001b]4;7;?\u0007\u001b]4;8;?\u0007\u001b]4;9;?\u0007\u001b]4;10;?\u0007\u001b]4;11;?\u0007\u001b]4;12;?\u0007\u001b]4;13;?\u0007\u001b]4;14;?\u0007\u001b]4;15;?\u0007\u001b[?2026h",
+  "leave_alt_screen_at_from_end": 1007,
+  "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
+  "after_leave_sha256": "220b92efc37357cd",
+  "total_bytes": 364868
+ }
+}

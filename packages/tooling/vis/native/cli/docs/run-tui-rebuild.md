@@ -1211,8 +1211,9 @@ The config is read as data on a terminal only (`declared_outputs(.., persistent_
 - `r` after it: the rows are pending again, the empty summary is written again, every server starts again. The exit summary is printed once for every start, as always.
 - **`R` on a failed server starts nothing** (finding 58, Node's bug, reproduced): the row says running, the counts take it out of the failed (`✓ 3 4 total`, no `◷`), the run is marked done again at once, the footer is the done one with no `R RETRY`, and
   with `tui.autoExit` and nothing else failed the dialog opens (`persistent-retry-auto-exit-native`). `r` is the way out of that state.
-- **Leaving** (`q q`, the countdown, Ctrl-C as a key): the servers get SIGTERM at once (all of them, and the ones that have no process yet when they get one), SIGKILL 2 s later for what ignores it, the group sweep of the tail (`children::terminate`, SIGKILL 1.5 s
-  later) for what a leader left in its group, and the tail gives up waiting after 6 s and kills the groups itself. The exit summary prints at once (a row still going is gray `■  vis run <id>   [stopped]`, the count says `0 tasks completed`: only what ended counts)
+- **Leaving** (`q q`, the countdown, Ctrl-C as a key): the servers get SIGTERM **once** at once (all of them, and the ones that have no process yet when they get one), SIGKILL 2 s later for what ignores it (the earlier of that and the 5 s of a kill-others that was
+  going), the group sweep of the tail (`children::hold`: it records the groups and signals nothing, so no server sees a second SIGTERM; its `finish` sends SIGKILL after 1.5 s) for what a leader left in its group (a group is kept recorded after its leader ended while any
+  member is there, so the child of a server that ended long before is found too), and the tail gives up waiting after 6 s and kills the groups itself. A server that cannot be started has the runner's message as its text, as Node's. The exit summary prints at once (a row still going is gray `■  vis run <id>   [stopped]`, the count says `0 tasks completed`: only what ended counts)
   and the process ends when the servers have. The status is the rule of section 9 read **after** the kills (`q q` with a server that exits 1 on SIGTERM gives 1 although the summary said `Successfully ran`: Node does the same, finding 59).
 - Signals (SIGINT, SIGTERM, SIGHUP, SIGQUIT) and a panic take slice 3's path: the groups are swept before the terminal is touched.
 
@@ -1220,7 +1221,7 @@ The config is read as data on a terminal only (`declared_outputs(.., persistent_
 is 2 s and ends with the process; native's tail also gives up at 6 s. A close the runner reports for a command that could not start is a failure with code 1, as before. Node's signal path (`killAllPtyProcesses`) sends
 SIGTERM only; native's sweep adds SIGKILL after 1.5 s. The accepted differences of slices 2 to 6 stand.
 
-**Restore and orphans, proved on a real pty** (`tests/run_view_pty.rs`, 8 new tests): `q q` stops three servers and what each started (every pid they wrote is gone), a server that ignores SIGTERM is killed and the view still ends, a child that
+**Restore and orphans, proved on a real pty** (`tests/run_view_pty.rs`, 12 new tests): `q q` stops three servers and what each started (every pid they wrote is gone), a server that ignores SIGTERM is killed and the view still ends, a child that
 outlives its leader and ignores SIGTERM is swept (the test fails without the sweep: checked by removing it), SIGINT, SIGTERM and SIGHUP, Ctrl-C as a key and a terminal that is gone each give the terminal back and leave no process, a server that fails
 stops the others and the run can start again (`runs` counted per server), the retry starts nothing, and the configs that are not exactly `persistent: true` hand over with nothing written.
 

@@ -1,0 +1,161 @@
+{
+    "name": "service-dock",
+    "description": "A service a task depends on is booted for the run (`--services=ephemeral`): the dock shows it starting with its log line, ready as a pill, focused with `Tab`, its log in the output panel with `Enter`, and `Esc` back. Node only.",
+    "argv": [
+        "run",
+        "test",
+        "--services=ephemeral"
+    ],
+    "sizes": [
+        "120x40",
+        "80x24",
+        "99x30"
+    ],
+    "installed": true,
+    "overlays": {
+        "app": {
+            "targets": {
+                "db": {
+                    "command": "node ../../tasks/run.mjs app db",
+                    "preset": "server",
+                    "options": {
+                        "service": {
+                            "port": 47311
+                        }
+                    }
+                },
+                "test": {
+                    "dependsOn": [
+                        "db"
+                    ]
+                }
+            }
+        }
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "plans": {
+        "app:db": [
+            {
+                "pid": true
+            },
+            {
+                "out": "db: booting"
+            },
+            {
+                "wait": "boot-db"
+            },
+            {
+                "listen": 47311
+            },
+            {
+                "out": "db: ready on :47311"
+            },
+            {
+                "wait": "stop-db"
+            }
+        ],
+        "app:test": [
+            {
+                "out": "app: tests start"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: tests done"
+            }
+        ],
+        "core:test": [
+            {
+                "out": "core: tests start"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: tests done"
+            }
+        ],
+        "docs:test": [
+            {
+                "out": "docs: tests start"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: tests done"
+            }
+        ],
+        "utils:test": [
+            {
+                "out": "utils: tests start"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: tests done"
+            }
+        ]
+    },
+    "track_files": true,
+    "steps": [
+        {
+            "name": "booting",
+            "wait": "Services \\(starting\\)",
+            "quiet": 0.5
+        },
+        {
+            "name": "ready",
+            "release": [
+                "boot-db"
+            ],
+            "wait": "1 / 1 running",
+            "quiet": 0.5
+        },
+        {
+            "name": "tests-done",
+            "release": [
+                "app",
+                "core",
+                "docs",
+                "utils"
+            ],
+            "wait": "Completed",
+            "quiet": 0.5
+        },
+        {
+            "name": "focus-dock",
+            "send": "<Tab>",
+            "wait": "Enter logs",
+            "quiet": 0.3
+        },
+        {
+            "name": "service-log",
+            "send": "<Enter>",
+            "wait": "db: ready on",
+            "quiet": 0.3
+        },
+        {
+            "name": "back-to-dock",
+            "send": "<Esc>",
+            "quiet": 0.3
+        },
+        {
+            "name": "back-to-list",
+            "send": "<Esc>",
+            "quiet": 0.3
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}
