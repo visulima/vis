@@ -55,6 +55,9 @@ KEYS = {
     "BS": "\x7f", "Space": " ", "lt": "<", "C-c": "\x03", "C-d": "\x04", "C-u": "\x15", "C-z": "\x1a",
     "C-k": "\x0b", "C-q": "\x11", "C-j": "\n", "S-Tab": "\x1b[Z", "F5": "\x1b[15~", "Ins": "\x1b[2~", "M-j": "\x1bj",
     "M-q": "\x1bq", "M-a": "\x1ba", "AppDown": "\x1bOB", "AppUp": "\x1bOA",
+    # keys the interactive mode forwards (or drops): Ctrl and a letter, the control bytes that are no letter, Alt and Enter
+    "C-a": "\x01", "C-h": "\x08", "C-bslash": "\x1c", "C-rb": "\x1d", "C-sp": "\x00", "M-Enter": "\x1b\r", "M-Esc": "\x1b\x1b",
+    "C-Up": "\x1b[1;5A", "F1": "\x1bOP",
 }
 
 
@@ -520,6 +523,78 @@ def prepare_workspace(root: Path, scenario: dict) -> Path:
     return workspace
 
 
+class FileTracker:
+    """What a run leaves in the workspace that a screen does not show: `.vis/last-summary.json` and `.vis/last-failures/*.json`, as
+    a comparable summary of them (a scenario with `track_files`). A file is described by what it says about the run, not by the
+    hashes, ids and times that differ between two runs; `rev` counts how often it was rewritten (a new run id, a new timestamp),
+    so a step that rewrites a file is told from one that leaves it alone."""
+
+    def __init__(self, workspace: Path):
+        self.workspace = workspace
+        self.revs: dict[str, list[str]] = {}
+
+    def _rev(self, name: str, identity: str) -> int:
+        seen = self.revs.setdefault(name, [])
+        if identity not in seen:
+            seen.append(identity)
+        return seen.index(identity)
+
+    def snapshot(self) -> dict:
+        files: dict = {}
+        summary = self.workspace / ".vis" / "last-summary.json"
+        if summary.exists():
+            try:
+                data = json.loads(summary.read_text())
+                files["last-summary.json"] = {
+                    "rev": self._rev("summary", data.get("id", "")),
+                    "stats": data.get("stats"),
+                    "tasks": sorted(
+                        (
+                            {k: task.get(k) for k in ("taskId", "cacheStatus", "cacheable", "exitCode", "cacheSkipReason")}
+                            for task in data.get("tasks", [])
+                        ),
+                        key=lambda task: task["taskId"],
+                    ),
+                    "hash_len": sorted({len(task.get("hash", "")) for task in data.get("tasks", [])}),
+                }
+            except ValueError:
+                files["last-summary.json"] = "unreadable"
+        failures = self.workspace / ".vis" / "last-failures"
+        if failures.is_dir():
+            for entry in sorted(failures.glob("*.json")):
+                try:
+                    data = json.loads(entry.read_text())
+                except ValueError:
+                    files[f"last-failures/{entry.name}"] = "unreadable"
+                    continue
+                files[f"last-failures/{entry.name}"] = {
+                    "rev": self._rev(f"failure:{entry.name}", data.get("timestamp", "")),
+                    **{k: data.get(k) for k in ("command", "cwd", "status", "taskId", "exitCode")},
+                    "terminalOutput": normalise_bytes(str(data.get("terminalOutput", "")).encode()).decode("utf8", "replace"),
+                }
+        cache = self.workspace / "node_modules" / ".cache" / "vis"
+        files["cache_entries"] = len([entry for entry in cache.iterdir() if entry.is_dir()]) if cache.is_dir() else 0
+        return files
+
+
+def survivors(workspace: Path) -> list[str]:
+    """The tasks that wrote their process id (`pid` op of a plan) and whose process is still there."""
+    found = []
+    directory = workspace / ".pids"
+    if not directory.is_dir():
+        return found
+    for entry in sorted(directory.iterdir()):
+        for line in entry.read_text().split():
+            try:
+                os.kill(int(line), 0)
+            except (ProcessLookupError, ValueError):
+                continue
+            except PermissionError:
+                pass
+            found.append(f"{entry.name}:{line}")
+    return [text.split(":")[0] for text in found]
+
+
 def run_pre(vis: list[str], workspace: Path, env: dict[str, str], pre: list[dict]) -> None:
     """Runs that happen before the scripted one, outside a terminal (so Node uses its plain output), e.g. to fill the cache."""
     gate = workspace / ".gates" / "OPEN_ALL"
@@ -544,10 +619,21 @@ def run_scenario(scenario: dict, size: str, vis: list[str], pre_vis: list[str] |
             (workspace / ".gates" / gate).write_text("")
         raw: list = []
         session = Session([*vis, *scenario["argv"]], workspace, env, cols, rows, raw)
+        # A step can run `vis` outside the terminal (`pre`, as before the scenario: it fills the cache) while the view is open.
+        session.pre_runner = lambda entries: run_pre(pre_vis or vis, workspace, env, entries)
+        tracker = FileTracker(workspace) if scenario.get("track_files") else None
         steps = []
+        left = None
         try:
             for index, step in enumerate(scenario["steps"]):
-                steps.append(play_step(session, workspace, step, index, root))
+                steps.append(play_step(session, workspace, step, index, root, tracker))
+            if tracker:
+                # A task that was asked to stop has time to go: look until none is left, for a few seconds at most.
+                deadline = time.monotonic() + 5
+                left = survivors(workspace)
+                while left and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                    left = survivors(workspace)
         finally:
             session.kill()
         result = {
@@ -563,15 +649,23 @@ def run_scenario(scenario: dict, size: str, vis: list[str], pre_vis: list[str] |
             "palette": session.palette.table,
             "steps": steps,
         }
+        if left is not None:
+            result["survivors"] = left
         return {"result": result, "raw": raw, "root": str(root)}
 
 
-def play_step(session: Session, workspace: Path, step: dict, index: int, root: Path) -> dict:
+def play_step(session: Session, workspace: Path, step: dict, index: int, root: Path, tracker: FileTracker | None = None) -> dict:
     timeout = step.get("timeout", 8)
     session.step_bytes = b""
     notes = []
     for gate in step.get("release", []):
         (workspace / ".gates" / gate).write_text("")
+    for gate in step.get("close", []):  # a gate that was released is closed again (a task that waits for it blocks)
+        (workspace / ".gates" / gate).unlink(missing_ok=True)
+    for change in step.get("write", []):  # a file of the workspace changes while the view is open: {"path": ..., "text": ...}
+        (workspace / change["path"]).write_text(change["text"])
+    if "pre" in step:
+        session.pre_runner(step["pre"])
     if "send" in step:
         for key in parse_keys(step["send"]):
             session.send(key)
@@ -603,7 +697,7 @@ def play_step(session: Session, workspace: Path, step: dict, index: int, root: P
     record = {
         "step": index,
         "name": step.get("name", f"step-{index}"),
-        "input": {k: step[k] for k in ("send", "send_together", "resize", "resize_burst", "signal", "release", "wait", "wait_not", "sleep", "wait_exit") if k in step},
+        "input": {k: step[k] for k in ("send", "send_together", "resize", "resize_burst", "signal", "release", "close", "write", "pre", "wait", "wait_not", "sleep", "wait_exit") if k in step},
         "reached": ok,
         "alive": session.alive,
         "screen": snap["screen"],
@@ -615,6 +709,8 @@ def play_step(session: Session, workspace: Path, step: dict, index: int, root: P
     }
     if "scrollback" in snap:
         record["scrollback"] = normalise_rows(snap["scrollback"])
+    if tracker:
+        record["files"] = tracker.snapshot()
     if not ok:
         notes.append(f"timed out waiting for {step.get('wait') or step.get('wait_not') or 'exit'}")
     if notes:
@@ -732,7 +828,7 @@ def cmd_capture(args: argparse.Namespace) -> int:
                     print(f"  step {step['step']} {step['name']} missed: {step['input'].get('wait') or step['input'].get('wait_not') or 'exit'}")
                     if args.verbose:
                         print("\n".join("    | " + row for row in step["rows"] if row.strip()))
-            if reached:
+            if reached or (args.keep_missed and args.out):
                 write_capture(out, scenario, size, captured)
             else:  # a capture that missed a step would replace a good reference with a broken one
                 missed += 1
@@ -797,6 +893,12 @@ def mask_bar(row: str) -> str:
     return BAR_GLYPH.sub(" ", row)
 
 
+def files_diff(reference: dict | None, actual: dict | None) -> str:
+    reference, actual = reference or {}, actual or {}
+    names = sorted(set(reference) | set(actual))
+    return "; ".join(f"{name}: {actual.get(name)!r} != reference {reference.get(name)!r}"[:400] for name in names if reference.get(name) != actual.get(name))
+
+
 def compare_one(
     reference: dict, actual: dict, level: str, only_steps: list[str] | None = None, bar_masked: bool = False
 ) -> list[str]:
@@ -811,7 +913,7 @@ def compare_one(
             if reference["envelope"][key] != actual["envelope"][key]:
                 problems.append(f"envelope.{key} differs")
         return problems
-    for key in ("title", "alt_screen_entered", "terminal_queries"):
+    for key in ("title", "alt_screen_entered", "terminal_queries", "survivors"):
         if reference.get(key) != actual.get(key):
             problems.append(f"{key} {actual.get(key)!r} != reference {reference.get(key)!r}")
     pairs = list(zip(reference["steps"], actual["steps"]))
@@ -835,6 +937,8 @@ def compare_one(
                 problems.append(f"{where}: {key} differ at rows {diff[:6]}{'+' if len(diff) > 6 else ''}")
         if ref["screen"] != act["screen"]:
             problems.append(f"{where}: on the {act['screen']} screen, reference is on {ref['screen']}")
+        if ref.get("files") != act.get("files"):
+            problems.append(f"{where}: the files differ: {files_diff(ref.get('files'), act.get('files'))}")
         if level == "style":
             ref_styles, act_styles = resolve_styles(reference, ref, bar_masked), resolve_styles(actual, act, bar_masked)
             # The styles of a row that has a glyph in either are left out of the comparison (its text is compared without the glyph).
@@ -873,7 +977,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
     failures = 0
     for scenario in load_scenarios(args.scenario):
         for size in selected_sizes(scenario, args.size):
-            reference = load_capture(CAPTURES, scenario["name"], size)
+            reference = load_capture(Path(args.reference) if args.reference else CAPTURES, scenario["name"], size)
             actual = load_capture(actual_dir, scenario["name"], size)
             if reference is None or actual is None:
                 print(f"{scenario['name']:28} {size:8} MISSING ({'reference' if reference is None else 'actual'})")
@@ -896,6 +1000,7 @@ def main() -> int:
         p.add_argument("--scenario", action="append")
         p.add_argument("--size", action="append")
         p.add_argument("--verbose", action="store_true", help="print the screen of a step that missed its wait")
+        p.add_argument("--keep-missed", action="store_true", help="with --out: write the capture even when a wait missed, to look at it (never into captures/)")
         p.add_argument("--vis", nargs="+", help="command that starts vis (default: node dist/bin.js)")
         p.add_argument(
             "--pre-vis",
@@ -916,6 +1021,7 @@ def main() -> int:
     p.add_argument("--size", action="append")
     p.add_argument("--level", choices=("envelope", "screen", "style"), default="screen")
     p.add_argument("--limit", type=int, default=8)
+    p.add_argument("--reference", help="the directory of captures to compare against (default: captures/)")
     p.add_argument("--mask-bar", action="store_true", help="leave the scrollbar glyphs (and the styles of rows that differ only by them) out of the comparison")
     p.add_argument("--step", action="append", help="compare only the step with this name (repeat for several); the step counts may then differ")
     p.set_defaults(func=cmd_compare)

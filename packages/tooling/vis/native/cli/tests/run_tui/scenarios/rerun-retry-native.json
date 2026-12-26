@@ -1,0 +1,148 @@
+{
+    "name": "rerun-retry-native",
+    "description": "`rerun-retry` on independent tasks: `docs` fails (the selection is on it), `R` retries it in place (a fresh terminal, nothing cached; it fails again), the gate it waits for is opened, `R` retries it and it passes, `R` on a task that passed does nothing, `r` reruns every task (held by closed gates, so the running state shows; `r` and `R` do nothing while it runs), then everything finishes. The harness also records what each step leaves in `.vis/` and which task processes survive.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "fail_unless": "fix"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "track_files": true,
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "failed",
+            "release": [
+                "core",
+                "utils",
+                "docs",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "retry-fails-again",
+            "send": "R",
+            "sleep": 1.0,
+            "wait": "Completed"
+        },
+        {
+            "name": "fixed",
+            "release": [
+                "fix"
+            ]
+        },
+        {
+            "name": "retry-passes",
+            "send": "R",
+            "sleep": 1.0,
+            "wait": "Completed"
+        },
+        {
+            "name": "retry-on-passed",
+            "send": "R",
+            "sleep": 0.4
+        },
+        {
+            "name": "rerun-held",
+            "close": [
+                "core",
+                "utils",
+                "docs",
+                "app"
+            ],
+            "send": "r",
+            "wait": "Running target",
+            "quiet": 0.5
+        },
+        {
+            "name": "keys-while-running",
+            "send": "rR"
+        },
+        {
+            "name": "rerun-done",
+            "release": [
+                "core",
+                "utils",
+                "docs",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

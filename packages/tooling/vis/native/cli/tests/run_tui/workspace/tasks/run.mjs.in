@@ -1,8 +1,8 @@
 // A fake task for the run-tui capture harness. `node run.mjs <project> <target>` plays the plan
 // listed for `<project>:<target>` in `plans.json`: no clock, no randomness. The only thing a plan
 // waits for is a gate file, which the harness creates when a scenario step says so. Ops: out, err, lines, wait,
-// sleep, stdin, fail_unless (exit non-zero unless the gate is open), exit.
-import { existsSync, readFileSync } from "node:fs";
+// sleep, stdin, raw, pid, fail_unless (exit non-zero unless the gate is open), exit.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const [project, target] = process.argv.slice(2);
@@ -51,6 +51,31 @@ for (const step of plan) {
         });
 
         process.stdout.write(`\ngot: ${line}\n`);
+    } else if ("raw" in step) {
+        // Raw mode, no echo: every chunk the terminal hands over is written back as JSON, on one line, until a chunk has `until` in it.
+        process.stdin.setRawMode(true);
+        process.stdin.setEncoding("utf8");
+        process.stdout.write(step.raw);
+
+        await new Promise((resolve) => {
+            process.stdin.on("data", (chunk) => {
+                process.stdout.write(`${JSON.stringify(chunk).replaceAll("\u007f", "\\u007f")} `);
+
+                if (chunk.includes(step.until ?? "!")) {
+                    resolve();
+                }
+            });
+        });
+
+        process.stdin.setRawMode(false);
+        process.stdin.pause();
+        process.stdout.write("\nraw: done\n");
+    } else if ("pid" in step) {
+        // Writes the process id where the harness looks for survivors once the scenario is over.
+        const directory = here("../.pids");
+
+        mkdirSync(directory, { recursive: true });
+        appendFileSync(`${directory}/${project}-${target}`, `${process.pid}\n`);
     } else if ("fail_unless" in step) {
         if (!gateOpen(step.fail_unless)) {
             process.exit(step.code ?? 1);

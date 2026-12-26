@@ -1,0 +1,139 @@
+{
+    "name": "rerun-files-native",
+    "description": "A rerun keys every task from the files as they are then: a file that every key covers (`.env` of the root) and a file of one project change while the view of cache hits is open, and `r` runs the tasks whose key changed and replays the others.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "track_files": true,
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "touch-core",
+            "write": [
+                {
+                    "path": "packages/core/notes.txt",
+                    "text": "changed\n"
+                }
+            ],
+            "quiet": 0.3
+        },
+        {
+            "name": "rerun-core",
+            "send": "r",
+            "sleep": 1.0,
+            "wait": "Completed",
+            "release": [
+                "core"
+            ]
+        },
+        {
+            "name": "touch-env",
+            "write": [
+                {
+                    "path": ".env",
+                    "text": "A=1\n"
+                }
+            ],
+            "quiet": 0.3
+        },
+        {
+            "name": "rerun-all",
+            "send": "r",
+            "sleep": 1.0,
+            "wait": "Completed",
+            "release": [
+                "core",
+                "utils",
+                "docs",
+                "app"
+            ]
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

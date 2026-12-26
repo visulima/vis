@@ -1,0 +1,60 @@
+// Probe of Node's own app **while it runs** (a real `render` into a fake terminal, store updates between frames): which rows the output panel follows to when output arrives, as the scroll view's own callbacks see it.
+// Used for slice 6 to find out why the native view followed a two-row jump one row short (Node commits each chunk, the native view handed text over every 16 ms).
+// 1. cp this file to <vis package>/probe-dyn.tsx and replace __LAYOUT_ENGINE__ with the absolute path of the layout engine's dist/src/index.js (the instance the renderer imports)
+// 2. to trace the scroll view: copy tui-kit's dist/packem_shared ScrollView*, controlled-scroll-view*, ScrollBar* files into <vis package>/trace-kit, add logs, and bundle with --alias:@visulima/tui-kit/scroll-view=./trace-kit/ScrollView-<hash>.js
+// 3. npx esbuild probe-dyn.tsx --bundle --platform=node --format=esm --packages=external --external:<layout engine path> --outfile=probe-dyn.mjs --jsx=automatic && node probe-dyn.mjs 80 24
+import React from "react";
+import { EventEmitter } from "node:events";
+import { render } from "@visulima/tui";
+import Engine from "__LAYOUT_ENGINE__";
+import VisTaskRunnerApp from "./src/tui/components/vis-task-runner-app";
+import { TaskStore } from "./src/tui/components/task-store";
+
+const dumps: string[][] = [];
+const orig = (Engine.Node as any).prototype.calculateLayout;
+(Engine.Node as any).prototype.calculateLayout = function (...a: any[]) { const r = orig.apply(this, a); dumps.push(dumpTree(this)); return r; };
+const dumpTree = (n: any, d = 0, out: string[] = []): string[] => {
+    const E = [Engine.EDGE_LEFT, Engine.EDGE_TOP, Engine.EDGE_RIGHT, Engine.EDGE_BOTTOM];
+    const bits: string[] = [];
+    if (n.getOverflow() !== Engine.OVERFLOW_VISIBLE) bits.push("ovf" + n.getOverflow());
+    out.push("  ".repeat(d) + [n.getComputedLeft(), n.getComputedTop(), n.getComputedWidth(), n.getComputedHeight()].join(",") + " g" + n.getFlexGrow() + " s" + n.getFlexShrink() + (n.hasMeasureFunc?.() ? " T" : "") + " " + bits.join(" "));
+    for (let i = 0; i < n.getChildCount(); i++) dumpTree(n.getChild(i), d + 1, out);
+    return out;
+};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const mk = (id: string) => ({ id, overrides: {}, target: { project: id.split(":")[0], target: "build" } }) as any;
+const ids = ["app:build", "core:build", "docs:build", "utils:build"];
+const tasks = ids.map(mk);
+const store = new TaskStore(tasks, 4);
+store.startTasks([tasks[0], tasks[1], tasks[2]]);
+store.endTasks([{ task: tasks[2], status: "success", startTime: 1, endTime: 6, terminalOutput: "", retryAttempts: 0 } as any]);
+store.startTasks([tasks[3]]);
+store.endTasks([{ task: tasks[3], status: "success", startTime: 1, endTime: 6, terminalOutput: "", retryAttempts: 0 } as any]);
+const columns = Number(process.argv[2] ?? 80), rows = Number(process.argv[3] ?? 24);
+const frames: string[] = [];
+const stdout: any = Object.assign(new EventEmitter(), { columns, rows, isTTY: true, write: (s: string) => { frames.push(s); return true; }, cursorTo() {}, moveCursor() {}, clearLine() {} });
+const stdin: any = Object.assign(new EventEmitter(), { isTTY: true, setRawMode() {}, setEncoding() {}, resume() {}, pause() {}, ref() {}, unref() {}, read: () => null });
+const instance = render(
+    <VisTaskRunnerApp autoExitSeconds={0} parallelSlots={3} projectNames={["app","core","docs","utils"]} stdinRegistry={new Map()} store={store} targets={["build"]} tasks={tasks} />,
+    { stdout, stdin, stderr: stdout, exitOnCtrlC: false, patchConsole: false, interactive: true } as any,
+);
+await sleep(300);
+store.setViewMode("split"); store.setFocusedPanel("output"); store.setSelectedIndex(1);
+store.setOutput("core:build", "core: compiling 12 files\r\ncore: your name? ");
+await sleep(300);
+store.setInteractiveMode(true);
+await sleep(300);
+const tokens = ["\\u001b[A","\\u001b[B","\\u001b[C","\\u001b[D","\\u001b[H","\\u001b[F","\\u001b[5~","\\u001b[6~","\\u001b[3~","\\t","\\t","\\u007f","\\u007f","\\u0001","\\u000b","\\n","\\u0004","\\u0003","q","?","j","i","r","R","F","1"," ","/","é","日","j","\\r","\\u001b[A","\\u001b[A","\\r","paste me"];
+let text = "core: compiling 12 files\r\ncore: your name? bob\r\n\r\ngot: bob\r\ncore: keys> ";
+for (const t of tokens) { text += '"' + t + '" '; store.setOutput("core:build", text); await sleep(120); }
+const last = () => { const f = frames[frames.length - 1] ?? ""; return f.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "").split("\n"); };
+console.log("BEFORE JUMP"); console.log(last().join("\n"));
+dumps.length = 0;
+text += '"!" \r\nraw: done\r\n';
+store.setOutput("core:build", text);
+await sleep(400);
+console.log("AFTER JUMP"); console.log(last().join("\n"));
+console.log("passes", dumps.length); console.log("LAST DUMP TAIL"); console.log(dumps[dumps.length-1].slice(-34).join("\n"));
+for (const [i, d] of dumps.entries()) { console.log("-- pass", i); console.log(d.filter((l) => l.includes("ovf") || l.includes(" T ")).slice(-6).join("\n")); }
+instance.unmount();
+process.exit(0);

@@ -1,0 +1,119 @@
+{
+    "name": "stdin-ctrl-c-native",
+    "description": "Ctrl-C inside the input mode reaches the task's terminal as a byte: a task that reads a line in the terminal's own line mode is interrupted by it (the view stays open, the row fails, the mode ends by itself because the task is no longer running).",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "stdin": "core: your name? "
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "track_files": true,
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "open-core",
+            "send": "j<Enter>",
+            "wait": "your name\\?"
+        },
+        {
+            "name": "interactive-on",
+            "send": "i",
+            "wait": "INTERACTIVE"
+        },
+        {
+            "name": "ctrl-c",
+            "send": "<C-c>",
+            "wait": "✖ core:build"
+        },
+        {
+            "name": "finish",
+            "release": [
+                "utils",
+                "docs",
+                "core",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

@@ -1,0 +1,172 @@
+{
+    "name": "stdin-modes-native",
+    "description": "Where `i` works and where it does not: not in the task list, not in the filter bar (typed as text), not while the help popup is open, not on a task that is not running; in fullscreen yes; Esc inside the mode leaves it and the task list keys work again; the output panel's keys are the task's while the mode is on (`j` types a `j`).",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "track_files": true,
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "i-in-list",
+            "send": "i"
+        },
+        {
+            "name": "open-core",
+            "send": "j<Enter>",
+            "wait": "compiling 12 files"
+        },
+        {
+            "name": "i-in-filter-bar",
+            "send": "<Tab>/i",
+            "wait": "/ i"
+        },
+        {
+            "name": "filter-closed",
+            "send": "<Esc><Tab>"
+        },
+        {
+            "name": "help-then-i",
+            "send": "?i",
+            "wait": "KEYBOARD"
+        },
+        {
+            "name": "help-closed",
+            "send": "<Esc>",
+            "wait_not": "KEYBOARD"
+        },
+        {
+            "name": "fullscreen",
+            "send": "<Enter>",
+            "wait": "PAGE"
+        },
+        {
+            "name": "interactive-on",
+            "send": "i",
+            "wait": "INTERACTIVE"
+        },
+        {
+            "name": "j-is-typed",
+            "send": "j",
+            "wait": "┃  j"
+        },
+        {
+            "name": "esc",
+            "send": "<Esc>",
+            "wait_not": "INTERACTIVE"
+        },
+        {
+            "name": "j-scrolls-again",
+            "send": "jk"
+        },
+        {
+            "name": "back-to-split",
+            "send": "<Esc>",
+            "wait": "full screen|FULLSCREEN"
+        },
+        {
+            "name": "interactive-on-in-split",
+            "send": "i",
+            "wait": "INTERACTIVE"
+        },
+        {
+            "name": "interactive-off",
+            "send": "<Esc>",
+            "wait_not": "INTERACTIVE"
+        },
+        {
+            "name": "task-done",
+            "release": [
+                "core",
+                "utils",
+                "docs",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "i-on-done-task",
+            "send": "i"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

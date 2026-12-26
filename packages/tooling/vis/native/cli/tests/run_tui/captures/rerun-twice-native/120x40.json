@@ -1,0 +1,680 @@
+{
+ "format": 1,
+ "scenario": "rerun-twice-native",
+ "size": "120x40",
+ "argv": [
+  "vis",
+  "run",
+  "build"
+ ],
+ "exit": {
+  "status": 0,
+  "signal": null
+ },
+ "alt_screen_entered": 1,
+ "terminal_queries": [
+  "OSC 10 ?",
+  "OSC 11 ?",
+  "OSC 12 ?",
+  "OSC 4;0 ?",
+  "OSC 4;1 ?",
+  "OSC 4;10 ?",
+  "OSC 4;11 ?",
+  "OSC 4;12 ?",
+  "OSC 4;13 ?",
+  "OSC 4;14 ?",
+  "OSC 4;15 ?",
+  "OSC 4;2 ?",
+  "OSC 4;3 ?",
+  "OSC 4;4 ?",
+  "OSC 4;5 ?",
+  "OSC 4;6 ?",
+  "OSC 4;7 ?",
+  "OSC 4;8 ?",
+  "OSC 4;9 ?"
+ ],
+ "title": "run-tui-fixture",
+ "title_writes": 1,
+ "palette": [
+  {
+   "fg": "green"
+  },
+  {
+   "attrs": [
+    "bold",
+    "inverse"
+   ]
+  },
+  {
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "green",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "brightblack"
+  },
+  {
+   "fg": "white",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e"
+  },
+  {
+   "bg": "1e1e1e"
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "white",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "step": 0,
+   "name": "cached",
+   "input": {
+    "wait": "Completed"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "120x40",
+   "cursor": {
+    "row": 39,
+    "col": 119,
+    "hidden": true
+   },
+   "bytes": 21796,
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 4,
+      "failed": 0,
+      "skipped": 0,
+      "succeeded": 0,
+      "total": 4
+     },
+     "tasks": [
+      {
+       "taskId": "app:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "cache_entries": 4
+   },
+   "rows": [
+    "┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐",
+    "│  VIS  Completed target build for 4 projects (<D>  )                                                Cache    Duration │",
+    "│                                                                                                                      │",
+    "│ >  ✓   app:build                                                                                   Local         <D> │",
+    "│    ✓   core:build                                                                                  Local         <D> │",
+    "│    ✓   docs:build                                                                                  Local         <D> │",
+    "│    ✓   utils:build                                                                                 Local         <D> │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    " q QUIT  r RERUN  ? HELP  ↑↓   NAV  F FILTER  ⏎ OUTPUT                                                      ✓ 4 4 total"
+   ],
+   "styles": [
+    "0:120:0",
+    "0:1:0 2:5:1 101:5:2 110:8:2 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 3:5:3 9:9:1 119:1:0",
+    "0:1:0 3:5:3 119:1:0",
+    "0:1:0 3:5:3 119:1:0",
+    "0:1:0 3:5:3 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:120:0",
+    "0:120:4",
+    "1:1:5 3:4:2 9:1:5 11:5:2 18:1:5 20:4:2 26:2:5 31:3:2 36:1:5 38:6:2 46:1:5 48:6:2 108:3:2 112:7:2"
+   ]
+  },
+  {
+   "step": 1,
+   "name": "rerun-1",
+   "input": {
+    "send": "r",
+    "wait": "Completed",
+    "sleep": 1.0
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "120x40",
+   "cursor": {
+    "row": 39,
+    "col": 119,
+    "hidden": true
+   },
+   "bytes": 14940,
+   "files": {
+    "last-summary.json": {
+     "rev": 1,
+     "stats": {
+      "cached": 4,
+      "failed": 0,
+      "skipped": 0,
+      "succeeded": 0,
+      "total": 4
+     },
+     "tasks": [
+      {
+       "taskId": "app:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "cache_entries": 4
+   },
+   "rows_changed": {},
+   "styles_changed": {}
+  },
+  {
+   "step": 2,
+   "name": "rerun-2",
+   "input": {
+    "send": "r",
+    "wait": "Completed",
+    "sleep": 1.0
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "120x40",
+   "cursor": {
+    "row": 39,
+    "col": 119,
+    "hidden": true
+   },
+   "bytes": 14940,
+   "files": {
+    "last-summary.json": {
+     "rev": 2,
+     "stats": {
+      "cached": 4,
+      "failed": 0,
+      "skipped": 0,
+      "succeeded": 0,
+      "total": 4
+     },
+     "tasks": [
+      {
+       "taskId": "app:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "cache_entries": 4
+   },
+   "rows_changed": {},
+   "styles_changed": {}
+  },
+  {
+   "step": 3,
+   "name": "quit-dialog",
+   "input": {
+    "send": "q",
+    "wait": "Exiting in"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "120x40",
+   "cursor": {
+    "row": 39,
+    "col": 119,
+    "hidden": true
+   },
+   "bytes": 7802,
+   "files": {
+    "last-summary.json": {
+     "rev": 2,
+     "stats": {
+      "cached": 4,
+      "failed": 0,
+      "skipped": 0,
+      "succeeded": 0,
+      "total": 4
+     },
+     "tasks": [
+      {
+       "taskId": "app:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "cache_entries": 4
+   },
+   "rows_changed": {
+    "16": "│                                  ╭────────────────────────────────────────────────╮                                  │",
+    "17": "│                                  │                                                │                                  │",
+    "18": "│                                  │  Exiting in 3…                                 │                                  │",
+    "19": "│                                  │                                                │                                  │",
+    "20": "│                                  │  Stay to explore the results interactively.    │                                  │",
+    "21": "│                                  │                                                │                                  │",
+    "22": "│                                  │        Press q to exit, any key to stay        │                                  │",
+    "23": "│                                  │                                                │                                  │",
+    "24": "│                                  ╰────────────────────────────────────────────────╯                                  │"
+   },
+   "styles_changed": {
+    "16": "0:1:0 35:50:6 119:1:0",
+    "17": "0:1:0 35:1:6 36:48:7 84:1:6 119:1:0",
+    "18": "0:1:0 35:1:6 36:2:7 38:13:8 51:33:7 84:1:6 119:1:0",
+    "19": "0:1:0 35:1:6 36:48:7 84:1:6 119:1:0",
+    "20": "0:1:0 35:1:6 36:2:7 38:42:9 80:4:7 84:1:6 119:1:0",
+    "21": "0:1:0 35:1:6 36:48:7 84:1:6 119:1:0",
+    "22": "0:1:0 35:1:6 36:8:7 44:6:9 50:1:10 51:10:11 61:7:10 68:8:11 76:8:7 84:1:6 119:1:0",
+    "23": "0:1:0 35:1:6 36:48:7 84:1:6 119:1:0",
+    "24": "0:1:0 35:50:6 119:1:0"
+   }
+  },
+  {
+   "step": 4,
+   "name": "confirm-quit",
+   "input": {
+    "send": "q",
+    "wait_exit": true
+   },
+   "reached": true,
+   "alive": false,
+   "screen": "main",
+   "size": "120x40",
+   "cursor": {
+    "row": 39,
+    "col": 0,
+    "hidden": false
+   },
+   "bytes": 2802,
+   "scrollback": [
+    "",
+    "   ✓  vis run app:build   [local cache]",
+    "   ✓  vis run core:build   [local cache]",
+    "   ✓  vis run docs:build   [local cache]",
+    "   ✓  vis run utils:build   [local cache]",
+    "",
+    " VIS  •  Successfully ran target build for 4 projects",
+    "",
+    "   ✓  4 tasks completed (4 read from cache)  ·  Took        <D>",
+    "",
+    "  ✓  vis run app:build",
+    "",
+    "     app: bundling",
+    "     app: done",
+    "",
+    "  ✓  vis run core:build",
+    "",
+    "     core: compiling 12 files",
+    "     core: done",
+    "",
+    "  ✓  vis run docs:build",
+    "",
+    "     docs: rendering 3 pages",
+    "     docs: done",
+    "",
+    "  ✓  vis run utils:build",
+    "",
+    "     utils: compiling 4 files",
+    "     utils: done",
+    "",
+    "   ✓  vis run app:build   [local cache]",
+    "   ✓  vis run core:build   [local cache]",
+    "   ✓  vis run docs:build   [local cache]",
+    "   ✓  vis run utils:build   [local cache]",
+    "",
+    " VIS  •  Successfully ran target build for 4 projects",
+    "",
+    "   ✓  4 tasks completed (4 read from cache)  ·  Took        <D>",
+    "",
+    "  ✓  vis run app:build",
+    "",
+    "     app: bundling",
+    "     app: done",
+    "",
+    "  ✓  vis run core:build",
+    "",
+    "     core: compiling 12 files",
+    "     core: done"
+   ],
+   "files": {
+    "last-summary.json": {
+     "rev": 2,
+     "stats": {
+      "cached": 4,
+      "failed": 0,
+      "skipped": 0,
+      "succeeded": 0,
+      "total": 4
+     },
+     "tasks": [
+      {
+       "taskId": "app:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:build",
+       "cacheStatus": "HIT",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "cache_entries": 4
+   },
+   "rows": [
+    "",
+    "  ✓  vis run docs:build",
+    "",
+    "     docs: rendering 3 pages",
+    "     docs: done",
+    "",
+    "  ✓  vis run utils:build",
+    "",
+    "     utils: compiling 4 files",
+    "     utils: done",
+    "",
+    "   ✓  vis run app:build   [local cache]",
+    "   ✓  vis run core:build   [local cache]",
+    "   ✓  vis run docs:build   [local cache]",
+    "   ✓  vis run utils:build   [local cache]",
+    "",
+    " VIS  •  Successfully ran target build for 4 projects",
+    "",
+    "   ✓  4 tasks completed (4 read from cache)  ·  Took        <D>",
+    "",
+    "  ✓  vis run app:build",
+    "",
+    "     app: bundling",
+    "     app: done",
+    "",
+    "  ✓  vis run core:build",
+    "",
+    "     core: compiling 12 files",
+    "     core: done",
+    "",
+    "  ✓  vis run docs:build",
+    "",
+    "     docs: rendering 3 pages",
+    "     docs: done",
+    "",
+    "  ✓  vis run utils:build",
+    "",
+    "     utils: compiling 4 files",
+    "     utils: done",
+    ""
+   ],
+   "styles": [
+    "",
+    "0:23:3",
+    "",
+    "",
+    "",
+    "",
+    "0:24:3",
+    "",
+    "",
+    "",
+    "",
+    "3:1:0 23:16:2",
+    "3:1:0 24:16:2",
+    "3:1:0 24:16:2",
+    "3:1:0 25:16:2",
+    "",
+    "0:5:1 6:1:3",
+    "",
+    "3:1:0 23:40:2",
+    "",
+    "0:22:3",
+    "",
+    "",
+    "",
+    "",
+    "0:23:3",
+    "",
+    "",
+    "",
+    "",
+    "0:23:3",
+    "",
+    "",
+    "",
+    "",
+    "0:24:3",
+    "",
+    "",
+    "",
+    ""
+   ]
+  }
+ ],
+ "survivors": [],
+ "envelope": {
+  "enter_alt_screen_at": 20,
+  "head": "\u001b]0;run-tui-fixture\u0007\u001b[?1049h\u001b[1;1H\u001b[?25l\u001b]10;?\u0007\u001b]11;?\u0007\u001b]12;?\u0007\u001b]4;0;?\u0007\u001b]4;1;?\u0007\u001b]4;2;?\u0007\u001b]4;3;?\u0007\u001b]4;4;?\u0007\u001b]4;5;?\u0007\u001b]4;6;?\u0007\u001b]4;7;?\u0007\u001b]4;8;?\u0007\u001b]4;9;?\u0007\u001b]4;10;?\u0007\u001b]4;11;?\u0007\u001b]4;12;?\u0007\u001b]4;13;?\u0007\u001b]4;14;?\u0007\u001b]4;15;?\u0007\u001b[?2026h",
+  "leave_alt_screen_at_from_end": 2471,
+  "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
+  "after_leave_sha256": "c33c5f65db762df9",
+  "total_bytes": 62280
+ }
+}

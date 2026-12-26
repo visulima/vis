@@ -1103,3 +1103,227 @@ write(
     sizes=["80x24", "80x20", "99x24", "85x30"],
     **{k: v for k, v in CACHED.items() if k != "argv"},
 )
+
+
+# Slice 6: interactive input (`i`), the rerun (`r`) and the retry (`R`), on the fixture the native view answers. Every task writes its
+# process id first (`pid`), and the scenarios `track_files`: after each step the harness records what the run left in `.vis/`
+# (the summary, the failure logs, the cache) and, at the end, which task processes are still there.
+def with_pid(plans):
+    return {name: [{"pid": True}, *plan] for name, plan in plans.items()}
+
+
+KEYS_NAV = "<Up><Down><Right><Left><Home><End>"
+KEYS_EDIT = "<PgUp><PgDn><Del><Tab><S-Tab><BS><C-h>"
+KEYS_CTRL = "<C-a><C-k><C-j><C-d><C-c><C-bslash><C-sp><C-rb>"
+KEYS_TEXT = "q?jirRF1<Space>/é日"
+KEYS_ALT = "<M-j><M-Enter><C-Up><AppUp><F5><F1><Ins><Enter>"
+
+STDIN_RAW = with_pid(
+    {
+        **GATED,
+        "core:build": [
+            {"out": "core: compiling 12 files"},
+            {"stdin": "core: your name? "},
+            {"raw": "core: keys> ", "until": "!"},
+            {"wait": "core"},
+            {"out": "core: done"},
+        ],
+    }
+)
+
+write(
+    "stdin-interactive-native",
+    "`stdin-interactive` on independent tasks, and every key the input mode forwards: `i` on the running `core:build` (yellow border, the banner), a line typed and sent with Enter (the pty echoes it), then the task goes to raw mode and prints each chunk it is handed as JSON: arrows, Home/End, paging, Delete, Tab, Backspace, Ctrl and a letter, Ctrl-C (a byte for the task, not an exit), the control bytes that are no letter (dropped), Alt (the ESC is lost), keys with no byte (dropped), text that would be a command outside the mode (`q`, `?`, `r`) and a paste. Esc leaves and is never forwarded.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "open-core", "send": "j<Enter>", "wait": "your name\\?", "release": ["utils", "docs"]},
+        {"name": "interactive-on", "send": "i", "wait": "INTERACTIVE"},
+        {"name": "typed", "send": "bob", "wait": "bob"},
+        {"name": "sent", "send": "<Enter>", "wait": "keys> "},
+        {"name": "keys-nav", "send": KEYS_NAV, "wait": "u001b\\[F"},
+        {"name": "keys-edit", "send": KEYS_EDIT, "quiet": 0.5},
+        {"name": "keys-ctrl", "send": KEYS_CTRL, "wait": "u0003"},
+        {"name": "keys-text", "send": KEYS_TEXT, "wait": "日"},
+        {"name": "keys-alt", "send": KEYS_ALT, "quiet": 0.5},
+        {"name": "paste", "send_together": "paste me", "wait": "paste me"},
+        {"name": "end-raw", "send": "!", "wait": "raw: done"},
+        {"name": "interactive-off", "send": "<Esc>", "wait": "FOLLOW"},
+        {"name": "finish", "release": ["core", "app"], "wait": "Completed"},
+        *QUIT,
+    ],
+    plans=STDIN_RAW,
+    static_config=STATIC,
+    track_files=True,
+    sizes=["120x40", "80x24"],
+    **NATIVE,
+)
+
+write(
+    "stdin-ctrl-c-native",
+    "Ctrl-C inside the input mode reaches the task's terminal as a byte: a task that reads a line in the terminal's own line mode is interrupted by it (the view stays open, the row fails, the mode ends by itself because the task is no longer running).",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "open-core", "send": "j<Enter>", "wait": "your name\\?"},
+        {"name": "interactive-on", "send": "i", "wait": "INTERACTIVE"},
+        {"name": "ctrl-c", "send": "<C-c>", "wait": "✖ core:build"},
+        {"name": "finish", "release": ["utils", "docs", "core", "app"], "wait": "Completed"},
+        *QUIT,
+    ],
+    plans=with_pid(STDIN),
+    static_config=STATIC,
+    track_files=True,
+    sizes=["120x40", "80x24"],
+    **NATIVE,
+)
+
+write(
+    "stdin-modes-native",
+    "Where `i` works and where it does not: not in the task list, not in the filter bar (typed as text), not while the help popup is open, not on a task that is not running; in fullscreen yes; Esc inside the mode leaves it and the task list keys work again; the output panel's keys are the task's while the mode is on (`j` types a `j`).",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "i-in-list", "send": "i"},
+        {"name": "open-core", "send": "j<Enter>", "wait": "compiling 12 files"},
+        {"name": "i-in-filter-bar", "send": "<Tab>/i", "wait": "/ i"},
+        {"name": "filter-closed", "send": "<Esc><Tab>"},
+        {"name": "help-then-i", "send": "?i", "wait": "KEYBOARD"},
+        {"name": "help-closed", "send": "<Esc>", "wait_not": "KEYBOARD"},
+        {"name": "fullscreen", "send": "<Enter>", "wait": "PAGE"},
+        {"name": "interactive-on", "send": "i", "wait": "INTERACTIVE"},
+        {"name": "j-is-typed", "send": "j", "wait": "┃  j"},
+        {"name": "esc", "send": "<Esc>", "wait_not": "INTERACTIVE"},
+        {"name": "j-scrolls-again", "send": "jk"},
+        {"name": "back-to-split", "send": "<Esc>", "wait": "full screen|FULLSCREEN"},
+        {"name": "interactive-on-in-split", "send": "i", "wait": "INTERACTIVE"},
+        {"name": "interactive-off", "send": "<Esc>", "wait_not": "INTERACTIVE"},
+        {"name": "task-done", "release": ["core", "utils", "docs", "app"], "wait": "Completed"},
+        {"name": "i-on-done-task", "send": "i"},
+        *QUIT,
+    ],
+    plans=with_pid(GATED),
+    static_config=STATIC,
+    track_files=True,
+    sizes=["120x40", "80x24"],
+    **NATIVE,
+)
+
+RETRY_PID = with_pid(RETRY)
+
+write(
+    "rerun-retry-native",
+    "`rerun-retry` on independent tasks: `docs` fails (the selection is on it), `R` retries it in place (a fresh terminal, nothing cached; it fails again), the gate it waits for is opened, `R` retries it and it passes, `R` on a task that passed does nothing, `r` reruns every task (held by closed gates, so the running state shows; `r` and `R` do nothing while it runs), then everything finishes. The harness also records what each step leaves in `.vis/` and which task processes survive.",
+    [
+        {"name": "failed", "release": ["core", "utils", "docs", "app"], "wait": "Completed"},
+        {"name": "retry-fails-again", "send": "R", "sleep": 1.0, "wait": "Completed"},
+        {"name": "fixed", "release": ["fix"]},
+        {"name": "retry-passes", "send": "R", "sleep": 1.0, "wait": "Completed"},
+        {"name": "retry-on-passed", "send": "R", "sleep": 0.4},
+        {"name": "rerun-held", "close": ["core", "utils", "docs", "app"], "send": "r", "wait": "Running target", "quiet": 0.5},
+        {"name": "keys-while-running", "send": "rR"},
+        {"name": "rerun-done", "release": ["core", "utils", "docs", "app"], "wait": "Completed"},
+        *QUIT,
+    ],
+    plans=RETRY_PID,
+    static_config=STATIC,
+    track_files=True,
+    sizes=["120x40", "80x24"],
+    **NATIVE,
+)
+
+write(
+    "retry-view-native",
+    "What a retry leaves on screen: the retried row runs (the spinner, no duration), the panel of the retried task shows its output replaced at the first chunk, the footer and the counts while it runs, and the row's duration after it (the retry's result has none). The retry is held by a gate so the running state can be looked at; `r` and `R` do nothing while it runs.",
+    [
+        {"name": "failed", "release": ["core", "utils", "docs", "app"], "wait": "Completed"},
+        {"name": "open-output", "send": "<Enter>", "wait": "full screen"},
+        {"name": "close-gate", "close": ["docs"], "send": "<Esc>R", "wait": "Running target", "quiet": 0.5},
+        {"name": "keys-while-retry", "send": "rR"},
+        {"name": "retry-done", "release": ["docs", "fix"], "wait": "Completed"},
+        {"name": "list-after", "send": "<Esc><Tab>"},
+        *QUIT,
+    ],
+    plans=RETRY_PID,
+    static_config=STATIC,
+    track_files=True,
+    sizes=["120x40", "80x24"],
+    **NATIVE,
+)
+
+write(
+    "rerun-state-native",
+    "What survives `r`: the store resets the rows, counts, outputs and the view (back to the list) and keeps the selection, the pins, the filters and which panel has the focus; `r` works from the split view and from a filter. Held by closed gates so the state right after `r` is on screen.",
+    [
+        {"name": "done", "release": ["core", "utils", "docs", "app"], "wait": "Completed"},
+        {"name": "pin-and-filter", "send": "1F", "wait": "\\[failed\\]"},
+        {"name": "open", "send": "<Enter>", "wait": "full screen"},
+        {"name": "rerun-from-split", "close": ["core", "utils", "docs", "app"], "send": "r", "wait": "Running target", "quiet": 0.5},
+        {"name": "status-filter-off", "send": "FFF", "wait": "total"},
+        {"name": "done-again", "release": ["core", "utils", "docs", "app", "fix"], "wait": "Completed"},
+        *QUIT,
+    ],
+    plans=RETRY_PID,
+    static_config=STATIC,
+    track_files=True,
+    sizes=["120x40", "80x24"],
+    **NATIVE,
+)
+
+write(
+    "cached-rerun-native",
+    "`cached-rerun` on the fixture the native view answers: every task hits the cache (a plain run filled it), the panel of one is opened and closed, `r` reruns and every task hits again; nothing is written to the cache by either run, and the summary is rewritten by the rerun.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "open-output", "send": "j<Enter>", "wait": "full screen"},
+        {"name": "back", "send": "<Tab><Esc>", "wait": "OUTPUT"},
+        {"name": "rerun", "send": "r", "sleep": 1.0, "wait": "Completed"},
+        *QUIT,
+    ],
+    track_files=True,
+    sizes=["120x40", "80x24"],
+    **{**CACHED, "plans": with_pid(GATED)},
+)
+
+write(
+    "rerun-twice-native",
+    "`r` twice: the exit summary is printed once for every start of the run (the first and each rerun), because every start of the run subscribes the exit summary to the same view again.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "rerun-1", "send": "r", "sleep": 1.0, "wait": "Completed"},
+        {"name": "rerun-2", "send": "r", "sleep": 1.0, "wait": "Completed"},
+        *QUIT,
+    ],
+    track_files=True,
+    sizes=["120x40"],
+    **{**CACHED, "plans": with_pid(GATED)},
+)
+
+write(
+    "rerun-cache-native",
+    "Tasks that ran on a terminal are never looked up again: a plain run fills the cache while the view is open, and the rerun runs every task anyway (the executor turned the cache off for the task objects themselves), where a task that was a hit would hit.",
+    [
+        {"name": "done", "release": ALL_GATES, "wait": "Completed"},
+        {"name": "fill-cache", "pre": [{"argv": ["run", "build"]}], "quiet": 0.5},
+        {"name": "rerun", "send": "r", "sleep": 1.0, "wait": "Completed"},
+        *QUIT,
+    ],
+    plans=with_pid(GATED),
+    static_config=STATIC,
+    track_files=True,
+    sizes=["120x40", "80x24"],
+    **NATIVE,
+)
+
+write(
+    "rerun-files-native",
+    "A rerun keys every task from the files as they are then: a file that every key covers (`.env` of the root) and a file of one project change while the view of cache hits is open, and `r` runs the tasks whose key changed and replays the others.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "touch-core", "write": [{"path": "packages/core/notes.txt", "text": "changed\n"}], "quiet": 0.3},
+        {"name": "rerun-core", "send": "r", "sleep": 1.0, "wait": "Completed", "release": ["core"]},
+        {"name": "touch-env", "write": [{"path": ".env", "text": "A=1\n"}], "quiet": 0.3},
+        {"name": "rerun-all", "send": "r", "sleep": 1.0, "wait": "Completed", "release": ALL_GATES},
+        *QUIT,
+    ],
+    track_files=True,
+    sizes=["120x40", "80x24"],
+    **{**CACHED, "plans": with_pid(GATED)},
+)

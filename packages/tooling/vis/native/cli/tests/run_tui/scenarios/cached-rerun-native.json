@@ -1,0 +1,114 @@
+{
+    "name": "cached-rerun-native",
+    "description": "`cached-rerun` on the fixture the native view answers: every task hits the cache (a plain run filled it), the panel of one is opened and closed, `r` reruns and every task hits again; nothing is written to the cache by either run, and the summary is rewritten by the rerun.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "track_files": true,
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "open-output",
+            "send": "j<Enter>",
+            "wait": "full screen"
+        },
+        {
+            "name": "back",
+            "send": "<Tab><Esc>",
+            "wait": "OUTPUT"
+        },
+        {
+            "name": "rerun",
+            "send": "r",
+            "sleep": 1.0,
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

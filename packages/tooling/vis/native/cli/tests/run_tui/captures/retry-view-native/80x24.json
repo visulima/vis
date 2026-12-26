@@ -1,0 +1,998 @@
+{
+ "format": 1,
+ "scenario": "retry-view-native",
+ "size": "80x24",
+ "argv": [
+  "vis",
+  "run",
+  "build"
+ ],
+ "exit": {
+  "status": 0,
+  "signal": null
+ },
+ "alt_screen_entered": 1,
+ "terminal_queries": [
+  "OSC 10 ?",
+  "OSC 11 ?",
+  "OSC 12 ?",
+  "OSC 4;0 ?",
+  "OSC 4;1 ?",
+  "OSC 4;10 ?",
+  "OSC 4;11 ?",
+  "OSC 4;12 ?",
+  "OSC 4;13 ?",
+  "OSC 4;14 ?",
+  "OSC 4;15 ?",
+  "OSC 4;2 ?",
+  "OSC 4;3 ?",
+  "OSC 4;4 ?",
+  "OSC 4;5 ?",
+  "OSC 4;6 ?",
+  "OSC 4;7 ?",
+  "OSC 4;8 ?",
+  "OSC 4;9 ?"
+ ],
+ "title": "run-tui-fixture",
+ "title_writes": 1,
+ "palette": [
+  {
+   "fg": "red"
+  },
+  {
+   "attrs": [
+    "bold",
+    "inverse"
+   ]
+  },
+  {
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "green",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "red",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "brightblack"
+  },
+  {
+   "fg": "white",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "white"
+  },
+  {
+   "fg": "cyan"
+  },
+  {
+   "fg": "green"
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e"
+  },
+  {
+   "bg": "1e1e1e"
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "white",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "step": 0,
+   "name": "failed",
+   "input": {
+    "release": [
+     "core",
+     "utils",
+     "docs",
+     "app"
+    ],
+    "wait": "Completed"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 9,
+    "hidden": true
+   },
+   "bytes": 14570,
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 1,
+      "skipped": 0,
+      "succeeded": 3,
+      "total": 4
+     },
+     "tasks": [
+      {
+       "taskId": "app:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 1,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "last-failures/docs%3Abuild.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs build",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:build",
+     "exitCode": null,
+     "terminalOutput": "docs: rendering 3 pages\n"
+    },
+    "cache_entries": 0
+   },
+   "rows": [
+    "┌──────────────────────────────────────────────────────────────────────────────┐",
+    "│  VIS  Completed target build for 4 projects (<D>   )       Cache    Duration │",
+    "│                                                                              │",
+    "│    ✓   app:build                                              —          <D> │",
+    "│    ✓   core:build                                             —          <D> │",
+    "│ >  ✖   docs:build                                             —          <D> │",
+    "│    ✓   utils:build                                            —          <D> │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                                                              │",
+    "└──────────────────────────────────────────────────────────────────────────────┘",
+    "────────────────────────────────────────────────────────────────────────────────",
+    " q QUIT  r RERUN  R RETRY  ? HELP  ↑↓   NAV  F FILTER           ✓ 3 ✗ 1 4 total",
+    "",
+    "",
+    " ⏎ OUTPUT"
+   ],
+   "styles": [
+    "0:80:0",
+    "0:1:0 2:5:1 61:5:2 70:8:2 79:1:0",
+    "0:1:0 79:1:0",
+    "0:1:0 3:5:3 64:1:2 79:1:0",
+    "0:1:0 3:5:3 64:1:2 79:1:0",
+    "0:1:0 3:5:4 9:10:1 64:1:2 79:1:0",
+    "0:1:0 3:5:3 64:1:2 79:1:0",
+    "0:1:0 79:1:0",
+    "0:1:0 79:1:0",
+    "0:1:0 79:1:0",
+    "0:1:0 79:1:0",
+    "0:1:0 79:1:0",
+    "0:1:0 79:1:0",
+    "0:1:0 79:1:0",
+    "0:1:0 79:1:0",
+    "0:1:0 79:1:0",
+    "0:1:0 79:1:0",
+    "0:1:0 79:1:0",
+    "0:80:0",
+    "0:80:5",
+    "1:1:6 3:4:2 9:1:6 11:5:2 18:1:6 20:5:2 27:1:6 29:4:2 35:2:6 40:3:2 45:1:6 47:6:2 64:3:3 68:3:4 72:7:2",
+    "",
+    "",
+    "1:1:6 3:6:2"
+   ]
+  },
+  {
+   "step": 1,
+   "name": "open-output",
+   "input": {
+    "send": "<Enter>",
+    "wait": "full screen"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 13,
+    "hidden": true
+   },
+   "bytes": 3617,
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 1,
+      "skipped": 0,
+      "succeeded": 3,
+      "total": 4
+     },
+     "tasks": [
+      {
+       "taskId": "app:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 1,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "last-failures/docs%3Abuild.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs build",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:build",
+     "exitCode": null,
+     "terminalOutput": "docs: rendering 3 pages\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "1": "│  VIS  Completed target build for 4 projects (<D>   )                         │",
+    "3": "│    ✓   app:build                                                             │",
+    "4": "│    ✓   core:build                                                            │",
+    "5": "│    ✖   docs:build                                                            │",
+    "6": "│    ✓   utils:build                                                           │",
+    "9": "└──────────────────────────────────────────────────────────────────────────────┘",
+    "10": "┏ ✖ docs:build ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━   <D> ┓",
+    "11": "┃                                                                              ┃",
+    "12": "┃  docs: rendering 3 pages                                                     ┃",
+    "13": "┃                                                                              ┃",
+    "14": "┃                                                                              ┃",
+    "15": "┃                                                                              ┃",
+    "16": "┃                                                                              ┃",
+    "17": "┃                                                                              ┃",
+    "18": "┗ <enter> full screen ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛",
+    "23": " ⏎ FULLSCREEN"
+   },
+   "styles_changed": {
+    "1": "0:1:0 2:5:1 79:1:0",
+    "3": "0:1:0 3:5:3 79:1:0",
+    "4": "0:1:0 3:5:3 79:1:0",
+    "5": "0:1:0 3:5:4 79:1:0",
+    "6": "0:1:0 3:5:3 79:1:0",
+    "9": "0:80:0",
+    "10": "0:1:0 15:57:0 79:1:0",
+    "18": "0:1:0 22:58:0",
+    "23": "1:1:6 3:10:2"
+   }
+  },
+  {
+   "step": 2,
+   "name": "close-gate",
+   "input": {
+    "send": "<Esc>R",
+    "close": [
+     "docs"
+    ],
+    "wait": "Running target"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 10,
+    "hidden": true
+   },
+   "bytes": 79496,
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 1,
+      "skipped": 0,
+      "succeeded": 3,
+      "total": 4
+     },
+     "tasks": [
+      {
+       "taskId": "app:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 1,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "last-failures/docs%3Abuild.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs build",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:build",
+     "exitCode": null,
+     "terminalOutput": "docs: rendering 3 pages\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "1": "│  VIS  Running target build for 4 projects...                                 │",
+    "5": "│ >  ⠷   docs:build                                                            │",
+    "10": "┌ • docs:build ─────────────────────────────────────────────────────────   <D> ┐",
+    "11": "│                                                                              │",
+    "12": "│  docs: rendering 3 pages                                                     │",
+    "13": "│                                                                              │",
+    "14": "│                                                                              │",
+    "15": "│                                                                              │",
+    "16": "│                                                                              │",
+    "17": "│                                                                              │",
+    "18": "└ <tab> or <enter> to focus ───────────────────────────────────────────────────┘",
+    "20": " q QUIT  ? HELP  ↑↓   NAV  / FILTER  F STATUS  ⏎ FULLSCREEN     ✓ 3 ◷ 1 4 total",
+    "23": " Tab PANEL"
+   },
+   "styles_changed": {
+    "0": "0:80:7",
+    "1": "0:1:7 2:5:1 79:1:7",
+    "2": "0:1:7 79:1:7",
+    "3": "0:1:7 3:5:3 79:1:7",
+    "4": "0:1:7 3:5:3 79:1:7",
+    "5": "0:1:7 3:5:6 9:10:1 79:1:7",
+    "6": "0:1:7 3:5:3 79:1:7",
+    "7": "0:1:7 79:1:7",
+    "8": "0:1:7 79:1:7",
+    "9": "0:80:7",
+    "10": "0:1:8 15:57:8 79:1:8",
+    "11": "0:1:8 79:1:8",
+    "12": "0:1:8 79:1:8",
+    "13": "0:1:8 79:1:8",
+    "14": "0:1:8 79:1:8",
+    "15": "0:1:8 79:1:8",
+    "16": "0:1:8 79:1:8",
+    "17": "0:1:8 79:1:8",
+    "18": "0:1:8 28:52:8",
+    "20": "1:1:6 3:4:2 9:1:6 11:4:2 17:2:6 22:3:2 27:1:6 29:6:2 37:1:6 39:6:2 47:1:6 49:10:2 64:3:3 68:3:8 72:7:2",
+    "23": "1:3:6 5:5:2"
+   }
+  },
+  {
+   "step": 3,
+   "name": "keys-while-retry",
+   "input": {
+    "send": "rR"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 10,
+    "hidden": true
+   },
+   "bytes": 72568,
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 1,
+      "skipped": 0,
+      "succeeded": 3,
+      "total": 4
+     },
+     "tasks": [
+      {
+       "taskId": "app:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 1,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "last-failures/docs%3Abuild.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs build",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:build",
+     "exitCode": null,
+     "terminalOutput": "docs: rendering 3 pages\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {},
+   "styles_changed": {}
+  },
+  {
+   "step": 4,
+   "name": "retry-done",
+   "input": {
+    "release": [
+     "docs",
+     "fix"
+    ],
+    "wait": "Completed"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 7264,
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 1,
+      "skipped": 0,
+      "succeeded": 3,
+      "total": 4
+     },
+     "tasks": [
+      {
+       "taskId": "app:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 1,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "last-failures/docs%3Abuild.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs build",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:build",
+     "exitCode": null,
+     "terminalOutput": "docs: rendering 3 pages\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "1": "│  VIS  Completed target build for 4 projects (<D>       )                     │",
+    "5": "│ >  ✓   docs:build                                                            │",
+    "10": "┌ ✓ docs:build ────────────────────────────────────────────────────        <D> ┐",
+    "13": "│  docs: done                                                                  │",
+    "18": "│                                                                              │",
+    "19": "│                                                                              │",
+    "20": "│                                                                              │",
+    "21": "└ <tab> or <enter> to focus ───────────────────────────────────────────────────┘",
+    "22": "────────────────────────────────────────────────────────────────────────────────",
+    "23": " q QUIT  r RERUN  ? HELP  ↑↓   NAV  F FILTER  ⏎ FULLSCREEN          ✓ 4 4 total"
+   },
+   "styles_changed": {
+    "0": "0:80:9",
+    "1": "0:1:9 2:5:1 79:1:9",
+    "2": "0:1:9 79:1:9",
+    "3": "0:1:9 3:5:3 79:1:9",
+    "4": "0:1:9 3:5:3 79:1:9",
+    "5": "0:1:9 3:5:3 9:10:1 79:1:9",
+    "6": "0:1:9 3:5:3 79:1:9",
+    "7": "0:1:9 79:1:9",
+    "8": "0:1:9 79:1:9",
+    "9": "0:80:9",
+    "10": "0:1:5 15:52:5 79:1:5",
+    "11": "0:1:5 79:1:5",
+    "12": "0:1:5 79:1:5",
+    "13": "0:1:5 79:1:5",
+    "14": "0:1:5 79:1:5",
+    "15": "0:1:5 79:1:5",
+    "16": "0:1:5 79:1:5",
+    "17": "0:1:5 79:1:5",
+    "18": "0:1:5 79:1:5",
+    "19": "0:1:5 79:1:5",
+    "20": "0:1:5 79:1:5",
+    "21": "0:1:5 28:52:5",
+    "22": "0:80:5",
+    "23": "1:1:6 3:4:2 9:1:6 11:5:2 18:1:6 20:4:2 26:2:6 31:3:2 36:1:6 38:6:2 46:1:6 48:10:2 68:3:3 72:7:2"
+   }
+  },
+  {
+   "step": 5,
+   "name": "list-after",
+   "input": {
+    "send": "<Esc><Tab>"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 3709,
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 1,
+      "skipped": 0,
+      "succeeded": 3,
+      "total": 4
+     },
+     "tasks": [
+      {
+       "taskId": "app:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 1,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "last-failures/docs%3Abuild.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs build",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:build",
+     "exitCode": null,
+     "terminalOutput": "docs: rendering 3 pages\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "1": "│  VIS  Completed target build for 4 projects (<D>       )   Cache    Duration │",
+    "3": "│    ✓   app:build                                              —          <D> │",
+    "4": "│    ✓   core:build                                             —          <D> │",
+    "5": "│ >  ✓   docs:build                                             —           —  │",
+    "6": "│    ✓   utils:build                                            —          <D> │",
+    "9": "│                                                                              │",
+    "10": "│                                                                              │",
+    "12": "│                                                                              │",
+    "13": "│                                                                              │",
+    "21": "└──────────────────────────────────────────────────────────────────────────────┘",
+    "23": " q QUIT  r RERUN  ? HELP  ↑↓   NAV  F FILTER  ⏎ OUTPUT              ✓ 4 4 total"
+   },
+   "styles_changed": {
+    "1": "0:1:9 2:5:1 61:5:2 70:8:2 79:1:9",
+    "3": "0:1:9 3:5:3 64:1:2 79:1:9",
+    "4": "0:1:9 3:5:3 64:1:2 79:1:9",
+    "5": "0:1:9 3:5:3 9:10:1 64:1:2 79:1:9",
+    "6": "0:1:9 3:5:3 64:1:2 79:1:9",
+    "9": "0:1:9 79:1:9",
+    "10": "0:1:9 79:1:9",
+    "11": "0:1:9 79:1:9",
+    "12": "0:1:9 79:1:9",
+    "13": "0:1:9 79:1:9",
+    "14": "0:1:9 79:1:9",
+    "15": "0:1:9 79:1:9",
+    "16": "0:1:9 79:1:9",
+    "17": "0:1:9 79:1:9",
+    "18": "0:1:9 79:1:9",
+    "19": "0:1:9 79:1:9",
+    "20": "0:1:9 79:1:9",
+    "21": "0:80:9",
+    "23": "1:1:6 3:4:2 9:1:6 11:5:2 18:1:6 20:4:2 26:2:6 31:3:2 36:1:6 38:6:2 46:1:6 48:6:2 68:3:3 72:7:2"
+   }
+  },
+  {
+   "step": 6,
+   "name": "quit-dialog",
+   "input": {
+    "send": "q",
+    "wait": "Exiting in"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 4194,
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 1,
+      "skipped": 0,
+      "succeeded": 3,
+      "total": 4
+     },
+     "tasks": [
+      {
+       "taskId": "app:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 1,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "last-failures/docs%3Abuild.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs build",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:build",
+     "exitCode": null,
+     "terminalOutput": "docs: rendering 3 pages\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "8": "│              ╭────────────────────────────────────────────────╮              │",
+    "9": "│              │                                                │              │",
+    "10": "│              │  Exiting in 3…                                 │              │",
+    "11": "│              │                                                │              │",
+    "12": "│              │  Stay to explore the results interactively.    │              │",
+    "13": "│              │                                                │              │",
+    "14": "│              │        Press q to exit, any key to stay        │              │",
+    "15": "│              │                                                │              │",
+    "16": "│              ╰────────────────────────────────────────────────╯              │"
+   },
+   "styles_changed": {
+    "8": "0:1:9 15:50:10 79:1:9",
+    "9": "0:1:9 15:1:10 16:48:11 64:1:10 79:1:9",
+    "10": "0:1:9 15:1:10 16:2:11 18:13:12 31:33:11 64:1:10 79:1:9",
+    "11": "0:1:9 15:1:10 16:48:11 64:1:10 79:1:9",
+    "12": "0:1:9 15:1:10 16:2:11 18:42:13 60:4:11 64:1:10 79:1:9",
+    "13": "0:1:9 15:1:10 16:48:11 64:1:10 79:1:9",
+    "14": "0:1:9 15:1:10 16:8:11 24:6:13 30:1:14 31:10:15 41:7:14 48:8:15 56:8:11 64:1:10 79:1:9",
+    "15": "0:1:9 15:1:10 16:48:11 64:1:10 79:1:9",
+    "16": "0:1:9 15:50:10 79:1:9"
+   }
+  },
+  {
+   "step": 7,
+   "name": "confirm-quit",
+   "input": {
+    "send": "q",
+    "wait_exit": true
+   },
+   "reached": true,
+   "alive": false,
+   "screen": "main",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 0,
+    "hidden": false
+   },
+   "bytes": 916,
+   "scrollback": [
+    "",
+    "   ✓  vis run app:build",
+    "   ✓  vis run core:build",
+    "   ✓  vis run docs:build",
+    "   ✓  vis run utils:build",
+    ""
+   ],
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 1,
+      "skipped": 0,
+      "succeeded": 3,
+      "total": 4
+     },
+     "tasks": [
+      {
+       "taskId": "app:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 1,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      32
+     ]
+    },
+    "last-failures/docs%3Abuild.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs build",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:build",
+     "exitCode": null,
+     "terminalOutput": "docs: rendering 3 pages\n"
+    },
+    "cache_entries": 0
+   },
+   "rows": [
+    " VIS  •  Successfully ran target build for 4 projects",
+    "",
+    "   ✓  4 tasks completed  ·  Took        <D>",
+    "",
+    "  ✓  vis run app:build",
+    "",
+    "     app: bundling",
+    "     app: done",
+    "",
+    "  ✓  vis run core:build",
+    "",
+    "     core: compiling 12 files",
+    "     core: done",
+    "",
+    "  ✓  vis run docs:build",
+    "",
+    "     docs: rendering 3 pages",
+    "     docs: done",
+    "",
+    "  ✓  vis run utils:build",
+    "",
+    "     utils: compiling 4 files",
+    "     utils: done",
+    ""
+   ],
+   "styles": [
+    "0:5:1 6:1:3",
+    "",
+    "3:1:9 23:20:2",
+    "",
+    "0:22:3",
+    "",
+    "",
+    "",
+    "",
+    "0:23:3",
+    "",
+    "",
+    "",
+    "",
+    "0:23:3",
+    "",
+    "",
+    "",
+    "",
+    "0:24:3",
+    "",
+    "",
+    "",
+    ""
+   ]
+  }
+ ],
+ "survivors": [],
+ "envelope": {
+  "enter_alt_screen_at": 20,
+  "head": "\u001b]0;run-tui-fixture\u0007\u001b[?1049h\u001b[1;1H\u001b[?25l\u001b]10;?\u0007\u001b]11;?\u0007\u001b]12;?\u0007\u001b]4;0;?\u0007\u001b]4;1;?\u0007\u001b]4;2;?\u0007\u001b]4;3;?\u0007\u001b]4;4;?\u0007\u001b]4;5;?\u0007\u001b]4;6;?\u0007\u001b]4;7;?\u0007\u001b]4;8;?\u0007\u001b]4;9;?\u0007\u001b]4;10;?\u0007\u001b]4;11;?\u0007\u001b]4;12;?\u0007\u001b]4;13;?\u0007\u001b]4;14;?\u0007\u001b]4;15;?\u0007\u001b[?2026h",
+  "leave_alt_screen_at_from_end": 713,
+  "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
+  "after_leave_sha256": "c5b57e24c745cf5a",
+  "total_bytes": 186334
+ }
+}

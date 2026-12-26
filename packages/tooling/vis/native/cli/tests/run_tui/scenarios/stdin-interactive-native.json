@@ -1,0 +1,170 @@
+{
+    "name": "stdin-interactive-native",
+    "description": "`stdin-interactive` on independent tasks, and every key the input mode forwards: `i` on the running `core:build` (yellow border, the banner), a line typed and sent with Enter (the pty echoes it), then the task goes to raw mode and prints each chunk it is handed as JSON: arrows, Home/End, paging, Delete, Tab, Backspace, Ctrl and a letter, Ctrl-C (a byte for the task, not an exit), the control bytes that are no letter (dropped), Alt (the ESC is lost), keys with no byte (dropped), text that would be a command outside the mode (`q`, `?`, `r`) and a paste. Esc leaves and is never forwarded.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "stdin": "core: your name? "
+            },
+            {
+                "raw": "core: keys> ",
+                "until": "!"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "track_files": true,
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "open-core",
+            "send": "j<Enter>",
+            "wait": "your name\\?",
+            "release": [
+                "utils",
+                "docs"
+            ]
+        },
+        {
+            "name": "interactive-on",
+            "send": "i",
+            "wait": "INTERACTIVE"
+        },
+        {
+            "name": "typed",
+            "send": "bob",
+            "wait": "bob"
+        },
+        {
+            "name": "sent",
+            "send": "<Enter>",
+            "wait": "keys> "
+        },
+        {
+            "name": "keys-nav",
+            "send": "<Up><Down><Right><Left><Home><End>",
+            "wait": "u001b\\[F"
+        },
+        {
+            "name": "keys-edit",
+            "send": "<PgUp><PgDn><Del><Tab><S-Tab><BS><C-h>",
+            "quiet": 0.5
+        },
+        {
+            "name": "keys-ctrl",
+            "send": "<C-a><C-k><C-j><C-d><C-c><C-bslash><C-sp><C-rb>",
+            "wait": "u0003"
+        },
+        {
+            "name": "keys-text",
+            "send": "q?jirRF1<Space>/é日",
+            "wait": "日"
+        },
+        {
+            "name": "keys-alt",
+            "send": "<M-j><M-Enter><C-Up><AppUp><F5><F1><Ins><Enter>",
+            "quiet": 0.5
+        },
+        {
+            "name": "paste",
+            "send_together": "paste me",
+            "wait": "paste me"
+        },
+        {
+            "name": "end-raw",
+            "send": "!",
+            "wait": "raw: done"
+        },
+        {
+            "name": "interactive-off",
+            "send": "<Esc>",
+            "wait": "FOLLOW"
+        },
+        {
+            "name": "finish",
+            "release": [
+                "core",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}
