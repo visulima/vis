@@ -1,11 +1,11 @@
 # Native `vis run` live view: rebuilding the terminal TUI on ratatui
 
-Status: slices 1 to 5 of the rebuild are in the binary (section 10, "Slice 1/2/3/4/5: what landed"): a `run` on a terminal
+Status: slices 1 to 6 of the rebuild are in the binary (section 10, "Slice 1/2/3/4/5/6: what landed"): a `run` on a terminal
 whose tasks are all cache hits, or that executes the ones that miss on ptys, is drawn natively, with the list keys, the
 filters, the help popup, the too-small notice, the live rows, the parallel-slot panel, the failure state, `auto-exit`,
 `quiet-on-success`, Ctrl-C, the output panel (split view side by side from 100 columns and stacked below, fullscreen, scrolling,
-follow), a list that scrolls and a terminal that is resized while it is open, and only when
-`VIS_CLI_TEST` is set (below, section 8). Since slice 5 the layout is Node's own engine's (section 6.5): every size from 40x10 up is laid out
+follow), a list that scrolls and a terminal that is resized while it is open, and, since slice 6, the input mode (`i`), the rerun
+(`r`) and the retry (`R`), and only when `VIS_CLI_TEST` is set (below, section 8). Since slice 5 the layout is Node's own engine's (section 6.5): every size from 40x10 up is laid out
 as Node lays it out, and the start asks nothing about it. Everything else on a terminal is Node's. The capture
 harness and the reference captures are in `native/cli/tests/run_tui/` (see its README for how to use them).
 
@@ -84,6 +84,16 @@ others are noted.
 | `resize-streaming-native` | `streaming-resize` with its resize steps: 70x30 and 60x20 (stacked), 140x45 (side by side), `f` pauses and resumes follow                                   | 120x40 80x24             |
 | `resize-dialogs-native`  | the terminal resized with the panel, the help popup, the quit dialog, the filter bar and the fullscreen panel open; below the minimum and back; a burst of seven resizes | 120x40                   |
 | `terminal-too-small-native` | `terminal-too-small` on tasks that run: 30x8, then 80x24                                                                                                  | 30x8                     |
+| `stdin-interactive-native` | `stdin-interactive` (slice 6): `i` on the running `core:build`, a line typed and sent, then every key the mode forwards, printed back as JSON by a task in raw mode: arrows, Home/End, paging, Delete, Tab, Backspace, Ctrl and a letter, Ctrl-C, the control bytes that are no letter (dropped), Alt, function keys (dropped), `q` `?` `r` as text, a paste; Esc leaves | 120x40 80x24 |
+| `stdin-modes-native`     | where `i` works and where it does not: the list, the filter bar, under the help popup, on a task that is done; fullscreen yes; `j` typed in the mode; Esc and the keys of the panel after it                                            | 120x40 80x24             |
+| `stdin-ctrl-c-native`    | Ctrl-C in the mode reaches a task in line mode as SIGINT: the row fails, the view stays, the mode ends by itself                                                                                                                         | 120x40 80x24             |
+| `rerun-retry-native`     | `rerun-retry` (slice 6): `R` retries `docs` (fails again, then passes), `R` on a task that passed, `r` held by closed gates (the running state, `r` and `R` ignored), then done; the files each step leaves and the survivors are recorded | 120x40 80x24             |
+| `retry-view-native`      | what a retry draws: the running row, the panel of the retried task (its title keeps the old duration, then the last tick's), the counts, the row's duration `—` after it                                                                  | 120x40 80x24             |
+| `rerun-state-native`     | what `r` keeps (selection, pins, filters, focus) and resets (rows, outputs, the view), from the split view and with a status filter on                                                                                                  | 120x40 80x24             |
+| `cached-rerun-native`    | `cached-rerun` on the `cached-view` fixture: the view of hits, a panel opened and closed, `r`: every task hits again and the summary is written again                                                                                     | 120x40 80x24             |
+| `rerun-twice-native`     | `r` twice: the exit summary is printed three times                                                                                                                                                                                         | 120x40                   |
+| `rerun-cache-native`     | a plain run fills the cache while the view is open and `r` still runs every task (tasks that ran on a terminal are never looked up again)                                                                                                | 120x40 80x24             |
+| `rerun-files-native`     | a file of one project, then `.env` of the root, change while a view of hits is open: `r` keys every task again from the files as they are                                                                                                 | 120x40 80x24             |
 
 The scenarios `navigation`, `filter`, `help` and `terminal-too-small` run tasks (gates, a computed config, `--no-preflight`),
 which the native `run` does not read (a computed config, `dependsOn`, `--no-preflight`): they stay the references for what
@@ -267,8 +277,11 @@ have a blank row that no text fills (slice 4 held a hand-written layout of it to
   that is not explained, and the native view starts only from 14 rows. Quit: width 50, `Exiting in N…` (the `…` is U+2026), `Stay to explore the results interactively.`,
   `Press q to exit, any key to stay`. The quit dialog ignores keys for its first 200 ms. The countdown text is only
   deterministic right after the dialog opens (`Exiting in 3…`).
-- **Interactive mode.** The banner `INTERACTIVE | keystrokes forwarded to task | Esc to exit` centred on the last content
-  row of the output panel, and the bottom title `Esc cancel | Enter send` (captured); the yellow border is from source.
+- **Interactive mode.** (measured in slice 6) A yellow border where the panel shows text (the `Waiting for task output…` panel keeps its colour and has no banner), the
+  banner `INTERACTIVE | keystrokes forwarded to task | Esc to exit` (bold yellow) centred in a row of its own under the text, inside the border, that does not shrink
+  (so the text's window is one row shorter, and a banner wider than the panel wraps), and the bottom title `Esc cancel | Enter send` whatever the focus. The footer does not
+  change. The frame the banner makes is the layout engine's: in the one state where the window has followed the output one row short (below) it lays the banner on the
+  bottom border, as Node does.
 
 ### 3.3 Width and truncation rules, and `width_tables.rs`
 
@@ -344,13 +357,18 @@ Keys (source, confirmed by the `navigation`, `filter`, `help`, `quit-dialog`, `s
 | output, task running | `i`                             | interactive mode: every key goes to the task's pty; `Esc` leaves, and is never forwarded                                             |
 
 The paging keys do nothing in the task list (finding 5), and while the `/` bar is open `q`, `?`, `r` and `R` are still
-handled globally (finding 2). **Native today** (slice 4): `Ctrl-C`, `?` and the popup's keys, `q` and the quit dialog, `F`, `j` `k` and
-the arrows, `/` and the bar, `1` `2` `0`, `Esc` in the bar and the popup, and the output panel's keys (`Enter`, `Tab`, `Esc`, `j` `k` and the arrows, `PgUp` `PgDn`
-`Ctrl-U` `Ctrl-D`, `Home` `End`, `f`) at every size (side by side from 100 columns, stacked below). Taken where Node takes
-them and with no effect yet: `r`, `R` (slice 6), `i` (slice 6). Since slice 5 `Enter` opens the panel at every width (stacked below 100 columns) and the list keys scroll the list's window (`scrollToSelected`: the selected row two rows from the top).
+handled globally (finding 2) **once the run is over**: `r` and `R` are taken only then (`state.done`), and while the run goes they fall through, the bar types them
+(finding 44). **Native today** (slice 6): every key of the table, at every size, in every state a run can be in (a rerun and a retry are drawn and executed
+as Node does them: sections 3.2 and 10, "Slice 6: what landed").
 
-**Stdin passthrough** (`i`): the key is re-encoded to the bytes a terminal would send (arrows always as `ESC [ A` and
-so on, whatever mode the task asked for; Ctrl-letters as control bytes) and written to the task's pty master. The runner already has the call: `ControlMessage::Write { index, data }`.
+**Stdin passthrough** (`i`, slice 6): the key is re-encoded to the bytes a terminal would send and written to the pty of the task shown, by the first match of
+this list (`vis-task-runner-app.tsx`): `Esc` leaves the mode and is never forwarded; `Enter` is `\r`; the four arrows are `ESC [ A` to `D` whatever modifier they have
+(and whatever mode the task asked for); `Backspace` (and `Ctrl-H`, `Alt-Backspace`) is `DEL`; `Delete`, `Home`, `End`, `PgUp` and `PgDn` are `ESC [ 3 ~`, `ESC [ H`, `ESC [ F`, `ESC [ 5 ~` and
+`ESC [ 6 ~`; `Tab` and `Shift-Tab` are a tab; `Ctrl` and a letter is the control byte (**`Ctrl-C` is `0x03` for the task: the view does not leave**), `Ctrl` and anything else is dropped (`Ctrl-\`, `Ctrl-]`,
+`Ctrl-Space`); any other key that has text is that text as it stands (an `Alt` letter loses its `ESC`, a paste or two keys of one read are one write, `q`, `?`, `r` and `F` are the task's);
+a key with no text and no byte (a function key, Insert) is nothing. While the mode is on the app's own handler is off: no key but `Esc` acts on the view.
+The mode ends by itself when the task is over, and **here also when the panel comes to show another task** (a deliberate difference: Node goes on typing into the task at that position, which with
+the status filter on `running` is the next running task after one ends: finding 49). The runner's call is `ControlMessage::Write { index, data }`.
 
 ## 5. What native `run` has, and what it lacks
 
@@ -362,7 +380,7 @@ so on, whatever mode the task asked for; Ctrl-letters as control bytes) and writ
 | write to a task / resize its pty / kill / abort              | `ControlMessage::{Write, Resize, Kill, Abort}` in the core                                                                                                                                | wire them to the input reader and SIGWINCH                                              |
 | terminal state of a task's output                            | yes: `TerminalBuffer` ported (`termbuf.rs`, slice 3), and the panel's text renderer (`rich.rs`, slice 4); no emulator crate                                                               | done (section 6.3)                                                                      |
 | alternate screen and a ratatui app                           | only the inline spike in `src/tty/` (spinner, y/N prompt, terminal restore with signal handlers)                                                                                          | the whole view                                                                          |
-| rerun / retry loop                                           | no                                                                                                                                                                                        | loop around the runner as Node's `runInteractiveRerun` and the retry in `handler.ts` do |
+| rerun / retry loop                                           | yes since slice 6 (`sched.rs`: `rerun`, `retry`; `mod.rs`: `drive`)                                                                                                                         | done in slice 6                                                                         |
 | `task.cache = false` for tasks run on a pty, as Node sets it | n/a                                                                                                                                                                                       | match it (finding 10)                                                                   |
 | exit summary                                                 | yes for a non-terminal run (`render.rs`)                                                                                                                                                  | reuse it, with the status lines and output order Node prints after a TUI                |
 | persistent tasks / service dock                              | no                                                                                                                                                                                        | after slice 7                                                                           |
@@ -537,6 +555,9 @@ family; the terminal form differs in that the output comes from the pty (already
 before it. `Took` is measured to the moment of exit, so it includes the time the view stayed open (finding 1): native
 should match for parity, and the finding is reported to be fixed in Node separately.
 
+**The exit summary is printed once for every start of the run** (finding 42): after `r` twice, three times, each with the time of its own printing; a retry starts no run and
+adds nothing. `Took` runs from the store's start time, which `r` sets to the moment it is pressed (finding 43).
+
 Exit status: after `q` on a failed run Node exits **0** (observed); without a terminal the same run exits 1 (finding 14).
 Native parity means 0 for now; whether to fix it in Node first is the owner's call.
 
@@ -555,7 +576,7 @@ Estimates are for one person who knows the code, in working days including tests
 | 3   | **Task execution on ptys with live status (landed):** spinner, `⠋` rows, durations, parallel-slot panel, failure state, exit summary for failures, Ctrl-C                                                                                                                                                    | the miss path (`miss.rs`) wired to the view | their `-native` twins (section 10, "Slice 3")                                                                              | 6 to 8  |
 | 4   | **Split and fullscreen output (landed):** panels, borders, titles, scrollbar, scrolling keys, follow, task output through the buffer and the wrap                                                                                                                                                                       | 6.3                                         | `navigation`, `streaming-resize` (without resize), output parts of `failing-task`                                           | 8 to 10 |
 | 5   | **Resize, the stacked layout and a list that scrolls (landed):** SIGWINCH, pty `Resize`, the layout engine (section 6.5), the vertical layout, the title wrap rule                                                                                                                                                                                                                         | section 7                                   | `streaming-resize`, resize steps in `terminal-too-small`                                                                    | 3 to 4  |
-| 6   | Interactive input `i`, stdin passthrough; `r` rerun, `R` retry                                                                                                                                                                                                                                  | the input model's last rows                 | `stdin-interactive`, `rerun-retry`, `cached-rerun` rerun step                                                               | 5 to 6  |
+| 6   | **Interactive input `i`, stdin passthrough; `r` rerun, `R` retry (landed)**                                                                                                                                                                                                                                                                  | the input model's last rows                 | `stdin-interactive`, `rerun-retry`, `cached-rerun` rerun step (twins, section 10, "Slice 6")                                  | 5 to 6  |
 | 7   | Config keys (`tui.autoExit`, `quietOnSuccess`, outputStyle), persistent tasks and the service dock                                                                                                                                                                                              | the rest of section 8's list                | new `service-dock` scenarios (to capture first)                                                                             | 6 to 8  |
 | 8   | Post-command hand-off, route flip, removal of the test-only switch, Windows decision                                                                                                                                                                                                            | the gate                                    | all scenarios, on CI; manual run on Linux, macOS, Windows                                                                   | 3 to 5  |
 
@@ -981,6 +1002,94 @@ idle machine, one key per read, `stty size` for the task's terminal) and were ru
 no new dependency. `vis --version` startup was not re-measured (the view is built only for a terminal run). `src/run/live/` is unix-only; the type check of `src/tty/` for
 `x86_64-pc-windows-gnu`, `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-gnu` was **not re-run** for this slice (no change to `src/tty/`), and everything about a Linux terminal is unverified.
 
+### Slice 6: what landed
+
+**Result** (`VIS_PARITY_DECLINE=1`, Node filling the cache with `--pre-vis`, every replay through the `env` wrapper with `VIS_VERSION` and `__CF_USER_TEXT_ENCODING`; "exact" is the compare at `envelope`,
+`screen` and `style`, every step's wait matched, the files each step leaves in `.vis/`, the entries in the cache and the task processes left after the run equal; the references are stable against Node
+itself, which was replayed a second time and compared equal at the three levels):
+
+| scenario (twin)            | sizes         | steps | result |
+| -------------------------- | ------------- | ----- | ------ |
+| `stdin-interactive-native` | 120x40 80x24  | 16    | exact  |
+| `stdin-modes-native`       | 120x40 80x24  | 19    | exact  |
+| `stdin-ctrl-c-native`      | 120x40 80x24  | 7     | exact  |
+| `rerun-retry-native`       | 120x40 80x24  | 10    | exact  |
+| `retry-view-native`        | 120x40 80x24  | 8     | exact  |
+| `rerun-state-native`       | 120x40 80x24  | 8     | exact  |
+| `cached-rerun-native`      | 120x40 80x24  | 6     | exact  |
+| `rerun-twice-native`       | 120x40        | 5     | exact  |
+| `rerun-cache-native`       | 120x40 80x24  | 5     | exact  |
+| `rerun-files-native`       | 120x40 80x24  | 7     | exact  |
+| slices 1 to 5, every twin  | as before     |       | as in slices 1 to 5 (the same exceptions: `ctrl-c-signal-native`'s envelope tail, `streaming-widths-native` at 200x60, the 60x20 twins handing over; the stacked ones compare with `--mask-bar`; a duration whose width decides a wrap can show once in ten runs, the harness' known limit) |
+
+Nothing was loosened: *time-tolerant* is only what the harness normalises (durations, the spinner, the countdown). The two originals (`stdin-interactive`, `rerun-retry`) use a computed config and `dependsOn`
+and cannot be replayed: their twins carry their steps (and add every key the mode forwards, which the originals did not reach).
+
+**Which runs are native now.** Everything slices 1 to 5 answer, and every state `i`, `r` and `R` reach in them, because the view cannot hand over in the middle of a run. One check moved to the start for that:
+**a view of cache hits is now a run that can execute tasks** (its first `r` makes it one), so the plan of a run of hits also asks `miss::prepare`: the tasks must be startable as Node starts them (the environment
+the binary can hand a task, the script shell, a command, an order). A workspace that fails it hands over before any side effect, as the runs that execute tasks always did; the harness' replays of the hit scenarios
+pass `VIS_VERSION` and `__CF_USER_TEXT_ENCODING` for it (README). Nothing else about the start changed.
+
+**What the view does.**
+
+- **`i`** (`state.rs`): while the task shown runs and the output panel is on screen, and neither the help popup, the quit dialog nor the filter bar has the key. Every later key but `Esc` is turned into bytes (section 4) and
+  queued for the task's terminal in the order the keys came (`Effect::Write`, applied by the loop), and nothing else acts: the app's handler is off, `Ctrl-C` is a byte, the mode works below the minimum size too.
+  The panel is drawn as section 3.2 says; the effect that ends the mode runs before the next frame.
+- **`r`** once the run is over: the store is reset as `requestRerun` resets it (rows pending, counts and outputs cleared, the clock restarted, the view the list) and the selection, pins, filters, focus, follow switch and the
+  saved windows stay; the scheduler is made again (`Sched::rerun`, `Plan::fresh`): every task is **keyed again from the files as they are now**, with the lockfiles, compiler settings and environment files hashed anew
+  (Node's runner hashes them once for each start), and looked up as it starts, **except a task that ran on a terminal before** (Node turned the cache off on the task object for good: the executor's
+  `task.cache = false`), so a cache filled meanwhile is not used for it and a task that hit is looked up again; the summary is written again when the last task ends, the failure logs of the tasks that fail
+  again are written again (a log of a task that passes now stays), nothing is stored in the cache. A view of hits becomes the view of a run that executes tasks at its first `r` (`mod.rs`: `drive`).
+- **`R`** once the run is over, on a failed selected row: the row runs (time 0, the duration it had stays until it ends), the run is not done, the task starts again on a fresh terminal of the terminal's size with the same command,
+  directory and environment, **no lookup, no failure log, no new summary, no cache entry**; the text stays until the task prints and is replaced at its first chunk (a retry that prints nothing keeps the old text); its end sets the
+  row's result with **no duration** (`—`; the panel's title shows the old duration while it runs and the last tick's after), the selection goes to the first failed row when it failed again, and the run is done
+  (the title's time is that since the run's start; with `autoExit` and no failure left the dialog opens again).
+- **The exit summary is printed once for every start of the run** (`1 + reruns` copies, each with its own `Took`).
+- Process safety: a retried or rerun task is started like any other (`Executor::start`, the process group recorded), so every way out (Ctrl-C, `q q`, the countdown, a signal, a panic, a terminal that went away) stops it:
+  leaving while a retry or a rerun goes stops the tasks that have a process and the run ends by itself when they have, a signal restores the terminal and stops every group (all proved on a real pty, below).
+
+**Node behaviour reproduced as it is** (section 12, findings 42 to 48 and 51 to 52): the exit summary once per start (42); `Took` from the rerun's request, the retried row's `—` and the frozen panel
+time (43); `r` and `R` only once the run is over, and the filter bar typing them while it goes (44); what `r` keeps and resets (45); a task that ran is never looked up again, and a rerun keys from the files then (46); a retry
+is not a run (47); `Ctrl-C` and the app's letters in the mode are the task's, and every other key as section 4 says (48); the follow of one chunk at a time and the banner's place (51); the waiting panel with no yellow border and no banner (52).
+
+**Deliberate differences and accepted ones.**
+
+1. **The mode ends when the panel shows another task** (finding 49). Node goes on typing into the task at that position, which can be another running task (the status filter on `running`, a task that ends leaves the list): a password
+   would reach a task the person did not choose.
+2. Text beyond U+00FF is forwarded at once; Node holds it back 50 ms in its IME buffer (the same bytes, in order). The kitty keyboard keys (`CSI ... u`) are dropped as in slice 2.
+3. Two requests in one read separated by an escape sequence (`r` and `r`, `R` and `r`, ...): Node does both, one after the other (the second request stays set until the first run ends); native does the first and drops the second (the keys are taken only while the run is over).
+4. A task whose key cannot be made again at a rerun (a file that cannot be read) keeps its old key and runs; Node's run fails. A hit found only at a rerun whose entry holds outputs is run, where Node restores them (slice 3's difference).
+5. Node writes `Warning: render() was called again for the same stdout...` to the terminal at each rerun (finding 50); it is gone with the next frame and not drawn natively.
+6. Text goes to the view at most every 16 ms, and **at once when the task was quiet for that long** (new in this slice); three chunks within 16 ms are one hand-over where Node has three commits (they differ only where the window follows the text, finding 51).
+7. A held-back `Esc` that is more than 20 ms old when the view looks at the terminal again (a slow frame) and is followed by a key that arrived meanwhile is glued to it (`Alt` and that key); Node's timer would flush it first. The terminal is read before the timer is looked at,
+   so that a key sequence cut in two reads by a slow frame is still one key. A reply to the colour queries that stalls for more than 300 ms in the middle has its tail typed (the decoder gives up on a string after 300 ms): the claim "a reply is never forwarded" holds for a reply that arrives whole or cut within that time.
+8. The accepted differences of slices 2 to 5 stand (the failed task's source-mapped block, the summary's wrap at a narrower terminal, rows of a help popup below 14, ...).
+
+**Restore and orphans, proved on a real pty** (`tests/run_view_pty.rs`, `tests/screen_pty.rs`): the bytes of the input mode go to the task shown and to no other (two other tasks read their terminals and got nothing), what the terminal answers (the colour replies, whole and
+cut) is never typed into a task, the bytes each key becomes are the ones the task reads in raw mode (15 bytes compared as a whole), `Esc` leaves the mode while the task prints a line every 10 ms and is not glued to the key after it (a defect of the reader found by the design review:
+the wait for the rest of a sequence started anew at every wake-up; now counted from the read, with a pty test of its own in `screen_pty.rs`), `Ctrl-C` in the mode interrupts a task that traps it and the view stays, nothing typed is left on the terminal for the shell
+that started the view, SIGTERM, SIGINT and SIGHUP with the mode on and a terminal that goes away give the terminal back and leave no process of any task; a retry runs a task again and leaves the summary, the failure log and the cache as they were, a rerun runs every task again, rewrites the summary and prints the exit summary twice, `q q` and
+a signal while a retry or a rerun goes leave no process; a view of hits reruns and hits again.
+
+**Surprises worth knowing.**
+
+- The first twin of the input mode stopped at 80x24: the panel followed a two-row jump one row short and its banner lay on the border. The layout was right (Node's own layout engine, traced, does the same in that state); the difference was how
+  often text is handed to the view: Node commits every chunk, and where a scroll view follows depends on how many rows each commit adds. A chunk after a quiet spell now goes out at once (`exec.rs`).
+- The reader's wait for the rest of a sequence started anew at every call, and a task that prints wakes the view every few milliseconds: `Esc` never came. The wake-up descriptors were also looked at before the terminal's, so keys, `Ctrl-C` included,
+  could wait behind them. Both fixed and tested (`tty/input.rs`).
+- Nothing about a retry is a run: no lookup, no summary, no log, no duration. The twins record the files each step leaves (`track_files`), because a screen shows none of that.
+- The run's keyer hashes the lockfiles, the compiler settings and the environment files once, when it is made: a rerun with the old keyer would have replayed a hit after `tsconfig.json` or `.env` changed (`rerun-files-native`).
+- A pty task's cache is off for good: a cache filled in another terminal while the view was open is not used by a rerun (`rerun-cache-native`).
+- `render()` called a second time returns the same instance: the app, its state and its handlers are the same, which is why `r` keeps the selection and the filters, and why the exit summary subscribes once more.
+
+**Cost** (macOS arm64 release builds, `origin/next` at `1448a0ec` (its source is that of `52751ece`, the baseline built there) against this change, built the same way): the binary grows by **16,528 bytes** (15,888,960 to 15,905,488); no new dependency.
+`src/tty/` type-checks with `-D warnings` for `x86_64-pc-windows-gnu`, `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-gnu` (a scratch crate that includes it); `src/run/live/` is unix-only and the whole crate cannot be cross-checked here (C dependencies).
+**Linux.** The change's unit tests (202 in `run::` and `tty::`), `tests/screen_pty.rs` (22), `tests/tty_pty.rs` (17) and `tests/run_view_pty.rs` (59, the slice's included) pass on aarch64 Debian (bookworm) in a container
+(a Linux virtual machine), single-threaded, with Node 22.12.0 unpacked from its own tarball (npm's config files where the binary looks for them: the distribution's `npm` package puts them elsewhere and every view test then hands over) and Python 3.13.
+**Not run:** x86_64 Linux and musl (type-check only, above), Windows (the view is unix-only), the replay harness and the vitest parity tests on Linux (the harness needs Node's built package and the parity tests were run on macOS only: 843 tests in
+the four `run-*-parity` files with a copy of the release binary). Not covered by a test: SIGQUIT with the mode on or during a retry (the mechanism is slice 3's and has its own tests), `i` on a task that was retried (it goes through the same registration as any task's start).
+A trap for a Linux run: `cargo test --test screen_pty` uses the example binary that exists; build `--example tty_screen` after changing it (a stale one made a new test fail on Linux for the wrong reason).
+
 ### First slice that lands with a visible pty diff
 
 Slice 1, held to the `cached-view` scenario: a run whose tasks are all cache hits (a plain run fills the cache first, as in
@@ -1159,6 +1268,26 @@ Each was seen in the captures (the scenario and step are given) unless it says "
     (and the shrink with it) although nothing wraps.
 41. **A scroll view re-measures only when its own state changed or the app rendered**, so after a layout change that no event of its own follows the bar, the offset and the viewport states
     are those of the commit before, and Node draws with them until the next key, tick or resize.
+
+42. **The exit summary is printed once for every start of the run.** `startCommand` renders the app again (the same instance: `render()` returns the existing one for the same stdout) and subscribes the printing to
+    `waitUntilExit()` once more, so after `r` the summary prints twice, after two reruns three times (`rerun-twice-native`, a count of the banner in the scrollback). A retry starts no run and adds none. Finding 15's cause.
+43. **`Took` and the title's time after `r` and `R`.** `requestRerun` sets the store's `startTime` to the moment of the key, so `Took` and `Completed ... (time)` count from there (and still include the time the view stayed open, finding 1); a retry keeps the run's
+    start, so the title after it counts everything since the run began. The retried row's result has no times: its duration is `—`, and the panel's title, which shows `duration ?? elapsed`, keeps the duration of the first run while the retry
+    runs and shows the last tick's time after it (`retry-view-native`).
+44. **`r` and `R` act only once the run is over** (`state.done`): while it goes they fall through, the filter bar types them and a list does nothing. (Finding 2's bar cannot take them only for a run that is over.)
+45. **`r` resets the store and keeps the rest of the view**: rows, counts, outputs, clock and the view (the list) are reset; the selection, the pins, both filters (a bar that was open stays open), which panel has the focus (so the output can have it while the
+    list is up), the follow switch and the saved scroll positions are kept (`rerun-state-native`).
+46. **A task that ran on a terminal is never looked up again.** The executor turns the cache off on the task object (`task.cache = false`), which the orchestrator reads at the next start of the run: a cache filled in another terminal
+    meanwhile is not used for it. A task that hit is looked up again. The runner's hasher is made again for each start, so the lockfiles, `tsconfig*.json` and `.env` are hashed anew (`rerun-cache-native`, `rerun-files-native`).
+47. **A retry is not a run.** `runConcurrently` on a fresh terminal (`stdin: "pty"`, the terminal's size) with the first attempt's command and environment, and two life-cycle calls: no cache lookup, no `.vis/last-summary.json`, no failure log, no hook beyond
+    `startTasks`/`endTasks`, no kill of others, no retry budget, no timeout. The output stays until the first chunk. The selection jumps to the first failed row when the retry fails again (`rerun-retry-native`, with the files).
+48. **In the input mode `Ctrl-C` is a byte for the task** (the app does not exit on it there), and so are `q`, `?`, `r`, `F` and `/`; `Ctrl-H` and `Alt-Backspace` are `DEL`, `Alt-Enter` is Enter, an `Alt` letter loses its `ESC`, `Ctrl-\`, `Ctrl-]` and `Ctrl-Space`
+    are dropped, a function key is nothing, and a paste is one write (`stdin-interactive-native`).
+49. **The mode follows the panel to another task** (source, not captured): with the status filter on `running`, a task that ends leaves the list and the position holds the next running task, whose terminal then gets what is typed. Not reproduced: the mode ends instead.
+50. **Every rerun writes a warning to the terminal** (`render()` was called again for the same stdout...), straight to stderr while the alternate screen is on; the next frame erases it. Not reproduced.
+51. **The panel follows output one commit at a time.** A chunk that adds two rows in one commit leaves the window one row short of the bottom (the scroll view's viewport is measured in the commit before its content effect), and in the stacked layout the banner of the input mode
+    lies on the border row then (the same layout engine, traced). Node commits each chunk; two chunks in one commit are two in Node.
+52. **The panel of a task that has printed nothing is not yellow in the mode and has no banner**, only the bottom title changes (`Esc cancel | Enter send`).
 
 ## 13. Binary and dependency implications
 

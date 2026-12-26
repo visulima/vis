@@ -23,6 +23,7 @@ Node's side needs a built package (the `build` script of `packages/tooling/vis`,
     --pre-vis node /abs/path/to/packages/tooling/vis/dist/bin.js     # any binary; Node fills the cache
 .venv/bin/python harness.py compare out/new --level screen       # against captures/
 .venv/bin/python harness.py compare out/new --level style --step cached   # only the named steps
+.venv/bin/python harness.py compare out/new --reference out/other               # against another directory of captures, not captures/
 .venv/bin/python harness.py show captures/failing-task/120x40.json --step 2   # print a decoded screen
 .venv/bin/python harness.py show captures/cached-view/80x24.json --styles      # and the style runs of every row
 ```
@@ -32,7 +33,10 @@ written, and the command exits 1 (so a good reference is never replaced by a bro
 `--vis` takes the whole command; the child starts in the scenario's workspace, so a relative path to the binary is made absolute
 first, and a variable for the binary goes through `env` (the harness builds a fixed environment for the child). A native
 binary hands a run it cannot answer to Node, and then a replay would compare Node with Node: pass `VIS_PARITY_DECLINE=1`
-(the binary then exits 70 instead). A native binary also declines the runs that fill the cache before a scenario (`pre`: they
+(the binary then exits 70 instead). Since slice 6 **every replay against the native binary needs the environment of a run that executes tasks** (`VIS_VERSION=<any version>` and, on macOS, `__CF_USER_TEXT_ENCODING=0x<uid in hex>:0x0:0x0`, through the `env` wrapper, see below):
+a view of cache hits can run its tasks at its first `r`, so the plan checks that they can start before anything is written, and a harness environment without them is declined (`VIS_PARITY_DECLINE` exit 70). `--keep-missed` writes the capture of a run
+that missed a wait (only with `--out`) so that its raw stream and screens can be looked at.
+A native binary also declines the runs that fill the cache before a scenario (`pre`: they
 run with `VIS_CLI_TEST` set, which sends a run off a terminal to Node), so `--pre-vis` names the command for those (Node's, which
 writes the entries the native run then hits); it defaults to `--vis`. `--verbose` prints the screen of a step whose `wait` did not match (a MISS, so a scenario that drifted is loud).
 
@@ -81,6 +85,13 @@ writes the entries the native run then hits); it defaults to `--vis`. `--verbose
   two runs (the known limit above). **Compare them with `--mask-bar`**: below 100 columns Node lays the glyph column of a scrollbar out from an earlier commit's
   sizes (a stale layout in its renderer), so a frame can have one to three glyph rows fewer than a fresh layout gives; the flag leaves the glyphs (`█` `░` before a
   border) and the styles of the rows that have one out of the comparison, and compares every other cell.
+- Slice 6's twins hold the input mode, the rerun and the retry: `stdin-interactive-native`, `stdin-modes-native`, `stdin-ctrl-c-native`, `rerun-retry-native`, `retry-view-native`, `rerun-state-native`, `cached-rerun-native`, `rerun-twice-native`,
+  `rerun-cache-native`, `rerun-files-native`. Their tasks use two more ops of `workspace/tasks/run.mjs.in`: `raw` (the terminal in raw mode with no echo, every chunk it is handed written back as JSON, until one holds `until`) and `pid` (the task's pid is written
+  down, so the harness can say which processes survive the scenario). A scenario with `track_files` has the harness record after every step what the run left in `.vis/` (the summary: its stats and each task's cache status, `cacheable` and exit code; the failure logs;
+  `rev`, how often each file was rewritten; the number of cache entries) and, at the end, the surviving task processes; `compare` holds them equal like the screens, so "a retry does not rewrite the summary" and "no process is left" are compared with Node, not claimed.
+  A step can also `close` a gate again (a task that waits for it blocks, so the state right after a rerun can be looked at), `write` files into the workspace (`[{"path": ..., "text": ...}]`) and run `vis` outside the terminal while the view is open (`pre`: it fills the cache).
+  Keys added for the mode: `<C-a>` `<C-h>` `<C-bslash>` `<C-rb>` `<C-sp>` `<M-Enter>` `<M-Esc>` `<C-Up>` `<F1>`.
+- `corpus/follow-probe.tsx.in` runs Node's own app for real (a `render` into a fake terminal) and updates its store between frames, to see where the panel follows output to and, with the scroll view's source traced, why (instructions at its top).
 - `corpus/app-probe.tsx.in` and `corpus/app-frames.mjs.in` build the frames of `tests/fixtures/app_frames_corpus.json` from Node's own app without a terminal (the
   instructions are at the top of the generator); `corpus/flex.mjs.in` makes `tests/fixtures/flex_corpus.json`, trees laid out by the layout engine itself.
 - A scenario can set `independent` (the fixture's `app` project then depends on no other project, which the native `run` needs
