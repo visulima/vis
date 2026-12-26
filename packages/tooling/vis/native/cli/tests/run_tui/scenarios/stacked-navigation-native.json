@@ -1,0 +1,177 @@
+{
+    "name": "stacked-navigation-native",
+    "description": "`navigation-native` below 100 columns, where the list and the output panel are stacked (the list takes 45% of the rows, the slots' panel and the rows it holds scroll): Enter opens the panel under the list, scrolling, Tab, fullscreen, the Esc chain, and the list keys with a list that scrolls.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "lines": 80,
+                "prefix": "core: line"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "sizes": [
+        "80x24",
+        "80x20",
+        "99x30",
+        "70x24"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "ready",
+            "release": [
+                "utils",
+                "docs"
+            ],
+            "wait": "✓.*utils:build",
+            "sleep": 0.3
+        },
+        {
+            "name": "down-j",
+            "send": "j"
+        },
+        {
+            "name": "up-k",
+            "send": "k"
+        },
+        {
+            "name": "pin-1",
+            "send": "1"
+        },
+        {
+            "name": "clear-pins",
+            "send": "0"
+        },
+        {
+            "name": "split",
+            "send": "j<Enter>",
+            "wait": "PANEL|FULLSCREEN|full screen",
+            "sleep": 0.3
+        },
+        {
+            "name": "scroll-down-j",
+            "send": "jjj"
+        },
+        {
+            "name": "page-down",
+            "send": "<PgDn>"
+        },
+        {
+            "name": "ctrl-d",
+            "send": "<C-d>"
+        },
+        {
+            "name": "end",
+            "send": "<End>"
+        },
+        {
+            "name": "page-up",
+            "send": "<PgUp>"
+        },
+        {
+            "name": "ctrl-u",
+            "send": "<C-u>"
+        },
+        {
+            "name": "home",
+            "send": "<Home>"
+        },
+        {
+            "name": "tab-to-list",
+            "send": "<Tab>"
+        },
+        {
+            "name": "list-j",
+            "send": "j"
+        },
+        {
+            "name": "list-k",
+            "send": "kk"
+        },
+        {
+            "name": "tab-to-output",
+            "send": "<Tab>"
+        },
+        {
+            "name": "fullscreen",
+            "send": "<Enter>",
+            "wait": "PAGE"
+        },
+        {
+            "name": "fullscreen-scroll",
+            "send": "<Down><Down><PgDn>"
+        },
+        {
+            "name": "esc-to-split",
+            "send": "<Esc>",
+            "wait": "PANEL"
+        },
+        {
+            "name": "esc-focus-list",
+            "send": "<Esc>"
+        },
+        {
+            "name": "esc-to-list",
+            "send": "<Esc>",
+            "wait": "OUTPUT"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

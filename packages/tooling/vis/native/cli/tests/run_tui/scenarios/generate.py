@@ -414,7 +414,7 @@ write(
         {"name": "cancel", "send": "x", "wait_not": "Exiting in"},
         *QUIT,
     ],
-    sizes=["120x40", "80x24", "60x20"],
+    sizes=["120x40", "80x24", "60x20", "80x20"],
     **CACHED,
 )
 
@@ -452,7 +452,7 @@ write(
         {"name": "leave-filter", "send": "<Esc>"},
         *QUIT,
     ],
-    sizes=["120x40", "80x24", "60x20"],
+    sizes=["120x40", "80x24", "60x20", "80x20"],
     **CACHED,
 )
 
@@ -481,7 +481,7 @@ write(
         {"name": "leave-filter", "send": "<Esc>"},
         *QUIT,
     ],
-    sizes=["120x40", "80x24", "60x20"],
+    sizes=["120x40", "80x24", "60x20", "80x20"],
     **CACHED,
 )
 
@@ -628,7 +628,7 @@ write(
     ],
     plans=GATED,
     static_config=STATIC,
-    sizes=["80x24", "120x40"],
+    sizes=["80x24", "120x40", "80x20"],
     **NATIVE,
 )
 
@@ -643,7 +643,7 @@ write(
     ],
     plans=FAIL,
     static_config=STATIC,
-    sizes=["80x24", "120x40"],
+    sizes=["80x24", "120x40", "80x20"],
     **NATIVE,
 )
 
@@ -788,7 +788,7 @@ write(
     ],
     plans=FAIL,
     static_config=STATIC,
-    sizes=["120x40"],
+    sizes=["120x40", "80x20", "80x24"],
     **NATIVE,
 )
 
@@ -826,7 +826,7 @@ write(
     ],
     plans=LONG,
     static_config=STATIC,
-    sizes=["120x40"],
+    sizes=["120x40", "80x20", "80x24"],
     **NATIVE,
 )
 
@@ -851,7 +851,7 @@ write(
     ],
     plans=LONG,
     static_config=STATIC,
-    sizes=["120x40"],
+    sizes=["120x40", "80x20", "80x24"],
     **NATIVE,
 )
 
@@ -869,7 +869,7 @@ write(
         {"name": "list-k-pin-wins", "send": "k"},
         {"name": "clear-pin", "send": "0"},
         {"name": "tab-to-output", "send": "<Tab>"},
-        {"name": "fullscreen", "send": "<Enter>", "wait": "BACK"},
+        {"name": "fullscreen", "send": "<Enter>", "wait": "PAGE"},
         {"name": "fullscreen-keys", "send": "j<C-d><C-u>f"},
         {"name": "esc-to-split", "send": "<Esc>", "wait": "full screen"},
         {"name": "esc-focus-list", "send": "<Esc>"},
@@ -934,4 +934,172 @@ write(
     static_config=STATIC,
     sizes=["120x40", "107x30"],
     **NATIVE,
+)
+
+
+# Slice 5: the stacked layout (below 100 columns), a list that scrolls, and the terminal resized while the view is open. The
+# waits are looser than the 120x40 twins': at 60x20 the output panel may show only a few rows, so what a step waits for is
+# a hint of the footer or a title, never a line of output.
+STACKED_SIZES = ["80x24", "80x20", "99x30", "70x24"]
+
+write(
+    "stacked-navigation-native",
+    "`navigation-native` below 100 columns, where the list and the output panel are stacked (the list takes 45% of the rows, the slots' panel and the rows it holds scroll): Enter opens the panel under the list, scrolling, Tab, fullscreen, the Esc chain, and the list keys with a list that scrolls.",
+    [
+        {"name": "ready", "release": ["utils", "docs"], "wait": "✓.*utils:build", "sleep": 0.3},
+        {"name": "down-j", "send": "j"},
+        {"name": "up-k", "send": "k"},
+        {"name": "pin-1", "send": "1"},
+        {"name": "clear-pins", "send": "0"},
+        {"name": "split", "send": "j<Enter>", "wait": "PANEL|FULLSCREEN|full screen", "sleep": 0.3},
+        {"name": "scroll-down-j", "send": "jjj"},
+        {"name": "page-down", "send": "<PgDn>"},
+        {"name": "ctrl-d", "send": "<C-d>"},
+        {"name": "end", "send": "<End>"},
+        {"name": "page-up", "send": "<PgUp>"},
+        {"name": "ctrl-u", "send": "<C-u>"},
+        {"name": "home", "send": "<Home>"},
+        {"name": "tab-to-list", "send": "<Tab>"},
+        {"name": "list-j", "send": "j"},
+        {"name": "list-k", "send": "kk"},
+        {"name": "tab-to-output", "send": "<Tab>"},
+        {"name": "fullscreen", "send": "<Enter>", "wait": "PAGE"},
+        {"name": "fullscreen-scroll", "send": "<Down><Down><PgDn>"},
+        {"name": "esc-to-split", "send": "<Esc>", "wait": "PANEL"},
+        {"name": "esc-focus-list", "send": "<Esc>"},
+        {"name": "esc-to-list", "send": "<Esc>", "wait": "OUTPUT"},
+        # Leaves with the tasks still going: a finished run's title carries its duration, whose width decides how a title below 82 columns wraps.
+        *QUIT,
+    ],
+    plans=LONG,
+    static_config=STATIC,
+    sizes=STACKED_SIZES,
+    **NATIVE,
+)
+
+write(
+    "stacked-streaming-native",
+    "`streaming-resize-native` below 100 columns: a task streams output into the stacked panel (the panel opens on the top of output that already overflows, later output does not move it), `f` pauses and resumes follow.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "open-core", "send": "j<Enter>", "wait": "PANEL|FULLSCREEN|full screen", "release": ["utils", "docs"], "sleep": 0.5},
+        {"name": "more-output", "release": ["core-1"], "sleep": 0.5},
+        {"name": "pause-follow", "send": "f<Up><Up><Up>", "wait": "PAUSED|FOLLOW"},
+        {"name": "resume-follow", "send": "f", "wait": "FOLLOW|PAUSED"},
+        *QUIT,
+    ],
+    plans=STREAM,
+    static_config=STATIC,
+    sizes=["80x24", "99x30", "70x24"],
+    **NATIVE,
+)
+
+write(
+    "resize-streaming-native",
+    "`streaming-resize` on independent tasks, with its resize steps: a task streams output into the split view while the terminal is resized across the 100-column switch (70x30 and 60x20 stacked, 140x45 side by side); `f` pauses and resumes follow.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "open-core", "send": "j<Enter>", "wait": "PANEL|FULLSCREEN|full screen", "release": ["utils", "docs"], "sleep": 0.5},
+        {"name": "more-output", "release": ["core-1"], "sleep": 0.5},
+        {"name": "resize-70x30", "resize": "70x30", "sleep": 0.5},
+        {"name": "resize-60x20", "resize": "60x20", "sleep": 0.5},
+        {"name": "resize-140x45", "resize": "140x45", "sleep": 0.5},
+        {"name": "pause-follow", "send": "f<Up><Up><Up>", "wait": "PAUSED"},
+        {"name": "resume-follow", "send": "f", "wait": "FOLLOW"},
+        {"name": "finish", "release": ["core", "app"], "wait": "Completed"},
+        *QUIT,
+    ],
+    plans=STREAM,
+    static_config=STATIC,
+    sizes=["120x40", "80x24"],
+    **NATIVE,
+)
+
+write(
+    "resize-dialogs-native",
+    "The terminal resized with things open: the output panel (side by side to stacked and back, across the 100-column switch), the help popup, the quit dialog, the filter bar and the fullscreen panel; below the minimum and back; and a burst of resizes with no wait between them.",
+    [
+        {"name": "ready", "release": ["utils", "docs"], "wait": "✓.*utils:build", "sleep": 0.3},
+        {"name": "open", "send": "j<Enter>", "wait": "PANEL|FULLSCREEN|full screen", "sleep": 0.3},
+        {"name": "shrink-80x24", "resize": "80x24", "sleep": 0.5},
+        {"name": "shrink-60x20", "resize": "60x20", "sleep": 0.5},
+        {"name": "grow-100x30", "resize": "100x30", "sleep": 0.5},
+        {"name": "shrink-99x30", "resize": "99x30", "sleep": 0.5},
+        {"name": "help-open", "send": "?", "wait": "KEYBOARD SHORTCUTS"},
+        {"name": "help-resized-80x24", "resize": "80x24", "sleep": 0.4},
+        {"name": "help-resized-120x40", "resize": "120x40", "sleep": 0.4},
+        {"name": "help-closed", "send": "?", "wait_not": "KEYBOARD SHORTCUTS"},
+        {"name": "quit-dialog", "send": "q", "wait": "Exiting in", "quiet": 0.1, "cap": 0.3},
+        {"name": "quit-resized-60x20", "resize": "60x20", "sleep": 0.1, "quiet": 0.1, "cap": 0.3},
+        {"name": "quit-cancelled", "send": "x", "wait_not": "Exiting in", "quiet": 0.1, "cap": 0.3},
+        {"name": "back-to-120x40", "resize": "120x40", "sleep": 0.3},
+        {"name": "tab-to-list", "send": "<Tab>"},
+        {"name": "filter-open", "send": "/co", "wait": "/ co"},
+        {"name": "filter-resized-80x24", "resize": "80x24", "sleep": 0.4},
+        {"name": "filter-closed", "send": "<Esc>"},
+        {"name": "tab-to-output", "send": "<Tab>"},
+        {"name": "fullscreen", "send": "<Enter>", "wait": "PAGE"},
+        {"name": "fullscreen-resized-60x20", "resize": "60x20", "sleep": 0.4},
+        {"name": "fullscreen-resized-140x45", "resize": "140x45", "sleep": 0.4},
+        {"name": "esc-to-split", "send": "<Esc>", "wait": "PANEL"},
+        {"name": "too-small", "resize": "39x24", "wait": "too small"},
+        {"name": "too-short", "resize": "80x9", "wait": "too small"},
+        {"name": "back-from-small", "resize": "80x24", "wait": "PANEL|FULLSCREEN"},
+        {"name": "burst", "resize_burst": ["90x30", "60x20", "110x35", "45x12", "100x30", "70x24", "120x40"], "sleep": 0.8},
+        {"name": "finish", "release": ["core", "app"], "wait": "Completed"},
+        *QUIT,
+    ],
+    plans=LONG,
+    static_config=STATIC,
+    sizes=["120x40"],
+    **NATIVE,
+)
+
+write(
+    "terminal-too-small-native",
+    "`terminal-too-small` on independent tasks that run: 30x8 shows the notice while the tasks start, and growing the terminal to 80x24 brings the list back with the rows as they are.",
+    [
+        {"name": "too-small", "wait": "too small"},
+        {"name": "resize-up", "resize": "80x24", "wait": "Running target build", "quiet": 0.5},
+        {"name": "finish", "release": ["core", "utils", "docs", "app"], "wait": "Completed"},
+        *QUIT,
+    ],
+    plans=GATED,
+    static_config=STATIC,
+    sizes=["30x8"],
+    **NATIVE,
+)
+
+write(
+    "stacked-cached",
+    "The stacked layout on a cached run (every task done; from 80 columns, where the header's two column titles do not depend on how many digits the duration has, and the exit summary fits): Enter opens the output of the selected task under the list, Tab moves the keys, the filter bar and the help popup over it, fullscreen and the Esc chain, `j` in the list changes the task shown.",
+    [
+        {"name": "ready", "wait": "Completed"},
+        {"name": "open", "send": "<Enter>", "wait": "full screen|FULLSCREEN", "sleep": 0.3},
+        {"name": "scroll", "send": "jk<PgDn><Home><End>"},
+        {"name": "tab-to-list", "send": "<Tab>"},
+        {"name": "list-j", "send": "j"},
+        {"name": "list-j-j", "send": "<Down>"},
+        {"name": "pin-1", "send": "1"},
+        {"name": "clear-pin", "send": "0"},
+        {"name": "filter-bar-in-split", "send": "/co", "wait": "/ co"},
+        {"name": "filter-closed", "send": "<Esc>"},
+        {"name": "help", "send": "?", "wait": "KEYBOARD SHORTCUTS"},
+        {"name": "help-closed", "send": "<Esc>", "wait_not": "KEYBOARD SHORTCUTS"},
+        {"name": "tab-to-output", "send": "<Tab>"},
+        {"name": "fullscreen", "send": "<Enter>", "wait": "PAGE"},
+        {"name": "fullscreen-keys", "send": "j<C-d><C-u>f"},
+        {"name": "esc-to-split", "send": "<Esc>", "wait": "full screen|FULLSCREEN"},
+        {"name": "esc-focus-list", "send": "<Esc>"},
+        {"name": "esc-to-list", "send": "<Esc>", "wait": "OUTPUT"},
+        {"name": "status-filter", "send": "FF", "wait": "\\[running\\]"},
+        {"name": "status-filter-open", "send": "<Enter>"},
+        {"name": "q-quit", "send": "q", "wait": "Exiting in"},
+        {"name": "cancel", "send": "x", "wait_not": "Exiting in"},
+        {"name": "quit-dialog", "send": "q", "wait": "Exiting in"},
+        {"name": "confirm-quit", "send": "q", "wait_exit": True},
+    ],
+    argv=["run", "build"],
+    sizes=["80x24", "80x20", "99x24", "85x30"],
+    **{k: v for k, v in CACHED.items() if k != "argv"},
 )

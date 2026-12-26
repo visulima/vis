@@ -1,0 +1,117 @@
+{
+    "name": "stacked-streaming-native",
+    "description": "`streaming-resize-native` below 100 columns: a task streams output into the stacked panel (the panel opens on the top of output that already overflows, later output does not move it), `f` pauses and resumes follow.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "lines": 40,
+                "prefix": "core: chunk A"
+            },
+            {
+                "wait": "core-1"
+            },
+            {
+                "lines": 40,
+                "prefix": "core: chunk B"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "sizes": [
+        "80x24",
+        "99x30",
+        "70x24"
+    ],
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "open-core",
+            "send": "j<Enter>",
+            "wait": "PANEL|FULLSCREEN|full screen",
+            "release": [
+                "utils",
+                "docs"
+            ],
+            "sleep": 0.5
+        },
+        {
+            "name": "more-output",
+            "release": [
+                "core-1"
+            ],
+            "sleep": 0.5
+        },
+        {
+            "name": "pause-follow",
+            "send": "f<Up><Up><Up>",
+            "wait": "PAUSED|FOLLOW"
+        },
+        {
+            "name": "resume-follow",
+            "send": "f",
+            "wait": "FOLLOW|PAUSED"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

@@ -8,7 +8,8 @@
     "sizes": [
         "120x40",
         "80x24",
-        "60x20"
+        "60x20",
+        "80x20"
     ],
     "static_config": "export default { defaultBase: \"main\" };\n",
     "installed": true,

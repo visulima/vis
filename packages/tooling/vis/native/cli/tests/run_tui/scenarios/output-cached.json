@@ -110,7 +110,7 @@
         {
             "name": "fullscreen",
             "send": "<Enter>",
-            "wait": "BACK"
+            "wait": "PAGE"
         },
         {
             "name": "fullscreen-keys",
