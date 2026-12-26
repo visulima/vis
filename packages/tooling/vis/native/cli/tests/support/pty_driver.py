@@ -324,8 +324,10 @@ for step in options["steps"]:
         data = replies(b"\x1b]10;?\x07\x1b]11;?\x07\x1b]4;5;?\x07")
         cut = step.get("osc_cut", 0)
         if cut:
+            first = time.monotonic()
             os.write(master, data[:cut])
-            pump(0.01)  # a gap well inside the wait a lone ESC gets before it is the Esc key
+            read_by_child(0.05)  # the rest follows inside the wait a lone ESC gets before it is the Esc key
+            split_gaps.append(round((time.monotonic() - first) * 1000, 1))
             os.write(master, data[cut:])
         else:
             os.write(master, data)
