@@ -182,20 +182,35 @@ fn a_resize_draws_the_frame_again_at_the_new_size_inside_one_synchronised_block(
 #[test]
 fn replies_to_the_colour_queries_are_not_keys_however_they_arrive() {
     // The driver answers the queries as a terminal does; then a late reply arrives whole, and others cut at several bytes.
-    let mut steps = vec![Step::wait("ready")];
+    let steps = || {
+        let mut steps = vec![Step::wait("ready")];
 
-    for cut in [0, 1, 2, 5, 11, 20] {
-        steps.push(Step::osc_reply(cut));
-        steps.push(Step::sleep(0.1));
+        for cut in [0, 1, 2, 5, 11, 20] {
+            steps.push(Step::osc_reply(cut));
+            steps.push(Step::sleep(0.1));
+        }
+
+        steps.push(Step::snapshot("after replies"));
+        steps.push(Step::send("x"));
+        steps.push(Step::wait("key Text \"x\" ctrl=false meta=false"));
+        steps.push(Step::send("q"));
+
+        steps
+    };
+    let setup = Setup { answer_queries: true, ..Setup::default() };
+    let mut attempt = screen("echo", &setup, steps());
+
+    // A reply cut after its ESC is a reply only while the rest follows inside the 20 ms a lone ESC waits: a run in which the
+    // driver was stalled for longer between the two writes is made again (up to five times in all), and only such a run.
+    for _ in 0..4 {
+        if attempt.as_ref().is_some_and(|run| !run.splits_held()) {
+            attempt = screen("echo", &setup, steps());
+        }
     }
 
-    steps.push(Step::snapshot("after replies"));
-    steps.push(Step::send("x"));
-    steps.push(Step::wait("key Text \"x\" ctrl=false meta=false"));
-    steps.push(Step::send("q"));
+    let Some(run) = attempt else { return };
 
-    let setup = Setup { answer_queries: true, ..Setup::default() };
-    let Some(run) = screen("echo", &setup, steps) else { return };
+    assert!(run.splits_held(), "the driver was stalled on five runs in a row: {:?}", run.split_gaps_ms);
 
     assert_eq!(run.status, 0);
     assert!(
