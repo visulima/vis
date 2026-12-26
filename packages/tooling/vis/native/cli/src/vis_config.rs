@@ -171,6 +171,38 @@ pub(crate) fn has_vis_config(cwd: &Path) -> bool {
     cwd.ancestors().any(|directory| NAMES.iter().any(|name| directory.join(name).symlink_metadata().is_ok()))
 }
 
+/// The config Node's loader names, run where it finds no workspace root (`config-loader.ts`): it lists the working
+/// directory itself (not the ones above it) and takes the first of the `.ts`, `.mts`, `.cts`, `.js`, `.mjs` and `.cjs`
+/// names it holds, so a `.json` config is no trigger. A link that leads nowhere and a directory of that name are listed
+/// too.
+fn node_ignored_config(cwd: &Path) -> Option<&'static str> {
+    // Node lists the directory and matches names exactly, which a stat of each name does not on a file system that folds case.
+    let listed: Vec<_> = fs::read_dir(cwd).ok()?.filter_map(|entry| Some(entry.ok()?.file_name())).collect();
+
+    NAMES.iter().copied().filter(|name| !name.ends_with(".json")).find(|name| listed.iter().any(|entry| entry == name))
+}
+
+/// What Node's config loader writes to stderr before the command where it finds no workspace root: `Some(None)` for a
+/// working directory with no such config, `Some(Some(line))` for the line it prints (the logger there is the console, so
+/// the line is the plain text and a newline, whatever the colour and width settings), and `None` for a working directory
+/// whose path is not UTF-8 text, which the line cannot be written for.
+pub(crate) fn ignored_config_notice(cwd: &Path) -> Option<Option<String>> {
+    let Some(name) = node_ignored_config(cwd) else { return Some(None) };
+    let path = cwd.join(name);
+
+    Some(Some(format!(
+        "No workspace found, so vis is ignoring {}. Run this command inside a workspace to use it.",
+        path.to_str()?
+    )))
+}
+
+/// Whether a command run in `cwd` may be preceded by Node's "ignoring" notice (see [`ignored_config_notice`]): the working
+/// directory holds a config Node lists and Node does not provably load it from a root. A command that does not print the
+/// notice itself hands the run to Node then, before it prints or runs anything.
+pub(crate) fn node_may_ignore_config(cwd: &Path) -> bool {
+    ignored_config_notice(cwd) != Some(None) && config_root(cwd).is_none()
+}
+
 /// What a value of an inert key must be, so a config that is wrong in a way Node's loader may trip over is not
 /// answered for.
 #[derive(Clone, Copy)]
@@ -578,6 +610,99 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("missing.ts"), dir.join("vis.config.ts")).unwrap();
 
         assert!(has_vis_config(&dir));
+    }
+
+    fn notice_for(path: &Path) -> String {
+        format!(
+            "No workspace found, so vis is ignoring {}. Run this command inside a workspace to use it.",
+            path.display()
+        )
+    }
+
+    #[test]
+    fn node_names_an_ignored_config_only_for_the_script_names_of_the_working_directory() {
+        for name in NAMES {
+            let dir = scratch(&format!("ignored-{name}"));
+            let below = dir.join("below");
+
+            fs::create_dir_all(&below).unwrap();
+            fs::write(dir.join(name), "{}").unwrap();
+
+            let expected = (!name.ends_with(".json")).then(|| notice_for(&dir.join(name)));
+
+            assert_eq!(ignored_config_notice(&dir), Some(expected), "{name}");
+            assert_eq!(
+                ignored_config_notice(&below),
+                Some(None),
+                "a config above the working directory is not listed: {name}"
+            );
+
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        assert_eq!(ignored_config_notice(&scratch("ignored-none")), Some(None));
+    }
+
+    #[test]
+    fn node_names_the_first_config_of_its_order_when_a_directory_holds_several() {
+        let dir = scratch("ignored-several");
+
+        for name in ["vis.config.cjs", "vis.config.mts", "vis.config.json"] {
+            fs::write(dir.join(name), "{}").unwrap();
+        }
+
+        assert_eq!(ignored_config_notice(&dir), Some(Some(notice_for(&dir.join("vis.config.mts")))));
+    }
+
+    #[test]
+    fn node_may_ignore_a_config_only_where_it_finds_no_root_to_load_it_from() {
+        let write = |dir: &Path, files: &[(&str, &str)]| {
+            for (name, content) in files {
+                fs::write(dir.join(name), content).unwrap();
+            }
+        };
+        let single = scratch("may-ignore-single");
+        let root = scratch("may-ignore-root");
+        let bare = scratch("may-ignore-bare");
+
+        write(&single, &[("package.json", "{}"), ("pnpm-lock.yaml", "lockfileVersion: 9\n"), ("vis.config.ts", "{}")]);
+        write(
+            &root,
+            &[
+                ("package.json", "{}"),
+                ("pnpm-lock.yaml", "lockfileVersion: 9\n"),
+                ("pnpm-workspace.yaml", "packages:\n  - a\n"),
+                ("vis.config.ts", "{}"),
+            ],
+        );
+        write(&bare, &[("package.json", "{}"), ("pnpm-lock.yaml", "lockfileVersion: 9\n")]);
+
+        assert!(node_may_ignore_config(&single), "a config next to a lockfile that is no workspace");
+        assert!(!node_may_ignore_config(&root), "a config at the workspace root is loaded");
+        assert!(!node_may_ignore_config(&bare), "no config, no notice");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn node_lists_a_config_link_that_leads_nowhere() {
+        let dir = scratch("ignored-dangling-link");
+
+        std::os::unix::fs::symlink(dir.join("missing.ts"), dir.join("vis.config.ts")).unwrap();
+
+        assert_eq!(ignored_config_notice(&dir), Some(Some(notice_for(&dir.join("vis.config.ts")))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_working_directory_that_is_not_utf8_text_is_left_to_node() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = scratch("ignored-bytes").join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("vis.config.ts"), "{}").unwrap();
+
+        assert_eq!(ignored_config_notice(&dir), None);
     }
 
     #[test]

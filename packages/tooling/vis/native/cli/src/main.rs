@@ -198,7 +198,17 @@ fn main() {
         // rendered from the generated manifest, a word that is no command at all is rejected (with
         // a did-you-mean), and everything else is delegated unchanged to the Node CLI.
         Dispatch::Surface => {
-            if let Some(code) = surface::answer(&args).or_else(|| surface::reject_unknown(&args)) {
+            // `help`, bare `vis` and a bare group are commands, so Node's config loader runs before them; only a help flag
+            // spares them its "ignoring" notice, which the rendered help does not carry.
+            let answered = if !surface::asks_for_help(&args)
+                && env::current_dir().is_ok_and(|cwd| vis_config::node_may_ignore_config(&cwd))
+            {
+                None
+            } else {
+                surface::answer(&args)
+            };
+
+            if let Some(code) = answered.or_else(|| surface::reject_unknown(&args)) {
                 exit(code);
             }
 

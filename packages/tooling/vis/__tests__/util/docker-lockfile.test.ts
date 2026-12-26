@@ -603,6 +603,22 @@ describe("pruneLockfile (dispatcher)", () => {
  */
 const workspaceRoot = join(__dirname, "..", "..", "..", "..", "..");
 const repoLockfile = join(workspaceRoot, "pnpm-lock.yaml");
+
+/**
+ * Parses a lockfile the way pnpm reads its own: a peer-suffix chain can make a snapshot key longer than the 1024 characters YAML allows an
+ * implicit key, which pnpm writes all the same, so `yaml` reports that one error code and the parse goes on. Any other error still fails.
+ */
+const parseLockfile = (text: string): unknown => {
+    const [document] = parseAllDocuments(text);
+    const errors = (document?.errors ?? []).filter((error) => error.code !== "KEY_OVER_1024_CHARS");
+
+    if (errors.length > 0) {
+        throw new Error(errors.map((error) => error.message).join("\n"));
+    }
+
+    return document?.toJS();
+};
+
 const repoLockfileAvailable = existsSync(repoLockfile) && existsSync(join(workspaceRoot, "packages", "tooling", "vis", "package.json"));
 const skipFixtureSuite = !repoLockfileAvailable || process.env.CI === "true";
 
@@ -635,7 +651,7 @@ describe.skipIf(skipFixtureSuite)("pruneLockfile (visulima monorepo fixture)", (
         expect(result.status).toBe("pruned");
         expect(result.content).toBeDefined();
 
-        const parsed = parseYaml(result.content!) as { importers: Record<string, unknown>; packages?: Record<string, unknown> };
+        const parsed = parseLockfile(result.content!) as { importers: Record<string, unknown>; packages?: Record<string, unknown> };
         // pnpm v11 writes a multi-document lockfile (a tiny `@pnpm/exe` self-bootstrap
         // doc + the real workspace lockfile); pick the document with the most importers.
         const originalDocuments = parseAllDocuments(lockfileContent).map((document) => document.toJS() as { importers?: Record<string, unknown> });

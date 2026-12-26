@@ -133,7 +133,8 @@ fn plan(args: &[String], raw: &[OsString]) -> Option<Plan> {
         return None;
     }
 
-    let mut notices = Vec::new();
+    // Node's config loader speaks first, where it finds no workspace root and a config it ignores.
+    let mut notices: Vec<String> = setup.ignored_config.iter().cloned().collect();
 
     // The security-enforcement plugin acts on the typed command name `add`.
     if setup.root == Root::Here {

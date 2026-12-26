@@ -38,6 +38,10 @@ pub(crate) struct Setup {
     pub(crate) layout: Layout,
     /// Node starts the manager as `corepack <manager> ...` (see [`Setup::command_line`]).
     pub(crate) corepack: bool,
+    /// The line Node's config loader writes to stderr before the command where it finds no workspace root but a
+    /// `vis.config.*` in the working directory (see [`vis_config::ignored_config_notice`]): the first line of the run's
+    /// notices, which the command that answers prints.
+    pub(crate) ignored_config: Option<String>,
 }
 
 impl Setup {
@@ -142,6 +146,10 @@ fn gates(
         return None;
     }
 
+    // Where Node finds no workspace it loads no config but says that it ignores the one it finds in the working directory.
+    // Outside CI a config anywhere on the way up has handed the run over by now, so this is a run in CI.
+    let ignored_config = if root == Root::None { vis_config::ignored_config_notice(&cwd)? } else { None };
+
     if let Some(outside) = outside_ci.filter(|_| !crate::node_context::in_ci()) {
         if !outside_ci_allows_native(outside, &root, &cwd) {
             return None;
@@ -170,7 +178,57 @@ fn gates(
         crate::pm_detect::start_for(&cwd, &manager)? == crate::pm_detect::Start::Corepack
     };
 
-    Some(Setup { cwd, manager, version, root, layout, corepack: through_corepack })
+    Some(Setup { cwd, manager, version, root, layout, corepack: through_corepack, ignored_config })
+}
+
+/// What Node's config loader writes to stderr before a command run in `cwd` with the arguments `args` (see
+/// [`vis_config::ignored_config_notice`]): `Some(Some(line))` where it surely finds no workspace root and a config it
+/// ignores, `Some(None)` where it surely says nothing, and `None` where this crate cannot tell (a marker above `cwd` that
+/// may hold the root, an inherited root, a `--config` that names the file it ignores, a root search it does not read, a
+/// working directory that is no UTF-8 text): the command is Node's then, before it prints or runs anything. For a command
+/// that does not go through [`setup`], which settles the same for the manager commands.
+pub(crate) fn config_notice(cwd: &Path, args: &[String]) -> Option<Option<String>> {
+    // Node's loader says nothing before a help or version flag, wherever in the arguments it stands.
+    if args.iter().any(|argument| matches!(argument.as_str(), "--help" | "-h" | "--version" | "-V")) {
+        return Some(None);
+    }
+
+    // `--config` names the file Node says it ignores, whether or not the directory holds one.
+    if args.iter().any(|argument| argument == "--config" || argument.starts_with("--config=")) {
+        return None;
+    }
+
+    let Some(line) = vis_config::ignored_config_notice(cwd)? else { return Some(None) };
+
+    if env::var_os("VIS_MONOREPO_ROOT").is_some() {
+        return None;
+    }
+
+    // A root Node finds, here or above, is where it loads the config from: it has nothing to say.
+    if crate::root_search::config_root(cwd).is_some() {
+        return Some(None);
+    }
+
+    let marker_above = cwd
+        .ancestors()
+        .skip(1)
+        .any(|directory| crate::node_context::ROOT_MARKERS.iter().any(|name| directory.join(name).exists()));
+
+    if marker_above || ["lerna.json", "turbo.json"].iter().any(|name| cwd.join(name).exists()) {
+        return None;
+    }
+
+    match root_here(cwd)? {
+        Root::None => Some(Some(line)),
+        Root::Here => Some(None),
+    }
+}
+
+/// Writes the notice [`config_notice`] named, if any, to stderr, ignoring a stderr that is closed as Node's logger does.
+pub(crate) fn print_config_notice(notice: Option<String>) {
+    if let Some(line) = notice {
+        let _ = writeln!(io::stderr().lock(), "{line}");
+    }
 }
 
 /// Whether `TERM` leaves the terminal unknown (unset, `dumb` or `mono`), the only environment in which the output of the
@@ -520,6 +578,7 @@ mod tests {
             root: Root::None,
             layout: Layout { width: 80, colour: false },
             corepack,
+            ignored_config: None,
         }
     }
 

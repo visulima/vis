@@ -10,7 +10,7 @@ const config = getVitestConfig({
             reporters: ["dot", ...(process.env.CI_PREFLIGHT ? ["github-actions"] : []), new FileProgressReporter()],
         }),
         // With `VIS_DECLINE_LOG` set (CI), the native binary's hand-overs to Node are logged for the decline census; a no-op otherwise.
-        setupFiles: ["./__tests__/native/decline-log-setup.ts"],
+        setupFiles: ["./__tests__/native/decline-log-setup.ts", "./__tests__/native/plain-npm-setup.ts"],
         // The `vis run`/staged integration tests spawn the CLI -> task-runner,
         // which probes the package manager via `npm config get` (capped at 5s)
         // and then executes real tasks. On Windows that chain routinely exceeds

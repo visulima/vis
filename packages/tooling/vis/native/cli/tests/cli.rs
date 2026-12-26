@@ -1810,3 +1810,109 @@ fn a_listing_into_a_closed_pipe_ends_quietly_with_status_zero() {
     assert_eq!(output.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
+
+/// A project Node finds no workspace in (a lockfile and a manifest, no workspace marker) that holds a `vis.config.ts`,
+/// with a package manager that succeeds on `PATH`.
+#[cfg(unix)]
+fn run_where_node_ignores_a_config(tag: &str, args: &[&str]) -> std::process::Output {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = std::env::temp_dir().join(format!("vis-ignored-config-{}-{tag}", std::process::id()));
+    let project = base.join("project");
+    let bin = base.join("bin");
+
+    std::fs::create_dir_all(&project).expect("create the project");
+    std::fs::create_dir_all(&bin).expect("create the stub directory");
+    std::fs::write(project.join("package.json"), "{\"name\":\"t\",\"version\":\"1.0.0\"}").expect("write package.json");
+    std::fs::write(project.join("pnpm-lock.yaml"), "lockfileVersion: 9\n").expect("write the lockfile");
+    std::fs::write(project.join("vis.config.ts"), "export default {};\n").expect("write the config");
+
+    for name in ["pnpm", "npm", "yarn", "bun"] {
+        std::fs::write(bin.join(name), "#!/bin/sh\nexit 0\n").expect("write a stub package manager");
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).expect("make it executable");
+    }
+
+    let output = binary()
+        .args(args)
+        .current_dir(&project)
+        .env_clear()
+        .env("PATH", &bin)
+        .env("CI", "1")
+        .env("COLUMNS", "80")
+        .env("LINES", "24")
+        .env("VIS_NODE", "/nonexistent/node")
+        .env("VIS_FALLBACK_ENTRY", "/nonexistent/bin.js")
+        .output()
+        .expect("run binary");
+
+    let _ = std::fs::remove_dir_all(&base);
+
+    output
+}
+
+#[cfg(unix)]
+#[test]
+fn help_that_node_prefaces_with_its_ignoring_notice_is_handed_over_where_the_binary_cannot_print_it() {
+    // Node's config loader runs before each of these and says that it ignores the config; the rendered help carries no
+    // notice, so the binary leaves them to Node, which the unlaunchable Node shows as its exit 127.
+    for args in [&["help"][..], &["help", "install"], &["release"], &[]] {
+        let output = run_where_node_ignores_a_config("handover", args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        assert_eq!(output.status.code(), Some(127), "vis {args:?}: {stderr}");
+        assert!(stderr.contains("this run needs Node, but"), "vis {args:?}: {stderr}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_help_flag_spares_the_notice_so_the_binary_answers() {
+    for args in [&["--help"][..], &["release", "--help"], &["help", "--help"]] {
+        let output = run_where_node_ignores_a_config("help-flag", args);
+
+        assert_eq!(output.status.code(), Some(0), "vis {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "vis {args:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_package_manager_command_the_binary_answers_prints_the_notice_first_exactly_as_node_does() {
+    for args in [
+        &["info", "react"][..],
+        &["why", "left-pad"],
+        &["remove", "lodash"],
+        &["pm", "list"],
+        &["install", "--offline"],
+    ] {
+        let output = run_where_node_ignores_a_config("notice", args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        assert_eq!(output.status.code(), Some(0), "vis {args:?}: {stderr}");
+        assert!(
+            stderr.starts_with("No workspace found, so vis is ignoring ")
+                && stderr.ends_with("/project/vis.config.ts. Run this command inside a workspace to use it.\n"),
+            "vis {args:?}: {stderr}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_notice_follows_the_arguments_node_reads_as_the_binary_does() {
+    // Node says nothing before a help or version flag, wherever it stands in the arguments (here after a `--`).
+    for args in [&["why", "left-pad", "--", "--help"][..], &["remove", "lodash", "--", "-h"]] {
+        let output = run_where_node_ignores_a_config("flags", args);
+
+        assert_eq!(output.status.code(), Some(0), "vis {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "vis {args:?}");
+    }
+
+    // `--config` names the file Node says it ignores, which the binary leaves to it.
+    for args in [&["why", "left-pad", "--config", "x.ts"][..], &["remove", "lodash", "--config=x.ts"]] {
+        let output = run_where_node_ignores_a_config("config-option", args);
+
+        assert_eq!(output.status.code(), Some(127), "vis {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("this run needs Node, but"), "vis {args:?}");
+    }
+}
