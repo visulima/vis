@@ -935,7 +935,7 @@ nothing; the done-state split footer has no `Esc` and no `Tab` hint; the list pa
 column belongs to the title; a blank last row after output that ends in a line break (while nothing wraps); the em dash, `•` and `█` are two columns wide for the wrap and one when drawn.
 
 **Accepted differences.** The output of a *failed* task is shown raw: Node puts a source-mapped block in front of it (`failure-render.ts`: the error, a code frame, the
-stack, a rule) when its text holds a JavaScript error header with `at ...` frames, which needs source maps and a code-frame renderer; the twins' failures print no such stack.
+stack, a rule) when its text holds a JavaScript error header with `at ...` frames, which needs source maps and a code-frame renderer; the twins' failures print no such stack. (Slice 8 shows the block, made by Node's function.)
 A tab is expanded to the next stop of eight and control characters are left out where Node passes them to the terminal; text is not NFC-normalised (a letter and a
 combining mark are two characters, drawn the same); a window already scrolled past the end of shorter content is clamped on the next frame; `i` is taken and does
 nothing (slice 6); a resize with the split view open draws the side-by-side layout at the new width (slice 5); the panel's text is at most 16 ms old.
@@ -1250,7 +1250,7 @@ What a native dock needs is listed there and is a slice of its own.
 #### What is still Node's for slice 8
 
 Every hand-over reason a terminal run can still hit once `VIS_CLI_TEST` is gone is listed in the final report of this slice; the ones this slice adds or leaves are: a persistent target configured any other way than `options: { persistent: true }`; a mixed run; a service, a `project.json` or overlay, `dependsOn`; registry-mode services; `--fail-fast`, `--no-cache`, `--parallel` and every other flag on a terminal run;
-`run.outputStyle` and every other unknown `tui`/`run` key; and the post-command notices (tips, upgrade, sponsor, MCP promo).
+`run.outputStyle` and every other unknown `tui`/`run` key. (The post-command notices are Node's entry since slice 8.)
 
 ### Linux (x86_64): the replay, measured
 
@@ -1298,6 +1298,88 @@ identical to the one taken before, the status was the one section 9 gives (0 for
 
 **What stays Node's on this machine.** The version manager's `npm` (above) sends every terminal run to Node. That is the safe direction, it is not specific to Linux (any machine whose first `npm` is a wrapper), and it means that
 on a machine set up that way the native view is not what a person sees. The binary accepts npm 10 and 11 only. With Node 26.13 and its own npm 11.20 first on `PATH`, `cached-view` (the only scenario tried) was native and exact.
+
+### Slice 8: what landed
+
+Slice 8 is the last: what Node prints after a command, the source-mapped block of a failed task, the hang of two replays, and the proof that every hand-over of a terminal
+run is decided before anything is touched. The route flip itself (lifting the `VIS_CLI_TEST` requirement) is prepared as a commit of its own and held back until the owner says so.
+
+**The step after a terminal run** (`src/run/post_command.rs`, `src/post-command-entry.ts`). Node's `afterCommand` prints, in this order: the upgrade notice (from a cache, or from a registry
+query that ran beside the command), a tip (random: every tip that matches `run` needs a success, and about a third of the successful runs after a five-minute pause get one), the sponsor line and the MCP
+promo (14 days each); all four need a terminal on stderr and print nothing with `VIS_CLI_TEST` or in CI. The binary does not print them. **After** the view is closed, the exit summary printed, the tasks that were
+waiting done and the run's signal handlers released (and never after a signal ended the run, a broken terminal or a panic: Node's handler exits without the step), it decides from the same state files
+(`~/.vis/state/{tips,sponsor,mcp-promote,upgrade-check}.json`, read as Node reads them) whether Node would print anything, and **starts the Node CLI's internal entry `vis __post-command <status> run ...`
+only when it cannot rule that out**. The entry runs the code of Node's own plugin (`runPostCommand`, one function for the plugin and the entry) and nothing else. It is not registered, so help, completions and
+the manifest do not list it; it ignores what it does not recognise, loads the config only when a sponsor or MCP notice is due, isolates each notice and always exits 0.
+What rules a notice out: a failed run (no tip, sponsor or promo matches), `VIS_NO_SPONSOR=1`, `VIS_NO_MCP_PROMOTE=1`, `VIS_NO_UPDATE_CHECK=1`, `sponsor.enabled`/`mcpPromote.enabled` `false` in a literal config,
+a tip shown less than 5 minutes ago, a sponsor line or promo shown less than 14 days ago, an upgrade cache younger than a day that names no newer version (compared as semver, prereleases included) or one already announced
+today. Anything missing, odd (`null`, a string where a number is) or older goes to Node. **It never changes the run's exit status** (the entry's own status, a failure to start it, a hang past 3 s, a stack: none is looked at),
+**leaves no process** (killed and reaped at the limit; the entry also ends itself after 5 s), and a SIGINT, SIGTERM, SIGHUP or SIGQUIT during the step stops the entry and ends the process by that signal, as Node's own process ends at that point (so
+`vis run build && deploy` does not deploy). `VIS_CLI_TEST` is not looked at by the binary (the entry ends at once with it), so that the tests of the step run in the environment the view is answered in.
+**What it costs** (measured on this machine at load average 30, the release binary, the cached 3-project fixture, 14 runs each): the time from the last line of the exit summary to the end of the process is **3 ms** when the binary
+decides nothing is due (median; max 19) and **87 ms** when it starts the entry (median; min 64, max 144; a bare `node` start is 46 to 54 ms here, the entry's imports are 15 ms, the config load 33 ms and only loaded when a sponsor or promo is due).
+Since nearly every successful run is outside the 5-minute tip pause, **a person pays about 90 ms after most successful runs** and about 3 ms after a failed one or one that follows a tip; a tip is shown after roughly one in three
+of them (as in Node).
+**Where it differs from Node** (a person can notice): the upgrade query runs after the run and is awaited for up to 500 ms once a day (Node overlaps it with the command: a notice for a new version shows one run later there, for
+a run shorter than the query); a failed query is noted in the cache so that an offline machine pays it once a day and not every run (`settleQuery`, which Node's own path does not use); a person with no AI CLI installed never gets a
+state file for the promo, so every successful run starts the entry (it prints nothing); Ctrl-C during the step ends the process by SIGINT where Node's would too, but 90 ms later than the summary.
+Fixed on the way, in Node's own code: the registry fetch cleared its timeout before the body was read (a stalled body was unbounded; one deadline now covers both), and a state file that held `null` or no `perTip` threw
+inside `afterCommand`.
+
+**The hang of `ctrl-c-signal-native` and `persistent-signal-native` in long replays** is the harness and the platform, not the binary. Evidence: (1) a process whose terminal is closed does not leave the kernel's exiting state
+(`?E`) until what it wrote has been read from the pty master, for any program: after a SIGINT the native binary was in `E` for the whole 6 s the master was left unread and exited with status 1 the moment it was read; Node,
+in the same position, sat in a blocking `write` (`Ss+`) until the master was read (234 KB pending). (2) `Session.reap` called a blocking `waitpid` (also from `kill`) with nobody reading: with the master unread after a SIGINT it never
+returned (reproduced deterministically; `killpg` on the exiting leader is `EPERM` besides). The master is now read while the child is waited for, bounded to 20 s, and `EPERM` is tolerated. (3) Not reproduced as a natural hang: three complete replays
+of the 66 twins in one process (the sequence the report named, debug binary outside the package, load average 30 to 40) and 24 isolated runs of both scenarios all ended in under 2.5 s. The trigger in the long runs (the harness not reading for a moment while the
+process closes) is therefore inferred, not observed; a person's terminal emulator reads continuously, and a terminal that stops reading (Ctrl-S) holds any program's exit, so nothing here blocks a flip.
+
+**The failed task's source-mapped block** (`live/failure_block.rs`, `src/render-failure-entry.ts`; resolves the "accepted difference" of slices 4 to 7). Node puts `renderFailureOutput(text)` in front of a failed task's output in the **panel**
+only (not in the exit summary, which prints the raw text), recomputed from the status and the text, for the task the panel would show. It reads source files and source maps, so native runs Node's own function: when the row the
+panel would show is failed, has no block yet and its text holds a JavaScript error header with `at` frames (Node's two regular expressions, applied loosely to the text without its escape sequences), a thread starts
+`vis __render-failure` (the entry, with the text on standard input), reads the block from its standard output and hands it to the view, once per text of a row, one job at a time. **The view never waits for it** and no key or exit does either.
+The answer is kept apart from the output, shown only while the row is failed (a retry shows the output again, and drops the block: Node derives it again from the files when the task fails again), applied only if the row still
+holds the text it was made for, and accepted only if it ends with that text. A panel opened after the failure opens on the block, at its top; a panel that was mounted before the task failed keeps its place under the scroll view's own rule. If Node
+cannot start, fails, takes more than 10 s, answers something that does not end with the output or more than 1 MiB more than it was given, the raw output stays. The entry runs in a group of its own that the process records, so a signal, a panic, a rerun and the end of the view stop it;
+a job cancelled before it recorded its group stops itself. **What a person sees**: when a failed task's panel is open (or the selection moves onto it), the raw output for as long as Node needs to start and render, 70 to 150 ms measured, then the block; with no Node or too slow, the raw output (what slices 4 to 7 showed).
+Node renders in the same commit as the status change. Capture: `failure-block-native` (four failing tasks: a stack in an emitted file, one through a source map, frames that resolve to nothing, no JavaScript error; panel, fullscreen, a
+retry, a rerun, the overflowing block, the exit summary) replayed at `envelope`, `screen` and `style` with no difference. The block is made by Node, so what it prints is Node's, including finding 63.
+
+**Every hand-over a terminal run can still hit is decided before the alternate screen is entered and before any file is written**, on a real pty, with `VIS_CLI_TEST` set and without it
+(`every_hand_over_of_a_terminal_run_is_decided_before_the_screen_or_a_file_is_touched_with_or_without_vis_cli_test`: 34 shapes; each is handed over for its own reason, with an empty terminal, `?1049h` never written and every file of the workspace and of the
+home unchanged; the decline log names one reason). The shapes: `--no-cache`, `--parallel=2` and a flag on a run that executes tasks (`a run on a terminal that is not only cache hits`); an unknown flag, a second word, arguments after `--`; `NODE_OPTIONS` with a preload,
+`NODE_ENV=test`, a `CEREBRO_*` variable, `DEBUG`, `VIS_RUNTIME`, `VIS_CACHE_DIRECTORY`, `CACHE_TOKEN`; no config (`a piped run outside CI with no vis.config`), a computed config, an unknown key, `run.outputStyle`, an unknown `tui` key, `tui.autoExit` that is no number or above an hour, `run.quietOnSuccess` that is no boolean,
+a task `command`, `dependsOn`, a `preset`, `persistent` beside another option, a `service`, a JSON config; a project that depends on another (run of several tasks that misses); a `project.json`; a task overlay; a legacy `.task-runner` directory; a lockfile newer than the install; an
+npm `script-shell`; a registered service. Not reachable on a terminal: a declared task output of a form the binary cannot resolve (the view stores nothing), Windows (`cfg`: nothing is answered), a toolchain pin, a title that is no plain text, a terminal below the minimum, the vite client, the other environment gates (`every_run_the_view_does_not_draw_exactly...`, which
+also holds that a terminal without `COLORTERM`, with `NO_COLOR`, `FORCE_COLOR`, `CI`, a stream that is no terminal, 60 columns or 13 rows is handed over).
+The one reason that is *not* decided before a side effect is a terminal that cannot be taken over at the moment of `Screen::enter` (`Outcome::NotStarted`, after the service registry and the summary file, which Node then repeats), as before.
+
+**Accepted differences that no owner ruling covers** (ruled so far: finding 17, the exit status 1 of a failed run, Windows stays Node's). For each: what a person sees, and what matching Node would cost.
+
+| # | difference | what a person sees | cost to match Node |
+| - | ---------- | ------------------ | ------------------ |
+| 1 | colour-query replies are swallowed (finding 19), Node probably types them | nothing; in Node a slow terminal's reply may land in the filter bar | low, but it reproduces a defect |
+| 2 | the exit summary is not wrapped to a terminal narrower than its lines at the end of the view | long lines overflow instead of wrapping, after a resize while the run was going | medium (the summary's wrapper) |
+| 3 | a filter text wider than the panel is clipped (Node wraps the bar onto more rows); `Backspace` removes a character (Node a UTF-16 unit) | only with very long filters or emoji | low |
+| 4 | kitty keyboard keys, bracketed paste (payload parsed as keys, not delivered whole), IME hold-back of 50 ms | a paste into the filter bar types key by key; same text | low to medium |
+| 5 | a resize into a layout the entry check declines draws a clipped frame; a popup scrolled to its end and enlarged is clamped | cosmetic, after unusual resizes | medium |
+| 6 | the scrollbar's glyph column below 100 columns has one to three glyph rows more than Node's stale layout (finding 39) | a different bar in the stacked layout, while scrolling | high (a persistent layout tree with the renderer's dirty rules) |
+| 7 | a resize to 13 rows or fewer with the help popup open (finding 21) | other top lines in the popup | low |
+| 8 | a hit that holds outputs and is found only when a later task starts is run, where Node restores the outputs | that task runs (slower) instead of replaying | medium (restore beside running tasks) |
+| 9 | a group still alive 1.5 s after SIGTERM is killed; a forked child that outlives its leader is swept; SIGHUP/SIGQUIT in the tail kill the groups; a terminal that is gone stops the tasks and exits 1; Node's escalation is 2 s, native gives up at 6 s | native leaves no process behind, Node leaves some | none wanted: these are fixes |
+| 10 | tab expansion to a stop of eight and dropped control characters in a task's output; no NFC normalisation | output with raw tabs or controls looks tidier | low |
+| 11 | the input mode ends when the panel shows another task (finding 49); text above U+00FF is forwarded at once; two requests in one read: the second is dropped; a held-back `Esc` glued to a later key | typing cannot reach a task that was not chosen | none wanted for the first; low for the rest |
+| 12 | a task whose key cannot be made again at a rerun runs with its old key (Node fails the run) | the run goes on | low |
+| 13 | Node's `render() called again` warning at each rerun is not drawn (finding 50) | nothing (it is erased by the next frame) | low |
+| 14 | the panel's text is at most 16 ms old | nothing | none |
+| 15 | `SHELL` of the user database is not given to a task when the environment has none | only in a stripped environment | low |
+| 16 | **new in slice 8**: the notices after a run come 64 to 144 ms after the summary, an upgrade notice can be delayed by a query of up to 500 ms once a day, a failed query is not repeated for 24 h, and the block of a failed task appears 70 to 150 ms after the failure (raw output until then) | a short pause before the prompt; the block a moment late | the notices: printing them natively (the tip table as data, the state files, the query as a refresh process) removes the pause; the block: none (it needs Node) |
+| 17 | **new in slice 8**: a run in a workspace with a `project.json`, a `dependsOn`, no config, a non-pnpm lockfile, or started below the root is Node's; so is any launcher install | the old view | out of scope of the live view (each is a slice of its own) |
+
+**Forcing the Node CLI.** No variable exists for it, and none was invented. A terminal run is Node's when any of these holds, all of which the binary reads before it does anything: a variable of `NODE_ONLY_VARIABLES` is set (`VIS_RUNTIME=node` changes nothing for Node and is the least
+intrusive: it sends the run to Node), `CI` is set, a stream is no terminal, `TERM` is not `xterm-256color`, `NO_COLOR` or `FORCE_COLOR` is set; or the CLI is started as `node node_modules/@visulima/vis/dist/bin.js run ...`; or the install is the Node launcher
+(`bin/vis` not replaced by the executable: `bin/route.mjs` sends every terminal `run` to Node, which is unchanged and means launcher installs never get the native view).
+
+**Unpushed: the route flip** (commit `feat(vis): answer a terminal run without VIS_CLI_TEST in the native view`): `terminal_facts` no longer asks for the variable, `RUN_TERMINAL_NOTICES` is gone, `VIS_CLI_TEST` keeps its meaning for the notices and for piped runs.
 
 ### First slice that lands with a visible pty diff
 
@@ -1462,7 +1544,7 @@ Each was seen in the captures (the scenario and step are given) unless it says "
     painted (an em dash is one cell), which decides whether anything is wrapped, and the wrap measures each word alone (an em dash is two): a line that just fits is left alone
     where the same line a cell longer is wrapped a cell early.
 35. **A failed task's panel holds a block that is not its output** (source: `failure-render.ts`): an error header with `at` frames becomes `✖ Name: message`, a code frame of the resolved
-    source, the stack and a rule above the output; the exit summary prints the raw output. Native shows the raw output in both (an accepted difference).
+    source, the stack and a rule above the output; the exit summary prints the raw output. Native shows the raw output in the exit summary, as Node does, and, since slice 8, the block in the panel, made by Node's own function.
 36. **An output that ends in a line break shows a blank row at its end** (the buffer's text ends in the empty line after the last break and the panel does not drop it), and the scrollbar counts it.
     Unless something wraps: `wrapText` takes the last line break off what it wrapped, so the same output with one line wider than the panel has no blank row.
 
@@ -1513,6 +1595,12 @@ Each was seen in the captures (the scenario and step are given) unless it says "
 60. **The empty summary**: a persistent run writes `.vis/last-summary.json` with no task (before the servers start and again at each `r`) and no failure log, whatever failed.
 61. **A service dock's states and sizes** (section 3.4): the pill hides the service when it is up and the dock is not focused; a failed boot skips the dependents and leaves them skipped after `R` brings the service up; a service that dies after ready turns the dock red but is no failed task (exit 0).
 62. **Node's cleanup of a persistent run leaks a forked child** that outlives its leader (the escalation timer is dropped when the runner returns, no group is signalled); native sweeps the group.
+63. **A source-mapped frame's location is mangled** (`failure-render.ts`: `resolve(dirname(generatedPath), original.source)` where the map library hands back a `file:` URL): the block prints `packages/core/dist/file:/<absolute path>/compile.ts:9:1` for a frame that resolved through a source map, and the code frame is right
+    (`failure-block-native`, step `next-failure`). Native shows what Node's function prints.
+64. **The upgrade check's timeout covers the request and not the body** (`upgrade-check.ts` cleared it before `response.json()`): a registry that sends the headers and stalls holds the caller. Fixed in this slice (one `AbortSignal.timeout` for both).
+65. **A state file that holds `null` (or no `perTip`) threw inside `afterCommand`**, in `tips.ts`, `sponsor.ts` and `mcp-promote.ts`. Fixed in this slice (such a file is no state).
+66. **Tips come after about one in three successful runs** once the 5-minute pause is over (`upgrade-check` 5 %, `affected-command` 20 %, `graph-command` 10 % for a `run`; the chance of none is 0.95 x 0.8 x 0.9 = 68 %), so a person at a terminal sees one every few runs, and the step after a run is Node's work every time.
+67. **A closing terminal holds a process in the kernel's exiting state until its output is read** (macOS; seen with the native binary, and Node blocks in `write` instead): anything that waits for a process on a pty has to keep reading the master (the harness' `Session.reap` did not).
 
 ## 13. Binary and dependency implications
 
