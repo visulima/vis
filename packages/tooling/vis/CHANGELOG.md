@@ -1,3 +1,23 @@
+## @visulima/vis [8.0.0-next.17](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.16...@visulima/vis@8.0.0-next.17) (2026-12-29)
+
+### Features
+
+* **vis:** hand the notices after a native terminal run to Node's entry ([98fc139](https://github.com/visulima/vis/commit/98fc139185e4dde45022162df23c079cf41d761c))
+* **vis:** print the notices after a command from an internal entry the native binary can start ([b9ef2cb](https://github.com/visulima/vis/commit/b9ef2cb8a88f3b14d87c501634d487fb91563a35))
+* **vis:** render a failed task's block from an internal entry the native binary can start ([b1f6aad](https://github.com/visulima/vis/commit/b1f6aad3b5e0e1de0f68b431619c28d213032c39))
+* **vis:** show a failed task's source-mapped block in the native panel through Node's own function ([df0efe4](https://github.com/visulima/vis/commit/df0efe44aee30eb9981a904e85bae77b68565e4f))
+
+### Documentation
+
+* **vis:** record what slice 8 of the native live view did, measured and not ([8be1f1a](https://github.com/visulima/vis/commit/8be1f1a3cc5432374236bf8ef02ea9ff601ad64c))
+
+### Tests
+
+* **vis:** add a retry, a rerun and an overflowing block to the failure-block capture ([1b2150a](https://github.com/visulima/vis/commit/1b2150ab389cea0543ddadea216ab86b5ea78076))
+* **vis:** capture the failed task's source-mapped block in Node's live view ([9d414da](https://github.com/visulima/vis/commit/9d414dad2a5e8ac3bd1f55bd3248fd00ec6839ce))
+* **vis:** hold every hand-over of a terminal run to be decided before the screen or a file is touched ([32a4d0c](https://github.com/visulima/vis/commit/32a4d0ca19b2e28930c471b09ff9e2abf180b4a3))
+* **vis:** replay the live view without VIS_CLI_TEST and never block on a process that waits for its output ([c26a37b](https://github.com/visulima/vis/commit/c26a37bab1a7fc844a9205ae31fc52b5c50314f0))
+
 ## @visulima/vis [8.0.0-next.16](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.15...@visulima/vis@8.0.0-next.16) (2026-12-26)
 
 ### Features
