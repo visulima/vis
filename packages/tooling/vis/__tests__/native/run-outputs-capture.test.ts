@@ -304,7 +304,7 @@ const RESTORE_REASON = "a cache hit whose outputs the binary cannot restore as N
 
 /**
  * Whether the binary reads the `vis.config.ts` of `root` (written by `configOf`): `tasks.build` has keys among
- * `outputs` and `description` only, and `outputs` are plain strings with no negative.
+ * `outputs`, `description` and `dependsOn` only, and `outputs` are plain strings with no negative.
  */
 const configIsRead = (root: string): boolean => {
     if (!existsSync(join(root, "vis.config.ts"))) {
@@ -316,7 +316,7 @@ const configIsRead = (root: string): boolean => {
 
     return (
         task !== null
-        && Object.keys(task).every((key) => key === "outputs" || key === "description")
+        && Object.keys(task).every((key) => key === "outputs" || key === "description" || key === "dependsOn")
         && (task.outputs ?? []).every((output) => typeof output === "string" && output !== "" && !output.startsWith("!"))
     );
 };
@@ -1109,6 +1109,7 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
 
             // The binary restores the hit itself (no decline) to the tree Node gives, which the checks below spell out.
             expectNativeEqualsNode(root);
+
             expect(runNode(root).task?.cacheStatus).toBe("HIT");
             expect(tree(root, "packages/p1/dist")).toStrictEqual([
                 "packages/p1/dist/.nojekyll 644 ",
@@ -1314,7 +1315,6 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             ["a command", { command: "echo x", outputs: ["{projectRoot}/dist/**"] }],
             ["inputs", { inputs: ["{projectRoot}/src/**/*"], outputs: ["{projectRoot}/dist/**"] }],
             ["a cache setting", { cache: true, outputs: ["{projectRoot}/dist/**"] }],
-            ["a dependsOn", { dependsOn: ["^build"], outputs: ["{projectRoot}/dist/**"] }],
             ["a trace mode", { hashMode: "trace", outputs: ["{projectRoot}/dist/**"] }],
             ["a negative output", { outputs: ["{projectRoot}/dist/**", "!{projectRoot}/dist/sub/**"] }],
             ["an auto output", { outputs: ["{projectRoot}/dist/**", { auto: true }] }],
@@ -1327,6 +1327,24 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
             expectHandedOver(root, CONFIG_REASON);
 
             expect(existsSync(join(root, "runs.log"))).toBe(false);
+        });
+
+        it("answers a dependsOn of ^build beside outputs: it stores them in dependency order and restores them on a hit, as Node does", () => {
+            expect.hasAssertions();
+
+            // `p2` depends on `p1` and its `build` waits for the one of `p1`; a directory output does not depend on how Node lists a glob.
+            const root = workspace({ p1: SCRIPT, p2: SCRIPT }, { "vis.config.ts": configOf({ dependsOn: ["^build"], outputs: ["{projectRoot}/dist"] }) });
+
+            write(root, "packages/p2/package.json", JSON.stringify({ dependencies: { p1: "workspace:*" }, name: "p2", scripts: { build: SCRIPT }, version: "1.0.0" }, undefined, 2));
+
+            expectMiss(root);
+            runNode(root);
+
+            for (const name of ["p1", "p2"]) {
+                rmSync(join(root, "packages", name, "dist"), { recursive: true });
+            }
+
+            expectNativeEqualsNode(root, ["run", "build"], true);
         });
 
         it("answers a hit on a project whose outputs sit outside it when it is the only task", () => {
@@ -1367,6 +1385,7 @@ describe.skipIf(!runnable)("vis run with declared outputs: what Node does, and t
 
             // The binary answers the hit itself, with a tree, summary and output equal to Node's.
             expectNativeEqualsNode(root);
+
             expect(outsideState(outside)).toStrictEqual(before);
 
             const node = runNode(root);
