@@ -777,28 +777,28 @@ importers:
         version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@26.6.5)(@vitest/coverage-v8@4.1.11)(@vitest/ui@4.1.11)(happy-dom@21.0.4)(jsdom@30.0.1(@noble/hashes@1.8.0))(msw@2.15.0(@types/node@26.6.5)(typescript@6.0.3))(vite@8.3.4(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))
     optionalDependencies:
       '@visulima/tui-binding-darwin-arm64':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/darwin-arm64
       '@visulima/tui-binding-darwin-x64':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/darwin-x64
       '@visulima/tui-binding-linux-arm64-gnu':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/linux-arm64-gnu
       '@visulima/tui-binding-linux-arm64-musl':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/linux-arm64-musl
       '@visulima/tui-binding-linux-x64-gnu':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/linux-x64-gnu
       '@visulima/tui-binding-linux-x64-musl':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/linux-x64-musl
       '@visulima/tui-binding-win32-arm64-msvc':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/win32-arm64-msvc
       '@visulima/tui-binding-win32-x64-msvc':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/win32-x64-msvc
 
   packages/terminal/tui/__bench__:
@@ -967,28 +967,28 @@ importers:
         version: 2.9.1
     optionalDependencies:
       '@visulima/secret-scanner-binding-darwin-arm64':
-        specifier: workspace:^0.0.0-alpha.0
+        specifier: workspace:*
         version: link:npm/darwin-arm64
       '@visulima/secret-scanner-binding-darwin-x64':
-        specifier: workspace:^0.0.0-alpha.0
+        specifier: workspace:*
         version: link:npm/darwin-x64
       '@visulima/secret-scanner-binding-linux-arm64-gnu':
-        specifier: workspace:^0.0.0-alpha.0
+        specifier: workspace:*
         version: link:npm/linux-arm64-gnu
       '@visulima/secret-scanner-binding-linux-arm64-musl':
-        specifier: workspace:^0.0.0-alpha.0
+        specifier: workspace:*
         version: link:npm/linux-arm64-musl
       '@visulima/secret-scanner-binding-linux-x64-gnu':
-        specifier: workspace:^0.0.0-alpha.0
+        specifier: workspace:*
         version: link:npm/linux-x64-gnu
       '@visulima/secret-scanner-binding-linux-x64-musl':
-        specifier: workspace:^0.0.0-alpha.0
+        specifier: workspace:*
         version: link:npm/linux-x64-musl
       '@visulima/secret-scanner-binding-win32-arm64-msvc':
-        specifier: workspace:^0.0.0-alpha.0
+        specifier: workspace:*
         version: link:npm/win32-arm64-msvc
       '@visulima/secret-scanner-binding-win32-x64-msvc':
-        specifier: workspace:^0.0.0-alpha.0
+        specifier: workspace:*
         version: link:npm/win32-x64-msvc
 
   packages/tooling/secret-scanner/npm/darwin-arm64: {}
@@ -1105,28 +1105,28 @@ importers:
         version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@26.6.5)(@vitest/coverage-v8@4.1.11)(@vitest/ui@4.1.11)(happy-dom@21.0.4)(jsdom@30.0.1(@noble/hashes@1.8.0))(msw@2.15.0(@types/node@26.6.5)(typescript@6.0.3))(vite@8.3.4(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))
     optionalDependencies:
       '@visulima/task-runner-binding-darwin-arm64':
-        specifier: workspace:^1.0.0-alpha.3
+        specifier: workspace:*
         version: link:npm/darwin-arm64
       '@visulima/task-runner-binding-darwin-x64':
-        specifier: workspace:^1.0.0-alpha.3
+        specifier: workspace:*
         version: link:npm/darwin-x64
       '@visulima/task-runner-binding-linux-arm64-gnu':
-        specifier: workspace:^1.0.0-alpha.3
+        specifier: workspace:*
         version: link:npm/linux-arm64-gnu
       '@visulima/task-runner-binding-linux-arm64-musl':
-        specifier: workspace:^1.0.0-alpha.3
+        specifier: workspace:*
         version: link:npm/linux-arm64-musl
       '@visulima/task-runner-binding-linux-x64-gnu':
-        specifier: workspace:^1.0.0-alpha.3
+        specifier: workspace:*
         version: link:npm/linux-x64-gnu
       '@visulima/task-runner-binding-linux-x64-musl':
-        specifier: workspace:^1.0.0-alpha.3
+        specifier: workspace:*
         version: link:npm/linux-x64-musl
       '@visulima/task-runner-binding-win32-arm64-msvc':
-        specifier: workspace:^1.0.0-alpha.3
+        specifier: workspace:*
         version: link:npm/win32-arm64-msvc
       '@visulima/task-runner-binding-win32-x64-msvc':
-        specifier: workspace:^1.0.0-alpha.3
+        specifier: workspace:*
         version: link:npm/win32-x64-msvc
 
   packages/tooling/task-runner-client:
@@ -1568,28 +1568,28 @@ importers:
         version: 2.1.0
     optionalDependencies:
       '@visulima/vis-binding-darwin-arm64':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/darwin-arm64
       '@visulima/vis-binding-darwin-x64':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/darwin-x64
       '@visulima/vis-binding-linux-arm64-gnu':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/linux-arm64-gnu
       '@visulima/vis-binding-linux-arm64-musl':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/linux-arm64-musl
       '@visulima/vis-binding-linux-x64-gnu':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/linux-x64-gnu
       '@visulima/vis-binding-linux-x64-musl':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/linux-x64-musl
       '@visulima/vis-binding-win32-arm64-msvc':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/win32-arm64-msvc
       '@visulima/vis-binding-win32-x64-msvc':
-        specifier: workspace:^0.0.1
+        specifier: workspace:*
         version: link:npm/win32-x64-msvc
 
   packages/tooling/vis-mcp:

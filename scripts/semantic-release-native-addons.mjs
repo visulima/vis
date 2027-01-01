@@ -22,14 +22,15 @@
  *
  * Registered via .releaserc.json plugins array:
  *   "../../../scripts/semantic-release-native-addons.mjs"
- * Run by semantic-release during `verifyConditions` + `prepare`.
+ * Run by semantic-release during `verifyConditions`, `prepare` and `publish` (the last one only checks:
+ * it runs before the pnpm plugin publishes the package).
  */
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 const OFFICIAL_REGISTRY = "https://registry.npmjs.org/";
 const OIDC_AUDIENCE = "npm:registry.npmjs.org";
@@ -192,6 +193,59 @@ export const isAlreadyPublishedError = (error) => {
     return ALREADY_PUBLISHED_PATTERNS.some((pattern) => text.includes(pattern));
 };
 
+// The parent's `optionalDependencies` must pin every binding to the version released with it. The repo
+// writes each binding as `workspace:*`, which pnpm replaces with the binding's on-disk version when it
+// packs or publishes the parent; this plugin sets that on-disk version in `prepare`. Any other
+// `workspace:` form is not rewritten to it: `workspace:^0.0.1` is published as the literal range
+// `^0.0.1`, which resolves to an old binding, or to none, whatever version is released.
+const readManifest = (path) => JSON.parse(readFileSync(path, "utf-8"));
+
+const readBindingNames = (cwd, platformDirs) => {
+    const names = [];
+
+    for (const dir of platformDirs) {
+        try {
+            names.push(readManifest(join(cwd, "npm", dir, "package.json")).name);
+        } catch {
+            // Not a package directory; `prepare` skips it as well.
+        }
+    }
+
+    return names;
+};
+
+/**
+ * Lists every binding whose range in `optionalDependencies` is not one of `allowed`, and every binding
+ * the parent does not list at all (that platform would install no binding).
+ *
+ * @param {Record<string, string> | undefined} optionalDependencies The parent's `optionalDependencies`.
+ * @param {string[]} bindingNames Package names under `npm/`.
+ * @param {string[]} allowed The ranges that end up as the released version.
+ * @returns {string[]} One line per problem; empty when every binding is pinned.
+ */
+export const findBindingRangeProblems = (optionalDependencies, bindingNames, allowed) => {
+    const problems = [];
+
+    for (const name of bindingNames) {
+        const range = optionalDependencies?.[name];
+
+        if (range === undefined) {
+            problems.push(`${name} is not in optionalDependencies`);
+        } else if (!allowed.includes(range)) {
+            problems.push(`${name}: "${range}" (expected ${allowed.map((value) => `"${value}"`).join(" or ")})`);
+        }
+    }
+
+    return problems;
+};
+
+const bindingRangeError = (parentName, stage, problems, version) =>
+    new Error(
+        `Refusing to publish ${parentName}${version ? `@${version}` : ""}: ${stage} binding ranges do not match the bindings released with it:\n${problems
+            .map((problem) => `  - ${problem}`)
+            .join("\n")}\nWrite every binding in optionalDependencies as "workspace:*", so pnpm publishes the version of the binding package.`,
+    );
+
 export const verifyConditions = async (_pluginConfig, context) => {
     const { cwd, env, logger } = context;
     const platformDirs = await getPlatformDirs(cwd);
@@ -200,6 +254,14 @@ export const verifyConditions = async (_pluginConfig, context) => {
         logger.log("No native addon packages found; nothing to do.");
 
         return;
+    }
+
+    // Nothing is published yet, and no version is known: the only range that can follow it is `workspace:*`.
+    const manifest = readManifest(join(cwd, "package.json"));
+    const problems = findBindingRangeProblems(manifest.optionalDependencies, readBindingNames(cwd, platformDirs), ["workspace:*"]);
+
+    if (problems.length > 0) {
+        throw bindingRangeError(manifest.name, "the source manifest's", problems);
     }
 
     const hasOidc = Boolean(env.ACTIONS_ID_TOKEN_REQUEST_URL && env.ACTIONS_ID_TOKEN_REQUEST_TOKEN);
@@ -223,6 +285,16 @@ export const prepare = async (_pluginConfig, context) => {
     }
 
     const { version } = nextRelease;
+
+    // Before the first binding is published: a parent that points at other versions would be left
+    // published against bindings that do not belong to it, and a version cannot be published twice.
+    const parent = readManifest(join(cwd, "package.json"));
+    const problems = findBindingRangeProblems(parent.optionalDependencies, readBindingNames(cwd, platformDirs), ["workspace:*", version]);
+
+    if (problems.length > 0) {
+        throw bindingRangeError(parent.name, "the manifest's", problems, version);
+    }
+
     const npmTag = getNpmTag(version);
     const npmDir = join(cwd, "npm");
 
@@ -297,5 +369,42 @@ export const prepare = async (_pluginConfig, context) => {
         logger.log("All native addon packages published successfully");
     } finally {
         rmSync(authTempDir, { force: true, recursive: true });
+    }
+};
+
+/**
+ * Runs before the pnpm plugin publishes the parent: packs it the way `pnpm publish` does and checks the
+ * `optionalDependencies` of the manifest inside the tarball. Every binding must be pinned to `version`, which
+ * this run published in `prepare` or found already published there (a retry after a partial release). The
+ * packed manifest is what the registry receives, so this also catches a range that `prepare` could not see.
+ */
+export const publish = async (_pluginConfig, context) => {
+    const { cwd, env, logger, nextRelease } = context;
+    const platformDirs = await getPlatformDirs(cwd);
+
+    if (platformDirs.length === 0) {
+        return;
+    }
+
+    const tarballDir = mkdtempSync(join(tmpdir(), "semantic-release-native-addons-pack-"));
+
+    try {
+        // `--ignore-scripts`: a `prepack` script would run the build again; the package is already built.
+        const packed = execFileSync("pnpm", ["pack", "--ignore-scripts", "--pack-destination", tarballDir], { cwd, encoding: "utf-8", env, stdio: "pipe" });
+        const tarball = packed.trim().split("\n").pop().trim();
+
+        // Relative to `tarballDir`: an absolute Windows path makes tar read `C:` as a host.
+        execFileSync("tar", ["-xzf", basename(tarball), "package/package.json"], { cwd: tarballDir, stdio: "pipe" });
+
+        const manifest = readManifest(join(tarballDir, "package", "package.json"));
+        const problems = findBindingRangeProblems(manifest.optionalDependencies, readBindingNames(cwd, platformDirs), [nextRelease.version]);
+
+        if (problems.length > 0) {
+            throw bindingRangeError(manifest.name, "the packed manifest's", problems, nextRelease.version);
+        }
+
+        logger.log(`Every binding of ${manifest.name} is pinned to ${nextRelease.version}.`);
+    } finally {
+        rmSync(tarballDir, { force: true, recursive: true });
     }
 };
