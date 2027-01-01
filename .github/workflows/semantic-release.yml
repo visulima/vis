@@ -233,6 +233,12 @@ jobs:
 
             # Checkout persists no credentials, so the token goes in as a per-command
             # auth header and never lands in .git/config.
+            #
+            # The packages are already released when this step runs, so a push rejected
+            # because someone else's commit reached the branch meanwhile must not end the
+            # run red. Up to three tries: on a rejection, take the new head, refresh the
+            # lockfile against it (the other commit may have changed the manifests too),
+            # commit and push again. Never forced.
             - name: "Commit refreshed lockfile"
               if: "success()"
               shell: "bash"
@@ -245,12 +251,31 @@ jobs:
                       echo "pnpm-lock.yaml is already in sync."
                       exit 0
                   fi
-                  git add pnpm-lock.yaml
-                  git -c user.name="github-actions-shell" -c user.email="github-actions[bot]@users.noreply.github.com" \
-                      commit -m "chore(deps): sync pnpm-lock.yaml with released manifests [skip ci]"
                   auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
                   echo "::add-mask::${auth}"
-                  git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" push origin "HEAD:refs/heads/${BRANCH}"
+                  max_tries=3
+                  for try in $(seq 1 "$max_tries"); do
+                      git add pnpm-lock.yaml
+                      git -c user.name="github-actions-shell" -c user.email="github-actions[bot]@users.noreply.github.com" \
+                          commit -m "chore(deps): sync pnpm-lock.yaml with released manifests [skip ci]"
+                      if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" push origin "HEAD:refs/heads/${BRANCH}"; then
+                          exit 0
+                      fi
+                      if [ "$try" -eq "$max_tries" ]; then
+                          break
+                      fi
+                      echo "Push ${try}/${max_tries} was rejected; refreshing the lockfile on the new ${BRANCH} head."
+                      git fetch --quiet origin "$BRANCH"
+                      git reset --hard FETCH_HEAD
+                      # Without the release token in the environment, as in the refresh step above.
+                      env -u TOKEN pnpm install --lockfile-only --no-frozen-lockfile --ignore-scripts
+                      if git diff --quiet -- pnpm-lock.yaml; then
+                          echo "pnpm-lock.yaml is already in sync on the new head."
+                          exit 0
+                      fi
+                  done
+                  echo "::error::Could not push the refreshed pnpm-lock.yaml to ${BRANCH} after ${max_tries} tries because it kept moving. The packages are already released; run 'pnpm install --lockfile-only' on ${BRANCH} and commit the lockfile."
+                  exit 1
 
             # semantic-release refuses to publish when the remote branch moved after this
             # job checked out ("The local branch … is behind the remote one"), and the run
