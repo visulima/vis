@@ -3511,7 +3511,7 @@ fn every_hand_over_of_a_terminal_run_is_decided_before_the_screen_or_a_file_is_t
             ),
             build(),
             vec![],
-            CONFIG_NOT_INERT,
+            TERMINAL_DEPENDENCIES,
         ),
         case(
             "a preset",

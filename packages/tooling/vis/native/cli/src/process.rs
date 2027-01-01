@@ -115,6 +115,11 @@ pub(crate) mod reason {
     /// its order there. A parity gap.
     pub(crate) const RUN_HIT_DEPENDENCIES: &str =
         "a run of several cached tasks in a workspace whose projects depend on each other";
+    /// A task graph the config builds that the binary does not answer: a cycle, a selector that matches no project (Node warns
+    /// for each task that declares it), another warning, a script it cannot run as it is, a task it cannot key, or a target
+    /// name Node reads as a project and a target. A parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_TASK_GRAPH: &str = "a task graph of the config that the binary does not answer";
     /// A run on a terminal of tasks that depend on each other (a `dependsOn` in the config): the view does not draw the
     /// order Node starts them in. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
@@ -411,6 +416,7 @@ mod kind_tests {
             RUN_MISS_DEPENDENCIES => Kind::Parity,
             RUN_HIT_DEPENDENCIES => Kind::Parity,
             RUN_TERMINAL_DEPENDENCIES => Kind::Parity,
+            RUN_TASK_GRAPH => Kind::Parity,
             RUN_OUTPUTS_HIT_BESIDE_MISS => Kind::Parity,
             RUN_OUTPUTS_FORM => Kind::Parity,
             RUN_OUTPUTS_GLOB_NODE => Kind::Parity,

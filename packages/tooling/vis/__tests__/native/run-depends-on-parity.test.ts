@@ -38,6 +38,9 @@ const { version } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "
 /** The reason for a static `vis.config` with a `tasks` entry the binary does not read (anything but `outputs` and `description`). */
 const CONFIG_REASON = "a vis.config with a setting that can change a cached run";
 
+/** The reason for a task graph the config builds that the binary does not answer (a cycle, a selector that matches nothing, a warning). */
+const TASK_GRAPH_REASON = "a task graph of the config that the binary does not answer";
+
 /** The reason for a run of several cached tasks when projects depend on each other. */
 const HIT_DEPENDENCIES_REASON = "a run of several cached tasks in a workspace whose projects depend on each other";
 
@@ -1462,6 +1465,78 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
         });
     });
 
+    describe("{ target, projects } selectors", () => {
+        const scripts = (id: string, ...targets: string[]): Project => {
+            return { scripts: Object.fromEntries(targets.map((target) => [target, LOG(`${id}-${target}`)])) };
+        };
+
+        it("waits for the target of the project a selector names, and of every project a glob matches", () => {
+            expect.hasAssertions();
+
+            const projects = { app: scripts("app", "build"), "lib-a": scripts("lib-a", "build", "gen"), "lib-b": scripts("lib-b", "build", "gen"), tool: scripts("tool", "build", "gen") };
+
+            for (const selectors of [["tool"], ["lib-*"], ["tool", "lib-?"]]) {
+                const root = workspace(projects, config({ build: { dependsOn: [{ projects: selectors, target: "gen" }] } }));
+                const { node } = expectNativeEqualsNode(twins(root), ["run", "build"]);
+
+                expect(node.status).toBe(0);
+                expect(node.stderr).toBe("");
+
+                expectNativeWithFlags(root);
+            }
+        });
+
+        it("keeps a selector beside ^build, and drops the declaring task from its own matches", () => {
+            expect.hasAssertions();
+
+            const root = workspace({ a: scripts("a", "build", "gen"), b: { deps: ["a"], ...scripts("b", "build") }, c: scripts("c", "build", "gen") }, config({ build: { dependsOn: ["^build", { projects: ["a", "c"], target: "gen" }] } }));
+            const pair = twins(root);
+            const { node } = expectNativeEqualsNode(pair, ["run", "build"]);
+
+            expect(node.summary?.taskGraph.dependencies["a:build"]).toStrictEqual(["a:gen", "c:gen"]);
+
+            expectNativeEqualsNode(pair, ["run", "build"]);
+            expectNativeWithFlags(root);
+
+            // A project that names itself has no edge to itself and no warning.
+            expectNativeWithFlags(workspace({ p: scripts("p", "build") }, config({ build: { dependsOn: [{ projects: ["p"], target: "build" }] } })));
+        });
+
+        it("counts overlapping selectors twice, keeps a selector on projects without the target silent, and lets an unmatched one on an unreached target be", () => {
+            expect.hasAssertions();
+
+            const projects = { app: scripts("app", "build"), "lib-a": scripts("lib-a", "build", "gen"), tool: scripts("tool", "build", "gen") };
+            const overlapping = workspace(projects, config({ build: { dependsOn: [{ projects: ["tool", "*"], target: "gen" }] } }));
+            const { node } = expectNativeEqualsNode(twins(overlapping), ["run", "build"]);
+
+            expect(node.summary?.taskGraph.dependencies["app:build"]).toStrictEqual(["tool:gen", "lib-a:gen", "tool:gen"]);
+            expectNativeWithFlags(overlapping);
+
+            // `*` also names `app`, which has no `gen`: no edge and no warning.
+            expect(node.stderr).toBe("");
+
+            expectNativeWithFlags(workspace(projects, config({ build: { dependsOn: ["^build"] }, lint: { dependsOn: [{ projects: ["nope"], target: "build" }] } })));
+        });
+
+        it("skips the dependents of a failed task a selector reached, in Node's order", () => {
+            expect.hasAssertions();
+
+            const root = workspace({ app: scripts("app", "build"), tool: { scripts: { build: LOG("tool-build"), gen: `${LOG("tool-gen")}; echo broken; exit 2` } } }, config({ build: { dependsOn: [{ projects: ["tool"], target: "gen" }] } }));
+            const { node } = expectNativeEqualsNode(twins(root), ["run", "build", "--parallel=1"], { exact: true });
+
+            expect(node.status).toBe(1);
+            expect(node.events.filter((event) => event.kind === "skip").map((event) => event.id)).toStrictEqual(["app:build", "tool:build"]);
+        });
+
+        it("hands over a cycle of selectors, which Node stops on with a deadlock", () => {
+            expect.hasAssertions();
+
+            const root = workspace({ a: project("a"), b: project("b") }, config({ build: { dependsOn: [{ projects: ["*"], target: "build" }] } }));
+
+            expectHandedOver(root, ["run", "build"], TASK_GRAPH_REASON);
+        });
+    });
+
     describe("what a graph of several targets must not take from the config", () => {
         const WRITES = (id: string, directory: string): string => `mkdir -p ${directory} && echo ${id} > ${directory}/o.txt && ${LOG(id)}`;
 
@@ -1499,7 +1574,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
 
             const root = workspace({ p: { scripts: { build: LOG("build"), "test-e2e:ci": LOG("ci") } } }, config({ "test-e2e:ci": { dependsOn: ["build"] } }));
 
-            expectHandedOver(root, ["run", "test-e2e:ci"], "");
+            expectHandedOver(root, ["run", "test-e2e:ci"], TASK_GRAPH_REASON);
         });
 
         it("hands over a cycle that runs through another target", () => {
@@ -1507,15 +1582,15 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
 
             const root = workspace({ p: { scripts: { build: LOG("build"), gen: LOG("gen") } } }, config({ build: { dependsOn: ["gen"] }, gen: { dependsOn: ["build"] } }));
 
-            expectHandedOver(root, ["run", "build"], "");
+            expectHandedOver(root, ["run", "build"], TASK_GRAPH_REASON);
         });
 
-        it("hands over a project selector on a target the run does not reach", () => {
+        it("answers a project selector on a target the run does not reach as Node does", () => {
             expect.hasAssertions();
 
             const root = workspace({ a: project("a"), b: project("b") }, config({ build: { dependsOn: ["^build"] }, lint: { dependsOn: [{ projects: ["a"], target: "build" }] } }));
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
         });
 
         it("hands a run of hits over when two tasks of a project have no edge and one restores into files the other's key reads", () => {
@@ -1552,22 +1627,22 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
     });
 
     describe("the warnings Node prints for a graph, and the shapes that stay Node's", () => {
-        it("warns twice for each selector that matches no project, and creates no edge", () => {
+        it("warns for each selector that matches no project, once for each task that declares it, and creates no edge", () => {
             expect.hasAssertions();
 
             const root = workspace({ a: project("a"), b: project("b") }, config({ build: { dependsOn: [{ projects: ["nope", "ghost-*"], target: "build" }] } }));
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectHandedOverWithFlags(root, TASK_GRAPH_REASON);
 
             const run = runNode(root);
             const warning = (selector: string): string => `dependsOn.projects entry "${selector}" matched no project — that dependency edge was not created.`;
 
             expect(run.status).toBe(0);
-            // Each warning is printed twice: the graph is built twice.
+            // The resolver warns each time a task resolves the entry: two projects have `build`, so each warning is printed twice.
             expect(run.stderr.split("\n").filter(Boolean)).toStrictEqual([warning("nope"), warning("ghost-*"), warning("nope"), warning("ghost-*")]);
             expect(Object.values(run.summary?.taskGraph.dependencies ?? {}).flat()).toStrictEqual([]);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectHandedOverWithFlags(root, TASK_GRAPH_REASON);
         });
 
         it("warns about nothing for a dependency target no project has", () => {

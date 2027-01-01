@@ -476,32 +476,25 @@ enum RunEdges {
     /// `"^<target>"` or `{ target: "<target>", dependencies: true }` and nothing else: each task waits for the same target
     /// of the projects its project depends on.
     SameTarget,
-    /// Any other mix of `"<target>"` (the same project), `"^<target>"` and `{ target, dependencies }` entries, on the run
-    /// target and on the targets it reaches: the task graph the config builds.
+    /// Any other mix of `"<target>"` (the same project), `"^<target>"`, `{ target, dependencies }` and `{ target, projects }`
+    /// entries, on the run target and on the targets it reaches: the task graph the config builds.
     Config,
 }
 
-/// What the config says the run target depends on, in the shapes this module answers. `None` for anything else, which is
-/// Node's: a `{ target, projects }` selector anywhere in the config (its matches, and the warning for one that matches
-/// nothing, are not read yet).
-fn run_edges(config: &TaskConfig, target: &str) -> Option<RunEdges> {
-    let mut all = config.defaults.iter().filter_map(|(_, defaults)| defaults.depends_on.as_deref()).flatten();
-
-    if all.any(|entry| matches!(entry, DependsOnEntry::Projects { .. })) {
-        return None;
-    }
-
+/// What the config says the run target depends on, in the shapes this module answers: every form of `dependsOn` the parser
+/// reads (the graph refuses a selector that matches no project, a cycle and anything else Node warns about).
+fn run_edges(config: &TaskConfig, target: &str) -> RunEdges {
     let entries = config
         .defaults
         .iter()
         .find(|(name, _)| name == target)
         .and_then(|(_, defaults)| defaults.depends_on.as_deref());
 
-    Some(match entries {
+    match entries {
         None | Some([]) => RunEdges::Nothing,
         Some([DependsOnEntry::Dependencies(name)]) if name == target => RunEdges::SameTarget,
         Some(_) => RunEdges::Config,
-    })
+    }
 }
 
 /// The keyer of the task graph the config builds for `target`: every task the run reaches, with its own target, command,
@@ -729,7 +722,7 @@ fn attempt(args: &[String]) -> Option<Decision> {
 
     // The config's `dependsOn` for the target, in the shapes this module answers; a target whose tasks wait for others is a
     // run for the static renderer alone, until the view draws them.
-    let Some(edges) = run_edges(&gates.depends_on, &target) else { return decline(reason::RUN_CONFIG_NOT_INERT) };
+    let edges = run_edges(&gates.depends_on, &target);
 
     if edges != RunEdges::Nothing && gates.terminal.is_some() {
         return decline(reason::RUN_TERMINAL_DEPENDENCIES);
@@ -745,7 +738,9 @@ fn attempt(args: &[String]) -> Option<Decision> {
 
     let early_depths = early.as_ref().and_then(Option::as_ref);
     let (projects, keyer) = if edges == RunEdges::Config {
-        let keyer = configured_keyer(&gates.root, &target, &gates.depends_on, early_depths?)?;
+        let Some(keyer) = configured_keyer(&gates.root, &target, &gates.depends_on, early_depths?) else {
+            return decline(reason::RUN_TASK_GRAPH);
+        };
 
         (Vec::new(), keyer)
     } else {
@@ -1874,21 +1869,25 @@ mod tests {
         };
         let caret = serde_json::json!({ "build": { "dependsOn": ["^build"] } });
 
-        assert_eq!(edges(serde_json::json!({}), "build"), Some(RunEdges::Nothing));
-        assert_eq!(edges(serde_json::json!({ "build": { "dependsOn": [] } }), "build"), Some(RunEdges::Nothing));
-        assert_eq!(edges(caret.clone(), "build"), Some(RunEdges::SameTarget));
-        assert_eq!(edges(caret, "test"), Some(RunEdges::Nothing));
+        assert_eq!(edges(serde_json::json!({}), "build"), RunEdges::Nothing);
+        assert_eq!(edges(serde_json::json!({ "build": { "dependsOn": [] } }), "build"), RunEdges::Nothing);
+        assert_eq!(edges(caret.clone(), "build"), RunEdges::SameTarget);
+        assert_eq!(edges(caret, "test"), RunEdges::Nothing);
         // Anything else on the run target, or more than one entry, is the graph the config builds.
-        assert_eq!(edges(serde_json::json!({ "test": { "dependsOn": ["build"] } }), "test"), Some(RunEdges::Config));
+        assert_eq!(edges(serde_json::json!({ "test": { "dependsOn": ["build"] } }), "test"), RunEdges::Config);
         assert_eq!(
             edges(serde_json::json!({ "build": { "dependsOn": ["^build", "^build"] } }), "build"),
-            Some(RunEdges::Config)
+            RunEdges::Config
         );
-        assert_eq!(edges(serde_json::json!({ "build": { "dependsOn": ["^gen"] } }), "build"), Some(RunEdges::Config));
-        // A selector anywhere in the config is Node's, whether or not the run reaches it.
+        assert_eq!(edges(serde_json::json!({ "build": { "dependsOn": ["^gen"] } }), "build"), RunEdges::Config);
+        assert_eq!(
+            edges(serde_json::json!({ "build": { "dependsOn": [{ "target": "gen", "projects": ["a"] }] } }), "build"),
+            RunEdges::Config
+        );
+        // A selector on a target the run does not reach changes nothing of this run.
         assert_eq!(
             edges(serde_json::json!({ "lint": { "dependsOn": [{ "target": "gen", "projects": ["a"] }] } }), "build"),
-            None
+            RunEdges::Nothing
         );
     }
 
