@@ -781,6 +781,11 @@ def play_step(session: Session, workspace: Path, step: dict, index: int, root: P
         for key in parse_keys(step["send"]):
             session.send(key)
             session.settle(0.06, 0.2)
+    for item in step.get("send_raw", []):  # bytes as they are (text with escapes) and pauses in seconds: one write for each piece of text
+        if isinstance(item, str):
+            session.send(item.encode("utf8"))
+        else:
+            session.pump(item)
     if "send_together" in step:  # one write, so one read: Node's input layer takes it as one input
         session.send(parse_keys_together(step["send_together"]))
         session.settle(0.06, 0.2)
@@ -808,7 +813,7 @@ def play_step(session: Session, workspace: Path, step: dict, index: int, root: P
     record = {
         "step": index,
         "name": step.get("name", f"step-{index}"),
-        "input": {k: step[k] for k in ("send", "send_together", "resize", "resize_burst", "signal", "release", "close", "write", "symlinks", "corrupt_archives", "block_locks", "chmod", "remove", "odd_names", "pre", "wait", "wait_not", "sleep", "wait_exit") if k in step},
+        "input": {k: step[k] for k in ("send", "send_raw", "send_together", "resize", "resize_burst", "signal", "release", "close", "write", "symlinks", "corrupt_archives", "block_locks", "chmod", "remove", "odd_names", "pre", "wait", "wait_not", "sleep", "wait_exit") if k in step},
         "reached": ok,
         "alive": session.alive,
         "screen": snap["screen"],

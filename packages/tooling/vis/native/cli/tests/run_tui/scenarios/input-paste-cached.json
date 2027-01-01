@@ -1,0 +1,171 @@
+{
+    "name": "input-paste-cached",
+    "description": "Bracketed paste into the filter bar and into the list: the text arrives whole (as one input), with the keys it holds (`q`, `?`, `r`, a newline) typed and not acted on.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "open",
+            "send": "/",
+            "wait": "/ "
+        },
+        {
+            "name": "paste",
+            "send_raw": [
+                "\u001b[200~hello world\u001b[201~"
+            ],
+            "wait": "hello world"
+        },
+        {
+            "name": "paste-keys",
+            "send_raw": [
+                "\u001b[200~aqb?rRc\u001b[201~"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "paste-newline",
+            "send_raw": [
+                "\u001b[200~x\ny\u001b[201~"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "paste-escape",
+            "send_raw": [
+                "\u001b[200~p\u001b[Aq\u001b[201~"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "paste-empty",
+            "send_raw": [
+                "\u001b[200~\u001b[201~"
+            ],
+            "quiet": 0.4
+        },
+        {
+            "name": "paste-in-two",
+            "send_raw": [
+                "\u001b[200~first ",
+                0.05,
+                "second\u001b[201~"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "leave",
+            "send": "<Esc>"
+        },
+        {
+            "name": "list-paste-j",
+            "send_raw": [
+                "\u001b[200~jjj\u001b[201~"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "list-paste-q",
+            "send_raw": [
+                "\u001b[200~q\u001b[201~"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "list-paste-r",
+            "send_raw": [
+                "\u001b[200~r\u001b[201~"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "list-paste-help",
+            "send_raw": [
+                "\u001b[200~?\u001b[201~"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "list-keys-after",
+            "send": "j",
+            "quiet": 0.4
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

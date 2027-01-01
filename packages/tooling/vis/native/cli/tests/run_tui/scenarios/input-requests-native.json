@@ -1,0 +1,122 @@
+{
+    "name": "input-requests-native",
+    "description": "Two rerun requests in one read (an `r`, an escape sequence, an `r`) once the run is over: whether Node runs the tasks once or twice.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "track_files": true,
+    "sizes": [
+        "120x40"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "done",
+            "release": [
+                "core",
+                "utils",
+                "docs",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "two-requests",
+            "send_raw": [
+                "r\u001b[Ar"
+            ],
+            "sleep": 1.2,
+            "wait": "Completed",
+            "quiet": 0.6
+        },
+        {
+            "name": "one-request",
+            "send_raw": [
+                "r"
+            ],
+            "sleep": 1.0,
+            "wait": "Completed",
+            "quiet": 0.6
+        },
+        {
+            "name": "capital-then-small",
+            "send_raw": [
+                "R\u001b[Br"
+            ],
+            "sleep": 1.2,
+            "wait": "Completed",
+            "quiet": 0.6
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

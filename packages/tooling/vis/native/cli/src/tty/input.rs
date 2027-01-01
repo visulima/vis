@@ -219,7 +219,12 @@ fn split_control_bytes(text: &[char], events: &mut Vec<String>) {
     }
 }
 
-/// The events of `input` and what is left over because its end may be the start of a sequence.
+const PASTE_START: [char; 6] = [ESC, '[', '2', '0', '0', '~'];
+const PASTE_END: [char; 6] = [ESC, '[', '2', '0', '1', '~'];
+
+/// The events of `input` and what is left over because its end may be the start of a sequence. A bracketed paste is one event
+/// of its own (its text, whole), which the caller reads as it reads any other text: `{ paste }` of the renderer's parser,
+/// which its app hands to `useInput` when no `usePaste` is active.
 fn parse_events(input: &[char]) -> (Vec<String>, String) {
     let mut events = Vec::new();
     let mut index = 0;
@@ -237,6 +242,19 @@ fn parse_events(input: &[char]) -> (Vec<String>, String) {
         match parse_escape_sequence(input, escape) {
             Parsed::Pending => return (events, input[escape..].iter().collect()),
             Parsed::Ends(end) => {
+                if input[escape..end] == PASTE_START {
+                    // Until the end marker arrives the paste is held back, with no wait of its own.
+                    let Some(length) = input[end..].windows(PASTE_END.len()).position(|window| window == PASTE_END)
+                    else {
+                        return (events, input[escape..].iter().collect());
+                    };
+
+                    events.push(input[end..end + length].iter().collect());
+                    index = end + length + PASTE_END.len();
+
+                    continue;
+                }
+
                 // A legacy mouse report is no input at all.
                 if !input[escape..end].starts_with(&[ESC, '[', 'M']) {
                     events.push(input[escape..end].iter().collect());
@@ -359,9 +377,196 @@ fn is_control_sequence(characters: &[char]) -> bool {
     (1..=2).contains(&escapes) && matches!(characters.get(escapes), Some('[' | 'O')) && characters.len() > escapes + 1
 }
 
+/// Kitty keyboard protocol modifier bits (`kittyModifiers`), as the protocol sends them (the field minus one).
+const KITTY_SHIFT_ALT: u32 = 2;
+const KITTY_CTRL: u32 = 4;
+const KITTY_META: u32 = 32;
+
+/// The name of a kitty functional key with a number of its own (`kittyCodepointNames` of the renderer, the ones its app tells apart).
+fn kitty_codepoint_name(codepoint: u32) -> Option<Name> {
+    Some(match codepoint {
+        9 => Name::Tab,
+        27 => Name::Escape,
+        127 => Name::Backspace,
+        57_417 => Name::Left,
+        57_418 => Name::Right,
+        57_419 => Name::Up,
+        57_420 => Name::Down,
+        57_421 => Name::PageUp,
+        57_422 => Name::PageDown,
+        57_423 => Name::Home,
+        57_424 => Name::End,
+        57_426 => Name::Delete,
+        // the lock keys, function keys beyond F12, the keypad, media keys, bare modifiers
+        57_358..=57_363 | 57_376..=57_416 | 57_425 | 57_427..=57_454 => Name::Other,
+        _ => return None,
+    })
+}
+
+/// `parseKittyKeypress` and `parseKittySpecialKey` with the translation of `useInput`: `None` when the event is not a kitty one,
+/// `Some(None)` when it is and nothing is typed or pressed (a key with no name and no text, an invalid code point).
+fn kitty_key(event: &str) -> Option<Option<Key>> {
+    let body = event.strip_prefix("\u{1b}[")?;
+
+    // `CSI code[:shifted[:base]] [; modifiers[:type] [; text]] u`
+    if let Some(body) = body.strip_suffix('u') {
+        let mut fields = body.splitn(3, ';');
+        let code = fields.next()?;
+        let (number, rest) = code.split_once(':').map_or((code, None), |(number, rest)| (number, Some(rest)));
+
+        if number.is_empty()
+            || !number.bytes().all(|byte| byte.is_ascii_digit())
+            || rest.is_some_and(|rest| !rest.bytes().all(|byte| byte.is_ascii_digit() || byte == b':'))
+        {
+            return None;
+        }
+
+        let modifier_field = fields.next();
+        let text_field = fields.next();
+        let (modifiers, type_ok) = match modifier_field {
+            None => (None, true),
+            Some(field) => {
+                let (digits, kind) = field.split_once(':').map_or((field, None), |(digits, kind)| (digits, Some(kind)));
+
+                (
+                    Some(digits),
+                    digits.bytes().all(|byte| byte.is_ascii_digit())
+                        && kind.is_none_or(|kind| !kind.is_empty() && kind.bytes().all(|byte| byte.is_ascii_digit())),
+                )
+            }
+        };
+
+        if !type_ok
+            || text_field.is_some_and(|text| text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit() || b == b':'))
+        {
+            return None;
+        }
+
+        let valid = |codepoint: u32| codepoint <= 0x10_ffff && !(0xd800..=0xdfff).contains(&codepoint);
+        let mut codepoint: u32 = number.parse().unwrap_or(u32::MAX);
+
+        // Keypad Enter is Return.
+        if codepoint == 57_414 {
+            codepoint = 13;
+        }
+
+        if !valid(codepoint) {
+            return Some(None);
+        }
+
+        let modifiers =
+            modifiers.and_then(|digits| digits.parse::<u32>().ok()).map_or(0, |value| value.saturating_sub(1));
+        let text: Option<String> = text_field.map(|field| {
+            field
+                .split(':')
+                .map(|part| part.parse::<u32>().ok().filter(|&cp| valid(cp)).and_then(char::from_u32).unwrap_or('?'))
+                .collect()
+        });
+        let character = char::from_u32(codepoint).unwrap_or('?');
+        let (name, printable) = if codepoint == 32 {
+            (Name::Space, true)
+        } else if codepoint == 13 {
+            (Name::Return, true)
+        } else if let Some(name) = kitty_codepoint_name(codepoint) {
+            (name, false)
+        } else if codepoint < 32 || (127..=159).contains(&codepoint) || (57_344..=63_743).contains(&codepoint) {
+            // Control codes and reserved functional keys identify no printable character (`Ctrl-a` is `97` with the modifier).
+            (Name::None, false)
+        } else if character.is_ascii_alphanumeric() {
+            (Name::Text, true)
+        } else {
+            (Name::None, true)
+        };
+        let text =
+            if printable && text.as_deref().is_none_or(str::is_empty) { Some(character.to_string()) } else { text };
+        let typed = if printable || text.is_some() { text.unwrap_or_default() } else { String::new() };
+        // Only a key that has a name or types something is pressed.
+        let has_name = name != Name::None || printable;
+
+        if !has_name && typed.is_empty() {
+            return Some(None);
+        }
+
+        let mut key = Key {
+            input: typed,
+            name,
+            ctrl: modifiers & KITTY_CTRL != 0,
+            meta: modifiers & (KITTY_SHIFT_ALT | KITTY_META) != 0,
+        };
+
+        if matches!(name, Name::Return) {
+            key.input = "\r".to_owned();
+        }
+
+        return Some(Some(key));
+    }
+
+    // `CSI number [; modifiers [: type]] {letter|~}`: a functional key with kitty's modifier bits.
+    let terminator = body.chars().last().filter(|c| c.is_ascii_alphabetic() || *c == '~')?;
+    let inner = &body[..body.len() - 1];
+    let (number, rest) = inner.split_once(';').map_or((inner, None), |(number, rest)| (number, Some(rest)));
+
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+
+    let modifiers = match rest {
+        None => 0,
+        Some(field) => {
+            let (digits, kind) = field.split_once(':').map_or((field, None), |(digits, kind)| (digits, Some(kind)));
+
+            if digits.is_empty()
+                || !digits.bytes().all(|byte| byte.is_ascii_digit())
+                || kind.is_some_and(|kind| kind.is_empty() || !kind.bytes().all(|byte| byte.is_ascii_digit()))
+            {
+                return None;
+            }
+
+            digits.parse::<u32>().unwrap_or(1).saturating_sub(1)
+        }
+    };
+    let number: u32 = number.parse().ok()?;
+    let name = if terminator == '~' {
+        match number {
+            3 => Name::Delete,
+            5 => Name::PageUp,
+            6 => Name::PageDown,
+            7 => Name::Home,
+            8 => Name::End,
+            2 | 11..=15 | 17..=21 | 23 | 24 | 57_427 => Name::Other,
+            _ => return None,
+        }
+    } else if number == 1 {
+        match terminator {
+            'A' => Name::Up,
+            'B' => Name::Down,
+            'C' => Name::Right,
+            'D' => Name::Left,
+            'F' => Name::End,
+            'H' => Name::Home,
+            'E' | 'P' | 'Q' | 'S' => Name::Other,
+            _ => return None,
+        }
+    } else {
+        return None;
+    };
+
+    Some(Some(Key {
+        input: String::new(),
+        name,
+        ctrl: modifiers & KITTY_CTRL != 0,
+        meta: modifiers & (KITTY_SHIFT_ALT | KITTY_META) != 0,
+    }))
+}
+
 /// `parseKeypress` and the translation of `useInput` for one event: `None` for an event that is not delivered to the
 /// app (a terminal's report with no key name, such as a focus change).
 fn keypress(event: &str) -> Option<Key> {
+    // The kitty keyboard protocol is read before the legacy forms.
+    if let Some(key) = kitty_key(event) {
+        return key;
+    }
+
     let characters: Vec<char> = event.chars().collect();
     let alt = characters.first() == Some(&ESC) && characters.len() == 2;
     let mut key = Key { input: event.to_owned(), ..Key::default() };
@@ -463,7 +668,8 @@ impl Parser {
     }
 
     fn has_pending(&self) -> bool {
-        self.pending.starts_with(ESC)
+        // Not while the marker of a paste is being assembled (`ESC [ 2 0 0` and then `~`) or the end of one awaited: no wait.
+        self.pending.starts_with(ESC) && !self.pending.starts_with("\u{1b}[200~") && self.pending != "\u{1b}[200"
     }
 
     /// The wait is over: what was kept back is a key (a lone `ESC` is `Esc`).
@@ -716,6 +922,13 @@ impl Reader {
             // What the terminal sent is read before anything else is looked at: a task that prints all the time makes the
             // wake-up descriptors readable at every call, and keys that wait behind them (a `Ctrl-C` among them) would starve.
             if polls[0].revents != 0 {
+                // A held-back `ESC` whose wait is already over is a key of its own before these bytes are looked at: the timer of
+                // Node's loop runs before its reads, so an `ESC` and a key that arrives a moment after the wait are two keys, not an `Alt` key.
+                if decoder_deadline.is_some_and(|end| Instant::now() >= end) {
+                    self.decoder.timed_out(keys);
+                    self.note_pending();
+                }
+
                 let mut bytes = [0_u8; 65536];
 
                 // SAFETY: reads at most `bytes.len()` bytes into `bytes`.
@@ -796,6 +1009,110 @@ mod tests {
 
     fn named(name: Name) -> Key {
         Key::named(name)
+    }
+
+    #[test]
+    fn a_bracketed_paste_is_one_input_of_its_text_whole() {
+        // The text, newline and escape sequences in it included; a key that is in it is no key.
+        assert_eq!(decode(&[b"\x1b[200~hello world\x1b[201~"]), [Key::text("hello world")]);
+        assert_eq!(decode(&[b"\x1b[200~x\ny\x1b[201~"]), [Key::text("x\ny")]);
+        assert_eq!(decode(&[b"\x1b[200~aqb?rRc\x1b[201~"]), [Key::text("aqb?rRc")]);
+        assert_eq!(decode(&[b"\x1b[200~p\x1b[Aq\x1b[201~"]), [Key::text("p\u{1b}[Aq")]);
+        // A single character is the key it is, as `useInput` gets it; nothing at all is no input.
+        assert_eq!(decode(&[b"\x1b[200~q\x1b[201~"]), [Key { input: "q".into(), name: Name::Text, ..Key::default() }]);
+        assert_eq!(decode(&[b"\x1b[200~\x1b[201~"]), []);
+        // Keys before and after it are theirs.
+        assert_eq!(
+            decode(&[b"a\x1b[200~bc\x1b[201~\x1b[A"]),
+            [Key { input: "a".into(), name: Name::Text, ..Key::default() }, Key::text("bc"), named(Name::Up)]
+        );
+    }
+
+    #[test]
+    fn a_paste_cut_across_reads_waits_for_its_end_and_no_wait_of_an_escape_runs() {
+        let mut decoder = Decoder::default();
+        let mut keys = Vec::new();
+
+        for chunk in [&b"\x1b[20"[..], b"0~first ", b"second", b"\x1b[20", b"1~"] {
+            decoder.feed(chunk, &mut keys);
+        }
+
+        assert_eq!(keys, [Key::text("first second")]);
+
+        // While the paste is open (or its marker is being written) no `ESC` wait is running.
+        let mut decoder = Decoder::default();
+        let mut keys = Vec::new();
+
+        decoder.feed(b"\x1b[200~abc", &mut keys);
+
+        assert!(keys.is_empty());
+        assert_eq!(decoder.pending_wait(), None);
+    }
+
+    #[test]
+    fn kitty_keys_are_read_as_the_renderer_reads_them() {
+        let text = |text: &str, name| Key { input: text.into(), name, ..Key::default() };
+
+        // Printable keys: the text is the character (or the associated text), the modifiers are the protocol's.
+        assert_eq!(decode(&[b"\x1b[106u"]), [text("j", Name::Text)]);
+        assert_eq!(decode(&[b"\x1b[47u"]), [text("/", Name::None)]);
+        assert_eq!(decode(&[b"\x1b[106;2u"]), [text("j", Name::Text)], "shift is not the character's case");
+        assert_eq!(decode(&[b"\x1b[97;5u"]), [Key { input: "a".into(), name: Name::Text, ctrl: true, meta: false }]);
+        assert_eq!(decode(&[b"\x1b[97;3u"]), [Key { input: "a".into(), name: Name::Text, ctrl: false, meta: true }]);
+        assert_eq!(decode(&[b"\x1b[97;1;98:99u"]), [text("bc", Name::Text)]);
+        assert_eq!(decode(&[b"\x1b[32u"]), [text(" ", Name::Space)]);
+        assert_eq!(decode(&[b"\x1b[13u"]), [text("\r", Name::Return)]);
+        assert_eq!(decode(&[b"\x1b[57414u"]), [text("\r", Name::Return)], "keypad enter");
+        // Named keys type nothing.
+        assert_eq!(decode(&[b"\x1b[27u"]), [named(Name::Escape)]);
+        assert_eq!(decode(&[b"\x1b[9u"]), [named(Name::Tab)]);
+        assert_eq!(decode(&[b"\x1b[127u"]), [named(Name::Backspace)]);
+        assert_eq!(decode(&[b"\x1b[57419u"]), [named(Name::Up)]);
+        assert_eq!(decode(&[b"\x1b[1;1:1A"]), [named(Name::Up)]);
+        assert_eq!(decode(&[b"\x1b[3;1:3~"]), [named(Name::Delete)]);
+        assert_eq!(decode(&[b"\x1b[1;5A"]), [Key { ctrl: true, ..named(Name::Up) }]);
+        // No name and no text: nothing is pressed (a control code, a code point that is none).
+        assert_eq!(decode(&[b"\x1b[1u"]), []);
+        assert_eq!(decode(&[b"\x1b[1114112u"]), []);
+        assert_eq!(decode(&[b"\x1b[55296u"]), []);
+        // A reply to the terminal query is no key; `CSI 1 ; 5 R` is not a kitty key either (`R` is not one of its letters), and the
+        // legacy table reads it as Ctrl-F3, as Node's does.
+        assert_eq!(decode(&[b"\x1b[?0u"]), []);
+        assert_eq!(decode(&[b"\x1b[1;5R"]), [Key { ctrl: true, ..named(Name::Other) }]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_escape_whose_wait_is_over_is_a_key_before_bytes_that_arrive_after_it() {
+        let mut fds = [0_i32; 2];
+
+        // SAFETY: `pipe` fills two descriptors on success.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+
+        let mut reader = Reader { fd: fds[0], decoder: Decoder::default(), pending_since: None };
+        let mut keys = Vec::new();
+
+        // SAFETY: writes bytes to the pipe this test owns.
+        unsafe { libc::write(fds[1], b"\x1b".as_ptr().cast(), 1) };
+        assert_eq!(reader.wait(Some(Duration::from_millis(500)), [None, None], &mut keys), Wake::Read);
+        assert!(keys.is_empty(), "the ESC is held back");
+
+        // The wait of the ESC runs out and only then does the next key arrive, both ready when the reader looks.
+        std::thread::sleep(ESCAPE_WAIT + Duration::from_millis(30));
+        // SAFETY: as above.
+        unsafe { libc::write(fds[1], b"j".as_ptr().cast(), 1) };
+        assert_eq!(reader.wait(Some(Duration::from_millis(500)), [None, None], &mut keys), Wake::Read);
+        assert_eq!(
+            keys,
+            [Key { meta: false, ..named(Name::Escape) }, Key { input: "j".into(), name: Name::Text, ..Key::default() }],
+            "Esc and j, not Alt-j"
+        );
+
+        // SAFETY: closes the descriptors this test made.
+        unsafe {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+        }
     }
 
     #[test]

@@ -1,0 +1,190 @@
+{
+    "name": "input-kitty-cached",
+    "description": "Kitty keyboard reports (`CSI code ; modifiers u`) in the list and in the filter bar: which ones Node takes as keys and which it drops.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "120x40"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "kitty-j",
+            "send_raw": [
+                "\u001b[106u"
+            ],
+            "quiet": 0.4
+        },
+        {
+            "name": "kitty-down",
+            "send_raw": [
+                "\u001b[1;1B\u001b[1;1A"
+            ],
+            "quiet": 0.4
+        },
+        {
+            "name": "kitty-shift-j",
+            "send_raw": [
+                "\u001b[106;2u"
+            ],
+            "quiet": 0.4
+        },
+        {
+            "name": "kitty-ctrl-a",
+            "send_raw": [
+                "\u001b[97;5u"
+            ],
+            "quiet": 0.4
+        },
+        {
+            "name": "kitty-slash",
+            "send_raw": [
+                "\u001b[47u"
+            ],
+            "wait": "/ ",
+            "quiet": 0.4
+        },
+        {
+            "name": "kitty-text",
+            "send_raw": [
+                "\u001b[97u\u001b[98u\u001b[99;1u"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "kitty-text-shift",
+            "send_raw": [
+                "\u001b[100;2u\u001b[101;2:3u"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "kitty-release",
+            "send_raw": [
+                "\u001b[102;1:3u"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "kitty-backspace",
+            "send_raw": [
+                "\u001b[127u"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "kitty-text-field",
+            "send_raw": [
+                "\u001b[97;1;98:99u"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "kitty-escape",
+            "send_raw": [
+                "\u001b[27u"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "kitty-q",
+            "send_raw": [
+                "\u001b[113u"
+            ],
+            "wait": "Exiting in"
+        },
+        {
+            "name": "kitty-cancel",
+            "send_raw": [
+                "\u001b[120u"
+            ],
+            "wait_not": "Exiting in"
+        },
+        {
+            "name": "kitty-enter",
+            "send_raw": [
+                "\u001b[13u"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "kitty-esc-back",
+            "send_raw": [
+                "\u001b[27u"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

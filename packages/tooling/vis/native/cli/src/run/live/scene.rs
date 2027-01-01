@@ -441,7 +441,7 @@ fn list_panel(b: &mut Builder, input: &Inputs, compact: bool, focused: bool) -> 
     // The filter bar: a rule, then the prompt, the text and a cursor.
     if state.filter_active {
         let prompt = b.text("/ ", Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD));
-        let shown: String = state.filter_text.chars().filter(|character| !character.is_control()).collect();
+        let shown = rich::plain_text(&state.filter_text);
         let text = b.text(&shown, plain());
         let cursor = b.text(" ", Style::new().add_modifier(Modifier::REVERSED));
         let bar = b.node(

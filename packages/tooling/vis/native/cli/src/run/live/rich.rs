@@ -251,11 +251,36 @@ fn csi_at(chars: &[char], from: usize) -> Option<(usize, String, char, bool)> {
     Some((index + 1, parameters, last, index == intermediates))
 }
 
+/// What the text of the filter bar is drawn as: the text layer's rules (`sanitize`) and no colour (the bar paints its text with one
+/// style), so a paste that holds escape sequences draws the text between them, a newline a new row, a tab four spaces.
+pub(super) fn plain_text(text: &str) -> String {
+    let sanitized = sanitize(text);
+    let mut out = String::with_capacity(sanitized.len());
+    let mut characters = sanitized.chars().peekable();
+
+    while let Some(character) = characters.next() {
+        if character == '\u{1b}' && characters.peek() == Some(&'[') {
+            // The SGR `sanitize` kept: up to its `m`.
+            for next in characters.by_ref() {
+                if next == 'm' {
+                    break;
+                }
+            }
+
+            continue;
+        }
+
+        out.push(character);
+    }
+
+    out
+}
+
 /// What Node's text layer makes of a task's text before it lays it out (`sanitizeAnsi` of `ink/sanitize-ansi.ts`, on `ansi-tokenizer.ts`, then
 /// `squashTextNodes` for the tabs): plain SGR sequences stay (a C1 one is written as the ESC form), every other escape sequence and
 /// control string (ESC or C1 introducers, up to their terminator) and every C1 control goes, the C0 controls that move or ring a terminal go
 /// from the text, and a tab is four spaces. A sequence that is malformed ends the text there: what follows is dropped as one unsafe unit.
-fn sanitize(text: &str) -> String {
+pub(super) fn sanitize(text: &str) -> String {
     if !text.chars().any(|c| c == '\u{1b}' || ('\u{80}'..='\u{9f}').contains(&c)) {
         return text.chars().filter(|&c| !is_stray_control(c)).collect::<String>().replace('\t', "    ");
     }

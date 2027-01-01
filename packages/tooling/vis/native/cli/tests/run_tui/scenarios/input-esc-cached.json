@@ -1,0 +1,153 @@
+{
+    "name": "input-esc-cached",
+    "description": "An Escape that is followed by a key a moment later in another read (not the same write): two keys in Node, and what the bytes of one write are.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "120x40"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "open",
+            "send": "/",
+            "wait": "/ "
+        },
+        {
+            "name": "text",
+            "send": "ab"
+        },
+        {
+            "name": "esc-then-j-5ms",
+            "send_raw": [
+                "\u001b",
+                0.005,
+                "j"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "filter-again",
+            "send": "/",
+            "wait": "/ "
+        },
+        {
+            "name": "esc-then-j-60ms",
+            "send_raw": [
+                "\u001b",
+                0.06,
+                "j"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "filter-again2",
+            "send": "/",
+            "wait": "/ "
+        },
+        {
+            "name": "text2",
+            "send": "cd"
+        },
+        {
+            "name": "esc-j-one-write",
+            "send_raw": [
+                "\u001bj"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "esc-esc",
+            "send_raw": [
+                "\u001b\u001b"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "esc-then-q-60ms",
+            "send_raw": [
+                "\u001b",
+                0.06,
+                "q"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "cancel",
+            "send": "x",
+            "wait_not": "Exiting in"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

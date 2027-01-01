@@ -1668,6 +1668,101 @@ write(
 )
 
 
+# Slice 10, rows 4 and 11: what the input layer makes of a paste, of kitty keyboard reports, of two requests in one read and of an Esc that
+# is followed by a key a moment later.
+ESC = "\u001b"
+PASTE = lambda text: f"{ESC}[200~{text}{ESC}[201~"
+
+write(
+    "input-paste-cached",
+    "Bracketed paste into the filter bar and into the list: the text arrives whole (as one input), with the keys it holds (`q`, `?`, `r`, a newline) typed and not acted on.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "open", "send": "/", "wait": "/ "},
+        {"name": "paste", "send_raw": [PASTE("hello world")], "wait": "hello world"},
+        {"name": "paste-keys", "send_raw": [PASTE("aqb?rRc")], "quiet": 0.5},
+        {"name": "paste-newline", "send_raw": [PASTE("x\ny")], "quiet": 0.5},
+        {"name": "paste-escape", "send_raw": [PASTE(f"p{ESC}[Aq")], "quiet": 0.5},
+        {"name": "paste-empty", "send_raw": [PASTE("")], "quiet": 0.4},
+        {"name": "paste-in-two", "send_raw": [f"{ESC}[200~first ", 0.05, f"second{ESC}[201~"], "quiet": 0.5},
+        {"name": "leave", "send": "<Esc>"},
+        {"name": "list-paste-j", "send_raw": [PASTE("jjj")], "quiet": 0.5},
+        {"name": "list-paste-q", "send_raw": [PASTE("q")], "quiet": 0.5},
+        {"name": "list-paste-r", "send_raw": [PASTE("r")], "quiet": 0.5},
+        {"name": "list-paste-help", "send_raw": [PASTE("?")], "quiet": 0.5},
+        {"name": "list-keys-after", "send": "j", "quiet": 0.4},
+        *QUIT,
+    ],
+    sizes=["120x40", "80x24"],
+    **CACHED,
+)
+
+write(
+    "input-kitty-cached",
+    "Kitty keyboard reports (`CSI code ; modifiers u`) in the list and in the filter bar: which ones Node takes as keys and which it drops.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "kitty-j", "send_raw": [f"{ESC}[106u"], "quiet": 0.4},
+        {"name": "kitty-down", "send_raw": [f"{ESC}[1;1B{ESC}[1;1A"], "quiet": 0.4},
+        {"name": "kitty-shift-j", "send_raw": [f"{ESC}[106;2u"], "quiet": 0.4},
+        {"name": "kitty-ctrl-a", "send_raw": [f"{ESC}[97;5u"], "quiet": 0.4},
+        {"name": "kitty-slash", "send_raw": [f"{ESC}[47u"], "wait": "/ ", "quiet": 0.4},
+        {"name": "kitty-text", "send_raw": [f"{ESC}[97u{ESC}[98u{ESC}[99;1u"], "quiet": 0.5},
+        {"name": "kitty-text-shift", "send_raw": [f"{ESC}[100;2u{ESC}[101;2:3u"], "quiet": 0.5},
+        {"name": "kitty-release", "send_raw": [f"{ESC}[102;1:3u"], "quiet": 0.5},
+        {"name": "kitty-backspace", "send_raw": [f"{ESC}[127u"], "quiet": 0.5},
+        {"name": "kitty-text-field", "send_raw": [f"{ESC}[97;1;98:99u"], "quiet": 0.5},
+        {"name": "kitty-escape", "send_raw": [f"{ESC}[27u"], "quiet": 0.5},
+        {"name": "kitty-q", "send_raw": [f"{ESC}[113u"], "wait": "Exiting in"},
+        {"name": "kitty-cancel", "send_raw": [f"{ESC}[120u"], "wait_not": "Exiting in"},
+        {"name": "kitty-enter", "send_raw": [f"{ESC}[13u"], "quiet": 0.5},
+        {"name": "kitty-esc-back", "send_raw": [f"{ESC}[27u"], "quiet": 0.5},
+        *QUIT,
+    ],
+    sizes=["120x40"],
+    **CACHED,
+)
+
+write(
+    "input-esc-cached",
+    "An Escape that is followed by a key a moment later in another read (not the same write): two keys in Node, and what the bytes of one write are.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "open", "send": "/", "wait": "/ "},
+        {"name": "text", "send": "ab"},
+        {"name": "esc-then-j-5ms", "send_raw": [ESC, 0.005, "j"], "quiet": 0.5},
+        {"name": "filter-again", "send": "/", "wait": "/ "},
+        {"name": "esc-then-j-60ms", "send_raw": [ESC, 0.06, "j"], "quiet": 0.5},
+        {"name": "filter-again2", "send": "/", "wait": "/ "},
+        {"name": "text2", "send": "cd"},
+        {"name": "esc-j-one-write", "send_raw": [f"{ESC}j"], "quiet": 0.5},
+        {"name": "esc-esc", "send_raw": [f"{ESC}{ESC}"], "quiet": 0.5},
+        {"name": "esc-then-q-60ms", "send_raw": [ESC, 0.06, "q"], "quiet": 0.5},
+        {"name": "cancel", "send": "x", "wait_not": "Exiting in"},
+        *QUIT,
+    ],
+    sizes=["120x40"],
+    **CACHED,
+)
+
+write(
+    "input-requests-native",
+    "Two rerun requests in one read (an `r`, an escape sequence, an `r`) once the run is over: whether Node runs the tasks once or twice.",
+    [
+        {"name": "done", "release": ALL_GATES, "wait": "Completed"},
+        {"name": "two-requests", "send_raw": [f"r{ESC}[Ar"], "sleep": 1.2, "wait": "Completed", "quiet": 0.6},
+        {"name": "one-request", "send_raw": ["r"], "sleep": 1.0, "wait": "Completed", "quiet": 0.6},
+        {"name": "capital-then-small", "send_raw": [f"R{ESC}[Br"], "sleep": 1.2, "wait": "Completed", "quiet": 0.6},
+        *QUIT,
+    ],
+    track_files=True,
+    sizes=["120x40"],
+    plans=with_pid(GATED),
+    static_config=STATIC,
+    **NATIVE,
+)
+
+
 # Slice 7, part 1: the config keys on runs the earlier slices left to Node (a view of cache hits with `tui.autoExit` or
 # `run.quietOnSuccess`) and what they do beside `r`, `R` and a key; `--output-style` for a terminal run.
 CACHED_Q3 = {**CACHED, "static_config": static_config(", run: { quietOnSuccess: true }")}

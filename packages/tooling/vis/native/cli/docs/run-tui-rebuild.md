@@ -1360,14 +1360,14 @@ The one reason that is *not* decided before a side effect is a terminal that can
 | 1 | colour-query replies are swallowed (finding 19), Node probably types them | nothing; in Node a slow terminal's reply may land in the filter bar | low, but it reproduces a defect |
 | 2 | the exit summary is not wrapped to a terminal narrower than its lines at the end of the view | long lines overflow instead of wrapping, after a resize while the run was going | medium (the summary's wrapper) |
 | 3 | **measured in slice 10: the bar already wraps as Node's does**; `Backspace` takes a whole character where Node takes half of a non-BMP one, which is kept (it would leave a broken character) | only an emoji in the filter | none wanted |
-| 4 | kitty keyboard keys, bracketed paste (payload parsed as keys, not delivered whole), IME hold-back of 50 ms | a paste into the filter bar types key by key; same text | low to medium |
+| 4 | **fixed in slice 10** (kitty keyboard reports, bracketed paste); the 50 ms hold-back of text above U+00FF is a delay only, left | none seen | see "Slice 10" |
 | 5 | a resize into a layout the entry check declines draws a clipped frame; a popup scrolled to its end and enlarged is clamped | cosmetic, after unusual resizes | medium |
 | 6 | the scrollbar's glyph column below 100 columns has one to three glyph rows more than Node's stale layout (finding 39) | a different bar in the stacked layout, while scrolling | high (a persistent layout tree with the renderer's dirty rules) |
 | 7 | a resize to 13 rows or fewer with the help popup open (finding 21) | other top lines in the popup | low |
 | 8 | **fixed in slice 10**: a hit that holds outputs and is found only when a later task starts (or at `r`) is restored, as Node does | the row replays after the restore; nothing runs | see "Slice 10" |
 | 9 | a group still alive 1.5 s after SIGTERM is killed; a forked child that outlives its leader is swept; SIGHUP/SIGQUIT in the tail kill the groups; a terminal that is gone stops the tasks and exits 1; Node's escalation is 2 s, native gives up at 6 s | native leaves no process behind, Node leaves some | none wanted: these are fixes |
 | 10 | **fixed in slice 10** (tabs, C1 controls and control strings, format characters); the NFC claim was wrong: Node does not normalise | a tab is four spaces, as in Node | see "Slice 10" |
-| 11 | the input mode ends when the panel shows another task (finding 49); text above U+00FF is forwarded at once; two requests in one read: the second is dropped; a held-back `Esc` glued to a later key | typing cannot reach a task that was not chosen | none wanted for the first; low for the rest |
+| 11 | the input mode ends when the panel shows another task (finding 49): **kept, native is better**; text above U+00FF forwarded at once: a delay of 50 ms in Node and nothing else, left; **two requests in one read and a held-back `Esc` glued to a later key: fixed in slice 10** (the second is a race at the wait's end, the first was not reproduced) | typing cannot reach a task that was not chosen | none wanted for the first |
 | 12 | **measured in slice 10: not reproducible**: in five constructed cases Node does not fail the run and native equals it | none seen | none |
 | 13 | Node's `render() called again` warning at each rerun is not drawn (finding 50) | nothing (it is erased by the next frame) | low |
 | 14 | **measured in slice 10, not a defect**: native shows a line in the panel sooner than Node does | nothing | see "Slice 10" |
@@ -1477,6 +1477,18 @@ native keyer gives no key but Node's does; the branch that keeps the old key whe
 the empty ones (`38:2::1:2:3` is `38;2;1;2;3`, `;31` is `31`, `4:0` is `4;0`); the port started each line with no colour and took neither. Capture `task-output-colours-native` differed in its styles before and is equal now. The same review found that a `getpwuid_r` entry that does not
 fit 4 KB gave no login shell (it is asked again with a larger buffer, up to a megabyte). **Not done:** a long run of combining marks makes the width of its cell be measured again for every mark (quadratic; 260 000 marks inside the 256 KB cap would freeze the view where Node takes 68 ms), and the two ways out of the view that do not wait for a restore
 (a terminal that is gone at `q`, a dead runner thread).
+
+**Rows 4 and 11, the input layer.** The native decoder (`tty/input.rs`) already ports Node's parser (`input-parser.ts`, `parse-keypress.ts`); three things it did not port, each captured in Node first (`input-paste-cached`, `input-kitty-cached`, `input-esc-cached`, `input-requests-native`):
+
+- **Bracketed paste.** Node's parser turns `ESC [ 200 ~ ... ESC [ 201 ~` into one event whose text is the paste whole, and with no `usePaste` in the app it goes to `useInput` as one input (`useInput` reads it as any text). So a paste is not read as keys: a newline in a
+  paste into the filter bar is in the text and draws a new row, a `q`, `?` or `r` are text, and an escape sequence in it stays in the text (drawn as nothing: the bar's text goes through the text layer), a paste cut across reads waits for its end (and no `Esc` wait runs meanwhile), an empty one is nothing. The decoder now cuts the same events.
+  The filter bar draws its text with the text layer's rules (`plain_text`: the escape sequences gone, a newline a row, a tab four spaces). Before, the newline was dropped and the rest of the paste read as keys (the `q` of `p ESC[A q` opened the quit dialog). The capture differed in four steps before and is equal now.
+- **Kitty keyboard reports.** `CSI code [: shifted] [; modifiers [: type] [; text]] u` and `CSI 1 [; modifiers [: type]] letter`, read before the legacy forms as Node reads them: the text is the character (or the associated text: not the shifted one), the
+  modifier bits are the protocol's (`Ctrl` 4, `Alt` 2 and meta 32 make `meta`), a code with no name and no text is nothing, a release is a press (Node's app does not look at the event type). They were dropped as reports; `/` opened no bar, `q` no dialog. The capture missed its waits before and is equal now.
+- **A held-back `Esc` and the key after it.** Node's timer (20 ms) runs before its next read; the native reader read what had arrived before it looked at the timer, so an `Esc` whose wait was over and a key that came just after it were read as `Alt` and that key. The reader now ends an overdue wait first (unit test on a pipe).
+  The capture has the keys 5 ms and 60 ms apart (the edge at 20 ms is a race that no capture can hold).
+Not changed: **text above U+00FF** is held 50 ms in Node's IME buffer, and every other input flushes it first, so the order is kept and only the time differs; **two requests in one read** (`r`, an escape sequence, `r`) ran the tasks the same number of times in Node and native in the capture (`input-requests-native`),
+so no difference was found to remove. An escape sequence inside a paste is swallowed by the decoder's first layer when it opens a string (`ESC ]`, `ESC P`...), which Node keeps as text: not changed.
 
 ### First slice that lands with a visible pty diff
 
