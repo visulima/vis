@@ -319,6 +319,6 @@ When you extend the bundled ruleset, a user rule with a bundled rule's id but **
 Both pair related secrets, at different stages:
 
 - `required` gates **detection**: the primary finding is not reported at all without its dependency nearby.
-- `dependsOnRule` (bundled Kingfisher rules) only feeds **validation**: the finding is always reported, and with `config.validate: true` the dependency's secret is passed to the validator as a template variable. If no dependency finding is reported in the same file, validation is `"skipped"`.
+- `dependsOnRule` (bundled Kingfisher rules) only feeds **validation**: with `config.validate: true` the dependency's secret is passed to the validator as a template variable. If the same file has no finding of the dependency rule, validation is `"skipped"`. A dependency that is opt-in and that you did not enable (`kingfisher.azureopenai.host.1`, a bare hostname) is compiled in for a validating scan and never reported; enable it to have its findings reported too.
 
 `dependsOnRule` looks up reported findings, so it doesn't see findings of a `skipReport` rule. Don't mark a rule `skipReport` if a `dependsOnRule` validator needs it.

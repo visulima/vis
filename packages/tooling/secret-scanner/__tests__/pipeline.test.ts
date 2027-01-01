@@ -33,10 +33,12 @@ const sampleFinding = (overrides: Partial<Finding> = {}): Finding => {
 
 const preparedScan = (ruleMeta: Map<string, RuleMeta> = new Map(), include?: string[], exclude?: string[]): PreparedScan => {
     return {
+        companionOnly: new Set(),
         config: {},
         excludeIds: exclude,
         includeIds: include,
         nativeOptions: {},
+        overrideCompanions: new Set(),
         ruleMeta,
     };
 };
@@ -400,6 +402,64 @@ describe("postProcess — validation with resolved dependencies", () => {
         expect(aws2?.validation).toBe("verified");
         // The dependency's secret landed in the outgoing request header.
         expect(received.some((r) => r.akid === "AKIAIOSFODNN7EXAMPLE")).toBe(true);
+    });
+});
+
+describe("postProcess — companion rules", () => {
+    let server: Server;
+    let url: string;
+
+    beforeEach(async () => {
+        server = createServer((_request: IncomingMessage, response: ServerResponse) => {
+            response.writeHead(200, { "Content-Type": "application/json" });
+            response.end('{"ok":true}');
+        });
+
+        await new Promise<void>((_resolve) => {
+            server.listen(0, "127.0.0.1", _resolve);
+        });
+
+        url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+    });
+
+    afterEach(async () => {
+        await new Promise<void>((_resolve) => {
+            server.close(() => {
+                _resolve();
+            });
+        });
+    });
+
+    const meta = (): Map<string, RuleMeta> =>
+        new Map<string, RuleMeta>([
+            [
+                "key.rule",
+                {
+                    dependsOnRule: [{ ruleId: "host.rule", variable: "HOST" }],
+                    validation: { content: { request: { response_matcher: [{ status: [200], type: "StatusMatch" }], url } }, type: "Http" },
+                },
+            ],
+        ]);
+    const findings = (): Finding[] => [
+        sampleFinding({ file: "env/.env", ruleId: "host.rule", secret: "myres.openai.azure.com" }),
+        sampleFinding({ file: "env/.env", ruleId: "key.rule", secret: "7f3a9c1e5b2d48a6c0e9d1f47b83a25c" }),
+    ];
+
+    it("validates a rule through its companion and reports only the rule", async () => {
+        expect.assertions(2);
+
+        const out = await postProcess(findings(), { ...preparedScan(meta()), companionOnly: new Set(["host.rule"]) }, { config: { validate: true } });
+
+        expect(out.map((f) => f.ruleId)).toStrictEqual(["key.rule"]);
+        expect(out[0]?.validation).toBe("verified");
+    });
+
+    it("reports a dependency nobody marked as a companion, as before", async () => {
+        expect.assertions(1);
+
+        const out = await postProcess(findings(), preparedScan(meta()), { config: { validate: true } });
+
+        expect(out.map((f) => f.ruleId)).toStrictEqual(["host.rule", "key.rule"]);
     });
 });
 

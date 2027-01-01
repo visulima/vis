@@ -588,6 +588,33 @@ describe("kingfisher rules that fired on field names and bucket URIs (#407)", ()
         await expect(ruleIdsFor(content, "fp/i18n.ts")).resolves.not.toContain("kingfisher.generic.5");
     });
 
+    it("kingfisher.azureopenai.host.1 is opt-in: a bare resource hostname is not reported", async () => {
+        expect.assertions(1);
+
+        await expect(ruleIdsFor('const host = "myres.openai.azure.com";\n', "fp/host.ts")).resolves.not.toContain("kingfisher.azureopenai.host.1");
+    });
+
+    it("kingfisher.azureopenai.host.1 reports the hostname once it is enabled", async () => {
+        expect.assertions(1);
+
+        const findings = await scanString('const host = "myres.openai.azure.com";\n', "fp/host.ts", { rules: { enable: ["kingfisher.azureopenai.host.1"] } });
+
+        expect(findings.map((finding) => finding.ruleId)).toContain("kingfisher.azureopenai.host.1");
+    });
+
+    it("kingfisher.azureopenai.host.1 is not reported by a validating scan that compiles it in as a companion", async () => {
+        expect.assertions(2);
+
+        const content = 'AZURE_OPENAI_ENDPOINT="myres.openai.azure.com"\nAZURE_OPENAI_API_KEY="7f3a9c1e5b2d48a6c0e9d1f47b83a25c"\n';
+        // No request leaves the machine: the allowlist names no host the key rule would contact. That the companion
+        // feeds the key rule's validation is covered in pipeline.test.ts and prepare-scan.test.ts.
+        const findings = await scanString(content, "env/.env", { config: { validate: true, validateAllowedHosts: ["localhost"] } });
+        const reported = findings.map((finding) => finding.ruleId);
+
+        expect(reported).toContain("kingfisher.azureopenai.1");
+        expect(reported).not.toContain("kingfisher.azureopenai.host.1");
+    });
+
     it("kingfisher.s3uri.1 is opt-in: a bare bucket URI in help text is not reported", async () => {
         expect.assertions(1);
 

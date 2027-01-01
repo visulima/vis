@@ -169,11 +169,19 @@ const rulesForFile = (prepared: PreparedScan, finding: Finding, bases: ReadonlyA
 
 /**
  * The single rule-filter stage: global `rules.include` / `rules.exclude`, then
- * the per-file `overrides`. The native scan compiles opt-in rules once for the
+ * the per-file `overrides`. `deferred` names override-only rules whose per-file gate a later pass applies. The native scan compiles opt-in rules once for the
  * whole scan, so findings of a rule that only overrides enabled are dropped in
  * files that no enabling override matches.
  */
-const applyRuleFilters = <F extends Finding>(findings: F[], prepared: PreparedScan, options: ScanOptions | undefined, bases: ReadonlyArray<string>): F[] => {
+const NO_RULES: ReadonlySet<string> = new Set();
+
+const applyRuleFilters = <F extends Finding>(
+    findings: F[],
+    prepared: PreparedScan,
+    options: ScanOptions | undefined,
+    bases: ReadonlyArray<string>,
+    deferred: ReadonlySet<string> = NO_RULES,
+): F[] => {
     if (prepared.overrides === undefined || prepared.overrides.length === 0) {
         const keep = ruleFilter(prepared.includeIds, prepared.excludeIds);
 
@@ -192,7 +200,7 @@ const applyRuleFilters = <F extends Finding>(findings: F[], prepared: PreparedSc
             perFile.set(key, rules);
         }
 
-        if (prepared.overrideOnlyOptIn.has(finding.ruleId) && !rules.enabled.has(finding.ruleId)) {
+        if (prepared.overrideOnlyOptIn.has(finding.ruleId) && !rules.enabled.has(finding.ruleId) && !deferred.has(finding.ruleId)) {
             return false;
         }
 
@@ -386,12 +394,41 @@ export const resetPipelineWarningsForTests = (): void => {
 };
 
 /** The per-finding filters that run before validation: rule include/exclude, heuristics, checksum. */
-const preValidation = <F extends Finding>(findings: F[], prepared: PreparedScan, options: ScanOptions | undefined, bases: ReadonlyArray<string>): F[] => {
-    const filtered = applyRuleFilters(findings, prepared, options, bases);
+const preValidation = <F extends Finding>(
+    findings: F[],
+    prepared: PreparedScan,
+    options: ScanOptions | undefined,
+    bases: ReadonlyArray<string>,
+    forValidation = false,
+): F[] => {
+    // A dependency that only an override enables still has to reach validation in the files the override skips.
+    const filtered = applyRuleFilters(findings, prepared, options, bases, forValidation ? prepared.overrideCompanions : NO_RULES);
     const heuristicsFiltered = applyHeuristicFilters(filtered, options);
 
     return applyChecksumFilter(heuristicsFiltered, prepared.ruleMeta);
 };
+
+/** Drop the findings of companion rules: they exist to feed validation and are never reported. */
+const withoutCompanions = <F extends Finding>(findings: F[], prepared: PreparedScan): F[] => {
+    const { companionOnly } = prepared;
+
+    if (companionOnly.size === 0) {
+        return findings;
+    }
+
+    return findings
+        .filter((finding) => !companionOnly.has(finding.ruleId))
+        .map((finding) =>
+            (finding.alternateMatches.some((id) => companionOnly.has(id)) ? { ...finding, alternateMatches: finding.alternateMatches.filter((id) => !companionOnly.has(id)) } : finding),
+        );
+};
+
+/**
+ * What a validated scan reports: the findings that reached validation, minus the companions and minus the
+ * override-only dependencies in the files no override enables them for.
+ */
+const reportedAfterValidation = <F extends Finding>(findings: F[], prepared: PreparedScan, options: ScanOptions | undefined, bases: ReadonlyArray<string>): F[] =>
+    withoutCompanions(prepared.overrideCompanions.size === 0 ? findings : applyRuleFilters(findings, prepared, options, bases), prepared);
 
 /**
  * Gitleaks parity (`detect.filter`): the catch-all `generic-api-key` rule only
@@ -412,7 +449,8 @@ export const dropShadowedGenericFindings = (
     options: ScanOptions | undefined,
     bases: ReadonlyArray<string>,
 ): ProcessedFindings => {
-    const activeShadowers = preValidation(report.findings, prepared, options, bases);
+    // A companion rule is never reported, so it cannot hide a generic finding either.
+    const activeShadowers = preValidation(withoutCompanions(report.findings, prepared), prepared, options, bases);
 
     return {
         findings: dropShadowedBy(report.findings, activeShadowers),
@@ -545,9 +583,9 @@ export const postProcessDetailed = async (
         }
     }
 
-    const checked = preValidation(active, prepared, options, suppression.bases);
+    const checked = preValidation(active, prepared, options, suppression.bases, true);
     const validationElapsed = stopwatch(profiler);
-    const validated = await applyValidation(checked, options, prepared.ruleMeta);
+    const validated = reportedAfterValidation(await applyValidation(checked, options, prepared.ruleMeta), prepared, options, suppression.bases);
     const validationMs = validationElapsed();
     const verifiedOnly = applyOnlyVerified(validated, options);
     // The single masking point for `redact`: the native scan returns real values.
@@ -566,7 +604,7 @@ export const postProcessDetailed = async (
         }
     }
 
-    for (const finding of preValidation(preSuppressed, prepared, options, suppression.bases)) {
+    for (const finding of withoutCompanions(preValidation(preSuppressed, prepared, options, suppression.bases), prepared)) {
         // Mark matching ignore entries used; the allowlist reason wins.
         suppression.ignore?.match(finding, suppression.bases);
 

@@ -51,9 +51,20 @@ export interface CompiledOverride {
 
 /** The config-derived part of a prepared scan; memoised across calls. */
 interface PreparedConfig {
+    /**
+     * Opt-in rules compiled in only so a validated rule can resolve its `dependsOnRule` (the Azure OpenAI host
+     * behind the key rules): their findings feed validation and are never reported.
+     */
+    companionOnly: ReadonlySet<string>;
     config: GitleaksConfig;
     excludeIds?: string[];
     includeIds?: string[];
+
+    /**
+     * Rules of `overrideOnlyOptIn` that a validated rule depends on. Their findings reach validation in every
+     * file and are reported only where an override enables them.
+     */
+    overrideCompanions: ReadonlySet<string>;
     /** Opt-in rules that only overrides turn on: reported solely in files matching one that does. */
     overrideOnlyOptIn: ReadonlySet<string>;
     overrides?: CompiledOverride[];
@@ -169,6 +180,7 @@ const preparedCacheKey = (options: ScanOptions | undefined): string | undefined 
         overrides: options?.overrides,
         path: options?.config?.path,
         rules: options?.rules,
+        validate: options?.config?.validate === true,
     });
 };
 
@@ -198,6 +210,40 @@ const compileOverrides = (overrides: ScanOverride[] | undefined, allRules: Gitle
     });
 };
 
+/**
+ * Opt-in rules that an enabled rule with a validator depends on (`dependsOnRule`). Without them the validator
+ * finds no dependency and reports `skipped`, so a scan that validates compiles them in.
+ */
+const validatedDependencyIds = (ruleMeta: Map<string, RuleMeta>, optIn: ReadonlySet<string>): Set<string> => {
+    const dependencies = new Set<string>();
+
+    for (const meta of ruleMeta.values()) {
+        if (meta.validation === undefined) {
+            continue;
+        }
+
+        for (const dep of meta.dependsOnRule ?? []) {
+            if (optIn.has(dep.ruleId)) {
+                dependencies.add(dep.ruleId);
+            }
+        }
+    }
+
+    return dependencies;
+};
+
+/** Below every other rule (`i32::MIN` in the native dedup), so a companion never wins a span another rule matches. */
+const COMPANION_PRIORITY = -2_147_483_648;
+
+/** The config with each companion rule's priority lowered, so the native span dedup keeps the rule that is reported. */
+const withCompanionPriority = (config: GitleaksConfig, companions: ReadonlySet<string>): GitleaksConfig => {
+    if (companions.size === 0 || !Array.isArray(config.rules)) {
+        return config;
+    }
+
+    return { ...config, rules: config.rules.map((rule) => (typeof rule.id === "string" && companions.has(rule.id) ? { ...rule, priority: COMPANION_PRIORITY } : rule)) };
+};
+
 const buildPreparedConfig = (options: ScanOptions | undefined): PreparedConfig => {
     const base = resolveConfig({
         config: options?.config?.inline,
@@ -214,11 +260,22 @@ const buildPreparedConfig = (options: ScanOptions | undefined): PreparedConfig =
     // that's off. `exclude` is filter-only — it never turns anything on.
     const enabledSet = new Set<string>([...(enableIds ?? []), ...(includeIds ?? [])]);
     const overrideEnabled = new Set(overrides?.flatMap((override) => [...override.enables]));
-    const optIn = new Set(allRules.filter((rule) => rule?.defaultEnabled === false && typeof rule.id === "string").map((rule) => rule.id));
+    const optIn = new Set(allRules.flatMap((rule) => (rule?.defaultEnabled === false && typeof rule.id === "string" ? [rule.id] : [])));
     const overrideOnlyOptIn = new Set([...overrideEnabled].filter((id) => optIn.has(id) && !enabledSet.has(id)));
-    const config = gateOptInRules(base, new Set([...enabledSet, ...overrideEnabled]));
+    const enabled = new Set([...enabledSet, ...overrideEnabled]);
+    let config = gateOptInRules(base, enabled);
+    let ruleMeta = buildRuleMeta(config);
+    const dependencies = options?.config?.validate === true ? validatedDependencyIds(ruleMeta, optIn) : new Set<string>();
+    // Opt-in dependencies nothing enabled: compile them in, report none of their findings.
+    const companionOnly = new Set([...dependencies].filter((id) => !enabled.has(id)));
+    const overrideCompanions = new Set([...dependencies].filter((id) => overrideOnlyOptIn.has(id)));
 
-    return { config, excludeIds, includeIds, overrideOnlyOptIn, overrides, ruleMeta: buildRuleMeta(config) };
+    if (companionOnly.size > 0) {
+        config = gateOptInRules(base, new Set([...enabled, ...companionOnly]));
+        ruleMeta = buildRuleMeta(config);
+    }
+
+    return { companionOnly, config: withCompanionPriority(config, companionOnly), excludeIds, includeIds, overrideCompanions, overrideOnlyOptIn, overrides, ruleMeta };
 };
 
 const preparedConfig = (options: ScanOptions | undefined): PreparedConfig => {
