@@ -7,12 +7,12 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+    assertPackedBindings,
     findBindingRangeProblems,
     getNpmTag,
     isAlreadyPublishedError,
     patchVersionCheck,
     prepare,
-    publish,
     verifyConditions,
     // eslint-disable-next-line import/no-relative-packages -- workspace release script, not a package entry point
 } from "../../../../../scripts/semantic-release-native-addons.mjs";
@@ -117,6 +117,8 @@ describe(patchVersionCheck, () => {
 const repositoryRoot = fileURLToPath(new URL("../../../../../", import.meta.url));
 const nativePackages = ["packages/terminal/tui", "packages/tooling/secret-scanner", "packages/tooling/task-runner", "packages/tooling/vis"];
 const releasedVersion = "9.9.9-next.1";
+// The fixture packs with the pnpm the repository pins, which the release uses.
+const rootPackageManager = (JSON.parse(readFileSync(join(repositoryRoot, "package.json"), "utf8")) as { packageManager: string }).packageManager;
 
 const logger = { log: vi.fn<(message: string) => void>(), warn: vi.fn<(message: string) => void>() };
 const temporaryDirectories: string[] = [];
@@ -140,7 +142,7 @@ const stageWorkspace = (packageDirectory: string, optionalDependencies?: Record<
     const real = readJson(join(repositoryRoot, packageDirectory, "package.json"));
 
     writeFileSync(join(workspace, "pnpm-workspace.yaml"), 'packages:\n  - "parent"\n  - "parent/npm/*"\n');
-    writeFileSync(join(workspace, "package.json"), JSON.stringify({ name: "workspace-root", private: true }));
+    writeFileSync(join(workspace, "package.json"), JSON.stringify({ name: "workspace-root", packageManager: rootPackageManager, private: true }));
     mkdirSync(join(workspace, "parent", "npm"), { recursive: true });
     writeFileSync(join(workspace, "parent", "index.js"), "module.exports = {};\n");
     writeFileSync(
@@ -161,6 +163,11 @@ const stageWorkspace = (packageDirectory: string, optionalDependencies?: Record<
     }
 
     return join(workspace, "parent");
+};
+
+// `assertPackedBindings` returns nothing; a block body keeps the lint rule against returning a void expression quiet.
+const packedCheck = (options: Parameters<typeof assertPackedBindings>[0]) => (): void => {
+    assertPackedBindings(options);
 };
 
 const bindingNamesOf = (packageDirectory: string): string[] =>
@@ -198,7 +205,7 @@ describe("binding ranges of the native parents", () => {
             expect(packedOptionalDependencies(stageWorkspace(packageDirectory))).toStrictEqual(withRange(packageDirectory, releasedVersion));
         });
 
-        it.each(nativePackages)("lets %s through verifyConditions and the publish check", async (packageDirectory) => {
+        it.each(nativePackages)("lets %s through verifyConditions and the packed check", async (packageDirectory) => {
             expect.assertions(1);
 
             const cwd = join(repositoryRoot, packageDirectory);
@@ -206,27 +213,39 @@ describe("binding ranges of the native parents", () => {
 
             await verifyConditions({}, { cwd, env, logger });
 
-            await expect(
-                publish({}, { cwd: stageWorkspace(packageDirectory), env, logger, nextRelease: { version: releasedVersion } }),
-            ).resolves.toBeUndefined();
+            expect(
+                packedCheck({
+                    cwd: stageWorkspace(packageDirectory),
+                    env,
+                    logger,
+                    platformDirs: bindingsOf(packageDirectory),
+                    version: releasedVersion,
+                }),
+            ).not.toThrow();
         });
 
-        it.each(nativePackages)("stops the publish of %s when a binding range is a fixed one", async (packageDirectory) => {
-            expect.assertions(2);
+        it.each(nativePackages)("stops the release of %s when a binding range is a fixed one", (packageDirectory) => {
+            expect.assertions(3);
 
             // The form the manifests had when they were published with bindings that did not match: pnpm keeps it as written.
             const cwd = stageWorkspace(packageDirectory, withRange(packageDirectory, "workspace:^0.0.1"));
 
             expect(packedOptionalDependencies(cwd)).toStrictEqual(withRange(packageDirectory, "^0.0.1"));
 
-            await expect(publish({}, { cwd, env: process.env, logger, nextRelease: { version: releasedVersion } })).rejects.toThrow(
+            const [first] = bindingsOf(packageDirectory);
+            const manifestPath = join(cwd, "npm", first as string, "package.json");
+            const before = readFileSync(manifestPath, "utf8");
+
+            expect(packedCheck({ cwd, env: process.env, logger, platformDirs: bindingsOf(packageDirectory), version: "9.9.10-next.1" })).toThrow(
                 /binding ranges do not match/u,
             );
+            // The versions `prepare` publishes the bindings with are set by `prepare`, not left behind by the check.
+            expect(readFileSync(manifestPath, "utf8")).toBe(before);
         });
     });
 
     describe.skipIf(process.platform === "win32")("a release retried after its bindings were published", () => {
-        it("still checks the packed parent before the pnpm plugin publishes it", async () => {
+        it("still checks the packed parent before it is published", async () => {
             expect.assertions(4);
 
             const version = "9.9.10-next.1";
@@ -253,14 +272,14 @@ describe("binding ranges of the native parents", () => {
             // No OIDC variables: the token exchange would reach the network.
             const env = { NPM_TOKEN: "token", PATH: `${fakeBin}:${process.env.PATH}` };
             const warn = vi.fn<(message: string) => void>();
-            const context = { cwd, env, logger: { log: vi.fn<(message: string) => void>(), warn }, nextRelease: { version } };
+            const log = vi.fn<(message: string) => void>();
 
-            await prepare({}, context);
+            await prepare({}, { cwd, env, logger: { log, warn }, nextRelease: { version } });
 
             expect(warn).toHaveBeenCalledTimes(bindingsOf("packages/tooling/vis").length);
             expect(warn.mock.calls[0]?.[0]).toContain("already published, skipping");
 
-            await expect(publish({}, context)).resolves.toBeUndefined();
+            expect(log).toHaveBeenCalledWith(expect.stringContaining(`is pinned to ${version}`));
 
             expect(packedOptionalDependencies(cwd)).toStrictEqual(withRange("packages/tooling/vis", version));
         });

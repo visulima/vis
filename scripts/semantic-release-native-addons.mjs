@@ -22,8 +22,7 @@
  *
  * Registered via .releaserc.json plugins array:
  *   "../../../scripts/semantic-release-native-addons.mjs"
- * Run by semantic-release during `verifyConditions`, `prepare` and `publish` (the last one only checks:
- * it runs before the pnpm plugin publishes the package).
+ * Run by semantic-release during `verifyConditions` + `prepare`.
  */
 
 import { execFileSync } from "node:child_process";
@@ -206,9 +205,16 @@ const readBindingNames = (cwd, platformDirs) => {
     for (const dir of platformDirs) {
         try {
             names.push(readManifest(join(cwd, "npm", dir, "package.json")).name);
-        } catch {
-            // Not a package directory; `prepare` skips it as well.
+        } catch (error) {
+            // A directory without a package.json is not a binding (`prepare` skips it as well); a manifest that does not parse is.
+            if (error?.code !== "ENOENT") {
+                throw error;
+            }
         }
+    }
+
+    if (names.length === 0) {
+        throw new Error(`No binding package.json could be read under ${join(cwd, "npm")}.`);
     }
 
     return names;
@@ -295,6 +301,8 @@ export const prepare = async (_pluginConfig, context) => {
         throw bindingRangeError(parent.name, "the manifest's", problems, version);
     }
 
+    assertPackedBindings({ cwd, env, logger, platformDirs, version });
+
     const npmTag = getNpmTag(version);
     const npmDir = join(cwd, "npm");
 
@@ -373,22 +381,33 @@ export const prepare = async (_pluginConfig, context) => {
 };
 
 /**
- * Runs before the pnpm plugin publishes the parent: packs it the way `pnpm publish` does and checks the
- * `optionalDependencies` of the manifest inside the tarball. Every binding must be pinned to `version`, which
- * this run published in `prepare` or found already published there (a retry after a partial release). The
- * packed manifest is what the registry receives, so this also catches a range that `prepare` could not see.
+ * Packs the parent the way `pnpm publish` does, with every binding at `version`, and checks the
+ * `optionalDependencies` of the manifest inside the tarball: each binding must be pinned to `version`, which
+ * this run publishes next or finds already published (a retry after a partial release). The packed manifest is
+ * what the registry receives, so this also catches a range that the source manifest check could not see.
+ *
+ * Runs in `prepare`, before the first binding is published. The release tag and commit are made after `prepare`,
+ * so a failure found later would leave a tagged release that has no parent package on the registry.
+ * The binding versions are put back afterwards; `prepare` sets them again for the publish.
  */
-export const publish = async (_pluginConfig, context) => {
-    const { cwd, env, logger, nextRelease } = context;
-    const platformDirs = await getPlatformDirs(cwd);
-
-    if (platformDirs.length === 0) {
-        return;
-    }
-
+export const assertPackedBindings = ({ cwd, env, logger, platformDirs, version }) => {
+    const originals = new Map();
     const tarballDir = mkdtempSync(join(tmpdir(), "semantic-release-native-addons-pack-"));
 
     try {
+        for (const dir of platformDirs) {
+            const manifestPath = join(cwd, "npm", dir, "package.json");
+
+            try {
+                const raw = readFileSync(manifestPath, "utf-8");
+
+                originals.set(manifestPath, raw);
+                writeFileSync(manifestPath, `${JSON.stringify({ ...JSON.parse(raw), version }, null, 4)}\n`);
+            } catch {
+                // Not a package directory.
+            }
+        }
+
         // `--ignore-scripts`: a `prepack` script would run the build again; the package is already built.
         execFileSync("pnpm", ["pack", "--ignore-scripts", "--pack-destination", tarballDir], { cwd, env, stdio: "pipe" });
 
@@ -399,14 +418,18 @@ export const publish = async (_pluginConfig, context) => {
         execFileSync("tar", ["-xzf", tarball, "package/package.json"], { cwd: tarballDir, stdio: "pipe" });
 
         const manifest = readManifest(join(tarballDir, "package", "package.json"));
-        const problems = findBindingRangeProblems(manifest.optionalDependencies, readBindingNames(cwd, platformDirs), [nextRelease.version]);
+        const problems = findBindingRangeProblems(manifest.optionalDependencies, readBindingNames(cwd, platformDirs), [version]);
 
         if (problems.length > 0) {
-            throw bindingRangeError(manifest.name, "the packed manifest's", problems, nextRelease.version);
+            throw bindingRangeError(manifest.name, "the packed manifest's", problems, version);
         }
 
-        logger.log(`Every binding of ${manifest.name} is pinned to ${nextRelease.version}.`);
+        logger.log(`Every binding of ${manifest.name} is pinned to ${version}.`);
     } finally {
+        for (const [path, raw] of originals) {
+            writeFileSync(path, raw);
+        }
+
         rmSync(tarballDir, { force: true, recursive: true });
     }
 };
