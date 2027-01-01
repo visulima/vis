@@ -1370,8 +1370,8 @@ The one reason that is *not* decided before a side effect is a terminal that can
 | 11 | the input mode ends when the panel shows another task (finding 49); text above U+00FF is forwarded at once; two requests in one read: the second is dropped; a held-back `Esc` glued to a later key | typing cannot reach a task that was not chosen | none wanted for the first; low for the rest |
 | 12 | a task whose key cannot be made again at a rerun runs with its old key (Node fails the run) | the run goes on | low |
 | 13 | Node's `render() called again` warning at each rerun is not drawn (finding 50) | nothing (it is erased by the next frame) | low |
-| 14 | the panel's text is at most 16 ms old | nothing | none |
-| 15 | `SHELL` of the user database is not given to a task when the environment has none | only in a stripped environment | low |
+| 14 | **measured in slice 10, not a defect**: native shows a line in the panel sooner than Node does | nothing | see "Slice 10" |
+| 15 | **fixed in slice 10**: a task gets `SHELL` of the user database when the environment has none | as in Node | see "Slice 10" |
 | 16 | **new in slice 8**: the notices after a run come 64 to 144 ms after the summary, an upgrade notice can be delayed by a query of up to 500 ms once a day, a failed query is not repeated for 24 h, and the block of a failed task appears 70 to 150 ms after the failure (raw output until then) | a short pause before the prompt; the block a moment late | the notices: printing them natively (the tip table as data, the state files, the query as a refresh process) removes the pause; the block: none (it needs Node) |
 | 17 | **new in slice 8**: a run in a workspace with a `project.json`, a `dependsOn`, no config, a non-pnpm lockfile, or started below the root is Node's; so is any launcher install | the old view | out of scope of the live view (each is a slice of its own) |
 
@@ -1405,6 +1405,14 @@ cached output, in the panel and in the exit summary; `ⓘ cache restore skipped 
 Captures: `rerun-outputs-native` (restore beside a task that runs, 120x40 and 80x24), `-corrupt-native` (a failed restore: files as they were, no run), `-refused-native` (a directory above the outputs is a link
 out of the workspace: the files behind it as they were, the notice in the panel and the summary), `-locked-native` (the lock directory is a file: the task runs, the notice in the summary). Unit tests in `sched.rs` hold the same four
 outcomes on the files. Not verified: a signal that ends the process while a restore swaps (the core does not recover a killed restore, in Node either: its `.old-` and `.restoring-` paths stay), and the wait of a lock another process holds (30 s, the core's).
+
+**Row 15: `SHELL`.** Node's pty child has `SHELL` because its environment is inherited and the pty library adds the user's login shell when the environment has none (and keeps a value the environment has, runnable or not); the native
+child's environment is complete, so the library's own `env -u SHELL` removed it. `command_of` now adds the login shell (the user database's, if it can be run, else `/bin/sh`: the library's `get_shell`) when the environment has none. Capture
+`task-env-native` (every variable a task on a pty gets, written by the task: `.env-dump/`, with what only the harness adds left out) differed by exactly `SHELL` before and is equal now; `task-env-shell-native` (a `SHELL` in the run's environment) is equal before and after.
+
+**Row 14: how old the panel's text is.** Measured with a probe that opens a running task's panel, writes a line from the task when a gate file appears (polled every millisecond) and reads the time until a frame with the line comes out, 12 to 15 lines at a load of 40 to 55:
+Node's latency is a median of 27 to 50 ms (minimum 10 to 15, maximum 55 to 347), native's a median of 8 ms (6 to 17). Native is the fresher one, by the amount of Node's own frame scheduling, and nothing a person sees depends on it
+(the text is the same). Matching Node would mean adding delay to reproduce how slow its commit is, so it is left as it is.
 
 ### First slice that lands with a visible pty diff
 

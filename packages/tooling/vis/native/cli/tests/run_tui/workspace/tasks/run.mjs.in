@@ -1,7 +1,7 @@
 // A fake task for the run-tui capture harness. `node run.mjs <project> <target>` plays the plan
 // listed for `<project>:<target>` in `plans.json`: no clock, no randomness. The only thing a plan
 // waits for is a gate file, which the harness creates when a scenario step says so. Ops: out, err, lines, wait,
-// sleep, stdin, raw, pid, emit (`when`: only once that gate file exists, whatever OPEN_ALL says), fail_unless (exit non-zero unless the gate is open), listen, ignore_term, exit.
+// sleep, stdin, raw, pid, emit (`when`: only once that gate file exists, whatever OPEN_ALL says), dumpenv, fail_unless (exit non-zero unless the gate is open), listen, ignore_term, exit.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -84,6 +84,14 @@ for (const step of plan) {
             mkdirSync(dirname(step.emit), { recursive: true });
             writeFileSync(step.emit, step.text ?? `${project}:${target}\n`);
         }
+    } else if ("dumpenv" in step) {
+        // The environment the task got, one sorted file per task for the harness to compare (`track_paths`: `.env-dump`). What only the
+        // harness adds to a native run (`VIS_VERSION`, `VIS_PARITY_DECLINE`, `VIS_DECLINE_LOG`, `VIS_LAUNCHER`) is left out.
+        const harness = new Set(["VIS_VERSION", "VIS_PARITY_DECLINE", "VIS_DECLINE_LOG", "VIS_LAUNCHER"]);
+        const names = Object.keys(process.env).filter((name) => !harness.has(name)).sort();
+
+        mkdirSync(here("../.env-dump"), { recursive: true });
+        writeFileSync(here(`../.env-dump/${project}-${target}.txt`), `${names.map((name) => `${name}=${process.env[name]}`).join("\n")}\n`);
     } else if ("fail_unless" in step) {
         if (!gateOpen(step.fail_unless)) {
             process.exit(step.code ?? 1);

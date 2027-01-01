@@ -234,6 +234,33 @@ impl Executor {
     }
 }
 
+/// The login shell of the user database if it can be run, else `/bin/sh` (the choice of the pty library's `get_shell`).
+#[cfg(unix)]
+fn login_shell() -> String {
+    // SAFETY: `getpwuid_r` fills `entry` and `buffer` (which outlive the reads below) or reports that it found nothing.
+    let shell = unsafe {
+        let mut entry: libc::passwd = std::mem::zeroed();
+        let mut buffer = vec![0_u8; 4096];
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        let status = libc::getpwuid_r(libc::getuid(), &mut entry, buffer.as_mut_ptr().cast(), buffer.len(), &mut found);
+
+        (status == 0 && !found.is_null() && !entry.pw_shell.is_null())
+            .then(|| std::ffi::CStr::from_ptr(entry.pw_shell).to_str().ok().map(str::to_owned))
+            .flatten()
+    };
+
+    match shell {
+        Some(shell)
+            if std::ffi::CString::new(shell.as_bytes())
+                // SAFETY: a NUL-terminated path for the call's duration.
+                .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::X_OK) } == 0) =>
+        {
+            shell
+        }
+        _ => "/bin/sh".to_owned(),
+    }
+}
+
 /// The command of a task: its script under `/bin/sh` in its project directory, on a pty of `size`, with the environment
 /// Node's executor hands a pty command (the child environment, `TERM` and `FORCE_COLOR`).
 pub(super) fn command_of(
@@ -248,6 +275,9 @@ pub(super) fn command_of(
     // terminal and nothing says otherwise (`NO_COLOR`, `FORCE_COLOR` set make a run Node's: see `preflight.rs`).
     environment.insert("TERM".to_owned(), "xterm-256color".to_owned());
     environment.entry("FORCE_COLOR".to_owned()).or_insert_with(|| "1".to_owned());
+    // The pty library gives a command `SHELL` when its environment has none (the user's login shell, or `/bin/sh`): Node's child has it
+    // because its environment is inherited, and this one is complete, so it is given here as the library would.
+    environment.entry("SHELL".to_owned()).or_insert_with(login_shell);
 
     ConcurrentCommandConfig {
         command: script.to_owned(),
@@ -447,4 +477,29 @@ pub(super) fn resize(columns: u16, rows: u16) -> ControlMessage {
 /// success: a user interrupt is not a failure), otherwise a termination.
 pub(super) fn abort(interrupt: bool) -> ControlMessage {
     ControlMessage::Abort { graceful: interrupt }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn command(environment: &[(&str, &str)]) -> ConcurrentCommandConfig {
+        let environment = environment.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+
+        command_of("true", std::path::Path::new("/"), environment, "p:build", 80, 24)
+    }
+
+    #[test]
+    fn a_task_gets_the_shell_of_the_user_database_when_the_environment_has_none_and_keeps_its_own() {
+        let shell = |config: ConcurrentCommandConfig| config.env.and_then(|env| env.get("SHELL").cloned());
+
+        // What the pty library gives a command without one: an absolute path that can be run.
+        let given = shell(command(&[])).expect("a shell");
+
+        assert!(given.starts_with('/'), "{given}");
+        assert!(std::path::Path::new(&given).exists(), "{given}");
+
+        // A value the run has is the child's, runnable or not.
+        assert_eq!(shell(command(&[("SHELL", "/custom/sh")])).as_deref(), Some("/custom/sh"));
+    }
 }

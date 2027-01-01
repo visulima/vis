@@ -1425,6 +1425,43 @@ write(
 )
 
 
+# Slice 10, rows 14 and 15: what the environment of a task on a pty holds, and how old the text in a panel is.
+DUMPENV = {name: [{"dumpenv": True}, *plan] for name, plan in GATED.items()}
+
+write(
+    "task-env-native",
+    "The environment every task gets on its pty, written to `.env-dump/` by the task itself (`dumpenv`): `SHELL` when the environment of the run has none, and every other variable Node's pty child adds or drops.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "all-done", "release": ALL_GATES, "wait": "Completed"},
+        *QUIT,
+    ],
+    track_files=True,
+    track_paths=[".env-dump"],
+    sizes=["120x40"],
+    plans=DUMPENV,
+    static_config=STATIC,
+    **NATIVE,
+)
+
+write(
+    "task-env-shell-native",
+    "`task-env-native` with `SHELL` in the environment of the run: the task gets that value, not the one of the user database.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "all-done", "release": ALL_GATES, "wait": "Completed"},
+        *QUIT,
+    ],
+    track_files=True,
+    track_paths=[".env-dump"],
+    sizes=["120x40"],
+    env={"SHELL": "/custom/sh"},
+    plans=DUMPENV,
+    static_config=STATIC,
+    **NATIVE,
+)
+
+
 
 
 # Slice 7, part 1: the config keys on runs the earlier slices left to Node (a view of cache hits with `tui.autoExit` or
