@@ -237,17 +237,33 @@ impl Executor {
 /// The login shell of the user database if it can be run, else `/bin/sh` (the choice of the pty library's `get_shell`).
 #[cfg(unix)]
 fn login_shell() -> String {
-    // SAFETY: `getpwuid_r` fills `entry` and `buffer` (which outlive the reads below) or reports that it found nothing.
-    let shell = unsafe {
-        let mut entry: libc::passwd = std::mem::zeroed();
-        let mut buffer = vec![0_u8; 4096];
-        let mut found: *mut libc::passwd = std::ptr::null_mut();
-        let status = libc::getpwuid_r(libc::getuid(), &mut entry, buffer.as_mut_ptr().cast(), buffer.len(), &mut found);
+    let shell = (|| {
+        // The entry's strings live in the buffer, which grows (up to a megabyte) for a user database entry that does not fit.
+        for size in [4096_usize, 65_536, 1_048_576] {
+            let mut buffer = vec![0_u8; size];
 
-        (status == 0 && !found.is_null() && !entry.pw_shell.is_null())
-            .then(|| std::ffi::CStr::from_ptr(entry.pw_shell).to_str().ok().map(str::to_owned))
-            .flatten()
-    };
+            // SAFETY: `getpwuid_r` fills `entry` and `buffer` (which outlive the reads below) or reports that it found nothing.
+            let (status, shell) = unsafe {
+                let mut entry: libc::passwd = std::mem::zeroed();
+                let mut found: *mut libc::passwd = std::ptr::null_mut();
+                let status =
+                    libc::getpwuid_r(libc::getuid(), &mut entry, buffer.as_mut_ptr().cast(), buffer.len(), &mut found);
+
+                (
+                    status,
+                    (status == 0 && !found.is_null() && !entry.pw_shell.is_null())
+                        .then(|| std::ffi::CStr::from_ptr(entry.pw_shell).to_str().ok().map(str::to_owned))
+                        .flatten(),
+                )
+            };
+
+            if status != libc::ERANGE {
+                return shell;
+            }
+        }
+
+        None
+    })();
 
     match shell {
         Some(shell)

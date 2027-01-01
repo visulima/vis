@@ -10,7 +10,7 @@
 //! escape sequence that is not a plain SGR is dropped whole, every control character is left out (a tab goes to the next
 //! tab stop of eight as spaces), and the cells carry no byte that the view's own backend does not write itself.
 //!
-//! **Where it follows Node.** Each source line starts with the default style (Node tokenizes the lines of a write one by one),
+//! **Where it follows Node.** An open colour goes on at the next line (Node opens it again there),
 //! a width counts ambiguous characters as one cell (`unicode-width`, as the rest of the view), `\p{White_Space}` of
 //! JavaScript is the whitespace of the wrap, zero-width format characters are dropped before it, and the wrap is the
 //! `BREAK_WORDS` mode: a word that fits is moved to the next line whole, a word wider than a line is cut at the width, and
@@ -102,13 +102,16 @@ impl Pen {
         style
     }
 
-    /// Applies the parameters of one `CSI ... m` (a number or a missing one is `0`, as a terminal reads it).
+    /// Applies the parameters of one `CSI ... m`: a colon is a semicolon and an empty parameter is dropped, as Node's tokenizer reads them
+    /// (`38:2::1:2:3` is `38;2;1;2;3`, `;31` is `31`), so what is left of none at all is `0`.
     fn apply(&mut self, parameters: &str) {
-        let numbers: Vec<Option<u32>> = if parameters.is_empty() {
-            vec![Some(0)]
-        } else {
-            parameters.split(';').map(|part| if part.is_empty() { Some(0) } else { part.parse().ok() }).collect()
-        };
+        let mut numbers: Vec<Option<u32>> =
+            parameters.split([';', ':']).filter(|part| !part.is_empty()).map(|part| part.parse().ok()).collect();
+
+        if numbers.is_empty() {
+            numbers.push(Some(0));
+        }
+
         let mut index = 0;
 
         while index < numbers.len() {
@@ -339,16 +342,18 @@ fn sanitize(text: &str) -> String {
 pub(super) fn parse(text: &str) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
 
+    // An open colour goes on at the next line (Node's `splitLinesKeepingSgr` opens it again there).
+    let mut pen = Pen::default();
+
     for source in sanitize(text).split('\n') {
-        lines.push(parse_line(source.strip_suffix('\r').unwrap_or(source)));
+        lines.push(parse_line(source.strip_suffix('\r').unwrap_or(source), &mut pen));
     }
 
     lines
 }
 
-fn parse_line(source: &str) -> Line {
+fn parse_line(source: &str, pen: &mut Pen) -> Line {
     let mut cells: Line = Vec::new();
-    let mut pen = Pen::default();
     let mut after_joiner = false;
     let mut characters = source.chars().peekable();
 
@@ -377,7 +382,7 @@ fn parse_line(source: &str) -> Line {
                         parameters.push(next);
                     }
 
-                    if last == Some('m') && parameters.chars().all(|c| c.is_ascii_digit() || c == ';') {
+                    if last == Some('m') && parameters.chars().all(|c| c.is_ascii_digit() || c == ';' || c == ':') {
                         pen.apply(&parameters);
                     }
                 }
@@ -651,13 +656,17 @@ mod tests {
     }
 
     #[test]
-    fn colours_set_the_style_and_the_next_line_starts_with_none() {
+    fn colours_set_the_style_and_an_open_one_goes_on_at_the_next_line() {
         let lines = parse("\u{1b}[31mred\u{1b}[0m plain\n\u{1b}[1;38;5;196mone\ntwo");
 
         assert_eq!(lines[0][0].style, Style::new().fg(Color::Red));
         assert_eq!(lines[0][4].style, Style::new());
         assert_eq!(lines[1][0].style, Style::new().add_modifier(Modifier::BOLD).fg(Color::Indexed(196)));
-        assert_eq!(lines[2][0].style, Style::new(), "a line does not inherit the one before");
+        assert_eq!(
+            lines[2][0].style,
+            Style::new().add_modifier(Modifier::BOLD).fg(Color::Indexed(196)),
+            "a colour that is still open goes on at the next line"
+        );
     }
 
     #[test]

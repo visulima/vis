@@ -1633,6 +1633,41 @@ write(
 )
 
 
+# Slice 10, row 10 (review): what an open colour does at a line break, and SGR parameters with colons and empty places.
+COLOURS = {
+    **GATED,
+    "core:build": [
+        {"out": "core: \u001b[31mred one"},
+        {"out": "core: red two\u001b[0m plain"},
+        {"out": "core: \u001b[1mbold\nstill bold\u001b[22m not"},
+        {"out": "core: \u001b[1;31mA\u001b[4:0mB after colon-reset"},
+        {"out": "core: \u001b[1mA\u001b[;31mB empty-first\u001b[0m"},
+        {"out": "core: \u001b[32;mC empty-last\u001b[0m"},
+        {"out": "core: \u001b[38:2::1:2:3mX truecolor-colons\u001b[0m"},
+        {"out": "core: \u001b[38;2;10;20;30mY truecolor\u001b[0m"},
+        {"out": "core: \u001b[mreset-empty \u001b[1;m"},
+        {"wait": "core"},
+        {"out": "core: done"},
+    ],
+}
+
+write(
+    "task-output-colours-native",
+    "A task leaves a colour open at a line break and writes SGR sequences with colons and empty parameters: the panel's styles.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "all-done", "release": ALL_GATES, "wait": "Completed"},
+        {"name": "open-core", "send": "<Down><Enter>", "wait": "core: done"},
+        {"name": "back", "send": "<Esc><Esc>", "quiet": 0.4},
+        *QUIT,
+    ],
+    sizes=["120x40"],
+    plans=COLOURS,
+    static_config=STATIC,
+    **NATIVE,
+)
+
+
 # Slice 7, part 1: the config keys on runs the earlier slices left to Node (a view of cache hits with `tui.autoExit` or
 # `run.quietOnSuccess`) and what they do beside `r`, `R` and a key; `--output-style` for a terminal run.
 CACHED_Q3 = {**CACHED, "static_config": static_config(", run: { quietOnSuccess: true }")}

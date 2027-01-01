@@ -1473,6 +1473,11 @@ broken half character the owner ruled not to reproduce, so the twin types an emo
 replays the hit) as it would otherwise, and native does the same in all five, with equal summaries and an equal exit status. Only a project whose whole directory was removed fails in Node, and it fails in native too (the command has no directory to start in). So there is no difference to remove here, and no scenario in which the
 native keyer gives no key but Node's does; the branch that keeps the old key when the keyer cannot answer stays, and is not reached by these. The twins are kept as guards.
 
+**Row 10, found by the review of the first three commits: open colours and odd SGR parameters.** Node's text layer opens a colour that is still open at a line break again on the next line (`splitLinesKeepingSgr`), and reads a colon in SGR parameters as a semicolon and drops
+the empty ones (`38:2::1:2:3` is `38;2;1;2;3`, `;31` is `31`, `4:0` is `4;0`); the port started each line with no colour and took neither. Capture `task-output-colours-native` differed in its styles before and is equal now. The same review found that a `getpwuid_r` entry that does not
+fit 4 KB gave no login shell (it is asked again with a larger buffer, up to a megabyte). **Not done:** a long run of combining marks makes the width of its cell be measured again for every mark (quadratic; 260 000 marks inside the 256 KB cap would freeze the view where Node takes 68 ms), and the two ways out of the view that do not wait for a restore
+(a terminal that is gone at `q`, a dead runner thread).
+
 ### First slice that lands with a visible pty diff
 
 Slice 1, held to the `cached-view` scenario: a run whose tasks are all cache hits (a plain run fills the cache first, as in
