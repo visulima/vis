@@ -116,21 +116,28 @@ pub(super) struct Layout {
     pub(super) height: f32,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-struct Key {
-    width: u32,
-    height: u32,
+/// One result the engine keeps of a layout call: the size it was given and the size it came to (`CachedMeasurement`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Entry {
+    width: f32,
+    height: f32,
     width_mode: Mode,
     height_mode: Mode,
+    computed: (f32, f32),
 }
 
-fn bits(value: f32) -> u32 {
-    if value.is_nan() {
-        u32::MAX
-    } else {
-        value.to_bits()
-    }
+/// What a node remembers between layout calls: the result of its last layout and up to eight measurements. A node that was laid
+/// out and is not marked dirty answers a later call from these, and a later call may be answered by a result that was measured
+/// for another size that rounds to the same cell count (`can_use_cached`): that is how a box keeps the size it had.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Cache {
+    layout: Option<Entry>,
+    measurements: Vec<Entry>,
+    next: usize,
 }
+
+/// How many measurements a node keeps (`YG_MAX_CACHED_RESULT_COUNT`).
+const MAX_CACHED: usize = 8;
 
 struct Node {
     style: Style,
@@ -139,15 +146,19 @@ struct Node {
     layout: Layout,
     measured: (f32, f32),
     flex_basis: f32,
-    /// The cache of measurements (`performLayout` false) and the one of the last layout.
-    measurements: Vec<(Key, (f32, f32))>,
-    laid_out: Option<(Key, (f32, f32))>,
+    cache: Cache,
+    /// Marked dirty: new, or changed since it was last laid out. A dirty node is visited once per layout and forgets what it cached.
+    dirty: bool,
+    /// The layout call (`Tree::generation`) this node was last visited in.
+    generation: u32,
 }
 
 /// A tree of boxes and the engine that lays it out.
 pub(super) struct Tree {
     nodes: Vec<Node>,
     parents: HashMap<Id, Id>,
+    /// The number of the layout call that is running (`gCurrentGenerationCount`).
+    generation: u32,
 }
 
 fn is_undefined(value: f32) -> bool {
@@ -181,7 +192,7 @@ fn fmin(a: f32, b: f32) -> f32 {
 
 impl Tree {
     pub(super) fn new() -> Tree {
-        Tree { nodes: Vec::new(), parents: HashMap::new() }
+        Tree { nodes: Vec::new(), parents: HashMap::new(), generation: 0 }
     }
 
     /// A box, appended to the tree; `children` are boxes already made.
@@ -199,8 +210,9 @@ impl Tree {
             layout: Layout::default(),
             measured: (0.0, 0.0),
             flex_basis: UNDEFINED,
-            measurements: Vec::new(),
-            laid_out: None,
+            cache: Cache::default(),
+            dirty: true,
+            generation: 0,
         });
 
         id
@@ -350,10 +362,7 @@ impl Tree {
             height_mode = Mode::Undefined;
         }
 
-        for node in &mut self.nodes {
-            node.measurements.clear();
-            node.laid_out = None;
-        }
+        self.generation += 1;
 
         self.layout_node(root, available_width, available_height, width_mode, height_mode, width, height, true);
 
@@ -397,7 +406,50 @@ impl Tree {
         }
     }
 
-    /// The cache of a node's measurements and layout, then the algorithm.
+    /// What a node remembers of its layout calls, to carry to the node that stands for it in the next tree.
+    pub(super) fn cache_of(&self, id: Id) -> Cache {
+        self.nodes[id].cache.clone()
+    }
+
+    /// The node is the same one as a node of an earlier tree, unchanged since it was laid out there: it answers from what that one
+    /// remembered, as a node that React kept does (a changed one is simply left dirty, which forgets).
+    pub(super) fn carry(&mut self, id: Id, cache: Cache) {
+        self.nodes[id].cache = cache;
+        self.nodes[id].dirty = false;
+    }
+
+    /// The layout cache of a node: the result of an earlier call that this one may take instead of measuring again. A node with a
+    /// measure function takes a result that was measured for another size when both round to the same whole cells, or the size
+    /// it came to is the one asked for (`canUseCachedMeasurement`); any other takes a result of exactly the same size.
+    fn cached(&self, id: Id, key: Entry, perform: bool) -> Option<(f32, f32)> {
+        let cache = &self.nodes[id].cache;
+
+        if self.nodes[id].measure.is_some() {
+            let margin = (self.margin_for_axis(id, Direction::Row), self.margin_for_axis(id, Direction::Column));
+
+            return cache
+                .layout
+                .iter()
+                .chain(cache.measurements.iter())
+                .find(|last| can_use_cached(key, **last, margin))
+                .map(|last| last.computed);
+        }
+
+        let same = |last: &Entry| {
+            equal(last.width, key.width)
+                && equal(last.height, key.height)
+                && last.width_mode == key.width_mode
+                && last.height_mode == key.height_mode
+        };
+
+        if perform {
+            cache.layout.filter(same).map(|last| last.computed)
+        } else {
+            cache.measurements.iter().find(|last| same(last)).map(|last| last.computed)
+        }
+    }
+
+    /// The cache of a node's measurements and layout, then the algorithm (`calculateLayoutInternal`).
     #[allow(clippy::too_many_arguments)]
     fn layout_node(
         &mut self,
@@ -410,14 +462,22 @@ impl Tree {
         owner_height: f32,
         perform: bool,
     ) {
-        let key = Key { width: bits(available_width), height: bits(available_height), width_mode, height_mode };
-        let cached = if perform {
-            self.nodes[id].laid_out.filter(|(cached, _)| *cached == key).map(|(_, size)| size)
-        } else {
-            self.nodes[id].measurements.iter().find(|(cached, _)| *cached == key).map(|(_, size)| *size)
-        };
+        let key =
+            Entry { width: available_width, height: available_height, width_mode, height_mode, computed: (0.0, 0.0) };
+        let visit = self.nodes[id].dirty && self.nodes[id].generation != self.generation;
 
-        if let Some(size) = cached {
+        // A dirty node that is visited for the first time in this layout forgets what it knew.
+        if visit {
+            let cache = &mut self.nodes[id].cache;
+
+            cache.next = 0;
+            cache.layout = None;
+            cache.measurements.clear();
+        }
+
+        let cached = self.cached(id, key, perform);
+
+        if let (false, Some(size)) = (visit, cached) {
             self.nodes[id].measured = size;
         } else {
             self.layout_impl(
@@ -431,12 +491,26 @@ impl Tree {
                 perform,
             );
 
-            let size = self.nodes[id].measured;
+            if cached.is_none() {
+                let size = self.nodes[id].measured;
+                let entry = Entry { computed: size, ..key };
+                let cache = &mut self.nodes[id].cache;
 
-            if perform {
-                self.nodes[id].laid_out = Some((key, size));
-            } else {
-                self.nodes[id].measurements.push((key, size));
+                if perform {
+                    cache.layout = Some(entry);
+                } else {
+                    if cache.next + 1 > MAX_CACHED {
+                        cache.next = 0;
+                    }
+
+                    if cache.next < cache.measurements.len() {
+                        cache.measurements[cache.next] = entry;
+                    } else {
+                        cache.measurements.push(entry);
+                    }
+
+                    cache.next += 1;
+                }
             }
         }
 
@@ -445,7 +519,10 @@ impl Tree {
 
             self.nodes[id].layout.width = width;
             self.nodes[id].layout.height = height;
+            self.nodes[id].dirty = false;
         }
+
+        self.nodes[id].generation = self.generation;
     }
 
     fn set_measured(&mut self, id: Id, width: f32, height: f32) {
@@ -1047,6 +1124,35 @@ impl Tree {
     }
 }
 
+/// `canUseCachedMeasurement`: whether a result measured for `last` answers a call for `key`.
+fn can_use_cached(key: Entry, last: Entry, margin: (f32, f32)) -> bool {
+    if last.computed.0 < 0.0 || last.computed.1 < 0.0 {
+        return false;
+    }
+
+    let on_grid = |value: f32| if value.is_nan() { value } else { round_value(value, false, false) };
+    let compatible = |mode: Mode, size: f32, last_mode: Mode, last_size: f32, last_computed: f32, margin: f32| {
+        let same = last_mode == mode && equal(on_grid(last_size), on_grid(size));
+        let room = size - margin;
+        let exact_and_matches = mode == Mode::Exactly && equal(room, last_computed);
+        let unspecified_and_fits = mode == Mode::AtMost
+            && last_mode == Mode::Undefined
+            && (room >= last_computed || equal(room, last_computed));
+        let stricter_and_valid = last_mode == Mode::AtMost
+            && mode == Mode::AtMost
+            && !last_size.is_nan()
+            && !room.is_nan()
+            && !last_computed.is_nan()
+            && last_size > room
+            && (last_computed <= room || equal(room, last_computed));
+
+        same || exact_and_matches || unspecified_and_fits || stricter_and_valid
+    };
+
+    compatible(key.width_mode, key.width, last.width_mode, last.width, last.computed.0, margin.0)
+        && compatible(key.height_mode, key.height, last.height_mode, last.height, last.computed.1, margin.1)
+}
+
 /// A value on the cell grid (a scale of 1).
 fn round_value(value: f32, force_ceil: bool, force_floor: bool) -> f32 {
     let mut fraction = value % 1.0;
@@ -1072,6 +1178,87 @@ fn round_value(value: f32, force_ceil: bool, force_floor: bool) -> f32 {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    /// A column of `count` glyphs beside a window of `height` rows (`ScrollView`'s bar), the way the renderer builds it; the glyphs
+    /// measure two wide, so one does not fit the bar's column and takes two rows. `carried` are the caches of the same glyphs in the
+    /// tree of the layout before.
+    fn bar(count: usize, height: f32, carried: &[Cache]) -> (Tree, Vec<Id>) {
+        let mut tree = Tree::new();
+        let kids: Vec<Id> = (0..count)
+            .map(|_| {
+                tree.leaf(
+                    Style::default(),
+                    Box::new(
+                        |width, mode, _, _| {
+                            if mode == Mode::Undefined || width >= 2.0 {
+                                (2.0, 1.0)
+                            } else {
+                                (1.0, 2.0)
+                            }
+                        },
+                    ),
+                )
+            })
+            .collect();
+        let bar = tree.add(
+            Style { direction: Direction::Column, shrink: 0.0, width: Dim::Points(1.0), ..Style::default() },
+            &kids,
+        );
+        let controlled = tree.add(Style { grow: 1.0, ..Style::default() }, &[]);
+        let wrapper = tree.add(Style { grow: 1.0, ..Style::default() }, &[controlled, bar]);
+        let root = tree.add(
+            Style {
+                direction: Direction::Column,
+                width: Dim::Points(10.0),
+                height: Dim::Points(height),
+                ..Style::default()
+            },
+            &[wrapper],
+        );
+
+        for (kid, cache) in kids.iter().zip(carried) {
+            tree.carry(*kid, cache.clone());
+        }
+
+        tree.calculate(root, UNDEFINED, UNDEFINED);
+
+        (tree, kids)
+    }
+
+    fn rows(tree: &Tree, kids: &[Id]) -> Vec<(i32, i32)> {
+        kids.iter().map(|&kid| (tree.layout(kid).top as i32, tree.layout(kid).height as i32)).collect()
+    }
+
+    #[test]
+    fn a_glyph_column_that_lost_its_last_glyphs_keeps_the_sizes_the_first_ones_had() {
+        // Laid out by the layout engine itself, a tree that is kept: the glyphs that stay answer from what they measured, because the
+        // size asked of them rounds to the one they were measured at (`canUseCachedMeasurement`), so they keep the rows of the
+        // layout with twelve glyphs. A column built anew has one row each.
+        let twelve = |height: f32| -> Vec<(i32, i32)> {
+            let (tree, kids) = bar(12, height, &[]);
+            rows(&tree, &kids)
+        };
+        let expected: [(f32, [(i32, i32); 12]); 4] = [
+            (8.0, [(0, 1), (0, 2), (1, 1), (2, 1), (2, 2), (3, 1), (4, 1), (4, 2), (5, 1), (6, 1), (6, 2), (7, 1)]),
+            (9.0, [(0, 1), (0, 2), (1, 2), (2, 1), (3, 1), (3, 2), (4, 2), (5, 1), (6, 1), (6, 2), (7, 2), (8, 1)]),
+            (10.0, [(0, 1), (0, 2), (1, 2), (2, 2), (3, 2), (4, 1), (5, 1), (5, 2), (6, 2), (7, 2), (8, 2), (9, 1)]),
+            (6.0, [(0, 1), (0, 1), (1, 1), (1, 1), (2, 1), (2, 1), (3, 1), (3, 1), (4, 1), (4, 1), (5, 1), (5, 1)]),
+        ];
+
+        for (height, rows_of_twelve) in expected {
+            assert_eq!(twelve(height), rows_of_twelve, "twelve glyphs in {height} rows");
+
+            let (tree, kids) = bar(12, height, &[]);
+            let caches: Vec<Cache> = kids.iter().map(|&kid| tree.cache_of(kid)).collect();
+            let (kept, kept_kids) = bar(8, height, &caches);
+
+            assert_eq!(rows(&kept, &kept_kids), rows_of_twelve[..8], "eight glyphs that stay, in {height} rows");
+
+            let (fresh, fresh_kids) = bar(8, height, &[]);
+
+            assert!(rows(&fresh, &fresh_kids).len() == 8);
+        }
+    }
 
     fn number(value: &Value) -> f32 {
         value.as_f64().expect("a number") as f32

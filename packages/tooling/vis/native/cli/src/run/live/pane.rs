@@ -15,6 +15,7 @@
 
 use ratatui::style::Style;
 
+use super::flex::Cache;
 use super::rich;
 
 /// How close to the bottom (in rows) the window may be and still count as being at it (`followThreshold`).
@@ -38,6 +39,20 @@ pub(super) enum Focus {
     Tasks,
     Output,
 }
+
+/// What the glyph nodes of the bar remember of their layouts (their text and their layout cache, by position). They are the nodes
+/// React keeps when the bar gets shorter or its thumb moves, and a node that was not changed answers a layout call from what it
+/// measured before, which is how a bar keeps the size of a longer one. Memory, not state: two panes are equal whatever they remember.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Carried(pub(super) Vec<(&'static str, Cache)>);
+
+impl PartialEq for Carried {
+    fn eq(&self, _: &Carried) -> bool {
+        true
+    }
+}
+
+impl Eq for Carried {}
 
 /// A `ScrollView` of the component library and the `ControlledScrollView` inside it, as React runs them: what they keep in
 /// refs (which the callbacks read and write at once) and in state (which the next render draws with, so it lags by a commit).
@@ -72,6 +87,10 @@ pub(super) struct Pane {
     ran_width: Option<usize>,
     /// Whether the last tree had the bar's wrapper around the window (`None` before the first one).
     pub(super) wrapped: Option<bool>,
+    /// What the glyphs of the bar took from the layout call before, and what the next call takes (the tree that is painted is the
+    /// one of the last call, so it takes what that one took).
+    pub(super) carried_last: Carried,
+    pub(super) carried_next: Carried,
     queued: Queued,
     /// What renders in the next commit: the scroll view (a state of its own changed), the controlled view alone, and whether the
     /// scroll view's parent did (its children are new elements, so the items measure themselves again).
@@ -124,6 +143,11 @@ impl Pane {
         self.scroll_to(0);
     }
 
+    /// A layout call is over: the glyphs of the bar keep what they measured for the next one, which starts from what they had.
+    pub(super) fn carry(&mut self, glyphs: Carried) {
+        self.carried_last = std::mem::replace(&mut self.carried_next, glyphs);
+    }
+
     /// The app rendered: this scroll view and everything in it does too.
     pub(super) fn app_rendered(&mut self) {
         self.sv_dirty = true;
@@ -133,6 +157,8 @@ impl Pane {
     /// The window is mounted anew inside the scroll view (the bar's wrapper came or went): its own refs and states start over,
     /// the scroll view's stay.
     pub(super) fn remount(&mut self) {
+        self.carried_last = Carried::default();
+        self.carried_next = Carried::default();
         self.q_ref = (0, 0);
         self.q_state = (0, 0);
         self.items.clear();

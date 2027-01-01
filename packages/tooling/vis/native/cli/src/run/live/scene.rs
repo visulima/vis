@@ -25,7 +25,7 @@ use ratatui::style::{Color, Modifier, Style};
 use super::draw;
 use super::flex::{self, Align, Dim, Direction, Id, Justify, Mode, Tree, UNDEFINED};
 use super::outpanel;
-use super::pane::{Focus, Pane, View};
+use super::pane::{Carried, Focus, Pane, View};
 use super::rich;
 use super::state::{Phase, State};
 use crate::run::duration::format_ms;
@@ -63,6 +63,8 @@ struct Entry {
 struct Sv {
     window: Option<Id>,
     items: Vec<Id>,
+    /// The bar's glyph nodes and what they show.
+    bar: Vec<(Id, &'static str)>,
 }
 
 /// What the app shows in the output panel's place, which decides the panel's tree.
@@ -161,6 +163,8 @@ fn measure_text(text: &str, width: f32, mode: Mode) -> (f32, f32) {
 struct Builder {
     tree: Tree,
     entries: HashMap<Id, Entry>,
+    /// Whether the bars' glyphs take what they took in the last layout call (the tree that is painted) and not what that call left.
+    last: bool,
 }
 
 impl Builder {
@@ -207,6 +211,7 @@ struct Inputs<'a> {
     footer_lines: usize,
     kind: Kind,
     wrapped: Option<Rc<Wrapped>>,
+    last: bool,
 }
 
 /// One task's row (`TaskListRow`): the mark, the icon in a box of 6, the id and its pin label in a box that grows, and, in the full
@@ -320,11 +325,23 @@ fn scroll_view(b: &mut Builder, outer: flex::Style, pane: &Pane, items: &[Id], b
     controlled_style.grow = 1.0;
 
     let controlled = b.node(controlled_style, &[window]);
-    let sv = Sv { window: Some(window), items: wrapped };
+    let mut sv = Sv { window: Some(window), items: wrapped, bar: Vec::new() };
 
     if pane.has_bar() {
         let glyphs = outpanel::bar(pane.drawn_viewport, pane.drawn_content, pane.drawn_offset);
-        let leaves: Vec<Id> = glyphs.into_iter().map(|glyph| b.text(glyph, bar_style)).collect();
+        let carried = if b.last { &pane.carried_last } else { &pane.carried_next };
+        let leaves: Vec<Id> = glyphs.iter().map(|glyph| b.text(glyph, bar_style)).collect();
+
+        // A glyph that shows what it showed is the node React kept: it is not dirty and answers from its cache.
+        for (at, (&leaf, glyph)) in leaves.iter().zip(&glyphs).enumerate() {
+            if let Some((before, cache)) = carried.0.get(at).filter(|(before, _)| before == glyph) {
+                let _ = before;
+
+                b.tree.carry(leaf, cache.clone());
+            }
+        }
+
+        sv.bar = leaves.iter().copied().zip(glyphs.iter().copied()).collect();
         let bar = b.node(
             flex_style(|s| {
                 s.direction = Direction::Column;
@@ -602,7 +619,7 @@ fn output_panel(b: &mut Builder, input: &Inputs) -> (Id, Sv, Option<Id>) {
 fn assemble(input: &Inputs) -> Scene {
     let state = input.state;
     let (columns, rows) = (input.columns, input.rows);
-    let mut b = Builder { tree: Tree::new(), entries: HashMap::new() };
+    let mut b = Builder { tree: Tree::new(), entries: HashMap::new(), last: input.last };
     let footer = b.node(
         flex_style(|s| {
             s.shrink = 0.0;
@@ -677,7 +694,7 @@ fn assemble(input: &Inputs) -> Scene {
         }),
         &[app],
     );
-    let Builder { mut tree, entries } = b;
+    let Builder { mut tree, entries, .. } = b;
 
     tree.calculate(root, UNDEFINED, UNDEFINED);
 
@@ -720,16 +737,22 @@ fn wrapped_of(state: &State) -> Option<Rc<Wrapped>> {
     Some(wrapped)
 }
 
-/// The frame's tree for `state` at this size, as the panes are now.
+/// The frame's tree for `state` at this size, as the panes are now: the layout call that was the last one.
 pub(super) fn build(state: &State, columns: u16, rows: u16) -> Scene {
+    build_call(state, columns, rows, true)
+}
+
+/// One layout call. `last` is the tree that was laid out last (what is painted), and the one after it is the next: they differ in what
+/// the bars' glyph nodes took from the call before.
+fn build_call(state: &State, columns: u16, rows: u16, last: bool) -> Scene {
     let (_, _, lines) = draw::footer_parts(state, columns);
     let kind = kind_of(state);
     let wrapped = wrapped_of(state);
 
-    let mut scene = assemble(&Inputs { state, columns, rows, footer_lines: lines.len(), kind, wrapped });
+    let mut scene = assemble(&Inputs { state, columns, rows, footer_lines: lines.len(), kind, wrapped, last });
 
     if let Some(pane) = &state.help {
-        scene.popup = Some(Box::new(popup(pane, columns, rows)));
+        scene.popup = Some(Box::new(popup(pane, columns, rows, last)));
     }
 
     scene
@@ -801,8 +824,8 @@ fn help_section(b: &mut Builder, section: &draw::HelpSection, last: bool) -> Id 
 /// `Dialog` of the component library around the help: a box centred on the screen with a border, a title, the scroll view of the
 /// text (`flexGrow 1`, `flexShrink 1`) and the footer. `cap` is its `maxHeight` (four fifths of the terminal), which the layout has no
 /// notion of: a dialog that came out taller is laid out again with that height.
-fn popup_tree(pane: &Pane, columns: u16, rows: u16, cap: Option<f32>) -> (Scene, Id) {
-    let mut b = Builder { tree: Tree::new(), entries: HashMap::new() };
+fn popup_tree(pane: &Pane, columns: u16, rows: u16, cap: Option<f32>, last: bool) -> (Scene, Id) {
+    let mut b = Builder { tree: Tree::new(), entries: HashMap::new(), last };
     let base = Style::new().bg(POPUP_BACKGROUND);
     let title_text = b.text("KEYBOARD SHORTCUTS", base.fg(Color::Cyan).add_modifier(Modifier::BOLD));
     let title_gap = b.node(flex_style(|s| s.margin = [0.0, 0.0, 0.0, 1.0]), &[title_text]);
@@ -870,7 +893,7 @@ fn popup_tree(pane: &Pane, columns: u16, rows: u16, cap: Option<f32>) -> (Scene,
         }),
         &[dialog],
     );
-    let Builder { mut tree, entries } = b;
+    let Builder { mut tree, entries, .. } = b;
 
     tree.calculate(root, UNDEFINED, UNDEFINED);
 
@@ -878,12 +901,12 @@ fn popup_tree(pane: &Pane, columns: u16, rows: u16, cap: Option<f32>) -> (Scene,
 }
 
 /// The help popup's tree for a terminal of this size, its scroll view as `pane` has it.
-fn popup(pane: &Pane, columns: u16, rows: u16) -> Scene {
-    let (scene, dialog) = popup_tree(pane, columns, rows, None);
+fn popup(pane: &Pane, columns: u16, rows: u16, last: bool) -> Scene {
+    let (scene, dialog) = popup_tree(pane, columns, rows, None, last);
     let limit = (f32::from(rows) * 0.8).floor();
 
     if scene.tree.layout(dialog).height > limit {
-        return popup_tree(pane, columns, rows, Some(limit)).0;
+        return popup_tree(pane, columns, rows, Some(limit), last).0;
     }
 
     scene
@@ -989,11 +1012,28 @@ fn remount_if_restructured(pane: &mut Pane) {
     pane.wrapped = Some(bar);
 }
 
+/// What the glyphs of a bar measured in the layout call that made `tree`.
+fn remember(tree: &Tree, sv: &Sv) -> Carried {
+    Carried(sv.bar.iter().map(|&(id, glyph)| (glyph, tree.cache_of(id))).collect())
+}
+
 /// The layout effects of a commit: every scroll view measures its window and its items in the tree just laid out. Whether any
 /// state changed.
 fn commit(state: &mut State, scene: &Scene) -> bool {
     let mut changed = false;
     let follow = state.auto_scroll;
+
+    if let Some(pane) = state.list.as_mut() {
+        pane.carry(remember(&scene.tree, &scene.list));
+    }
+
+    if let Some(pane) = state.pane.as_mut() {
+        pane.carry(remember(&scene.tree, &scene.output));
+    }
+
+    if let (Some(pane), Some(popup)) = (state.help.as_mut(), scene.popup.as_deref()) {
+        pane.carry(remember(&popup.tree, &popup.list));
+    }
 
     if let (Some(pane), Some(window)) = (state.list.as_mut(), scene.list.window) {
         let heights: Vec<usize> = scene.list.items.iter().map(|&item| scene.height(item)).collect();
@@ -1028,7 +1068,7 @@ pub(super) fn settle(state: &mut State, columns: u16, rows: u16) -> Scene {
         prepare_panes(state, columns, app_rendered);
         app_rendered = false;
 
-        let scene = build(state, columns, rows);
+        let scene = build_call(state, columns, rows, false);
 
         if commit(state, &scene) {
             continue;
@@ -1046,7 +1086,7 @@ pub(super) fn settle(state: &mut State, columns: u16, rows: u16) -> Scene {
 
     prepare_panes(state, columns, false);
 
-    build(state, columns, rows)
+    build_call(state, columns, rows, false)
 }
 
 /// Writes `text` at (`x`, `y`) inside `clip`: what falls outside is cut, a wide character is whole or absent.
@@ -1263,7 +1303,7 @@ fn styled_text(b: &mut Builder, text: &str) -> Id {
 ///
 /// `body` holds the texts (each with its own SGR sequences); a text with nothing in it is no row at all.
 pub(super) fn summary_block(width: u16, bullet: Color, title: &str, body: &[String]) -> String {
-    let mut b = Builder { tree: Tree::new(), entries: HashMap::new() };
+    let mut b = Builder { tree: Tree::new(), entries: HashMap::new(), last: false };
     let gap = |b: &mut Builder| {
         b.node(
             flex_style(|s| {
@@ -1576,26 +1616,9 @@ pub(super) mod tests {
                 continue;
             }
 
-            // Node lays the scrollbar's glyph column out from an earlier commit's sizes below 100 columns (a stale layout cache of
-            // its renderer): the glyphs are left out of the comparison, every other cell is compared.
-            let unbar = |rows: Vec<String>| -> Vec<String> {
-                rows.into_iter()
-                    .map(|row| {
-                        let mut chars: Vec<char> = row.chars().collect();
-                        let last = chars.len().saturating_sub(1);
-
-                        if last >= 1
-                            && matches!(chars[last], '\u{2502}' | '\u{2503}')
-                            && matches!(chars[last - 1], '\u{2588}' | '\u{2591}')
-                        {
-                            chars[last - 1] = ' ';
-                        }
-
-                        chars.into_iter().collect::<String>().trim_end().to_owned()
-                    })
-                    .collect()
-            };
-            let (got, want) = (unbar(got), unbar(want));
+            let trim =
+                |rows: Vec<String>| -> Vec<String> { rows.into_iter().map(|row| row.trim_end().to_owned()).collect() };
+            let (got, want) = (trim(got), trim(want));
             let mut got_trimmed = got.clone();
 
             while got_trimmed.last().is_some_and(String::is_empty) {

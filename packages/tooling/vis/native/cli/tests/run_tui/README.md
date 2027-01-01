@@ -113,9 +113,7 @@ waits for ever. The master is read while the child is waited for, up to 20 s.
   `resize-dialogs-native` (the panel, the help popup, the quit dialog, the filter bar and the fullscreen panel resized, below the minimum and back, and a burst of
   resizes) and `terminal-too-small-native`. Their waits are looser than the 120x40 twins' (at 60x20 the panel may show a few rows only), and the ones that run
   tasks end with the tasks still going: a finished run's title carries its duration, whose width decides how a title below 82 columns wraps, and that differs between
-  two runs (the known limit above). **Compare them with `--mask-bar`**: below 100 columns Node lays the glyph column of a scrollbar out from an earlier commit's
-  sizes (a stale layout in its renderer), so a frame can have one to three glyph rows fewer than a fresh layout gives; the flag leaves the glyphs (`█` `░` before a
-  border) and the styles of the rows that have one out of the comparison, and compares every other cell.
+  two runs (the known limit above). **Since slice 10 they compare exactly, without `--mask-bar`** (the flag, which leaves the scrollbar's glyphs and the styles of the rows that hold one out, is kept for other uses).
 - Slice 6's twins hold the input mode, the rerun and the retry: `stdin-interactive-native`, `stdin-modes-native`, `stdin-ctrl-c-native`, `rerun-retry-native`, `retry-view-native`, `rerun-state-native`, `cached-rerun-native`, `rerun-twice-native`,
   `rerun-cache-native`, `rerun-files-native`. Their tasks use two more ops of `workspace/tasks/run.mjs.in`: `raw` (the terminal in raw mode with no echo, every chunk it is handed written back as JSON, until one holds `until`) and `pid` (the task's pid is written
   down, so the harness can say which processes survive the scenario). A scenario with `track_files` has the harness record after every step what the run left in `.vis/` (the summary: its stats and each task's cache status, `cacheable` and exit code; the failure logs;
