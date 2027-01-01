@@ -1909,6 +1909,7 @@ mod tests {
         fs::create_dir_all(root.join("packages/p/dist")).expect("dist");
         fs::create_dir_all(root.join("packages/p/coverage")).expect("coverage");
         fs::write(root.join("packages/p/node_modules"), "a file, not a directory").expect("file");
+        #[cfg(unix)]
         std::os::unix::fs::symlink("dist", root.join("packages/p/.cache")).expect("link");
 
         for safe in [
