@@ -1359,7 +1359,7 @@ The one reason that is *not* decided before a side effect is a terminal that can
 | - | ---------- | ------------------ | ------------------ |
 | 1 | colour-query replies are swallowed (finding 19), Node probably types them | nothing; in Node a slow terminal's reply may land in the filter bar | low, but it reproduces a defect |
 | 2 | the exit summary is not wrapped to a terminal narrower than its lines at the end of the view | long lines overflow instead of wrapping, after a resize while the run was going | medium (the summary's wrapper) |
-| 3 | a filter text wider than the panel is clipped (Node wraps the bar onto more rows); `Backspace` removes a character (Node a UTF-16 unit) | only with very long filters or emoji | low |
+| 3 | **measured in slice 10: the bar already wraps as Node's does**; `Backspace` takes a whole character where Node takes half of a non-BMP one, which is kept (it would leave a broken character) | only an emoji in the filter | none wanted |
 | 4 | kitty keyboard keys, bracketed paste (payload parsed as keys, not delivered whole), IME hold-back of 50 ms | a paste into the filter bar types key by key; same text | low to medium |
 | 5 | a resize into a layout the entry check declines draws a clipped frame; a popup scrolled to its end and enlarged is clamped | cosmetic, after unusual resizes | medium |
 | 6 | the scrollbar's glyph column below 100 columns has one to three glyph rows more than Node's stale layout (finding 39) | a different bar in the stacked layout, while scrolling | high (a persistent layout tree with the renderer's dirty rules) |
@@ -1421,6 +1421,11 @@ where native dropped the introducer and left the string's text on the screen); a
 changed for it. `rich.rs` now runs Node's tokenizer rules over the whole text before it lays it out (`sanitize`), and its unit test holds the result to 78 texts Node's own `Text` drew (`corpus/output-sanitize.mjs.in`, `tests/fixtures/output_sanitize_corpus.json`). Capture `task-output-controls-native` (one task
 for each kind, panel, fullscreen and exit summary) differed in every panel before and is equal now but for the width of the duration in the title (the known wobble). **Not reproduced:** OSC 8 hyperlinks (Node keeps a well-formed one as a link in the terminal; native draws the text and no link), and the harness cannot
 compare a line with a zero-width joiner or a Hangul jamo pair (`pyte` drops the rest of a draw call at such a character), so those were measured with the corpus only.
+
+**Row 3: a filter text wider than the panel, and `Backspace`.** Captured in Node (`filter-long-cached` at 120x40, 80x24 and 100x30: 30, 90 and 240 characters pasted in one read, then Backspaced, a letter with a combining mark,
+wide letters): the bar wraps onto more rows (the first row `/` and the text, the next ones one column in), the list above it gives the rows up, and native **already drew all of it exactly**: the table's "clipped" was true of an earlier slice only. Backspace takes one UTF-16 unit in Node: a letter and a combining mark is two of them
+and Backspace takes the mark, as native does (a Rust `char` is a code point), but an emoji is two units and Node takes half of it, leaving a lone surrogate that is drawn as `U+FFFD`, and a second Backspace takes the other half. Native takes the whole emoji. That is the
+broken half character the owner ruled not to reproduce, so the twin types an emoji and does not delete it again. (A capture of Node at 100x30 in which one Backspace of forty took no effect was noise from two keys read as one; two recaptures were equal to native.)
 
 ### First slice that lands with a visible pty diff
 

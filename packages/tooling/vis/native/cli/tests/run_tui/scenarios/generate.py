@@ -1525,6 +1525,29 @@ write(
 )
 
 
+# Slice 10, row 3: a filter text wider than the panel, and what Backspace removes of it.
+write(
+    "filter-long-cached",
+    "The text filter with more text than the bar is wide (the bar wraps onto more rows), Backspace over it, a letter with a combining mark (Backspace takes the mark, as Node's UTF-16 unit is) and wide letters. An emoji is typed but not deleted again: Node's Backspace takes half of it and leaves a broken character, which the native bar does not reproduce.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "open", "send": "/", "wait": "/ "},
+        {"name": "fits", "send_together": "abcdefghij" * 3, "wait": "abcdefghijabcdefghijabcdefghij"},
+        {"name": "one-row-more", "send_together": "klmnopqrst" * 6, "wait": "klmnopqrst"},
+        {"name": "many-rows", "send_together": "0123456789" * 15, "wait": "0123456789"},
+        {"name": "bs-three", "send": "<BS><BS><BS>"},
+        {"name": "bs-many", "send": "<BS>" * 40},
+        {"name": "emoji", "send_together": "\U0001F600", "wait": "\U0001F600"},
+        {"name": "combining", "send_together": "e\u0301", "quiet": 0.5},
+        {"name": "combining-bs", "send": "<BS>"},
+        {"name": "wide", "send_together": "\u65e5\u672c\u8a9e\u30c6\u30ad\u30b9\u30c8" * 8},
+        {"name": "wide-bs", "send": "<BS><BS><BS>"},
+        {"name": "leave", "send": "<Esc>"},
+        *QUIT,
+    ],
+    sizes=["120x40", "80x24", "100x30"],
+    **CACHED,
+)
 
 
 # Slice 7, part 1: the config keys on runs the earlier slices left to Node (a view of cache hits with `tui.autoExit` or

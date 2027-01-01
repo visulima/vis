@@ -1,0 +1,140 @@
+{
+    "name": "filter-long-cached",
+    "description": "The text filter with more text than the bar is wide (the bar wraps onto more rows), Backspace over it, a letter with a combining mark (Backspace takes the mark, as Node's UTF-16 unit is) and wide letters. An emoji is typed but not deleted again: Node's Backspace takes half of it and leaves a broken character, which the native bar does not reproduce.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "120x40",
+        "80x24",
+        "100x30"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "open",
+            "send": "/",
+            "wait": "/ "
+        },
+        {
+            "name": "fits",
+            "send_together": "abcdefghijabcdefghijabcdefghij",
+            "wait": "abcdefghijabcdefghijabcdefghij"
+        },
+        {
+            "name": "one-row-more",
+            "send_together": "klmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrst",
+            "wait": "klmnopqrst"
+        },
+        {
+            "name": "many-rows",
+            "send_together": "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789",
+            "wait": "0123456789"
+        },
+        {
+            "name": "bs-three",
+            "send": "<BS><BS><BS>"
+        },
+        {
+            "name": "bs-many",
+            "send": "<BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS>"
+        },
+        {
+            "name": "emoji",
+            "send_together": "😀",
+            "wait": "😀"
+        },
+        {
+            "name": "combining",
+            "send_together": "é",
+            "quiet": 0.5
+        },
+        {
+            "name": "combining-bs",
+            "send": "<BS>"
+        },
+        {
+            "name": "wide",
+            "send_together": "日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト"
+        },
+        {
+            "name": "wide-bs",
+            "send": "<BS><BS><BS>"
+        },
+        {
+            "name": "leave",
+            "send": "<Esc>"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}
