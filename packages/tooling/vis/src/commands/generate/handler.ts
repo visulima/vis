@@ -111,11 +111,21 @@ const printList = (templates: DiscoveredTemplate[]): void => {
 
 export const parsePassthroughOverrides = (
     extraArguments: string[],
-    onWarning?: (message: string) => void,
-): { bareFlags: string[]; overrides: Record<string, string>; remaining: string[] } => {
+): { bareFlags: string[]; overrides: Record<string, string>; remaining: string[]; spacedValues: Record<string, string> } => {
     const overrides: Record<string, string> = {};
     const remaining: string[] = [];
     const bareFlags: string[] = [];
+    const spacedValues: Record<string, string> = {};
+    // The last spelling of a key wins, so an earlier bare flag and its spaced value are forgotten.
+    const settle = (key: string): void => {
+        Reflect.deleteProperty(spacedValues, key);
+
+        const position = bareFlags.indexOf(key);
+
+        if (position !== -1) {
+            bareFlags.splice(position, 1);
+        }
+    };
 
     for (let index = 0; index < extraArguments.length; index++) {
         const argument = extraArguments[index]!;
@@ -132,24 +142,20 @@ export const parsePassthroughOverrides = (
             const key = argument.slice(2);
 
             if (key.startsWith("no-")) {
+                settle(key.slice(3));
                 overrides[key.slice(3)] = "false";
             } else {
+                settle(key);
                 overrides[key] = "true";
                 bareFlags.push(key);
 
-                // Catch the recurring `--name value` (space-form) footgun.
-                // We can't tell a boolean flag from a string option here —
-                // template variable types aren't loaded yet — so a bare
-                // token right after `--name` is taken as a positional and
-                // silently dropped while `name` becomes `"true"`. That
-                // silent misparse is exactly the trap; warn and point at
-                // the unambiguous `--name=value` form instead.
+                // The token after a bare `--name` may be its value (`--name value`). Whether it is
+                // depends on the option's declared type, which is known only once the template is
+                // loaded, so it is kept here and settled by `resolveBareFlags`.
                 const next = extraArguments[index + 1];
 
                 if (next !== undefined && !next.startsWith("-")) {
-                    onWarning?.(
-                        `\`--${key} ${next}\` was read as boolean \`--${key}=true\` and \`${next}\` was ignored. For a string value use \`--${key}=${next}\`.`,
-                    );
+                    spacedValues[key] = next;
                 }
             }
 
@@ -159,10 +165,46 @@ export const parsePassthroughOverrides = (
         const key = argument.slice(2, equalsIndex);
         const value = argument.slice(equalsIndex + 1);
 
+        settle(key);
         overrides[key] = value;
     }
 
-    return { bareFlags, overrides, remaining };
+    return { bareFlags, overrides, remaining, spacedValues };
+};
+
+/**
+ * Settles the bare `--name` flags against the template's declared options. A bare flag is `"true"`,
+ * which is right for a boolean option only. For any other option the token after it is its value
+ * (`--name value`), so both spellings give the same result; with no such token the run fails rather
+ * than pass the string `"true"`. A value that starts with `-` has to use `--name=-value`. For a
+ * boolean or undeclared flag, a token after it is not a value: it is ignored, and that is warned.
+ * @param parsed What `parsePassthroughOverrides` returned.
+ * @param parsed.bareFlags The flags written without a value.
+ * @param parsed.overrides The overrides by option name; updated in place with each value read from the token after its flag.
+ * @param parsed.spacedValues The token after each bare flag, when it does not start with `-`.
+ * @param variables The template's declared options.
+ * @param onWarning Receives the warning for an ignored token.
+ * @throws VisUserError when a non-boolean option is given without a value.
+ */
+export const resolveBareFlags = (
+    parsed: { bareFlags: string[]; overrides: Record<string, string>; spacedValues: Record<string, string> },
+    variables: Record<string, Variable>,
+    onWarning: (message: string) => void,
+): void => {
+    for (const key of parsed.bareFlags) {
+        const variable = variables[key];
+        const spaced = parsed.spacedValues[key];
+
+        if (variable && variable.type !== "boolean") {
+            if (spaced === undefined) {
+                throw new VisUserError(`--${key} needs a value. Write --${key}=<value> or --${key} <value>; a value that starts with "-" has to use the --${key}=<value> form.`);
+            }
+
+            parsed.overrides[key] = spaced;
+        } else if (spaced !== undefined) {
+            onWarning(`\`--${key} ${spaced}\` was read as boolean \`--${key}=true\` and \`${spaced}\` was ignored. For a value use \`--${key}=${spaced}\`.`);
+        }
+    }
 };
 
 const pickInteractive = async (templates: DiscoveredTemplate[]): Promise<string> => {
@@ -309,9 +351,8 @@ const execute = async ({ argument, options, rawUnknown, visConfig, workspaceRoot
     const legacyDashIndex = args.indexOf("--");
     const legacyExtras = legacyDashIndex === -1 ? [] : args.slice(legacyDashIndex + 1);
     const ownArgs = legacyDashIndex === -1 ? args : args.slice(0, legacyDashIndex);
-    const { bareFlags, overrides } = parsePassthroughOverrides([...legacyExtras, ...passthrough], (message: string) => {
-        pail.warn(message);
-    });
+    const parsedOverrides = parsePassthroughOverrides([...legacyExtras, ...passthrough]);
+    const { overrides } = parsedOverrides;
 
     let template: Template | undefined;
     let templateName: string | undefined;
@@ -404,19 +445,11 @@ const execute = async ({ argument, options, rawUnknown, visConfig, workspaceRoot
     pail.info(`Target:   ${dim(destination)}`);
     process.stderr.write("\n");
 
-    // A bare `--name` sets the value "true". That is right for a boolean variable and a silent
-    // wrong value for any other type, so a string option given without `=` fails here.
     const variables = template.options ?? {};
 
-    for (const key of bareFlags) {
-        const variable = variables[key];
-
-        if (variable && variable.type !== "boolean") {
-            throw new VisUserError(
-                `--${key} needs a value. Write it as --${key}=<value>: the value after a space is not read as the option's value.`,
-            );
-        }
-    }
+    resolveBareFlags(parsedOverrides, variables, (message) => {
+        pail.warn(message);
+    });
 
     const collectedOptions = await collectOptions({
         defaults: useDefaults,
