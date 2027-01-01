@@ -180,6 +180,33 @@ describe("release-plan: phase B — fixed groups", () => {
         expect(findRelease(plan, "b")?.isGroupBump).toBe(true);
     });
 
+    it("gives a member with its own smaller change file the group's version", () => {
+        expect.hasAssertions();
+
+        const graph = new DependencyGraph([mkPkg("a", { version: "0.0.0" }), mkPkg("b", { version: "0.0.0" }), mkPkg("c", { version: "0.0.0" })]);
+        const plan = assembleReleasePlan([cf(`---\na: minor\n---\n`, "1.md"), cf(`---\nb: patch\n---\n`, "2.md")], graph, { fixed: [["a", "b", "c"]] });
+
+        expect(plan.releases.map((release) => [release.name, release.type, release.newVersion])).toStrictEqual([
+            ["a", "minor", "0.1.0"],
+            ["b", "minor", "0.1.0"],
+            ["c", "minor", "0.1.0"],
+        ]);
+    });
+
+    it("keeps a releaseAs pin on a member of a fixed group", () => {
+        expect.hasAssertions();
+
+        const graph = new DependencyGraph([mkPkg("a", { version: "0.0.0" }), mkPkg("b", { version: "0.0.0" })]);
+        const plan = assembleReleasePlan(
+            [cf(`---\na: minor\n---\n`, "1.md"), cf(`---\nb:\n  bump: patch\n  releaseAs: 0.0.7\n---\n`, "2.md")],
+            graph,
+            { fixed: [["a", "b"]] },
+        );
+
+        expect(findRelease(plan, "b")?.newVersion).toBe("0.0.7");
+        expect(findRelease(plan, "a")?.newVersion).toBe("0.1.0");
+    });
+
     it("expands glob patterns within fixed groups", () => {
         expect.hasAssertions();
 
@@ -212,6 +239,15 @@ describe("release-plan: phase B — linked groups", () => {
         expect(findRelease(plan, "a")?.type).toBe("minor");
         expect(findRelease(plan, "b")?.type).toBe("minor"); // upgraded to match max
         expect(findRelease(plan, "c")).toBeUndefined(); // NOT pulled in
+    });
+
+    it("versions a raised member for the level it was raised to", () => {
+        expect.hasAssertions();
+
+        const graph = new DependencyGraph([mkPkg("a", { version: "1.0.0" }), mkPkg("b", { version: "1.0.0" })]);
+        const plan = assembleReleasePlan([cf(`---\na: minor\nb: patch\n---\n`)], graph, { linked: [["a", "b"]] });
+
+        expect(findRelease(plan, "b")?.newVersion).toBe("1.1.0");
     });
 });
 

@@ -8,6 +8,8 @@ export interface DiscoveredReleasePackages {
     packages: WorkspacePackage[];
     perPackageConfig: Map<string, PerPackageReleaseConfig>;
     projectsByEcosystem: Map<string, ReadonlyArray<unknown>>;
+    /** Every directory the package manager lists as a workspace package, released or not. */
+    workspaceDirs: string[];
 }
 
 /**
@@ -25,10 +27,13 @@ export const discoverReleasePackages = async (
     // parallel (Promise.all + filter) — for a 49-package monorepo this cuts
     // ~150ms of sequential fs latency to ~10ms wall time.
     const fs = await import("node:fs/promises");
+    const workspaceDirs: string[] = [];
     const reader = {
         listPackages: async () => {
             // A read-only run takes the file-based list when it is exact and asks the manager otherwise.
             const entries = (options.readOnly === true ? await pm.listWorkspacePackagesFromFiles(cwd) : undefined) ?? (await pm.listWorkspacePackages(cwd));
+
+            workspaceDirs.push(...entries.map((entry) => entry.path));
 
             const settled = await Promise.all(
                 entries.map(async (entry) => {
@@ -117,5 +122,5 @@ export const discoverReleasePackages = async (
         }
     }
 
-    return { packages, perPackageConfig, projectsByEcosystem };
+    return { packages, perPackageConfig, projectsByEcosystem, workspaceDirs };
 };

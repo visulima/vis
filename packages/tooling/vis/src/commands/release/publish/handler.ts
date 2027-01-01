@@ -89,7 +89,7 @@ const execute = async ({ logger, options, workspaceRoot }: Toolbox<Console, Rele
         const publishOptions = { dryRun, noPush: !options.push, otp: options.otp, resume: options.resume === true, tag };
 
         if (missing) {
-            result = await publishMissing(ctx, { ...publishOptions, projects });
+            result = await publishMissing(ctx, { ...publishOptions, includeUntaggedInPush: true, projects });
             ({ warnings } = result);
 
             for (const entry of result.missing) {

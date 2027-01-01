@@ -24,3 +24,4 @@ export { describeUnreleasedDependencies, findUnreleasedDependencies } from "./or
 export type { FindMissingReleasesResult, MissingRelease, PublishMissingOptions, PublishMissingResult, StrandedRelease } from "./orchestrator/publish-missing";
 export { findMissingReleases, publishMissing, writeStrandedChangeFiles } from "./orchestrator/publish-missing";
 export type { PublishContextOptions, PublishContextResult } from "./orchestrator/publish-types";
+export { applyUnreleasedDependencies, findDependenciesWithUnreleasedChanges } from "./orchestrator/unreleased-changes";

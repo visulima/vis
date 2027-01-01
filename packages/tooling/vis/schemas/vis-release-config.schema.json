@@ -377,7 +377,7 @@
                 "version"
             ],
             "additionalProperties": false,
-            "description": "Whether to version + tag private packages."
+            "description": "Whether to version + tag private packages. With `tag`, a released private package gets its release tag and forge release; nothing is sent to a registry."
         },
         "provider": {
             "type": "string",
@@ -469,6 +469,10 @@
                 "source"
             ],
             "description": "Which commit the release tags point at.\n\n- `\"release-commit\"` (default): the version commit the release creates.\n- `\"source\"`: the commit the release was planned from, already on the   branch. The version commit records it in a `Release-Source:` trailer,   so it survives the rebase `vis release ci release` does when the   branch moved during the run (see `pushRetries`): commits landing   mid-run stay in the next release's range. A tag's tree then still   holds the previous manifest versions."
+        },
+        "unreleasedDependencies": {
+            "$ref": "#/$defs/UnreleasedDependenciesMode",
+            "description": "What to do when a package in the release depends (`dependencies`, `peerDependencies`, `optionalDependencies`) on an internal package that is not in it but has commits since its own last release tag that touch more than tests or docs: the published dependent would resolve that package to a version without them.\n\n- `\"off\"`: nothing.\n- `\"warn\"`: name the dependency, its dependents and the commit subjects in `generate` and `ci release`.\n- `\"release\"`: also add a patch bump for the dependency, with those subjects as its changelog entry,   so it ships with the dependent.\n\nThe comparison is against the dependency's own tag, so a dependency with no release tag is not judged, and neither is one in a `syncGitTag` group (its members carry the group's tag only). `changedFilePatterns` (package-relative globs) decides which files count; without it, tests, snapshots, fixtures, docs and Markdown do not. Commits `ignoreReleaseCommits` recognises as release commits never count, while `ignoreCommitPattern` does not apply: the commits it drops are the ones this exists to find.\n\nDefault: `\"warn\"`."
         },
         "updateInternalDependencies": {
             "$ref": "#/$defs/UpdateInternalDependenciesMode",
@@ -926,7 +930,7 @@
                     "items": {
                         "type": "string"
                     },
-                    "description": "Extra directories (or globs) that logically belong to this package. Used by `vis release check --strict` to attribute changes outside the package's own directory to this package — e.g. a shared `docs/api/` directory whose updates should still trip the \"covered by a change file?\" gate for the package they document.\n\nGlobs are workspace-root-relative (NOT package-directory-relative). Examples:\n\n  ```ts   release: {     packages: {       \"@scope/cli\": {         additionalPaths: [\"docs/cli/**\", \"examples/cli/**\"],       },     },   }   ```\n\nDefault: `undefined` (only the package's own directory is attributed to it). Release-please parity: #1921."
+                    "description": "Extra directories (or globs) that logically belong to this package. Used by `vis release check --strict` and `vis release generate` (also `ci release --generate`) to attribute changes outside the package's own directory to this package — e.g. a shared `docs/api/` directory whose updates should still trip the \"covered by a change file?\" gate for the package they document.\n\nGlobs are workspace-root-relative (NOT package-directory-relative). Examples:\n\n  ```ts   release: {     packages: {       \"@scope/cli\": {         additionalPaths: [\"docs/cli/**\", \"examples/cli/**\"],       },     },   }   ```\n\nDefault: `undefined` (only the package's own directory is attributed to it). Release-please parity: #1921."
                 },
                 "buildCommand": {
                     "type": "string",
@@ -1514,6 +1518,15 @@
             },
             "additionalProperties": false,
             "description": "Post-release notification walk — semantic-release parity.\n\n**Default OFF.** Set `release.successWalk: {}` to opt in with defaults. Leaving `successWalk` undefined in the workspace config is the explicit \"don't touch third-party PRs\" stance — sticky comments and the `released` label are an irreversible side effect on every PR mentioned in a changelog body, so we never apply them implicitly.\n\nWhen opted in, after a successful publish wave vis walks every PR / issue referenced in the rendered changelog entries and:   1. Posts (or upserts) one sticky comment listing every package +      version the ref shipped in. The list accumulates per channel      (dist-tag): a PR shipped on `alpha` and later on `latest` shows      both, and re-running a wave changes nothing.   2. Adds the configured labels (default `[\"released\"]`).\n\nOn GitLab, `#N` is an issue and `!N` a merge request; each gets the note and labels on its own object. On GitHub the token needs `issues: write` and `pull-requests: write`.\n\nFailure to walk a single ref is non-fatal — the publish itself already succeeded; we don't want a forge API blip rolling that back."
+        },
+        "UnreleasedDependenciesMode": {
+            "type": "string",
+            "enum": [
+                "off",
+                "release",
+                "warn"
+            ],
+            "description": "What `release.unreleasedDependencies` does about an internal dependency with unreleased changes."
         },
         "UpdateInternalDependenciesMode": {
             "type": "string",

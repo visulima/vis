@@ -38,6 +38,7 @@
         "snapshot",
         "successWalk",
         "tagTarget",
+        "unreleasedDependencies",
         "verifyLockfile",
         "versionPr",
         "workspaceChangelog"

@@ -169,6 +169,8 @@ export interface ResolveCurrentVersionResult {
     fallbackReason?: string;
     /** The mode that produced the result — `"disk"` when a fallback occurred. */
     resolvedFrom: CurrentVersionResolverMode;
+    /** The release tag the version was read from; set when `resolvedFrom` is `"git-tag"`. */
+    tag?: string;
     /** The resolved version. */
     version: string;
 }
@@ -341,13 +343,13 @@ export const resolveCurrentVersion = async (
     // literal `${pkg.name}@` fallback that would ignore the operator's
     // delimiter choice.
     const tagRe = compileReleaseTagRegex(pattern, pkg);
-    const candidates: string[] = [];
+    const candidates: { tag: string; version: string }[] = [];
 
     for (const tag of tags) {
         const match = tagRe.exec(tag);
 
         if (match?.[1] && semver.valid(match[1]) && isOnChannel(match[1], options.channelPrerelease)) {
-            candidates.push(match[1]);
+            candidates.push({ tag, version: match[1] });
         }
     }
 
@@ -360,9 +362,9 @@ export const resolveCurrentVersion = async (
     }
 
     // semver.rcompare = "reverse-compare", so the first element is the highest.
-    candidates.sort(semver.rcompare);
+    candidates.sort((a, b) => semver.rcompare(a.version, b.version));
 
-    return { resolvedFrom: "git-tag", version: candidates[0]! };
+    return { resolvedFrom: "git-tag", tag: candidates[0]!.tag, version: candidates[0]!.version };
 };
 
 /**

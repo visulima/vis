@@ -109,6 +109,12 @@ export interface AssembleReleasePlanOptions {
 
 const MAX_ITERATIONS = 100;
 
+/** The post-bump versions computed so far, and the `releaseAs` pins among them (see `upsertEntry`). */
+interface VersionsState {
+    cache: Map<string, string>;
+    pins: ReadonlyMap<string, string>;
+}
+
 // ── Internal scratchpad ─────────────────────────────────────────────
 
 interface PlannedEntry {
@@ -133,11 +139,19 @@ const upsertEntry = (
         isDependencyBump = false,
         isGroupBump = false,
         source,
+        versions,
     }: {
         isCascadeBump?: boolean;
         isDependencyBump?: boolean;
         isGroupBump?: boolean;
         source?: { bumpType: BumpLevel; name: string; newVersion: string };
+
+        /**
+         * The post-bump versions computed so far. A version cached for a weaker bump is stale once
+         * the entry is raised, so it is dropped here, except for a `releaseAs` pin, which is the
+         * operator's version whatever the level.
+         */
+        versions?: { cache: Map<string, string>; pins: ReadonlyMap<string, string> };
     } = {},
 ): boolean => {
     const existing = plan.get(name);
@@ -147,6 +161,10 @@ const upsertEntry = (
 
         existing.type = maxBump(existing.type, type);
         existing.reasons.add(reason);
+
+        if (existing.type !== before && versions && !versions.pins.has(name)) {
+            versions.cache.delete(name);
+        }
 
         if (isDependencyBump) {
             existing.isDependencyBump = true;
@@ -373,7 +391,7 @@ const phaseA = (
 
 // ── Phase B — fixed / linked groups ─────────────────────────────────
 
-const phaseB = (plan: Map<string, PlannedEntry>, depGraph: DependencyGraph, config: VisReleaseConfig): boolean => {
+const phaseB = (plan: Map<string, PlannedEntry>, depGraph: DependencyGraph, config: VisReleaseConfig, versions: VersionsState): boolean => {
     let changed = false;
 
     // Fixed: all members bumped to the max level among members.
@@ -397,7 +415,7 @@ const phaseB = (plan: Map<string, PlannedEntry>, depGraph: DependencyGraph, conf
                 continue;
             }
 
-            const wasChanged = upsertEntry(plan, name, maxLevel, "FIXED_GROUP", { isGroupBump: true });
+            const wasChanged = upsertEntry(plan, name, maxLevel, "FIXED_GROUP", { isGroupBump: true, versions });
 
             if (wasChanged) {
                 changed = true;
@@ -422,7 +440,7 @@ const phaseB = (plan: Map<string, PlannedEntry>, depGraph: DependencyGraph, conf
         }
 
         for (const name of planned) {
-            const wasChanged = upsertEntry(plan, name, maxLevel, "LINKED_GROUP", { isGroupBump: true });
+            const wasChanged = upsertEntry(plan, name, maxLevel, "LINKED_GROUP", { isGroupBump: true, versions });
 
             if (wasChanged) {
                 changed = true;
@@ -485,8 +503,9 @@ const phaseC = (
     depGraph: DependencyGraph,
     config: VisReleaseConfig,
     options: AssembleReleasePlanOptions,
-    versionsCache: Map<string, string>,
+    versions: VersionsState,
 ): boolean => {
+    const versionsCache = versions.cache;
     let changed = false;
     const mode = config.updateInternalDependencies ?? "out-of-range";
 
@@ -551,6 +570,7 @@ const phaseC = (
                 const wasChanged = upsertEntry(plan, target, level, "CASCADE", {
                     isCascadeBump: true,
                     source: { bumpType: sourceEntry.type, name: sourceEntry.name, newVersion: sourceVersion },
+                    versions,
                 });
 
                 if (wasChanged) {
@@ -584,6 +604,7 @@ const phaseC = (
                 const wasChanged = upsertEntry(plan, target, propagatedBump, "CASCADE_TO", {
                     isCascadeBump: true,
                     source: { bumpType: entry.type, name: entry.name, newVersion: sourceVersion },
+                    versions,
                 });
 
                 if (wasChanged) {
@@ -629,6 +650,7 @@ const phaseC = (
             const wasChanged = upsertEntry(plan, dep.name, propagatedBump, "DEPENDENCY_BUMPED", {
                 isDependencyBump: true,
                 source: { bumpType: entry.type, name: entry.name, newVersion: sourceVersion },
+                versions,
             });
 
             if (wasChanged) {
@@ -756,6 +778,7 @@ export const assembleReleasePlan = (
     };
 
     const releaseAsByPackage = new Map<string, string>();
+    const versions: VersionsState = { cache: versionsCache, pins: releaseAsByPackage };
 
     for (const entry of plan.values()) {
         if (entry.type === "none") {
@@ -773,8 +796,8 @@ export const assembleReleasePlan = (
     // Fixed-point loop.
     for (let i = 0; i < MAX_ITERATIONS; i += 1) {
         const a = phaseA(plan, depGraph, versionsCache, options, warnings, config, devDepFanoutCounts);
-        const b = phaseB(plan, depGraph, config);
-        const c = phaseC(plan, changeFiles, depGraph, config, options, versionsCache);
+        const b = phaseB(plan, depGraph, config, versions);
+        const c = phaseC(plan, changeFiles, depGraph, config, options, versions);
 
         if (!a && !b && !c) {
             break;
