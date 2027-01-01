@@ -377,7 +377,7 @@
                 "version"
             ],
             "additionalProperties": false,
-            "description": "Whether to version + tag private packages."
+            "description": "Whether to version + tag private packages. With `tag`, a released private package gets its release tag and forge release; nothing is sent to a registry."
         },
         "provider": {
             "type": "string",
@@ -926,7 +926,7 @@
                     "items": {
                         "type": "string"
                     },
-                    "description": "Extra directories (or globs) that logically belong to this package. Used by `vis release check --strict` to attribute changes outside the package's own directory to this package — e.g. a shared `docs/api/` directory whose updates should still trip the \"covered by a change file?\" gate for the package they document.\n\nGlobs are workspace-root-relative (NOT package-directory-relative). Examples:\n\n  ```ts   release: {     packages: {       \"@scope/cli\": {         additionalPaths: [\"docs/cli/**\", \"examples/cli/**\"],       },     },   }   ```\n\nDefault: `undefined` (only the package's own directory is attributed to it). Release-please parity: #1921."
+                    "description": "Extra directories (or globs) that logically belong to this package. Used by `vis release check --strict` and `vis release generate` (also `ci release --generate`) to attribute changes outside the package's own directory to this package — e.g. a shared `docs/api/` directory whose updates should still trip the \"covered by a change file?\" gate for the package they document.\n\nGlobs are workspace-root-relative (NOT package-directory-relative). Examples:\n\n  ```ts   release: {     packages: {       \"@scope/cli\": {         additionalPaths: [\"docs/cli/**\", \"examples/cli/**\"],       },     },   }   ```\n\nDefault: `undefined` (only the package's own directory is attributed to it). Release-please parity: #1921."
                 },
                 "buildCommand": {
                     "type": "string",

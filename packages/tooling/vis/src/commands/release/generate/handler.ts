@@ -46,6 +46,7 @@ const execute = async ({ fs, logger, options, workspaceRoot }: Toolbox<Console, 
         perPackageConfig: ctx.perPackageConfig,
         runner: createShellRunner(),
         sinceLastRelease: options.sinceLastRelease === true,
+        workspaceDirs: ctx.workspaceDirs,
     });
 
     // `runGenerate` is pure core — it returns what happened, this layer

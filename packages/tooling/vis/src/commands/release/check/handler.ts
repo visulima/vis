@@ -11,6 +11,7 @@
 import type { CommandExecute, Toolbox } from "@visulima/cerebro";
 
 import { DEFAULT_CHANGES_DIR } from "../../../release/config";
+import { packagesClaimingFile } from "../../../release/core/additional-paths";
 import { collectExplicitBumps } from "../../../release/core/change-file";
 import { readChangeFiles } from "../../../release/core/change-file-reader";
 import { buildContext } from "../../../release/core/orchestrator";
@@ -119,15 +120,9 @@ const execute = async ({ logger, options, workspaceRoot }: Toolbox<Console, Rele
         // inside one package's directory could never be cross-attributed
         // to a sibling that explicitly globs for it (silent stale-asset
         // risk).
-        for (const candidate of ctx.packages) {
-            const additionalPaths = ctx.perPackageConfig.get(candidate.name)?.additionalPaths;
-
-            if (!additionalPaths || additionalPaths.length === 0) {
-                continue;
-            }
-
-            if (additionalPaths.some((pattern) => zeptomatch(pattern, file)) && !explicitlyBumped.has(candidate.name)) {
-                uncoveredPackages.add(candidate.name);
+        for (const name of packagesClaimingFile(file, ctx.packages, ctx.perPackageConfig)) {
+            if (!explicitlyBumped.has(name)) {
+                uncoveredPackages.add(name);
             }
         }
 

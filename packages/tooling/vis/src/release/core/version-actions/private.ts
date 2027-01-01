@@ -3,7 +3,8 @@
  * Versions are bumped on disk (so internal-dep ranges of dependents
  * resolve correctly) but no tarball is packed, no publish is attempted.
  *
- * Optionally creates a git tag if `release.privatePackages.tag` is true.
+ * With `release.privatePackages.tag` the release counts as done once versioned: it is reported as published, so
+ * the wave tags it and makes its forge release, though nothing is packed or sent to a registry.
  */
 
 import type { WorkspacePackage } from "../../types";
@@ -20,9 +21,11 @@ export class PrivateVersionActions extends VersionActions {
     }
 
     public async publish(context: PublishContext): Promise<PublishResult> {
+        const tagged = context.workspaceConfig?.privatePackages?.tag === true;
+
         return {
-            output: `[private] skipped publish for ${context.pkg.name}@${context.release.newVersion}`,
-            published: false,
+            output: `[private] ${tagged ? "released (tag only, nothing published) for" : "skipped publish for"} ${context.pkg.name}@${context.release.newVersion}`,
+            published: tagged,
         };
     }
 }

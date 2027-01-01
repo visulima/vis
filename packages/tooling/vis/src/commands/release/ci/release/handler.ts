@@ -317,30 +317,15 @@ const runRelease = async ({ fs, logger, options, workspaceRoot }: Toolbox<Consol
         }
     };
 
-    // A wave that failed part-way left versions committed but never published
-    // (tags only follow a successful publish), and its change file is gone, so
-    // nothing else would ever retry them. Publish those first: the plan below
-    // reads current versions from the tags this creates, and a dependent must
-    // not be released against a dependency version missing from the registry.
-    // Auto-publish only: on a version-PR channel publishing is refused while
-    // the release PR is open, which would block maintaining that PR.
-    if (mode === "auto-publish" && options.publishMissing) {
-        const { stranded } = await findMissingReleases(ctx);
-
-        if (stranded.length > 0) {
-            await writeStrandedChangeFiles(ctx, stranded);
-            logger.info(`Releasing ${stranded.map((entry) => `${entry.name}@${entry.version}`).join(", ")} from HEAD: set by a release commit, never published.`);
-            ctx = await buildContext({ channel: options.channel, cwd });
-        }
-
-        // While stranded versions publish in this run, recovery waits: a dependent recovered first could reach the
-        // registry ahead of the stranded version it depends on. The next run recovers what this one deferred.
-        const recovered = await publishMissing(ctx, { deferRecovery: stranded.length > 0, noBranchPush: true, tag: ctx.channel?.tag });
+    // Publishes (or, for a version the registry has and private packages, tags) what a release commit set and
+    // no wave finished, and reports it. Returns what it recovered, and whether one of them failed.
+    const recoverMissing = async (recovery: { deferRecovery: boolean; includeUntaggedInPush: boolean; noBranchPush: boolean }): Promise<{ failed: boolean; found: number }> => {
+        const recovered = await publishMissing(ctx, { ...recovery, tag: ctx.channel?.tag });
 
         // Only what actually landed: a failed entry is reported with the failures below.
         for (const entry of recovered.completed) {
             logger.info(
-                `Recovered ${entry.name}@${entry.version} from release commit ${entry.commit.slice(0, 7)} (${entry.onRegistry ? "tagged" : `published to dist-tag ${ctx.channel?.tag ?? "latest"}`}).`,
+                `Recovered ${entry.name}@${entry.version} from release commit ${entry.commit.slice(0, 7)} (${entry.private ? "private, tagged and nothing published" : entry.onRegistry ? "tagged" : `published to dist-tag ${ctx.channel?.tag ?? "latest"}`}).`,
             );
         }
 
@@ -358,7 +343,31 @@ const runRelease = async ({ fs, logger, options, workspaceRoot }: Toolbox<Consol
 
         warnings.recovery.push(...recovered.warnings);
 
-        if (recovered.failed.length > 0) {
+        return { failed: recovered.failed.length > 0, found: recovered.missing.length };
+    };
+
+    // A wave that failed part-way left versions committed but never published
+    // (tags only follow a successful publish), and its change file is gone, so
+    // nothing else would ever retry them. Publish those first: the plan below
+    // reads current versions from the tags this creates, and a dependent must
+    // not be released against a dependency version missing from the registry.
+    // Auto-publish only: on a version-PR channel publishing is refused while
+    // the release PR is open, which would block maintaining that PR. The push
+    // that merges the release PR recovers on its own, below.
+    if (mode === "auto-publish" && options.publishMissing) {
+        const { stranded } = await findMissingReleases(ctx);
+
+        if (stranded.length > 0) {
+            await writeStrandedChangeFiles(ctx, stranded);
+            logger.info(`Releasing ${stranded.map((entry) => `${entry.name}@${entry.version}`).join(", ")} from HEAD: set by a release commit, never published.`);
+            ctx = await buildContext({ channel: options.channel, cwd });
+        }
+
+        // While stranded versions publish in this run, recovery waits: a dependent recovered first could reach the
+        // registry ahead of the stranded version it depends on. The next run recovers what this one deferred.
+        const recovered = await recoverMissing({ deferRecovery: stranded.length > 0, includeUntaggedInPush: false, noBranchPush: true });
+
+        if (recovered.failed) {
             logger.error("Fix the failed recovery above before a new wave is released (or pass --no-publish-missing).");
             process.exitCode = 2;
             await flushBookkeeping(source);
@@ -366,7 +375,7 @@ const runRelease = async ({ fs, logger, options, workspaceRoot }: Toolbox<Consol
             return;
         }
 
-        if (recovered.missing.length > 0) {
+        if (recovered.found > 0) {
             ctx = await buildContext({ channel: options.channel, cwd });
         }
     }
@@ -394,6 +403,7 @@ const runRelease = async ({ fs, logger, options, workspaceRoot }: Toolbox<Consol
             // tag — on the release branch itself the merge-base with
             // baseBranch is HEAD, which would always yield nothing.
             sinceLastRelease: options.generateFrom === undefined,
+            workspaceDirs: ctx.workspaceDirs,
         });
 
         for (const note of result.notes) {
@@ -574,11 +584,15 @@ const runRelease = async ({ fs, logger, options, workspaceRoot }: Toolbox<Consol
             logger.info("No pending change files — assuming this push is a merged release PR. Publishing.");
         }
 
+        // The release PR's merge left no change file, so the plan above is empty: what it versioned is
+        // found by the version the release commit set in each manifest, which no tag follows yet.
+        const recovered = resumeWave || !options.publishMissing ? undefined : await recoverMissing({ deferRecovery: false, includeUntaggedInPush: true, noBranchPush: false });
+
         const publishResult = await publishContext(ctx, { resume: resumeWave, tag: ctx.channel?.tag });
 
         reportPublishResult(logger, publishResult, ctx.channel?.tag ?? "latest");
 
-        process.exitCode = publishResult.failed.length > 0 ? 2 : 0;
+        process.exitCode = publishResult.failed.length > 0 || recovered?.failed === true ? 2 : 0;
 
         return;
     }

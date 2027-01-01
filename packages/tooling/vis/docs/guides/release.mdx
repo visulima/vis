@@ -786,7 +786,7 @@ Not applied in `aggregateRelease` mode — override `aggregateRelease.title` ins
 
 ### Cross-package attribution with `additionalPaths`
 
-Some packages logically own files outside their own directory — a shared `docs/cli/` for a CLI package, or `examples/cli/` for runnable demos. Tell `vis release check --strict` to attribute those paths back to the package via the per-package `additionalPaths` field:
+Some packages logically own files outside their own directory — a shared `docs/cli/` for a CLI package, or `examples/cli/` for runnable demos. Tell `vis release check --strict` and `vis release generate` (also `ci release --generate`) to attribute those paths back to the package via the per-package `additionalPaths` field:
 
 ```typescript
 // vis.config.ts
@@ -799,7 +799,7 @@ release: {
 }
 ```
 
-Now a PR that touches `docs/cli/` without a covering change file for `@scope/cli` fails `vis release check --strict`. Paths are workspace-root-relative; a file can only be claimed by one package (multi-claim invariant — `release check` fails with the conflict so you can decide which owns it).
+Now a PR that touches `docs/cli/` without a covering change file for `@scope/cli` fails `vis release check --strict`, and a commit that touches only `docs/cli/` makes `generate` write a change file for `@scope/cli`. Paths are workspace-root-relative. Several packages can claim the same file, each is attributed, and a claim adds to the attribution by directory rather than replacing it. Both commands read the claims through one matcher, so they cannot disagree.
 
 ### pnpm catalog change detection
 
@@ -1039,7 +1039,7 @@ Run it locally before pushing release config changes, or wire it into your pre-m
 | `detectCatalogChanges`                                                                                            | `false`                          | Treat consumers of changed `pnpm-workspace.yaml` catalog entries as bumped                                                                                                                                            |
 | `fixed` / `linked`                                                                                                | `[]`                             | Group rules (locked versions / locked bump levels). Object form opts into a shared changelog                                                                                                                          |
 | `ignore` / `include`                                                                                              | `[]`                             | Globs that opt-out / force-include packages                                                                                                                                                                           |
-| `privatePackages`                                                                                                 | `{ version: false, tag: false }` | Whether to version / tag `private: true` packages                                                                                                                                                                     |
+| `privatePackages`                                                                                                 | `{ version: false, tag: false }` | Whether to version / tag `private: true` packages. With `tag`, each released version gets its release tag and forge release; nothing is packed or sent to a registry                                                  |
 | `changelog`                                                                                                       | `"default"`                      | `false` / `"default"` / `"github"` / `"keep-a-changelog"` / `"conventional"` / `[path, options]` / `[builtin, options]` — see [Changelog formatters](#changelog-formatters)                                           |
 | `publish.cleanPackageJson`                                                                                        | `true`                           | Strip `scripts`, `devDependencies`, etc. from the published manifest                                                                                                                                                  |
 | `publish.guards`                                                                                                  | conservative defaults            | Pre-publish gates — see [security audit](./security-audit.mdx)                                                                                                                                                        |

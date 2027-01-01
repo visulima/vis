@@ -36,6 +36,7 @@ import type { CerebroFs } from "@visulima/cerebro";
 import { DEFAULT_CHANGES_DIR } from "../../config";
 import type { BumpLevel, ChangeFileSimple, PerPackageReleaseConfig, VisReleaseConfig, WorkspacePackage } from "../../types";
 import { maxBump } from "../../types";
+import { packagesClaimingFile } from "../additional-paths";
 import { formatChangeFile } from "../change-file";
 import type { CommandRunner } from "../package-managers/interface";
 import { randomAnimalSlug } from "../slug";
@@ -81,7 +82,7 @@ export interface RunGenerateOptions {
     name?: string;
     /** Discovered workspace packages. */
     packages: ReadonlyArray<WorkspacePackage>;
-    /** Per-package config map (for `releaseTagPattern` overrides). */
+    /** Per-package config map (`releaseTagPattern` overrides, `additionalPaths` claims). */
     perPackageConfig?: ReadonlyMap<string, PerPackageReleaseConfig>;
     runner: CommandRunner;
 
@@ -91,6 +92,9 @@ export interface RunGenerateOptions {
      * `baseBranch`. Ignored when `from` is set.
      */
     sinceLastRelease?: boolean;
+
+    /** Every directory that holds a workspace package, released or not: the root package never takes a file from one of them. */
+    workspaceDirs?: ReadonlyArray<string>;
 }
 
 /**
@@ -246,7 +250,7 @@ const resolveFromRef = async (options: RunGenerateOptions): Promise<ResolveFromR
 };
 
 export const runGenerate = async (options: RunGenerateOptions): Promise<RunGenerateResult> => {
-    const { config, cwd, fs, packages, runner } = options;
+    const { config, cwd, fs, packages, perPackageConfig, runner } = options;
 
     const range = await resolveFromRef(options);
     const notes: string[] = [...range.notes];
@@ -270,14 +274,42 @@ export const runGenerate = async (options: RunGenerateOptions): Promise<RunGener
         dirToPkg.set(rel, pkg.name);
     }
 
+    // The package at the workspace root has the empty folder. It owns what no workspace package's directory and no
+    // `additionalPaths` claim holds (a package that is not released keeps its files too), except the change files
+    // themselves: a commit that adds one is not a change to it.
+    const rootPackage = dirToPkg.get("");
+    const otherWorkspaceDirs = (options.workspaceDirs ?? [])
+        .map((dir) => (dir.startsWith(cwd) ? dir.slice(cwd.length) : dir).replaceAll("\\", "/").replace(/^\/+/, ""))
+        .filter((dir) => dir !== "");
+    const changesPrefix = `${(config.changesDir ?? DEFAULT_CHANGES_DIR).replaceAll("\\", "/").replaceAll(/^\.?\/+|\/+$/g, "")}/`;
+
     const findPackageForFile = (file: string): string | undefined => {
+        let owner: { dir: string; name: string } | undefined;
+
+        // The deepest directory wins, so a package nested in another one keeps its own files.
         for (const [dir, name] of dirToPkg) {
-            if (file.startsWith(`${dir}/`) || file === `${dir}/package.json`) {
-                return name;
+            if (dir !== "" && file.startsWith(`${dir}/`) && dir.length > (owner?.dir.length ?? -1)) {
+                owner = { dir, name };
             }
         }
 
-        return undefined;
+        return owner?.name;
+    };
+
+    /** Every package a commit's file counts for: its directory's owner, the claimants of `additionalPaths`, else the root package. */
+    const findPackagesForFile = (file: string): string[] => {
+        const owners = new Set(packagesClaimingFile(file, packages, perPackageConfig ?? new Map()));
+        const directoryOwner = findPackageForFile(file);
+
+        if (directoryOwner) {
+            owners.add(directoryOwner);
+        }
+
+        if (owners.size === 0 && rootPackage !== undefined && !file.startsWith(changesPrefix) && !otherWorkspaceDirs.some((dir) => file.startsWith(`${dir}/`))) {
+            owners.add(rootPackage);
+        }
+
+        return [...owners];
     };
 
     // Walk commits in fromRef..HEAD with a SINGLE git log invocation.
@@ -405,9 +437,7 @@ export const runGenerate = async (options: RunGenerateOptions): Promise<RunGener
         }
 
         for (const file of files) {
-            const owner = findPackageForFile(file);
-
-            if (owner) {
+            for (const owner of findPackagesForFile(file)) {
                 targets.add(owner);
             }
         }

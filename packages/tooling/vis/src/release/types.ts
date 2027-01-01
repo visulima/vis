@@ -502,7 +502,8 @@ export interface SnapshotConfig {
 export interface PerPackageReleaseConfig {
     /**
      * Extra directories (or globs) that logically belong to this package.
-     * Used by `vis release check --strict` to attribute changes outside
+     * Used by `vis release check --strict` and `vis release generate` (also
+     * `ci release --generate`) to attribute changes outside
      * the package's own directory to this package — e.g. a shared
      * `docs/api/` directory whose updates should still trip the
      * "covered by a change file?" gate for the package they document.
@@ -1604,7 +1605,7 @@ export interface VisReleaseConfig {
     prePublishCommand?: string;
     /** Shell command run before any versioning. */
     preVersionCommand?: string;
-    /** Whether to version + tag private packages. */
+    /** Whether to version + tag private packages. With `tag`, a released private package gets its release tag and forge release; nothing is sent to a registry. */
     privatePackages?: { tag: boolean; version: boolean };
     /** Forge provider for remote operations (PR comments, releases, version PRs). */
     provider?: "github" | "gitlab" | "auto";

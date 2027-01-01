@@ -1,5 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 
 import semver from "semver";
 
@@ -30,6 +30,8 @@ export interface MissingRelease {
     onRegistry: boolean;
     /** Highest version already tagged for the package. */
     previousVersion: string;
+    /** `true` for a private package (`privatePackages.tag`): its version is only tagged, and the registry is never asked. */
+    private?: true;
     /** Where the tag goes: the commit the release commit's `Release-Source` trailer names, else the release commit. */
     target: string;
     version: string;
@@ -66,10 +68,31 @@ const findVersionCommit = async (runner: CommandRunner, cwd: string, manifestPat
     return result.exitCode === 0 && sha ? { sha, subject: subject ?? "" } : undefined;
 };
 
+/** The commits the push at HEAD brought in: HEAD, and what it merged in when it is a merge commit. */
+const commitsOfPush = async (runner: CommandRunner, cwd: string): Promise<Set<string>> => {
+    const range = await runner.run("git", ["rev-list", "HEAD^..HEAD"], { cwd, silent: true });
+    const list = range.exitCode === 0 ? range : await runner.run("git", ["rev-list", "-1", "HEAD"], { cwd, silent: true });
+
+    return new Set(list.exitCode === 0 ? list.stdout.split("\n").filter(Boolean) : []);
+};
+
+/** The version the manifest had before `commit`, for a package with no tag to read it from. */
+const versionBefore = async (runner: CommandRunner, cwd: string, commit: string, manifestPath: string): Promise<string> => {
+    const shown = await runner.run("git", ["show", `${commit}^:./${relative(cwd, manifestPath).replaceAll("\\", "/")}`], { cwd, silent: true });
+
+    try {
+        const { version } = JSON.parse(shown.stdout) as { version?: string };
+
+        return shown.exitCode === 0 && semver.valid(version) ? version! : "0.0.0";
+    } catch {
+        return "0.0.0";
+    }
+};
+
 /**
  * Find npm packages whose manifest version was set by a release commit but
  * never tagged. Guards — each one skips rather than publishes:
- *   - npm packages only, not private, not `skipNpmPublish`;
+ *   - npm packages only, not private (unless `privatePackages.tag`: those are only tagged), not `skipNpmPublish`;
  *   - the package already has a release tag and the manifest version is
  *     greater than the highest one (keeps `0.0.0-development`-style and
  *     registry-resolved manifests out);
@@ -81,7 +104,17 @@ const findVersionCommit = async (runner: CommandRunner, cwd: string, manifestPat
  */
 export const findMissingReleases = async (
     context: OrchestratorContext,
-    options: { projects?: string[]; registryProbe?: RegistryProbe; runner?: CommandRunner } = {},
+    options: {
+        /**
+         * Also consider a package that has no release tag at all, when the commit that set its version is part of the
+         * push at HEAD (HEAD itself, or what HEAD merged in). A merged release PR of a repo that was never tagged
+         * is the case: an older release commit that no tag follows is left alone, it may be a version nobody meant to release.
+         */
+        includeUntaggedInPush?: boolean;
+        projects?: string[];
+        registryProbe?: RegistryProbe;
+        runner?: CommandRunner;
+    } = {},
 ): Promise<FindMissingReleasesResult> => {
     const runner = options.runner ?? createShellRunner();
     const probe = options.registryProbe ?? npmRegistryProbe(runner, context.cwd);
@@ -91,11 +124,15 @@ export const findMissingReleases = async (
         subject.startsWith(versionedBy) || DEFAULT_RELEASE_COMMIT_PATTERNS.some((pattern) => pattern.test(subject));
     const { default: zeptomatch } = await import("zeptomatch");
     const globs = options.projects ?? [];
+    const pushed = options.includeUntaggedInPush === true ? await commitsOfPush(runner, context.cwd) : new Set<string>();
 
     for (const pkg of context.packages) {
         const perPkg = context.perPackageConfig.get(pkg.name);
 
-        if (pkg.ecosystem !== undefined || pkg.private || perPkg?.skipNpmPublish === true || !semver.valid(pkg.version)) {
+        // A private package is never on the registry; with `privatePackages.tag` its versions are tagged like any other.
+        const privateTagged = pkg.private && context.config.privatePackages?.tag === true;
+
+        if (pkg.ecosystem !== undefined || (pkg.private && !privateTagged) || perPkg?.skipNpmPublish === true || !semver.valid(pkg.version)) {
             continue;
         }
 
@@ -112,7 +149,9 @@ export const findMissingReleases = async (
             workspaceConfig: context.config,
         });
 
-        if (tagged.resolvedFrom !== "git-tag" || !semver.gt(pkg.version, tagged.version)) {
+        const hasTag = tagged.resolvedFrom === "git-tag";
+
+        if (hasTag ? !semver.gt(pkg.version, tagged.version) : pushed.size === 0) {
             continue;
         }
 
@@ -132,7 +171,12 @@ export const findMissingReleases = async (
             continue;
         }
 
-        const onRegistry = await probe(pkg, pkg.version, perPkg?.registry);
+        if (!hasTag && !pushed.has(commit.sha)) {
+            skip(`it has no release tag and ${commit.sha.slice(0, 7)}, which set it, is not part of this push`);
+            continue;
+        }
+
+        const onRegistry = privateTagged ? false : await probe(pkg, pkg.version, perPkg?.registry);
 
         if (onRegistry === undefined) {
             skip("the registry could not confirm whether it is published");
@@ -167,7 +211,9 @@ export const findMissingReleases = async (
             continue;
         }
 
-        result.missing.push({ commit: commit.sha, name: pkg.name, onRegistry, previousVersion: tagged.version, target, version: pkg.version });
+        const previousVersion = hasTag ? tagged.version : await versionBefore(runner, context.cwd, commit.sha, pkg.manifestPath);
+
+        result.missing.push({ commit: commit.sha, name: pkg.name, onRegistry, previousVersion, ...(privateTagged ? { private: true as const } : {}), target, version: pkg.version });
     }
 
     return result;
@@ -227,6 +273,8 @@ export interface PublishMissingOptions extends PublishContextOptions {
      * of the same release are about to publish, so a dependent is never published ahead of its dependency.
      */
     deferRecovery?: boolean;
+    /** See `findMissingReleases`: also recover a package that was never tagged, when its release commit is part of this push. */
+    includeUntaggedInPush?: boolean;
     /** Limit to packages matching these globs. */
     projects?: string[];
 }
@@ -254,7 +302,12 @@ export interface PublishMissingResult extends PublishContextResult {
  */
 export const publishMissing = async (context: OrchestratorContext, options: PublishMissingOptions = {}): Promise<PublishMissingResult> => {
     const runner = createShellRunner();
-    const found = await findMissingReleases(context, { projects: options.projects, registryProbe: options.registryProbe, runner });
+    const found = await findMissingReleases(context, {
+        includeUntaggedInPush: options.includeUntaggedInPush,
+        projects: options.projects,
+        registryProbe: options.registryProbe,
+        runner,
+    });
 
     if (options.deferRecovery) {
         for (const entry of found.missing) {

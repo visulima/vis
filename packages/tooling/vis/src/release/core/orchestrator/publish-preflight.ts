@@ -7,13 +7,13 @@ import type { PublishContextOptions, PublishContextResult } from "./publish-type
  * Tags a publish of the current plan pushes: release tags it creates (per
  * package, or one per `syncGitTag` group) and floating major tags it moves.
  * Mirrors the tagging in `createReleaseTags`; private packages are skipped
- * because they are never published, so never tagged.
+ * because they are never published, so never tagged, unless `privatePackages.tag` says to tag them.
  */
 const plannedPushTags = async (context: OrchestratorContext): Promise<{ created: string[]; updated: string[] }> => {
     const { defaultTagFor, floatingMajorTagFor, renderTagPattern } = await import("../git");
     const { resolveSyncTagGroups } = await import("../group-tags");
     const planned = context.plan.releases
-        .filter((release) => context.depGraph.getPackage(release.name)?.manifest?.private !== true)
+        .filter((release) => context.config.privatePackages?.tag === true || context.depGraph.getPackage(release.name)?.manifest?.private !== true)
         .map((release) => {
             return { name: release.name, version: release.newVersion };
         });

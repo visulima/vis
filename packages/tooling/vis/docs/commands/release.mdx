@@ -199,6 +199,15 @@ separator, so `fix(@acme/cli):` is one name. The changed files always count, so 
 squash-merged `perf(studio): …` that also edits `codegen` releases both; a scope can add a
 package the commit did not touch, never hide one it did.
 
+### Which package a file belongs to
+
+A changed file counts for the package whose directory holds it (the deepest one, when packages nest), and
+for every package that lists it in [`additionalPaths`](../guides/release.mdx#cross-package-attribution-with-additionalpaths),
+the way `release check` reads it. A file that neither a package directory nor an `additionalPaths` claim holds
+belongs to the package at the workspace root, when that package is part of the release. So a repo whose root
+package is the deployed app bumps it for changes outside `packages/`. Change files in the change directory
+never count as a change to the root package.
+
 ### Output
 
 `generate` writes **one change file per bumped package**, and each file's body lists only
@@ -503,14 +512,16 @@ vis release publish --resume
 vis release publish --missing --dry-run
 ```
 
-`--missing` recovers a partly failed wave on a fresh checkout, where `--resume` has no state file to read. Tags only follow a successful publish, so a package that failed is left with its version committed by the release commit but no tag. `--missing` publishes each such version that passes the checks below and tags it **on that release commit** (not HEAD, so `generate --since-last-release` still sees the commits made after it), or on the commit its `Release-Source` trailer names when it was released with [`tagTarget: "source"`](#when-the-branch-moves-during-the-run-tagtarget-source). A version the registry already has only gets its tag. A package with no earlier release tag is not considered at all, so a failed **first** release is not recovered: publish and tag it by hand. Any other candidate is skipped, with the reason printed, unless every check passes:
+`--missing` recovers a partly failed wave on a fresh checkout, where `--resume` has no state file to read. Tags only follow a successful publish, so a package that failed is left with its version committed by the release commit but no tag. `--missing` publishes each such version that passes the checks below and tags it **on that release commit** (not HEAD, so `generate --since-last-release` still sees the commits made after it), or on the commit its `Release-Source` trailer names when it was released with [`tagTarget: "source"`](#when-the-branch-moves-during-the-run-tagtarget-source). A version the registry already has only gets its tag. A package with no earlier release tag is considered only when the commit that set its version is `HEAD` or one `HEAD` merged in (the push that merges a release PR); an older untagged release commit may be a version nobody meant to release, so it is left alone and reported. Any other candidate is skipped, with the reason printed, unless every check passes:
 
-- it is an npm package (not private, not `skipNpmPublish`) that already has a release tag, and its manifest version is higher than that tag;
+- it is an npm package (not private, unless `privatePackages.tag` is on; not `skipNpmPublish`) whose manifest version is higher than its latest release tag, or that has no release tag yet and meets the `HEAD` rule above;
 - the commit that set the version is a release commit (`chore(release): …`, `release: …`, or the version-PR title);
 - no tracked file in the package directory differs from that commit (`git diff --quiet <commit> -- <dir>`). This does not guarantee identical published content: build output, untracked or ignored files, and anything pulled in from outside the directory (a shared source dir, a catalog version) are not compared;
 - `npm view <name>@<version>` (run from the workspace root like the publish, with the package's `registry`) gives a definite answer.
 
-`vis release ci release` runs this first on auto-publish channels.
+`vis release ci release` runs this first on auto-publish channels, and on a version-PR channel when the push that merges the release PR leaves no change file to plan from: the versions the merged release commit set are published and tagged there, as `--missing` does. `--no-publish-missing` turns both off.
+
+A private package is a candidate when `release.privatePackages.tag` is on. It is only tagged (and its forge release made); nothing is packed and the registry is never asked.
 
 **Options**
 

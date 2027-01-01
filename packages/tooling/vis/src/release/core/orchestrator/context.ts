@@ -49,6 +49,9 @@ export interface OrchestratorContext {
 
     /** Projects each discovered ecosystem produced, keyed by its id (`maven`, `gradle`, ...). An id is absent when its discover flag is off. */
     projectsByEcosystem?: ReadonlyMap<string, ReadonlyArray<unknown>>;
+
+    /** Every directory the package manager lists as a workspace package, including the ones that are not released. */
+    workspaceDirs?: ReadonlyArray<string>;
 }
 
 export interface BuildContextOptions {
@@ -133,7 +136,7 @@ export const buildContext = async (options: BuildContextOptions = {}): Promise<O
     const branch = options.channel ?? (await detectCurrentBranch(cwd, runner));
     const resolved = branch ? resolveChannel(branch, config.channels) : undefined;
 
-    const { packages, perPackageConfig, projectsByEcosystem } = await discoverReleasePackages(pm, config, cwd, { readOnly: options.readOnly });
+    const { packages, perPackageConfig, projectsByEcosystem, workspaceDirs } = await discoverReleasePackages(pm, config, cwd, { readOnly: options.readOnly });
     const depGraph = new DependencyGraph(packages);
 
     // Read change files
@@ -302,6 +305,7 @@ export const buildContext = async (options: BuildContextOptions = {}): Promise<O
         // concurrent `pre exit` between context-build and apply.
         preMode,
         projectsByEcosystem,
+        workspaceDirs,
     };
 };
 
