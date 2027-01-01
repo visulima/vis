@@ -137,8 +137,8 @@ fn asks_about_vite_client(root: &Path, directories: &[&str]) -> bool {
         )
 }
 
-/// What the entry checks of both kinds of run settle: the window title, and that the screen is big enough for exactly
-/// this layout (every check that needs no knowledge of how the run goes).
+/// What the entry checks of both kinds of run settle: the window title and the settings of the environment (every check that
+/// needs no knowledge of how the run goes). The size of the terminal is no part of it: every size from 40x10 up is a start.
 fn common_checks(root: &Path, terminal: &Terminal, directories: &[&str]) -> Option<Option<String>> {
     let Some(title) = window_title(root) else { return decline(reason::RUN_TERMINAL_VIEW) };
 

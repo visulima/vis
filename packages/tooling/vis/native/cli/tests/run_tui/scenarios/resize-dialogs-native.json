@@ -127,7 +127,7 @@
         {
             "name": "quit-resized-60x20",
             "resize": "60x20",
-            "sleep": 0.1,
+            "sleep": 0.4,
             "quiet": 0.1,
             "cap": 0.3
         },

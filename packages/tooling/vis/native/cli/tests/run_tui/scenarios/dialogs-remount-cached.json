@@ -1,0 +1,128 @@
+{
+    "name": "dialogs-remount-cached",
+    "description": "The help popup scrolled to its end and the quit dialog part way through its countdown, while a resize crosses the width at which the side by side layout becomes the stacked one (100 columns): whether the dialogs start again.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "120x40"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "split",
+            "send": "<Enter>",
+            "sleep": 0.5
+        },
+        {
+            "name": "help",
+            "send": "?",
+            "wait": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "end",
+            "send": "<End>",
+            "sleep": 0.3
+        },
+        {
+            "name": "cross-to-stacked",
+            "resize": "90x40",
+            "sleep": 0.5
+        },
+        {
+            "name": "help-close",
+            "send": "?",
+            "wait_not": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "quit-open",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "countdown",
+            "sleep": 1.3
+        },
+        {
+            "name": "cross-to-side",
+            "resize": "120x40",
+            "sleep": 0.5
+        },
+        {
+            "name": "cancel",
+            "send": "x",
+            "sleep": 0.4
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

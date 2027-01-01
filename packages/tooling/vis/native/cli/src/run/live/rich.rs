@@ -648,16 +648,17 @@ fn wrap_line(cells: &[Cell], width: usize) -> Vec<Line> {
 }
 
 /// The rows the panel shows for `lines` at `width` cells (each source line wrapped on its own).
-pub(super) fn wrap(lines: &[Line], width: usize) -> Vec<Line> {
+pub(super) fn wrap(lines: &[Line], width: usize, escaped: bool) -> Vec<Line> {
     // Wrapping into no room keeps the text as it is (Node's `wrapText` does the same for a width of zero or less).
     if width == 0 {
         return lines.to_vec();
     }
 
     // Node wraps only text that does not fit. A cheap test comes first: a plain text of no more code points than the room has fits, and
-    // an em dash is one code point and one cell. Text with style codes in it (an escape is a control character) skips that test and
-    // is measured as the layout measures it, an em dash or an arrow as two; the wrap itself counts them so in both.
-    let styled = lines.iter().flatten().any(|cell| cell.style != Style::default());
+    // an em dash is one code point and one cell. Text with a control character in it (the escape of a style code), or with a wide
+    // character, skips that test and is measured as the layout measures it, an em dash or an arrow as two; the wrap itself counts
+    // them so in both.
+    let styled = escaped || lines.iter().flatten().any(|cell| cell.width == 2 || cell.style != Style::default());
     let natural = lines
         .iter()
         .map(|line| line.iter().map(|cell| usize::from(if styled { cell.layout } else { cell.width })).sum::<usize>())
@@ -678,9 +679,18 @@ pub(super) fn wrap(lines: &[Line], width: usize) -> Vec<Line> {
     rows
 }
 
+/// Whether a text has a control character the renderer's cheap width test stops at: an escape, a C0 or a C1 control, not the
+/// line break and the tab (which the text layer has already made spaces of).
+pub(super) fn has_controls(text: &str) -> bool {
+    text.chars().any(|character| character.is_control() && !matches!(character, '\n' | '\t' | '\r'))
+}
+
 /// A plain text wrapped to `width` cells, as the rows' text (the header of the compact list measures and draws its two texts so).
 pub(super) fn wrap_plain(text: &str, width: usize) -> Vec<String> {
-    wrap(&parse(text), width).iter().map(|row| row.iter().map(|cell| cell.text.as_str()).collect()).collect()
+    wrap(&parse(text), width, has_controls(text))
+        .iter()
+        .map(|row| row.iter().map(|cell| cell.text.as_str()).collect())
+        .collect()
 }
 
 #[cfg(test)]
@@ -688,7 +698,10 @@ mod tests {
     use super::*;
 
     fn rows(text: &str, width: usize) -> Vec<String> {
-        wrap(&parse(text), width).iter().map(|row| row.iter().map(|cell| cell.text.as_str()).collect()).collect()
+        wrap(&parse(text), width, has_controls(text))
+            .iter()
+            .map(|row| row.iter().map(|cell| cell.text.as_str()).collect())
+            .collect()
     }
 
     #[test]
@@ -765,7 +778,10 @@ mod tests {
         let joined: String = rows(text, 80).concat();
 
         assert_eq!(joined, "abcdeg");
-        assert!(wrap(&parse(text), 80).iter().flatten().all(|cell| !cell.text.chars().any(char::is_control)));
+        assert!(wrap(&parse(text), 80, has_controls(text))
+            .iter()
+            .flatten()
+            .all(|cell| !cell.text.chars().any(char::is_control)));
     }
 
     #[test]
@@ -794,7 +810,7 @@ mod tests {
         let wrong: Vec<String> = cases
             .iter()
             .filter_map(|case| {
-                let rows: Vec<String> = wrap(&parse(&case.text), case.width)
+                let rows: Vec<String> = wrap(&parse(&case.text), case.width, has_controls(&case.text))
                     .iter()
                     .map(|row| row.iter().map(|cell| cell.text.as_str()).collect::<String>().trim_end().to_owned())
                     .collect();
@@ -825,7 +841,7 @@ mod tests {
         let mut wrong = Vec::new();
 
         for (index, case) in cases.iter().enumerate() {
-            let rows: Vec<String> = wrap(&parse(&case.text), case.width)
+            let rows: Vec<String> = wrap(&parse(&case.text), case.width, has_controls(&case.text))
                 .iter()
                 .map(|row| row.iter().map(|cell| cell.text.as_str()).collect::<String>().trim_end().to_owned())
                 .collect();

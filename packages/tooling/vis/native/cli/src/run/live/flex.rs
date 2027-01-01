@@ -430,7 +430,7 @@ impl Tree {
             return cache
                 .layout
                 .iter()
-                .chain(cache.measurements.iter())
+                .chain(cache.measurements.iter().take(cache.next))
                 .find(|last| can_use_cached(key, **last, margin))
                 .map(|last| last.computed);
         }
@@ -445,7 +445,7 @@ impl Tree {
         if perform {
             cache.layout.filter(same).map(|last| last.computed)
         } else {
-            cache.measurements.iter().find(|last| same(last)).map(|last| last.computed)
+            cache.measurements.iter().take(cache.next).find(|last| same(last)).map(|last| last.computed)
         }
     }
 
@@ -1256,8 +1256,39 @@ mod tests {
 
             let (fresh, fresh_kids) = bar(8, height, &[]);
 
-            assert!(rows(&fresh, &fresh_kids).len() == 8);
+            if height == 8.0 {
+                assert!(
+                    rows(&fresh, &fresh_kids).iter().enumerate().all(|(at, row)| *row == (at as i32, 1)),
+                    "a column built anew has one row each"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn a_measurement_the_ring_has_gone_round_past_is_not_looked_at() {
+        // Eight measurements are kept and the ninth starts again at the first slot; the lookup only sees the slots written since
+        // (`nextCachedMeasurementsIndex`), as the layout engine's does. Laid out by the engine with the same resizes: a glyph column
+        // of twelve glyphs beside a window that goes through seven heights.
+        let expected: [[(i32, i32); 12]; 7] = [
+            [(0, 1), (0, 2), (1, 2), (2, 2), (3, 2), (4, 1), (5, 1), (5, 2), (6, 2), (7, 2), (8, 2), (9, 1)],
+            [(0, 1), (0, 2), (1, 2), (2, 2), (3, 2), (4, 1), (5, 1), (5, 2), (6, 2), (7, 2), (8, 2), (9, 1)],
+            [(0, 1), (0, 2), (1, 2), (2, 2), (3, 2), (4, 1), (5, 1), (5, 2), (6, 2), (7, 2), (8, 2), (9, 1)],
+            [(0, 1), (0, 2), (1, 2), (2, 2), (3, 2), (4, 1), (5, 1), (5, 2), (6, 2), (7, 2), (8, 2), (9, 1)],
+            [(0, 2), (1, 3), (3, 2), (4, 3), (6, 2), (7, 3), (9, 3), (11, 2), (12, 3), (14, 2), (15, 3), (17, 2)],
+            [(0, 2), (1, 3), (3, 2), (4, 3), (6, 2), (7, 3), (9, 3), (11, 2), (12, 3), (14, 2), (15, 3), (17, 2)],
+            [(0, 2), (1, 3), (3, 3), (5, 3), (7, 3), (9, 3), (11, 3), (13, 3), (15, 3), (17, 3), (19, 3), (21, 2)],
+        ];
+        let mut carried: Vec<Cache> = Vec::new();
+
+        for (height, want) in [10.0, 12.0, 14.0, 17.0, 19.0, 20.0, 23.0].into_iter().zip(expected) {
+            let (tree, kids) = bar(12, height, &carried);
+
+            carried = kids.iter().map(|&kid| tree.cache_of(kid)).collect();
+            assert_eq!(rows(&tree, &kids), want, "a window of {height} rows after the ones before it");
+        }
+
+        assert!(carried.iter().all(|cache| cache.next <= MAX_CACHED));
     }
 
     fn number(value: &Value) -> f32 {

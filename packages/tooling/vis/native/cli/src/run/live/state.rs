@@ -225,6 +225,9 @@ pub(super) struct State {
     pub(super) filter_text: String,
     /// The help popup is open: its scroll view, which keeps the window it measured (`Pane`) as the kit's does.
     pub(super) help: Option<Pane>,
+    /// The quit dialog's scroll view (mounted while it is open), and the number it last showed.
+    pub(super) quit_view: Option<Pane>,
+    pub(super) quit_shown: Option<u64>,
     /// The quit dialog is open, since this moment (the moment it was mounted: see [`State::set_small`]).
     pub(super) quit: Option<Instant>,
     /// The terminal is below the minimum size: the notice is all there is, and the dialogs are not mounted.
@@ -291,6 +294,8 @@ impl State {
             filter_active: false,
             filter_text: String::new(),
             help: None,
+            quit_view: None,
+            quit_shown: None,
             quit: None,
             small: false,
             frame: 0,
@@ -604,6 +609,7 @@ impl State {
     pub(super) fn unmount_panels(&mut self) {
         self.unmount_pane();
         self.list = None;
+        self.quit_view = None;
         self.stacked = None;
         self.restore = None;
         self.restore_list = None;

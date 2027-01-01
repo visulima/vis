@@ -1030,7 +1030,7 @@ write(
         {"name": "help-resized-120x40", "resize": "120x40", "sleep": 0.4},
         {"name": "help-closed", "send": "?", "wait_not": "KEYBOARD SHORTCUTS"},
         {"name": "quit-dialog", "send": "q", "wait": "Exiting in", "quiet": 0.1, "cap": 0.3},
-        {"name": "quit-resized-60x20", "resize": "60x20", "sleep": 0.1, "quiet": 0.1, "cap": 0.3},
+        {"name": "quit-resized-60x20", "resize": "60x20", "sleep": 0.4, "quiet": 0.1, "cap": 0.3},
         {"name": "quit-cancelled", "send": "x", "wait_not": "Exiting in", "quiet": 0.1, "cap": 0.3},
         {"name": "back-to-120x40", "resize": "120x40", "sleep": 0.3},
         {"name": "tab-to-list", "send": "<Tab>"},
@@ -1636,6 +1636,60 @@ write(
         *QUIT,
     ],
     sizes=["80x30", "120x40"],
+    **CACHED,
+)
+
+write(
+    "quit-sizes-cached",
+    "The quit dialog where it is shorter than its nine rows (a terminal of 10, 11 and 12 rows: it is at most four fifths of the height), cancelled and opened again.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "quit-open", "send": "q", "wait": "Exiting in"},
+        {"name": "cancel", "send": "x", "sleep": 0.4},
+        *QUIT,
+    ],
+    sizes=["80x10", "80x11", "80x12"],
+    **CACHED,
+)
+
+write(
+    "dialogs-remount-cached",
+    "The help popup scrolled to its end and the quit dialog part way through its countdown, while a resize crosses the width at which the side by side layout becomes the stacked one (100 columns): whether the dialogs start again.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "split", "send": "<Enter>", "sleep": 0.5},
+        {"name": "help", "send": "?", "wait": "KEYBOARD SHORTCUTS"},
+        {"name": "end", "send": "<End>", "sleep": 0.3},
+        {"name": "cross-to-stacked", "resize": "90x40", "sleep": 0.5},
+        {"name": "help-close", "send": "?", "wait_not": "KEYBOARD SHORTCUTS"},
+        {"name": "quit-open", "send": "q", "wait": "Exiting in"},
+        {"name": "countdown", "sleep": 1.3},
+        {"name": "cross-to-side", "resize": "120x40", "sleep": 0.5},
+        {"name": "cancel", "send": "x", "sleep": 0.4},
+        *QUIT,
+    ],
+    sizes=["120x40"],
+    **CACHED,
+)
+
+write(
+    "quit-narrow-cached",
+    "The quit dialog opened after the terminal was resized to 41, 40 and 44 columns (its footer wraps below 42, and the dialog has a scrollbar where it is cut by the height), cancelled each time.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "cols-41", "resize": "41x24", "sleep": 0.5},
+        {"name": "quit-41", "send": "q", "wait": "Exiting in"},
+        {"name": "cancel-41", "send": "x", "sleep": 0.5},
+        {"name": "cols-40-short", "resize": "40x13", "sleep": 0.5},
+        {"name": "quit-40-short", "send": "q", "wait": "Exiting in"},
+        {"name": "cancel-40-short", "send": "x", "sleep": 0.5},
+        {"name": "cols-44", "resize": "44x14", "sleep": 0.5},
+        {"name": "quit-44", "send": "q", "wait": "Exiting in"},
+        {"name": "cancel-44", "send": "x", "sleep": 0.5},
+        {"name": "back", "resize": "80x24", "sleep": 0.5},
+        *QUIT,
+    ],
+    sizes=["80x24", "120x40"],
     **CACHED,
 )
 

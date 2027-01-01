@@ -826,12 +826,6 @@ fn every_run_the_view_does_not_draw_exactly_is_handed_over_before_anything_is_wr
             NOT_DRAWN_LIKE_NODE,
             Box::new(|s: &mut Setup| (s.columns, s.rows) = (0, 0)),
         ),
-        (
-            "too few rows for the help popup and the filter bar (80x13)",
-            NOT_DRAWN_LIKE_NODE,
-            Box::new(|s: &mut Setup| s.rows = 13),
-        ),
-        ("a terminal with no room for the dialog (80x11)", NOT_DRAWN_LIKE_NODE, Box::new(|s: &mut Setup| s.rows = 11)),
         ("stdout that is not the terminal", ENVIRONMENT, Box::new(|s: &mut Setup| s.tty = vec!["stdin", "stderr"])),
         ("stderr that is not the terminal", ENVIRONMENT, Box::new(|s: &mut Setup| s.tty = vec!["stdin", "stdout"])),
         ("stdin that is not the terminal", ENVIRONMENT, Box::new(|s: &mut Setup| s.tty = vec!["stdout", "stderr"])),

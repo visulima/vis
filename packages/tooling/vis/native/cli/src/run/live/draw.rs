@@ -28,8 +28,7 @@ pub(super) const MIN_ROWS: u16 = 10;
 /// The split view's panels go side by side from this many columns (below it they are stacked).
 pub(super) const SPLIT_MIN_COLUMNS: u16 = 100;
 
-const DIALOG_WIDTH: u16 = 50;
-const DIALOG_HEIGHT: u16 = 9;
+pub(super) const DIALOG_WIDTH: u16 = 50;
 pub(super) const HELP_WIDTH: u16 = 52;
 /// `STATUS_ICON_WIDTH` and `DURATION_COLUMN_WIDTH` of the task list (the cache column is 8 wide, `Local` right aligned).
 pub(super) const ICON_BOX: u16 = 6;
@@ -203,16 +202,10 @@ pub(super) fn render(state: &State, seconds: Option<u64>, area: Rect, buffer: &m
     }
 
     let (columns, rows) = (area.width, area.height);
-    let scene = super::scene::build(state, columns, rows);
+    let scene = super::scene::build(state, columns, rows, seconds);
 
     super::scene::paint(&scene, state, buffer);
-
-    // Node builds the quit dialog before the help popup and paints in that order, so when both are open the popup is on top.
-    if let Some(seconds) = seconds {
-        quit_dialog(seconds, columns, rows, buffer);
-    }
-
-    super::scene::paint_popup(&scene, state, buffer);
+    super::scene::paint_popups(&scene, state, buffer);
 }
 
 /// Writes `text` at a cell; what lies outside the buffer is clipped.
@@ -331,59 +324,6 @@ pub(super) fn dialog_frame(buffer: &mut Buffer, left: u16, top: u16, width: u16,
     base
 }
 
-/// The quit dialog: `Exiting in N…`, a line of text and the hint to quit or stay.
-fn quit_dialog(seconds: u64, columns: u16, rows: u16, buffer: &mut Buffer) {
-    // The dialog is `Math.min(50, columns - 4)` wide, and its text wraps inside the padding of two cells either side; a line more of text
-    // makes it a row taller.
-    let width = DIALOG_WIDTH.min(columns.saturating_sub(4)).max(DIALOG_WIDTH.min(columns).min(7));
-    let text = super::rich::wrap_plain(
-        "Stay to explore the results interactively.",
-        usize::from(width).saturating_sub(6).max(1),
-    );
-    let height = (DIALOG_HEIGHT + text.len().saturating_sub(1) as u16).min(rows);
-    // The half is rounded up: 80x24 puts the top at row 8 and the left at column 15; 81x25 at 8 and 16.
-    let left = (columns - width).div_ceil(2);
-    let top = (rows - height).div_ceil(2);
-    let base = dialog_frame(buffer, left, top, width, height);
-    let limit = left + width.saturating_sub(1);
-
-    // Content starts two columns inside the border, below a blank row.
-    let text_x = left + 3;
-
-    put_until(
-        buffer,
-        text_x,
-        top + 2,
-        &format!("Exiting in {seconds}\u{2026}"),
-        base.fg(Color::Cyan).add_modifier(Modifier::BOLD),
-        limit,
-    );
-
-    for (row, line) in text.iter().enumerate() {
-        put_until(buffer, text_x, top + 4 + row as u16, line, base.add_modifier(Modifier::DIM), limit);
-    }
-
-    let footer_row = top + 5 + text.len() as u16;
-
-    // The footer is centred in the inner width; the keys are bold white inside dim text, and the text between them is
-    // bold as well (as captured).
-    let pieces: [(&str, Style); 5] = [
-        ("Press ", base.add_modifier(Modifier::DIM)),
-        ("q", base.fg(Color::Gray).add_modifier(Modifier::BOLD | Modifier::DIM)),
-        (" to exit, ", base.add_modifier(Modifier::BOLD | Modifier::DIM)),
-        ("any key", base.fg(Color::Gray).add_modifier(Modifier::BOLD | Modifier::DIM)),
-        (" to stay", base.add_modifier(Modifier::BOLD | Modifier::DIM)),
-    ];
-    let inner = usize::from(width).saturating_sub(2);
-    let text_width: usize = pieces.iter().map(|(text, _)| text.chars().count()).sum();
-    let mut x = left + 1 + (inner.saturating_sub(text_width) / 2) as u16;
-
-    for (text, style) in pieces {
-        put_until(buffer, x, footer_row, text, style, limit);
-        x += text.chars().count() as u16;
-    }
-}
-
 // ------------------------------------------------------------------------------------------------------ the help
 
 /// How a piece of the help text looks.
@@ -478,15 +418,6 @@ pub(super) fn help_model() -> Vec<HelpSection> {
             vec![Pair(vec![(" q", Key), (" Quit", Label)], vec![(" ?", Key), (" Toggle help", Label)])],
         ),
     ]
-}
-
-/// The popup's footer in the pieces it is drawn in. Node measures the two arrows as four columns, so the text is placed as if
-/// it were 23 wide and drawn 21.
-pub(super) fn help_footer(base: Style) -> Vec<(&'static str, Style)> {
-    let key = base.fg(Color::Gray).add_modifier(Modifier::BOLD | Modifier::DIM);
-    let text = base.add_modifier(Modifier::BOLD | Modifier::DIM);
-
-    vec![("\u{2191}\u{2193}", key), (" scroll ", text), ("?", key), ("/", text), ("Esc", key), (" close", text)]
 }
 
 /// The notice's lines: the text word wrapped at the width of the terminal, the space after a word staying with it (so a
@@ -905,7 +836,7 @@ mod tests {
 
     #[test]
     fn a_frame_in_a_terminal_smaller_than_the_list_needs_never_draws_outside_the_buffer() {
-        // The caller declines such sizes before the view starts; a resize can still reach them.
+        // Every size from 1x1 up can be reached by a resize (and one from 40x10 up is a start).
         for (columns, rows) in [(40, 10), (41, 12), (45, 13), (200, 11), (40, 50), (100, 10), (10, 3), (1, 1), (0, 0)] {
             for (help, quit, filter) in
                 [(false, None, false), (true, None, true), (false, Some(2), false), (true, Some(1), true)]
