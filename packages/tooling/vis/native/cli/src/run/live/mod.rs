@@ -56,6 +56,14 @@ use super::render::describe;
 use super::{print_order_matches_node, Answer, Status};
 use draw::{fits, help_box, is_too_small, render, SPLIT_MIN_COLUMNS};
 use exec::Executor;
+
+/// The width the exit summary is laid out for: the terminal's at this moment (`process.stdout.columns || 80`).
+fn summary_columns() -> u16 {
+    match exec::terminal_size().0 {
+        0 => 80,
+        columns => columns,
+    }
+}
 use pane::View;
 use sched::Sched;
 use state::{Effect, Flow, Row, Settings, State};
@@ -474,7 +482,7 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
 
     let outputs: Vec<String> = answer.tasks.iter().map(|task| task.terminal_output.clone()).collect();
 
-    write_summary_text(&summary::exit_summary(&state, &outputs, took, quiet, exec::terminal_size().0));
+    write_summary_text(&summary::exit_summary(&state, &outputs, took, quiet, summary_columns()));
 
     Outcome::Done
 }

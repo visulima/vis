@@ -252,6 +252,13 @@ fn parse_events(input: &[char]) -> (Vec<String>, String) {
                     // Until the end marker arrives the paste is held back, with no wait of its own.
                     let Some(length) = input[end..].windows(PASTE_END.len()).position(|window| window == PASTE_END)
                     else {
+                        // A paste that has not ended is over at a `Ctrl-C` in it (what follows is input again); otherwise it waits.
+                        if let Some(at) = input[end..].iter().position(|&character| character == '\u{3}') {
+                            index = end + at;
+
+                            continue;
+                        }
+
                         return (events, input[escape..].iter().collect());
                     };
 
@@ -676,7 +683,9 @@ impl Parser {
         // one that grows past [`MAX_PASTE`] is given up on: a terminal that never closes one must not make every key dead. (Node keeps
         // such a paste for ever: a deliberate difference.)
         if self.pending.starts_with("\u{1b}[200~") {
-            if let Some(at) = text.find('\u{3}') {
+            let ends = format!("{}{text}", self.pending).contains("\u{1b}[201~");
+
+            if let Some(at) = text.find('\u{3}').filter(|_| !ends) {
                 self.pending.clear();
                 text = &text[at..];
             } else if self.pending.len() + text.len() > MAX_PASTE {
@@ -723,6 +732,9 @@ impl Parser {
     /// The wait is over: what was kept back is a key (a lone `ESC` is `Esc`).
     fn flush(&mut self, keys: &mut Vec<Key>) {
         if self.has_pending() {
+            // The text held back as composition goes first: Node's flush of the `ESC` goes through the same input as any other.
+            self.flush_ime(keys);
+
             let pending = std::mem::take(&mut self.pending);
 
             // A cut-off mouse report is dropped, as the rest of one is.
@@ -936,12 +948,16 @@ pub struct Reader {
     /// otherwise start the 20 ms wait of a lone `ESC` anew every time and the `Esc` key would never come).
     #[cfg_attr(not(unix), allow(dead_code))]
     pending_since: Option<Instant>,
+    /// Bytes that were read in the same wake as an overdue `ESC` or composition: Node's timer and its next read are two turns, so the
+    /// bytes are decoded by the next call, after the keys of the timer were looked at.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    stash: Vec<u8>,
 }
 
 impl Reader {
     /// A reader on standard input.
     pub fn stdin() -> Self {
-        Reader { fd: 0, decoder: Decoder::default(), pending_since: None }
+        Reader { fd: 0, decoder: Decoder::default(), pending_since: None, stash: Vec::new() }
     }
 
     /// Waits up to `timeout` (`None`: until something happens) for input and decodes what arrives into `keys`. `wake` are
@@ -949,6 +965,16 @@ impl Reader {
     /// with [`Wake::Interrupted`].
     #[cfg(unix)]
     pub fn wait(&mut self, timeout: Option<Duration>, wake: [Option<i32>; 2], keys: &mut Vec<Key>) -> Wake {
+        // What came with an overdue timer is decoded now, in a turn of its own.
+        if !self.stash.is_empty() {
+            let bytes = std::mem::take(&mut self.stash);
+
+            self.decoder.feed(&bytes, keys);
+            self.note_pending();
+
+            return Wake::Read;
+        }
+
         // A lone `ESC` is the `Esc` key unless the rest of its sequence arrives at once, and a sequence left open is dropped:
         // the decoder's own limit and the caller's are separate deadlines.
         let caller_deadline = timeout.map(|limit| Instant::now() + limit);
@@ -1015,12 +1041,22 @@ impl Reader {
 
                 // A held-back `ESC` whose wait is already over is a key of its own before these bytes: the timer of Node's loop runs
                 // before its reads, so an `ESC` and a key that arrives a moment after the wait are two keys, not an `Alt` key.
+                let before = keys.len();
+
                 if ime_deadline.is_some_and(|end| Instant::now() >= end) {
                     self.decoder.flush_ime(keys);
                 }
 
                 if escape_deadline.is_some_and(|end| Instant::now() >= end) {
                     self.decoder.expire_before(&bytes[..read as usize], keys);
+                }
+
+                // The keys of the timer are a turn of their own: the bytes are decoded by the next call.
+                if keys.len() > before {
+                    self.stash = bytes[..read as usize].to_vec();
+                    self.note_pending();
+
+                    return Wake::Read;
                 }
 
                 self.decoder.feed(&bytes[..read as usize], keys);
@@ -1254,7 +1290,7 @@ mod tests {
         // SAFETY: `pipe` fills two descriptors on success.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
 
-        let mut reader = Reader { fd: fds[0], decoder: Decoder::default(), pending_since: None };
+        let mut reader = Reader { fd: fds[0], decoder: Decoder::default(), pending_since: None, stash: Vec::new() };
         let mut keys = Vec::new();
         let write = |bytes: &[u8]| {
             // SAFETY: writes bytes to the pipe this test owns.
@@ -1276,6 +1312,8 @@ mod tests {
         std::thread::sleep(IME_WAIT + Duration::from_millis(30));
         write(b"x");
         assert_eq!(reader.wait(Some(Duration::from_millis(500)), [None, None], &mut keys), Wake::Read);
+        assert_eq!(keys, [Key::text("本")], "the composition is typed in a turn of its own");
+        assert_eq!(reader.wait(Some(Duration::from_millis(500)), [None, None], &mut keys), Wake::Read);
         assert_eq!(keys, [Key::text("本"), Key { input: "x".into(), name: Name::Text, ..Key::default() }]);
 
         // SAFETY: closes the descriptors this test made.
@@ -1283,6 +1321,37 @@ mod tests {
             libc::close(fds[0]);
             libc::close(fds[1]);
         }
+    }
+
+    #[test]
+    fn a_timed_out_escape_comes_after_the_composition_typed_ahead_of_it() {
+        let mut decoder = Decoder::default();
+        let mut keys = Vec::new();
+
+        decoder.feed("日".as_bytes(), &mut keys);
+        decoder.feed(b"\x1b", &mut keys);
+        decoder.timed_out(&mut keys);
+
+        assert_eq!(keys, [Key::text("日"), named(Name::Escape)]);
+    }
+
+    #[test]
+    fn a_ctrl_c_ends_a_paste_that_has_no_end_in_the_same_read_and_is_text_inside_one_that_has() {
+        let mut decoder = Decoder::default();
+        let mut keys = Vec::new();
+
+        decoder.feed(b"\x1b[200~abc\x03", &mut keys);
+
+        assert_eq!(keys, [Key::ctrl('c')]);
+
+        // A terminated paste that spans reads keeps its `Ctrl-C` as text.
+        let mut decoder = Decoder::default();
+        let mut keys = Vec::new();
+
+        decoder.feed(b"\x1b[200~ab", &mut keys);
+        decoder.feed(b"\x03c\x1b[201~", &mut keys);
+
+        assert_eq!(keys, [Key::text("ab\u{3}c")]);
     }
 
     #[cfg(unix)]
@@ -1325,7 +1394,7 @@ mod tests {
         // SAFETY: `pipe` fills two descriptors on success.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
 
-        let mut reader = Reader { fd: fds[0], decoder: Decoder::default(), pending_since: None };
+        let mut reader = Reader { fd: fds[0], decoder: Decoder::default(), pending_since: None, stash: Vec::new() };
         let mut keys = Vec::new();
 
         // SAFETY: writes bytes to the pipe this test owns.
@@ -1337,6 +1406,8 @@ mod tests {
         std::thread::sleep(ESCAPE_WAIT + Duration::from_millis(30));
         // SAFETY: as above.
         unsafe { libc::write(fds[1], b"j".as_ptr().cast(), 1) };
+        assert_eq!(reader.wait(Some(Duration::from_millis(500)), [None, None], &mut keys), Wake::Read);
+        assert_eq!(keys, [named(Name::Escape)], "the timer's key is a turn of its own");
         assert_eq!(reader.wait(Some(Duration::from_millis(500)), [None, None], &mut keys), Wake::Read);
         assert_eq!(
             keys,
@@ -1599,7 +1670,7 @@ mod tests {
         fn a_lone_escape_is_the_escape_key_even_when_the_wait_is_woken_all_the_time() {
             let (input, typed) = pipe();
             let (wake, wake_write) = pipe();
-            let mut reader = Reader { fd: input, decoder: Decoder::default(), pending_since: None };
+            let mut reader = Reader { fd: input, decoder: Decoder::default(), pending_since: None, stash: Vec::new() };
             let mut keys = Vec::new();
 
             write(typed, b"\x1b");
@@ -1634,7 +1705,7 @@ mod tests {
         fn what_the_terminal_sent_is_read_before_the_wake_up_descriptor_is_looked_at() {
             let (input, typed) = pipe();
             let (wake, wake_write) = pipe();
-            let mut reader = Reader { fd: input, decoder: Decoder::default(), pending_since: None };
+            let mut reader = Reader { fd: input, decoder: Decoder::default(), pending_since: None, stash: Vec::new() };
             let mut keys = Vec::new();
 
             write(wake_write, b"x");
