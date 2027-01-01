@@ -828,6 +828,10 @@ fn a_failed_query_is_noted_so_that_the_next_run_does_not_ask_again_and_a_stalled
 
         let node = run_node(&scene, &entry, 0, &environment);
         let asked_by_node = stub.connections.load(Ordering::SeqCst);
+
+        // Node's own query has given up by now; what is recorded from here on is the binary's.
+        stub.hung_up.store(false, Ordering::SeqCst);
+
         let began = Instant::now();
         let native = run_native(&scene, &environment, None, false);
 
@@ -840,7 +844,11 @@ fn a_failed_query_is_noted_so_that_the_next_run_does_not_ask_again_and_a_stalled
                 within(5, || stub.connections.load(Ordering::SeqCst) > asked_by_node),
                 "the refresh reached the registry"
             );
-            assert!(!refreshes().is_empty(), "the refresh outlives the run by its own limit, not the run's");
+            // The registry has not seen the client give up: the refresh still holds the connection the run has left behind.
+            assert!(
+                !stub.hung_up.load(Ordering::SeqCst),
+                "the refresh outlives the run by its own limit, not the run's"
+            );
             assert!(began.elapsed() < Duration::from_secs(20), "the run did not wait for the registry");
         }
 
