@@ -817,11 +817,22 @@ fn a_failed_query_is_noted_so_that_the_next_run_does_not_ask_again_and_a_stalled
         );
 
         let node = run_node(&scene, &entry, 0, &environment);
+        let asked_by_node = stub.connections.load(Ordering::SeqCst);
         let began = Instant::now();
         let native = run_native(&scene, &environment, None, false);
 
         assert!(!has_notice(&native.terminal), "{tag}: {:?}", native.terminal);
         assert!(!has_notice(&node.terminal), "{tag}");
+
+        if matches!(mode, Mode::Hang) {
+            // The prompt did not wait: the run is over, and the refresh is still asking a registry that does not answer.
+            assert!(
+                within(5, || stub.connections.load(Ordering::SeqCst) > asked_by_node),
+                "the refresh reached the registry"
+            );
+            assert!(!refreshes().is_empty(), "the refresh outlives the run by its own limit, not the run's");
+            assert!(began.elapsed() < Duration::from_secs(20), "the run did not wait for the registry");
+        }
 
         // The cache records the query, so the next day (and not the next run) asks again, as Node's step records it.
         let written = within(15, || cache_of(&scene.native_home).is_some());

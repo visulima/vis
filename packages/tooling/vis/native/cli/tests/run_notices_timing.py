@@ -71,11 +71,13 @@ def seed(home, case, now):
             json.dump(value, handle, separators=(",", ":"))
 
 
-def sample(vis, root, home, version, case):
+def sample(vis, root, home, version, case, fallback_entry=None):
     seed(home, case, int(time.time() * 1000))
     env = {"PATH": os.environ["PATH"], "HOME": home, "TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": "en_US.UTF-8",
            "VIS_VERSION": version, "VIS_NODE_VERSION": "v22.1.0", "VIS_CLI_TEST": "1", "VIS_PARITY_NOTICES": "1",
            "VIS_PARITY_DECLINE": "1", "VIS_PARITY_UPGRADE_REGISTRY": "http://127.0.0.1:9", "VIS_PARITY_RANDOM": "0"}
+    if fallback_entry:
+        env["VIS_FALLBACK_ENTRY"] = fallback_entry
     pid, fd = pty.fork()
     if pid == 0:
         os.chdir(root)
@@ -136,6 +138,8 @@ def main():
     parser.add_argument("--vis", required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--runs", type=int, default=14)
+    parser.add_argument("--no-marker-check", action="store_true", help="do not require the notice of `tip` and `all` in the output (the entry of the instrument check prints none under VIS_CLI_TEST)")
+    parser.add_argument("--fallback-entry", help="the Node CLI's dist/bin.js, for a binary that still starts Node (the instrument check)")
     parser.add_argument("--case", action="append", choices=["quiet", "tip", "refresh", "all"])
     arguments = parser.parse_args()
     vis = os.path.abspath(arguments.vis)
@@ -150,7 +154,7 @@ def main():
                 # A run whose keys the loaded host delayed past the dialog's own timing is made again, as the tests do.
                 for attempt in range(3):
                     try:
-                        milliseconds, seen = sample(vis, root, home, arguments.version, case)
+                        milliseconds, seen = sample(vis, root, home, arguments.version, case, arguments.fallback_entry)
                         break
                     except RuntimeError as error:
                         if attempt == 2:
@@ -160,7 +164,7 @@ def main():
                 # next sample seeds the state again.
                 time.sleep(0.4 if case == "refresh" else 0.05)
             marker = {"tip": b"tip: ", "all": b"Enjoying visulima"}.get(case)
-            if marker and marker not in seen:
+            if marker and not arguments.no_marker_check and marker not in seen:
                 sys.exit(f"{case}: the notice was not printed: {seen[-400:]!r}")
             print(f"{case:8} median {statistics.median(times):6.1f} ms   min {min(times):6.1f}   max {max(times):6.1f}   ({len(times)} runs)")
             time.sleep(1.0)

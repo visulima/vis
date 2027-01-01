@@ -157,8 +157,15 @@ pub(super) fn refresh() {
 /// Node's step does for a process that waits for the query: the answer, or, when there is none, the record that the query
 /// was made, so that the next day and not the next run asks again.
 pub(crate) fn run_refresh() -> ! {
-    // SAFETY: `alarm` only arms a timer; the default action of the signal ends the process.
+    // SAFETY: the default action of the alarm signal (it ends the process) is put back and the signal unblocked, in case the
+    // shell that started the run left either inherited; then `alarm` arms the timer.
     unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+
+        libc::signal(libc::SIGALRM, libc::SIG_DFL);
+        libc::sigemptyset(&raw mut set);
+        libc::sigaddset(&raw mut set, libc::SIGALRM);
+        libc::pthread_sigmask(libc::SIG_UNBLOCK, &raw const set, std::ptr::null_mut());
         libc::alarm(HARD_LIMIT_SECONDS);
     }
 
