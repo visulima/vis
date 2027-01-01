@@ -72,18 +72,14 @@
             "wait": "Completed"
         },
         {
-            "name": "narrow",
+            "name": "narrow-and-quit",
             "resize": "42x24",
-            "sleep": 0.4
-        },
-        {
-            "name": "quit-dialog",
-            "send": "q",
-            "wait": "Exiting in"
-        },
-        {
-            "name": "confirm-quit",
-            "send": "q",
+            "sleep": 0.4,
+            "send_raw": [
+                "q",
+                0.4,
+                "q"
+            ],
             "wait_exit": true
         }
     ]

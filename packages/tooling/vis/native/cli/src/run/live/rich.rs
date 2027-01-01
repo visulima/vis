@@ -259,6 +259,16 @@ pub(super) fn plain_text(text: &str) -> String {
     let mut characters = sanitized.chars().peekable();
 
     while let Some(character) = characters.next() {
+        if character == '\u{9b}' {
+            for next in characters.by_ref() {
+                if next == 'm' {
+                    break;
+                }
+            }
+
+            continue;
+        }
+
         if character == '\u{1b}' && characters.peek() == Some(&'[') {
             // The SGR `sanitize` kept: up to its `m`.
             for next in characters.by_ref() {
@@ -333,8 +343,10 @@ pub(super) fn sanitize(text: &str) -> String {
             '\u{9b}' => {
                 let Some((end, parameters, last, plain)) = csi_at(&chars, index + 1) else { break };
 
+                // Kept in its own form: it colours what follows on its line and is not carried to the next (Node's carry reads the
+                // `ESC [` form only).
                 if last == 'm' && plain && parameters.chars().all(|c| c.is_ascii_digit() || c == ':' || c == ';') {
-                    out.push_str("\u{1b}[");
+                    out.push('\u{9b}');
                     out.push_str(&parameters);
                     out.push('m');
                 }
@@ -377,12 +389,31 @@ pub(super) fn parse(text: &str) -> Vec<Line> {
     lines
 }
 
-fn parse_line(source: &str, pen: &mut Pen) -> Line {
+fn parse_line(source: &str, carried: &mut Pen) -> Line {
     let mut cells: Line = Vec::new();
     let mut after_joiner = false;
     let mut characters = source.chars().peekable();
+    // What the cells of this line are drawn with: the carried style, and what a C1 SGR of this line adds, which the next line does not get.
+    let mut line_pen = *carried;
+    let pen = &mut line_pen;
 
     while let Some(character) = characters.next() {
+        if character == '\u{9b}' {
+            let mut parameters = String::new();
+
+            for next in characters.by_ref() {
+                if next == 'm' {
+                    break;
+                }
+
+                parameters.push(next);
+            }
+
+            pen.apply(&parameters);
+
+            continue;
+        }
+
         if character == '\u{1b}' {
             // An escape sequence: SGR is kept as a style, everything else is dropped whole.
             match characters.peek() {
@@ -409,6 +440,7 @@ fn parse_line(source: &str, pen: &mut Pen) -> Line {
 
                     if last == Some('m') && parameters.chars().all(|c| c.is_ascii_digit() || c == ';' || c == ':') {
                         pen.apply(&parameters);
+                        carried.apply(&parameters);
                     }
                 }
                 Some(']' | 'P' | '_' | '^' | 'X') => {
@@ -692,6 +724,25 @@ mod tests {
             Style::new().add_modifier(Modifier::BOLD).fg(Color::Indexed(196)),
             "a colour that is still open goes on at the next line"
         );
+    }
+
+    #[test]
+    fn a_c1_sgr_colours_its_line_only_and_an_esc_sgr_goes_on_at_the_next_line() {
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let c1 = parse("a\u{9b}1mb\nnext");
+
+        assert_eq!(c1[0][1].style, bold);
+        assert_eq!(c1[1][0].style, Style::new(), "Node's carry reads the ESC form only");
+
+        let esc = parse("a\u{1b}[1mb\nnext");
+
+        assert_eq!(esc[1][0].style, bold);
+
+        // The C1 form is turned off by an ESC one and by a C1 one, and stays out of the bar's text.
+        let mixed = parse("\u{9b}1mA\nB\u{9b}22mC");
+
+        assert_eq!((mixed[0][0].style, mixed[1][0].style, mixed[1][1].style), (bold, Style::new(), Style::new()));
+        assert_eq!(plain_text("a\u{9b}1mb"), "ab");
     }
 
     #[test]

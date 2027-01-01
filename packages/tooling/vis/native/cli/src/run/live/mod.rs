@@ -708,17 +708,7 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
         // The terminal cannot be used (a failed write, or it is gone): nothing is printed, nothing is left running.
         let _ = screen.leave();
 
-        // A restore of cached outputs that is swapping a tree is let finish, for a moment: the files are the person's, and a process that
-        // ends between two of its renames leaves `dist` missing. Nothing more starts.
-        sched.abort(false);
-
-        let end = Instant::now() + RESTORE_GRACE;
-
-        while sched.is_restoring() && Instant::now() < end {
-            executor.wait(Duration::from_millis(10));
-            executor.drain();
-            sched.receive(&mut state, &executor);
-        }
+        let_restores_finish(&mut sched, &mut state, &executor);
 
         children::terminate_all();
         std::process::exit(1);
@@ -762,6 +752,7 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
     });
 
     if left.is_err() {
+        let_restores_finish(&mut sched, &mut state, &executor);
         children::terminate_all();
         std::process::exit(1);
     }
@@ -790,6 +781,21 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
     super::post_command::finish(state.exit_code())
 }
 
+/// A restore of cached outputs that is swapping a tree is let finish, for a moment, before the process ends without the tail of the run
+/// (a terminal that is gone, a runner that is dead): the files are the person's, and a process that ends between two renames of the
+/// restore leaves `dist` missing. Nothing more starts.
+fn let_restores_finish(sched: &mut Sched, state: &mut State, executor: &Executor) {
+    sched.abort(false);
+
+    let end = Instant::now() + RESTORE_GRACE;
+
+    while sched.is_restoring() && Instant::now() < end {
+        executor.wait(Duration::from_millis(10));
+        executor.drain();
+        sched.receive(state, executor);
+    }
+}
+
 /// What Node's run does once the view is gone: the tasks that were waiting for a slot still start, the ones that end are
 /// recorded, and the process ends when the last one has (with the summary written, unless a signal stopped the run). A
 /// SIGINT or SIGTERM aborts what runs and starts nothing more, as the runner of the Node run does.
@@ -816,6 +822,7 @@ fn finish_headless(sched: &mut Sched, state: &mut State, executor: &Executor) {
         }
 
         if executor.is_dead() {
+            let_restores_finish(sched, state, executor);
             children::terminate_all();
             std::process::exit(1);
         }
