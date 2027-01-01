@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 import { join } from "@visulima/path";
+import { scanGitStaged } from "@visulima/secret-scanner";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { getStagedMergeScope, isMergeOwnFile } from "../../src/secrets/staged-scope";
@@ -116,6 +117,34 @@ describe("vis secrets --staged merge scope", () => {
 
         expect(scope).not.toBeNull();
         expect(scope && isMergeOwnFile(scope, "d.txt", root)).toBe(false);
+    });
+
+    it("does not read the blobs the merged branch brought in, from a subdirectory of the repository", async () => {
+        expect.assertions(4);
+
+        // A fake GitHub PAT, built from two parts so push protection does not flag the fixture.
+        const token = ["ghp_aB3dE4fG5hI6jK7l", "M8nO9pQ0rS1tU2vW3xY4"].join("");
+
+        git(["merge", "--no-ff", "--no-commit", "incoming"], root);
+        writeFileSync(join(root, "a.txt"), `resolved = "${token}"\n`);
+        git(["add", "-A"], root);
+
+        // A blob that cannot be read fails or is skipped in the scan; the incoming d.txt must never be requested.
+        const incoming = git(["rev-parse", ":d.txt"], root);
+
+        rmSync(join(root, ".git", "objects", incoming.slice(0, 2), incoming.slice(2)));
+
+        const subdirectory = join(root, "sub");
+
+        mkdirSync(subdirectory);
+
+        const scope = await getStagedMergeScope(subdirectory);
+        const result = await scanGitStaged({ cwd: subdirectory, onlyPaths: scope?.own, redact: false });
+
+        expect(scope?.own.has("a.txt")).toBe(true);
+        expect(result.skipped).toHaveLength(0);
+        expect(result.findings.map((finding) => finding.secret)).toStrictEqual([token]);
+        expect(result.findings[0]?.file).toMatch(/a\.txt$/);
     });
 
     it("prints the same one-line notice vis staged prints", () => {

@@ -421,6 +421,26 @@ describe(scanGitStaged, () => {
         expect(result.skipped).toHaveLength(0);
     });
 
+    it("reads only the blobs named by onlyPaths", async () => {
+        expect.assertions(4);
+
+        const { git, repo, write } = createRepo();
+
+        write("own.ts", `t = "${SECRET_A}"\n`);
+        write("incoming.ts", `t = "${SECRET_B}"\n`);
+        git("add", ".");
+
+        // A blob git cannot read would fail the scan; the one onlyPaths leaves out must never be requested.
+        rmSync(objectPath(repo, git("rev-parse", ":incoming.ts")));
+
+        const result = await scanGitStaged({ cwd: repo, onlyPaths: new Set(["own.ts"]), redact: false });
+
+        expect(secretsOf(result.findings, SECRET_A)).toBe(1);
+        expect(secretsOf(result.findings, SECRET_B)).toBe(0);
+        expect(result.findings).toHaveLength(1);
+        expect(result.skipped).toHaveLength(0);
+    });
+
     it("honours walk.excludePatterns", async () => {
         expect.assertions(1);
 

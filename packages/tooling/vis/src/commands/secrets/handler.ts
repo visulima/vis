@@ -264,8 +264,12 @@ const runScan = async (
         ...scanOptions,
         baseline: typeof scanOptions.baseline === "string" ? rebaseBaseline(scanOptions.baseline, root, base) : scanOptions.baseline,
     };
-    const result = mode.kind === "staged" ? await scanGitStaged({ ...options, cwd: root }) : await scanFilesDetailed(mode.files, { ...options, ignoreRoot: root });
-    // During a merge, findings in files the merged branch brought in are not reported (see `getStagedMergeScope`).
+    // During a merge the blobs the merged branch brought in are not read: their findings are dropped below anyway.
+    const result
+        = mode.kind === "staged"
+            ? await scanGitStaged({ ...options, cwd: root, onlyPaths: mergeScope?.own })
+            : await scanFilesDetailed(mode.files, { ...options, ignoreRoot: root });
+    // Findings in files the merged branch brought in are not reported (see `getStagedMergeScope`).
     const inScope = (finding: { file: string }): boolean => mergeScope === null || isMergeOwnFile(mergeScope, finding.file, root);
 
     return {
