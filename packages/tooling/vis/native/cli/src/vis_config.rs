@@ -264,6 +264,10 @@ pub(crate) fn is_inert_for_cached_run(config: &Map<String, Value>) -> bool {
 /// replaced), each a plain string. A target that declares none is not in the map.
 pub(crate) type DeclaredOutputs = std::collections::BTreeMap<String, Vec<String>>;
 
+/// The `dependsOn` of the targets a config's `tasks` names, by target, as the parser reads them. A target that declares
+/// none is not in the map.
+pub(crate) type DeclaredDependsOn = std::collections::BTreeMap<String, Vec<task_runner_core::DependsOnEntry>>;
+
 /// The targets a terminal run's config makes persistent (`tasks.<target>.options = { persistent: true }`): their tasks are
 /// long-lived and every project that has the target runs it so.
 pub(crate) type Persistent = std::collections::BTreeSet<String>;
@@ -278,6 +282,9 @@ pub(crate) enum RunConfig {
     /// The same, with a `tasks` block whose entries say nothing but `outputs` (plain strings) and `description`: the
     /// outputs it declares, by target.
     Outputs(DeclaredOutputs),
+    /// The same, and some target of the `tasks` block declares a `dependsOn`: what the run answers of it is for the run to
+    /// decide.
+    Edges(DeclaredOutputs, DeclaredDependsOn),
     /// Anything else, with the reason the run goes to Node.
     Declined(&'static str),
 }
@@ -399,7 +406,12 @@ pub(crate) fn read_run_config(root: &Path, terminal: bool) -> (RunConfig, LiveSe
                 match (is_inert_for_cached_run(&keys), tasks) {
                     (true, None) => (RunConfig::Inert, live, Persistent::new()),
                     (true, Some(tasks)) => match crate::config_workspace::declared_outputs(&path, &tasks, terminal) {
-                        Some((declared, persistent)) => (RunConfig::Outputs(declared), live, persistent),
+                        Some((declared, persistent, depends_on)) if depends_on.is_empty() => {
+                            (RunConfig::Outputs(declared), live, persistent)
+                        }
+                        Some((declared, persistent, depends_on)) => {
+                            (RunConfig::Edges(declared, depends_on), live, persistent)
+                        }
                         None => declined(reason::RUN_CONFIG_NOT_INERT),
                     },
                     (false, _) => declined(reason::RUN_CONFIG_NOT_INERT),
@@ -1144,7 +1156,6 @@ mod tests {
             ("a command", "export default { tasks: { build: { command: 'x' } } };"),
             ("inputs", "export default { tasks: { build: { inputs: ['a'] } } };"),
             ("cache", "export default { tasks: { build: { cache: false } } };"),
-            ("dependsOn", "export default { tasks: { build: { dependsOn: ['^build'] } } };"),
             ("an unknown key", "export default { tasks: { build: { hashMode: 'trace' } } };"),
             ("a negative", "export default { tasks: { build: { outputs: ['a', '!a/b'] } } };"),
             ("an auto entry", "export default { tasks: { build: { outputs: [{ auto: true }] } } };"),
@@ -1168,6 +1179,52 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn a_dependson_in_a_tasks_entry_is_read_as_the_parser_reads_it_and_left_to_the_run() {
+        use task_runner_core::DependsOnEntry::{Dependencies, Projects, SameProject};
+
+        for (name, source, expected) in [
+            (
+                "caret",
+                "export default { tasks: { build: { dependsOn: ['^build'] } } };",
+                vec![("build", vec![Dependencies("build".to_owned())])],
+            ),
+            (
+                "an object with dependencies",
+                "export default { tasks: { build: { dependsOn: [{ target: 'build', dependencies: true }] } } };",
+                vec![("build", vec![Dependencies("build".to_owned())])],
+            ),
+            (
+                "several forms and targets",
+                "export default { tasks: { test: { dependsOn: ['build', '^build'] }, lint: { dependsOn: [{ target: 'gen', projects: ['a*'] }] } } };",
+                vec![
+                    ("lint", vec![Projects { target: "gen".to_owned(), selectors: vec!["a*".to_owned()] }]),
+                    ("test", vec![SameProject("build".to_owned()), Dependencies("build".to_owned())]),
+                ],
+            ),
+        ] {
+            let RunConfig::Edges(_, declared) = run_config(&format!("run-edges-{}", name.len()), &[("vis.config.ts", source)])
+            else {
+                panic!("{name}: not read")
+            };
+
+            assert_eq!(
+                declared.into_iter().collect::<Vec<_>>(),
+                expected.into_iter().map(|(target, entries)| (target.to_owned(), entries)).collect::<Vec<_>>(),
+                "{name}"
+            );
+        }
+
+        // An entry the parser refuses (a file pattern) is Node's, as is a persistent target that waits for others.
+        assert_eq!(
+            run_config(
+                "run-edges-refused",
+                &[("vis.config.ts", "export default { tasks: { build: { dependsOn: ['src/**'] } } };")]
+            ),
+            RunConfig::Declined(crate::process::reason::RUN_CONFIG_NOT_INERT)
+        );
     }
 
     #[test]

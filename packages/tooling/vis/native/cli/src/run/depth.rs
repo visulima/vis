@@ -9,13 +9,17 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use task_runner_core::{DependencyKind, ProjectDependency};
+
 use crate::collation::{collate, root_collation};
 use crate::graph::{project_graph_vetted_with_manifests, EdgeKind};
 
-/// The depth of every project of a workspace.
+/// The depth of every project of a workspace, and the edges the depths were taken from.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct ProjectDepths {
     depths: HashMap<String, usize>,
+    /// What each project depends on, in the order of the project graph, a peer dependency included.
+    edges: HashMap<String, Vec<ProjectDependency>>,
 }
 
 impl ProjectDepths {
@@ -34,7 +38,35 @@ impl ProjectDepths {
             })
         };
 
-        Self::from_dependencies(graph.order.iter().map(String::as_str), dependencies)
+        let mut depths = Self::from_dependencies(graph.order.iter().map(String::as_str), dependencies)?;
+
+        depths.edges = graph
+            .projects
+            .iter()
+            .map(|(name, project)| {
+                let edges = project
+                    .edges
+                    .iter()
+                    .map(|edge| ProjectDependency {
+                        project: edge.target.clone(),
+                        kind: match edge.kind {
+                            EdgeKind::Static => DependencyKind::Static,
+                            EdgeKind::DevDependency => DependencyKind::Dev,
+                            EdgeKind::PeerDependency => DependencyKind::Peer,
+                        },
+                    })
+                    .collect();
+
+                (name.clone(), edges)
+            })
+            .collect();
+
+        Some(depths)
+    }
+
+    /// What `project` depends on, in the order of the project graph.
+    pub(super) fn dependencies_of(&self, project: &str) -> Vec<ProjectDependency> {
+        self.edges.get(project).cloned().unwrap_or_default()
     }
 
     /// The depths of `projects`, where `dependencies` lists what each depends on. `None` for a cycle.
@@ -85,6 +117,7 @@ impl ProjectDepths {
                     Mark::Walking => None,
                 })
                 .collect(),
+            edges: HashMap::new(),
         })
     }
 
@@ -99,18 +132,21 @@ impl ProjectDepths {
     }
 }
 
-/// The order Node's scheduler starts the tasks with `ids` (project order) in, when no task depends on another
-/// (`#sortByPriority`): the tasks of the deepest project first (`depth` is the depth of each task's project), then by
-/// `id.localeCompare`. Every task has the same priority and no dependent, so those two keys decide. `None` where this
-/// module cannot tell that order: a locale with a collation of its own, or two ids that compare equal.
-pub(super) fn start_order(ids: &[&str], depth: &[usize]) -> Option<Vec<usize>> {
+/// The order Node's scheduler starts the tasks with `ids` (project order) in (`#sortByPriority`), whichever of them are
+/// ready together: the tasks the most others depend on first (`dependents` counts an edge listed twice twice), then the
+/// tasks of the deepest project (`depth` is the depth of each task's project), then by `id.localeCompare`. Every task has
+/// the same priority. `None` where this module cannot tell that order: a locale with a collation of its own, or two ids
+/// that compare equal.
+pub(super) fn start_order(ids: &[&str], depth: &[usize], dependents: &[usize]) -> Option<Vec<usize>> {
     if ids.len() > 1 && !root_collation() {
         return None;
     }
 
     let mut order: Vec<usize> = (0..ids.len()).collect();
 
-    order.sort_by(|&a, &b| depth[b].cmp(&depth[a]).then_with(|| collate(ids[a], ids[b])));
+    order.sort_by(|&a, &b| {
+        dependents[b].cmp(&dependents[a]).then_with(|| depth[b].cmp(&depth[a])).then_with(|| collate(ids[a], ids[b]))
+    });
 
     // Ids that compare equal are not ordered by anything here; they need not be next to each other in this order.
     let mut by_id: Vec<usize> = (0..ids.len()).collect();
@@ -160,5 +196,37 @@ mod tests {
         assert_eq!(depths(&[("a", &["b"]), ("b", &["a"])]), None);
         assert_eq!(depths(&[("a", &["a"])]), None);
         assert_eq!(depths(&[("a", &["b"]), ("b", &["c"]), ("c", &["a"]), ("d", &[])]), None);
+    }
+
+    #[test]
+    fn tasks_start_in_collation_order_and_ids_that_sort_alike_are_not_ordered() {
+        let flat = |ids: &[&str]| start_order(ids, &vec![0; ids.len()], &vec![0; ids.len()]);
+
+        assert_eq!(flat(&["z:build", "y:build", "a:build"]), Some(vec![2, 1, 0]));
+        assert_eq!(flat(&["b10:build", "b2:build", "B1:build"]), Some(vec![2, 0, 1]));
+        assert_eq!(flat(&["p1:build"]), Some(vec![0]));
+        assert_eq!(flat(&["a:build", "a:build"]), None);
+    }
+
+    #[test]
+    fn the_deepest_project_starts_first_and_the_id_breaks_a_tie_in_depth() {
+        let ids = ["a:build", "b:build", "c:build", "d:build", "e:build"];
+        let none = [0; 5];
+
+        // A chain: `e` depends on `d`, and so on down to `a`.
+        assert_eq!(start_order(&ids, &[0, 1, 2, 3, 4], &none), Some(vec![4, 3, 2, 1, 0]));
+        // A diamond (`d` over `b` and `c` over `a`) and a project beside it.
+        assert_eq!(start_order(&ids, &[0, 1, 1, 2, 0], &none), Some(vec![3, 1, 2, 0, 4]));
+        // Ids that compare equal are Node's wherever depth would put them.
+        assert_eq!(start_order(&["a:build", "b:build", "a:build"], &[1, 0, 2], &[0, 0, 0]), None);
+    }
+
+    #[test]
+    fn the_task_the_most_others_wait_for_starts_before_a_deeper_one() {
+        let ids = ["a:build", "b:build", "c:build", "d:build"];
+
+        // `a` and `c` are each waited for by two listed edges (one task listing an edge twice counts twice), `d` by none.
+        assert_eq!(start_order(&ids, &[0, 0, 0, 3], &[2, 0, 2, 0]), Some(vec![0, 2, 3, 1]));
+        assert_eq!(start_order(&ids, &[0, 0, 0, 3], &[1, 0, 2, 0]), Some(vec![2, 0, 3, 1]));
     }
 }

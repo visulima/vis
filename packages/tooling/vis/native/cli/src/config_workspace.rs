@@ -196,13 +196,18 @@ pub(crate) fn task_order(path: &Path) -> Option<Vec<String>> {
 /// lists them. So only an entry whose keys are `outputs` and `description` is read, and `outputs` only as a list of
 /// plain strings: a negative (`!x`), an `{ auto: true }` entry, an `@inherit` marker and an empty string are Node's. The
 /// block goes through [`TaskConfig::parse`] first, whose refusals are what Node rejects while it loads the workspace.
-/// An entry that sets a `command` would add a target to every project, and `inputs`, `cache` and `dependsOn` change the
-/// key or the run, so any of those is Node's.
+/// An entry that sets a `command` would add a target to every project, and `inputs` and `cache` change the key or the
+/// run, so any of those is Node's. A `dependsOn` is read as the parser reads it and handed on, by target, for the run to
+/// decide which forms it answers (the entry of a target the run does not reach changes nothing).
 pub(crate) fn declared_outputs(
     path: &Path,
     tasks: &Value,
     persistent_ok: bool,
-) -> Option<(crate::vis_config::DeclaredOutputs, std::collections::BTreeSet<String>)> {
+) -> Option<(
+    crate::vis_config::DeclaredOutputs,
+    std::collections::BTreeSet<String>,
+    crate::vis_config::DeclaredDependsOn,
+)> {
     let order = task_order(path)?;
     let mut persistent = std::collections::BTreeSet::new();
     let mut stripped = tasks.clone();
@@ -228,14 +233,20 @@ pub(crate) fn declared_outputs(
     let mut graph_keys = Map::new();
 
     graph_keys.insert("tasks".to_owned(), stripped.clone());
-    TaskConfig::parse(&Value::Object(graph_keys), &order).ok()?;
-
+    let parsed = TaskConfig::parse(&Value::Object(graph_keys), &order).ok()?;
     let mut declared = crate::vis_config::DeclaredOutputs::new();
+    let mut depends_on = crate::vis_config::DeclaredDependsOn::new();
+
+    for (target, defaults) in parsed.defaults {
+        if let Some(entries) = defaults.depends_on {
+            depends_on.insert(target, entries);
+        }
+    }
 
     for (target, entry) in stripped.as_object()? {
         let entry = entry.as_object()?;
 
-        if entry.keys().any(|key| key != "outputs" && key != "description") {
+        if entry.keys().any(|key| key != "outputs" && key != "description" && key != "dependsOn") {
             return None;
         }
 
@@ -254,7 +265,12 @@ pub(crate) fn declared_outputs(
         declared.insert(target.clone(), outputs?);
     }
 
-    Some((declared, persistent))
+    // A long-lived target that waits for others is the view's, once the view draws the order.
+    if persistent.iter().any(|target| depends_on.contains_key(target)) {
+        return None;
+    }
+
+    Some((declared, persistent, depends_on))
 }
 
 /// The config of the workspace root, read and vetted for `consumer`, or `None` when Node must answer.

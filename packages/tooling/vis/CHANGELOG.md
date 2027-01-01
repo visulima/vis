@@ -1,3 +1,29 @@
+## @visulima/vis [8.0.0-next.20](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.19...@visulima/vis@8.0.0-next.20) (2027-01-01)
+
+### Features
+
+* **vis:** answer a run over projects that depend on each other in the order Node starts them ([4b1e739](https://github.com/visulima/vis/commit/4b1e739a5c0d8663ab5a7d660c5b99b6a244d5cc))
+* **vis:** lay the help popup out as a scroll view in the tree, so its window behaves as Node's does after a resize ([4d86dd9](https://github.com/visulima/vis/commit/4d86dd98bcfd61bf85fcd5202ea0a0a75e06dfc2))
+
+### Bug Fixes
+
+* **vis:** build the quit dialog as the same dialog tree, remount both dialogs across the layout switch and keep the engine's cache ring ([d2e852d](https://github.com/visulima/vis/commit/d2e852d04f829c584d9c2648277781293741f9a8))
+* **vis:** keep a scrollbar's glyphs the layout they had, as the layout engine's cache does ([7db04c5](https://github.com/visulima/vis/commit/7db04c5d264c9d20c2f549e633f2201f67c4c3b3))
+* **vis:** keep the layout engine's cache for every node that did not change, and measure text as the renderer does ([c63f40e](https://github.com/visulima/vis/commit/c63f40e17d47458582b0e35b0303df0d6383c1c4))
+
+### Documentation
+
+* **vis:** record what slice 10 proved and what it left ([5d111e4](https://github.com/visulima/vis/commit/5d111e44485172d98f93f6fd932dd6871a457c0c))
+
+### Miscellaneous Chores
+
+* **vis:** remove the throwaway comment from the vitest config ([#477](https://github.com/visulima/vis/issues/477)) ([83986ba](https://github.com/visulima/vis/commit/83986bae91c7d6ee9336e356045f47e7aa4a6fb2))
+
+### Tests
+
+* **vis:** open the panel before the task prints, so the pty test does not depend on how soon the key is read ([3db3077](https://github.com/visulima/vis/commit/3db307744c505789848958ab77150629b5af67f4))
+* **vis:** order the keys of the project-edge shapes and pad the new expectations as the lint rules ask ([ce8446d](https://github.com/visulima/vis/commit/ce8446dc5b2319a045b6d33e86a833bc56a642f9))
+
 ## @visulima/vis [8.0.0-next.19](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.18...@visulima/vis@8.0.0-next.19) (2027-01-01)
 
 ### Bug Fixes

@@ -522,6 +522,8 @@ mod tests {
             arch: "arm64",
             platform: "darwin",
             node_version: "v22.0.0".to_owned(),
+            dependencies: Vec::new(),
+            batches: Vec::new(),
         }
     }
 

@@ -37,6 +37,7 @@
 //! `--parallel`). The set of lines is the same; the order of the interleaved lines may differ. A run of `miss.rs`
 //! prints each line when its task starts or ends.
 
+use std::collections::HashMap;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -48,7 +49,10 @@ use std::time::{Duration, Instant, SystemTime};
 use rayon::prelude::*;
 #[cfg(unix)]
 use task_runner_core::CacheEntry;
-use task_runner_core::{lookup_entry, lookup_entry_with_outputs, CacheLookup, RunProject, RunTask, TaskKey, TaskKeyer};
+use task_runner_core::{
+    lookup_entry, lookup_entry_with_outputs, CacheLookup, DependsOn, DependsOnEntry, RunProject, RunTask, TaskKey,
+    TaskKeyer,
+};
 #[cfg(unix)]
 use task_runner_core::{OUTPUTS_ARCHIVE_FILE, OUTPUTS_MANIFEST_FILE};
 
@@ -60,7 +64,7 @@ use crate::graph::project_graph_vetted_with_manifests;
 use crate::targets::{script_targets_below, Targets};
 use crate::text::is_ascii_graphic;
 use crate::toolchain::{self, Versions};
-use crate::vis_config::DeclaredOutputs;
+use crate::vis_config::{DeclaredDependsOn, DeclaredOutputs};
 use depth::ProjectDepths;
 
 #[cfg(unix)]
@@ -80,6 +84,7 @@ mod post_command;
 mod preflight;
 mod render;
 mod restore;
+mod schedule;
 #[cfg(unix)]
 mod script_shell;
 mod summary_json;
@@ -209,6 +214,9 @@ enum Status {
     Failure,
     /// A signal stopped the run before it started.
     Skipped,
+    /// A task it depends on failed, so it never started: the run prints its end line and records it, and the footer does
+    /// not list it.
+    Blocked,
 }
 
 /// One task of the run as it ended: a hit with the times its lookup took, or a task that ran.
@@ -248,6 +256,12 @@ struct Answer {
     arch: &'static str,
     platform: &'static str,
     node_version: String,
+    /// The ids each task depends on, by graph index, in the order the graph lists them (an edge listed twice is listed
+    /// twice); empty where no task depends on another.
+    dependencies: Vec<Vec<String>>,
+    /// For a run of hits: how many tasks start at first, and after each end, in the order [`Answer::tasks`] lists them.
+    /// Empty for three at first and one after each end, the order of tasks that depend on nothing.
+    batches: Vec<usize>,
 }
 
 /// Whether the order Node prints this run in is the order this module prints it in. Node starts tasks that do not
@@ -302,52 +316,93 @@ fn size_thread_pool(on_terminal: bool) {
     let _ = builder.build_global();
 }
 
-/// The key of every task, in project order, computed side by side. `None` for a key that cannot be reproduced.
-fn keys_of(keyer: &TaskKeyer) -> Option<Vec<String>> {
-    (0..keyer.tasks().len()).into_par_iter().map(|index| keyer.key(index).ok().map(|key| key.hash)).collect()
+/// The key of every task, in project order. A task is keyed once the tasks it depends on are, so the tasks of a layer of
+/// the graph are keyed side by side. `None` for a key that cannot be reproduced.
+fn keys_in_order(keyer: &TaskKeyer) -> Option<Vec<TaskKey>> {
+    let mut hashes: HashMap<String, String> = HashMap::new();
+    let mut keys: Vec<Option<TaskKey>> = vec![None; keyer.tasks().len()];
+
+    for layer in keyer.layers() {
+        let keyed: Vec<(usize, TaskKey)> = layer
+            .into_par_iter()
+            .map(|index| keyer.key_with(index, &hashes).ok().map(|key| (index, key)))
+            .collect::<Option<_>>()?;
+
+        for (index, key) in keyed {
+            hashes.insert(key.id.clone(), key.hash.clone());
+            keys[index] = Some(key);
+        }
+    }
+
+    keys.into_iter().collect()
 }
 
-/// Keys each task and looks its key up, in project order in the result. Tasks depend on nothing in this shape, so a
-/// task's key reads only its own project's files and the global inputs, and the tasks are independent: they are
-/// worked on side by side and the first one that is not a clean hit stops the rest, which is `None`. Nothing
-/// is printed or written before every task has hit.
+/// The hash of every task, in project order (see [`keys_in_order`]).
+fn keys_of(keyer: &TaskKeyer) -> Option<Vec<String>> {
+    Some(keys_in_order(keyer)?.into_iter().map(|key| key.hash).collect())
+}
+
+/// Keys each task and looks its key up, in project order in the result. A task's key reads its own project's files, the
+/// global inputs and the keys of the tasks it depends on, which are the declared keys: nothing has run, so no file has
+/// changed since the keys were made. The tasks of a layer of the graph are worked on side by side and the first one that
+/// is not a clean hit stops the rest, which is `None`. Nothing is printed or written before every task has hit.
 fn look_up_all(keyer: &TaskKeyer, cache: &Path) -> Option<Vec<Finished>> {
-    (0..keyer.tasks().len())
-        .into_par_iter()
-        .map(|graph_index| {
-            let key = keyer.key(graph_index).ok()?;
-            let lookup_started = SystemTime::now();
-            let lookup_clock = Instant::now();
-            // An entry that holds outputs is a hit for a task that declares some; for any other it is not Node's
-            // plain replay, and the run is Node's.
-            let found = if keyer.tasks()[graph_index].outputs.is_empty() {
-                lookup_entry(cache, &key.hash)
-            } else {
-                lookup_entry_with_outputs(cache, &key.hash)
-            };
-            let CacheLookup::Hit(entry) = found.ok()? else { return None };
+    let mut hashes: HashMap<String, String> = HashMap::new();
+    let mut found: Vec<Option<Finished>> = (0..keyer.tasks().len()).map(|_| None).collect();
 
-            // A stored failure is a hit with exit 0 in Node; that is not reproduced.
-            if entry.code != 0 {
-                return None;
-            }
+    for layer in keyer.layers() {
+        let hits: Vec<Finished> = layer
+            .into_par_iter()
+            .map(|graph_index| {
+                let key = keyer.key_with(graph_index, &hashes).ok()?;
+                let lookup_started = SystemTime::now();
+                let lookup_clock = Instant::now();
+                // An entry that holds outputs is a hit for a task that declares some; for any other it is not Node's
+                // plain replay, and the run is Node's.
+                let found = if keyer.tasks()[graph_index].outputs.is_empty() {
+                    lookup_entry(cache, &key.hash)
+                } else {
+                    lookup_entry_with_outputs(cache, &key.hash)
+                };
+                let CacheLookup::Hit(entry) = found.ok()? else { return None };
 
-            Some(Finished {
-                key,
-                graph_index,
-                status: Status::Hit,
-                code: entry.code,
-                terminal_output: entry.terminal_output,
-                self_modified: Vec::new(),
-                restore_skipped: None,
-                restore_refused: None,
-                cacheable: true,
-                started: lookup_started,
-                ended: SystemTime::now(),
-                milliseconds: lookup_clock.elapsed().as_millis() as u64,
+                // A stored failure is a hit with exit 0 in Node; that is not reproduced.
+                if entry.code != 0 {
+                    return None;
+                }
+
+                Some(Finished {
+                    key,
+                    graph_index,
+                    status: Status::Hit,
+                    code: entry.code,
+                    terminal_output: entry.terminal_output,
+                    self_modified: Vec::new(),
+                    restore_skipped: None,
+                    restore_refused: None,
+                    cacheable: true,
+                    started: lookup_started,
+                    ended: SystemTime::now(),
+                    milliseconds: lookup_clock.elapsed().as_millis() as u64,
+                })
             })
-        })
-        .collect()
+            .collect::<Option<_>>()?;
+
+        for hit in hits {
+            hashes.insert(hit.key.id.clone(), hit.key.hash.clone());
+
+            let index = hit.graph_index;
+
+            found[index] = Some(hit);
+        }
+    }
+
+    found.into_iter().collect()
+}
+
+/// The ids each task depends on, by task: what the summary lists.
+fn graph_ids(tasks: &[RunTask]) -> Vec<Vec<String>> {
+    tasks.iter().map(|task| task.dependencies.clone()).collect()
 }
 
 /// Gives the tasks, in project order, the lookup times in the order the lookups began: the lookups ran side by side,
@@ -373,8 +428,14 @@ fn expand_output(output: &str, directory: &str, name: &str) -> Option<String> {
 }
 
 /// One run project for each project of the workspace, `None` when one of them is not a plain script project. A project
-/// that has the target carries the outputs `declared` for it, expanded.
-fn projects(root: &Path, target: &str, declared: Option<&DeclaredOutputs>) -> Option<Vec<RunProject>> {
+/// that has the target carries the outputs `declared` for it, expanded, and, when the target depends on the same target
+/// of the projects a project depends on, the `edges` of the project graph.
+fn projects(
+    root: &Path,
+    target: &str,
+    declared: Option<&DeclaredOutputs>,
+    edges: Option<&ProjectDepths>,
+) -> Option<Vec<RunProject>> {
     // A run of `MAX_TASKS` tasks is Node's, so a workspace with that many projects is too, before its manifests are read.
     let Targets::Native(workspace) = script_targets_below(root, MAX_TASKS) else { return None };
     let mut projects = Vec::new();
@@ -394,6 +455,7 @@ fn projects(root: &Path, target: &str, declared: Option<&DeclaredOutputs>) -> Op
         };
 
         projects.push(RunProject {
+            dependencies: edges.map(|edges| edges.dependencies_of(&project.name)).unwrap_or_default(),
             name: project.name,
             root: project.directory,
             script,
@@ -403,6 +465,17 @@ fn projects(root: &Path, target: &str, declared: Option<&DeclaredOutputs>) -> Op
     }
 
     Some(projects)
+}
+
+/// What the config says the run target depends on, in the shapes this module answers: nothing, or the same target of
+/// every project the project depends on (`"^build"` for `build`, or `{ target: "build", dependencies: true }`). `None`
+/// for anything else, which is Node's.
+fn run_depends_on(declared: &DeclaredDependsOn, target: &str) -> Option<DependsOn> {
+    match declared.get(target).map(Vec::as_slice) {
+        None | Some([]) => Some(DependsOn::Nothing),
+        Some([DependsOnEntry::Dependencies(name)]) if name == target => Some(DependsOn::DependenciesSameTarget),
+        Some(_) => None,
+    }
 }
 
 /// Where the Node version of the summary comes from.
@@ -445,6 +518,7 @@ fn probe_and_recheck(
     gates: &Gates,
     target: &str,
     projects: &[RunProject],
+    depends_on: DependsOn,
     hits: Option<&[Finished]>,
 ) -> Option<Probed> {
     let clock = Instant::now();
@@ -469,7 +543,7 @@ fn probe_and_recheck(
     // answer moved them is Node's. Any executable asked after the hits can do that, the Node of a start without the
     // launcher included (a wrapper or a version manager's shim), so this does not depend on a pin.
     if !gates.pins.is_empty() || node.probe().is_some() {
-        let again = TaskKeyer::new(gates.root.to_str()?, target, projects).ok()?;
+        let again = TaskKeyer::with_depends_on(gates.root.to_str()?, target, projects, depends_on).ok()?;
         let keys = keys_of(&again)?;
 
         // A run that keys nothing (long-lived tasks are never looked up) has only the lockfile to check.
@@ -555,8 +629,26 @@ fn attempt(args: &[String]) -> Option<Decision> {
 
     size_thread_pool(gates.terminal.is_some());
 
-    let projects = projects(&gates.root, &target, gates.declared.as_ref())?;
-    let keyer = TaskKeyer::new(gates.root.to_str()?, &target, &projects).ok()?;
+    // The config's `dependsOn` for the target, in the shapes this module answers; a target whose tasks wait for others is a
+    // run for the static renderer alone, until the view draws them.
+    let Some(depends_on) = run_depends_on(&gates.depends_on, &target) else {
+        return decline(reason::RUN_CONFIG_NOT_INERT);
+    };
+
+    if depends_on != DependsOn::Nothing && gates.terminal.is_some() {
+        return decline(reason::RUN_TERMINAL_DEPENDENCIES);
+    }
+
+    // Node starts the tasks of a deeper project first (`depth.rs`); `None` is a project graph that is not read. A target
+    // whose tasks wait for others needs the project graph for its edges as well, so it is read first.
+    let early = (depends_on != DependsOn::Nothing).then(|| ProjectDepths::read(&gates.root));
+
+    if early.as_ref().is_some_and(Option::is_none) {
+        return decline(reason::RUN_MISS_DEPENDENCIES);
+    }
+
+    let projects = projects(&gates.root, &target, gates.declared.as_ref(), early.as_ref().and_then(Option::as_ref))?;
+    let keyer = TaskKeyer::with_depends_on(gates.root.to_str()?, &target, &projects, depends_on).ok()?;
     let ids: Vec<&str> = keyer.tasks().iter().map(|task| task.id.as_str()).collect();
 
     // What the answer could not print is known before a file is read.
@@ -564,8 +656,12 @@ fn attempt(args: &[String]) -> Option<Decision> {
         return None;
     }
 
-    // Node starts the tasks of a deeper project first (`depth.rs`); `None` is a project graph that is not read.
-    let depths = if ids.len() > 1 { ProjectDepths::read(&gates.root) } else { Some(ProjectDepths::default()) };
+    let depths = match early {
+        Some(depths) => depths,
+        None if ids.len() > 1 => ProjectDepths::read(&gates.root),
+        None => Some(ProjectDepths::default()),
+    };
+    let Some(graph) = schedule::Graph::new(keyer.tasks()) else { return decline(reason::RUN_MISS_DEPENDENCIES) };
 
     // On Windows Node starts the tasks of a project that depends on others first, which this module does not read, so
     // a workspace whose projects depend on each other is Node's; it starts the others by id, so their ids must also
@@ -605,6 +701,8 @@ fn attempt(args: &[String]) -> Option<Decision> {
     // Node starts the tasks of a deeper project first, then by id, and prints the run in that order. The view draws the
     // order of tasks that depend on nothing only, in project order. Nothing has been printed or written yet; on Windows
     // the workspaces whose projects depend on each other were handed over above.
+    let mut batches = Vec::new();
+
     if hits.len() > 1 {
         let Some(depths) = depths.as_ref().filter(|depths| gates.terminal.is_none() || depths.is_flat()) else {
             return decline(reason::RUN_HIT_DEPENDENCIES);
@@ -613,8 +711,8 @@ fn attempt(args: &[String]) -> Option<Decision> {
         if gates.terminal.is_none() {
             let depth: Vec<usize> = keyer.tasks().iter().map(|task| depths.of(&task.project)).collect();
 
-            match depth::start_order(&ids, &depth) {
-                Some(order) => {
+            match depth::start_order(&ids, &depth, &graph.dependent_counts()) {
+                Some(order) if graph.is_flat() => {
                     let mut rank = vec![0; order.len()];
 
                     for (position, index) in order.into_iter().enumerate() {
@@ -623,10 +721,21 @@ fn attempt(args: &[String]) -> Option<Decision> {
 
                     hits.sort_by_key(|hit| rank[hit.graph_index]);
                 }
+                Some(order) => {
+                    let (sequence, listed) = graph.hit_schedule(&order, invocation.slots.unwrap_or(3));
+                    let mut position = vec![0; sequence.len()];
+
+                    for (at, index) in sequence.into_iter().enumerate() {
+                        position[index] = at;
+                    }
+
+                    hits.sort_by_key(|hit| position[hit.graph_index]);
+                    batches = listed;
+                }
                 // Where the collation is not the root one, or two ids compare equal, a run of hits has always been listed in
                 // project order (which is Node's order for tasks that depend on nothing, compared as a set); deeper
-                // projects first is an order this module cannot tell there.
-                None if !depths.is_flat() => return decline(reason::RUN_HIT_DEPENDENCIES),
+                // projects first, or after the tasks they wait for, is an order this module cannot tell there.
+                None if !depths.is_flat() || !graph.is_flat() => return decline(reason::RUN_HIT_DEPENDENCIES),
                 None => {}
             }
         }
@@ -638,7 +747,7 @@ fn attempt(args: &[String]) -> Option<Decision> {
         return None;
     }
 
-    let probed = probe_and_recheck(&gates, &target, &projects, Some(&hits))?;
+    let probed = probe_and_recheck(&gates, &target, &projects, depends_on, Some(&hits))?;
 
     // The run ends where the questions began, which is after every task on this one timeline; a wall clock that was
     // set back in between must not put the end before a task's own end.
@@ -653,6 +762,8 @@ fn attempt(args: &[String]) -> Option<Decision> {
         arch: gates.arch,
         platform: gates.platform,
         node_version: probed.node_version,
+        dependencies: graph_ids(keyer.tasks()),
+        batches,
     };
 
     // The view prints the times it measured whatever they are; the static renderer's lines fit only below a second.
@@ -712,10 +823,11 @@ fn attempt(args: &[String]) -> Option<Decision> {
 fn classify_all(keyer: &TaskKeyer, cache: &Path, no_cache: bool) -> Option<Vec<(TaskKey, Option<CacheEntry>)>> {
     // `decline` records its reason for this thread only, so the entries that hold outputs are counted here and the
     // reason is named once the lookups are done.
-    let classified: Option<Vec<(TaskKey, Option<CacheEntry>, bool)>> = (0..keyer.tasks().len())
+    let keys = keys_in_order(keyer)?;
+    let classified: Option<Vec<(TaskKey, Option<CacheEntry>, bool)>> = keys
         .into_par_iter()
-        .map(|index| {
-            let key = keyer.key(index).ok()?;
+        .enumerate()
+        .map(|(index, key)| {
             let declares_outputs = !keyer.tasks()[index].outputs.is_empty();
             let found = if declares_outputs {
                 lookup_entry_with_outputs(cache, &key.hash)
@@ -1350,6 +1462,8 @@ mod tests {
             arch: "arm64",
             platform: "darwin",
             node_version: "v22.0.0".to_owned(),
+            dependencies: Vec::new(),
+            batches: Vec::new(),
         };
         let value: serde_json::Value = serde_json::from_str(&answer.summary().expect("a run id")).expect("JSON");
 
@@ -1423,6 +1537,8 @@ mod tests {
             arch: "arm64",
             platform: "darwin",
             node_version: "v22.0.0".to_owned(),
+            dependencies: Vec::new(),
+            batches: Vec::new(),
         };
         let text = answer.summary().expect("a run id");
         let value: serde_json::Value = serde_json::from_str(&text).expect("JSON");
@@ -1461,6 +1577,8 @@ mod tests {
             arch: "arm64",
             platform: "darwin",
             node_version: "v22.0.0".to_owned(),
+            dependencies: Vec::new(),
+            batches: Vec::new(),
         }
     }
 
@@ -1561,6 +1679,8 @@ mod tests {
             arch: "arm64",
             platform: "darwin",
             node_version: "v22.0.0".to_owned(),
+            dependencies: Vec::new(),
+            batches: Vec::new(),
         }
     }
 

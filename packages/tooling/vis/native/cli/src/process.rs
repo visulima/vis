@@ -104,16 +104,21 @@ pub(crate) mod reason {
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_REGISTERED_SERVICES: &str = "a service registered for the workspace";
     /// A run of several tasks that does not only hit (or takes `--no-cache` or `--parallel`) in a workspace whose
-    /// projects depend on each other: Node starts the projects others depend on first and skips the dependents of a
-    /// failed task, which the binary does not reproduce. A parity gap.
+    /// projects depend on each other in a way the binary does not read: a cycle in the project graph (Node's start order
+    /// there depends on where its walk enters the cycle), a graph it cannot read, or a terminal run over projects that
+    /// depend on each other. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_MISS_DEPENDENCIES: &str =
         "a run of several tasks that misses the cache or takes a flag, in a workspace whose projects depend on each other";
-    /// A run of several tasks that all hit the cache, in a workspace whose projects depend on each other: Node starts
-    /// the projects that depend on others first and prints their lines in that order, which the binary's fixed order for
-    /// a run of hits (project order) does not follow. A parity gap.
+    /// A run of several tasks that all hit the cache, in a workspace whose project graph the binary does not read (a
+    /// cycle, or a graph it cannot read): Node starts the projects that depend on others first and the binary cannot tell
+    /// its order there. A parity gap.
     pub(crate) const RUN_HIT_DEPENDENCIES: &str =
         "a run of several cached tasks in a workspace whose projects depend on each other";
+    /// A run on a terminal of tasks that depend on each other (a `dependsOn` in the config): the view does not draw the
+    /// order Node starts them in. A parity gap.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) const RUN_TERMINAL_DEPENDENCIES: &str = "a terminal run of tasks that depend on each other";
     /// Task ids whose start order the binary cannot decide: a locale with a collation of its own, or two ids that
     /// compare equal. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
@@ -405,6 +410,7 @@ mod kind_tests {
             RUN_REGISTERED_SERVICES => Kind::Parity,
             RUN_MISS_DEPENDENCIES => Kind::Parity,
             RUN_HIT_DEPENDENCIES => Kind::Parity,
+            RUN_TERMINAL_DEPENDENCIES => Kind::Parity,
             RUN_OUTPUTS_HIT_BESIDE_MISS => Kind::Parity,
             RUN_OUTPUTS_FORM => Kind::Parity,
             RUN_OUTPUTS_GLOB_NODE => Kind::Parity,

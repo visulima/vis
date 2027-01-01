@@ -40,6 +40,7 @@
 //!   within the last half second: a signal sent to the process group reaches this process directly and again through
 //!   the launcher, which passes on what it receives, and the copy must not end a run that the signal itself did not.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -65,6 +66,7 @@ use super::child_env::child_environment;
 use super::depth::{start_order, ProjectDepths};
 use super::output::{error_tail, json_string, lossy, OutputBuffer};
 use super::preflight::{decline, make_service_registry, nothing_to_sweep, Gates};
+use super::schedule::Graph;
 use super::summary_json::iso;
 use super::wrap::fits_one_column;
 use super::{probe_and_recheck, Answer, Finished, Status};
@@ -108,8 +110,12 @@ pub(super) struct Plan {
     pub(super) cache: PathBuf,
     /// The tasks in project order, as [`Answer::tasks`] holds them before the run.
     pub(super) tasks: Vec<Planned>,
-    /// The order Node starts them in: by `id.localeCompare`, the projects depending on nothing.
+    /// The order Node's scheduler prefers the tasks in (`#sortByPriority`): the tasks the most others wait for, then the
+    /// deepest project, then `id.localeCompare`. A task starts when its dependencies ended and it is the first of the
+    /// waiting ones in this order.
     pub(super) start_order: Vec<usize>,
+    /// What each task waits for and what waits for it.
+    pub(super) graph: Graph,
     /// Tasks in flight at once (`--parallel`, default 3).
     pub(super) slots: usize,
     /// What keys a task again when it starts after the first batch.
@@ -131,7 +137,9 @@ impl Plan {
         let keyer = self
             .root
             .to_str()
-            .and_then(|root| TaskKeyer::new(root, &self.answer.target, &self.projects).ok())
+            .and_then(|root| {
+                TaskKeyer::with_depends_on(root, &self.answer.target, &self.projects, self.keyer.depends_on()).ok()
+            })
             .filter(|again| again.tasks().len() == self.tasks.len())
             .unwrap_or_else(|| self.keyer.clone());
         let now = SystemTime::now();
@@ -170,11 +178,14 @@ impl Plan {
                 arch: self.answer.arch,
                 platform: self.answer.platform,
                 node_version: self.answer.node_version.clone(),
+                dependencies: self.answer.dependencies.clone(),
+                batches: Vec::new(),
             },
             root: self.root.clone(),
             cache: self.cache.clone(),
             tasks: self.tasks.iter().map(Planned::again).collect(),
             start_order: self.start_order.clone(),
+            graph: self.graph.clone(),
             slots: self.slots,
             keyer,
             no_cache: self.no_cache,
@@ -194,7 +205,7 @@ pub(super) fn rerun_plan(
     prepared: Prepared,
     answer: &Answer,
 ) -> Plan {
-    let Prepared { tasks, start_order, slots } = prepared;
+    let Prepared { tasks, start_order, graph, slots } = prepared;
     let now = SystemTime::now();
 
     Plan {
@@ -225,11 +236,14 @@ pub(super) fn rerun_plan(
             arch: answer.arch,
             platform: answer.platform,
             node_version: answer.node_version.clone(),
+            dependencies: answer.dependencies.clone(),
+            batches: Vec::new(),
         },
         root: gates.root.clone(),
         cache: gates.cache.clone(),
         tasks,
         start_order,
+        graph,
         slots,
         keyer: keyer.clone(),
         no_cache: false,
@@ -244,6 +258,7 @@ pub(super) struct Prepared {
     /// The tasks in project order, their entries not looked up yet.
     tasks: Vec<Planned>,
     start_order: Vec<usize>,
+    graph: Graph,
     slots: usize,
 }
 
@@ -312,7 +327,8 @@ pub(super) fn prepare(
 
     let ids: Vec<&str> = keyer.tasks().iter().map(|task| task.id.as_str()).collect();
     let depth: Vec<usize> = keyer.tasks().iter().map(|task| depths.of(&task.project)).collect();
-    let Some(start_order) = start_order(&ids, &depth) else {
+    let Some(graph) = Graph::new(keyer.tasks()) else { return decline(reason::RUN_MISS_DEPENDENCIES) };
+    let Some(start_order) = start_order(&ids, &depth, &graph.dependent_counts()) else {
         return decline(reason::RUN_MISS_ORDER);
     };
 
@@ -324,7 +340,7 @@ pub(super) fn prepare(
     // So is the notice of a restore that cannot use its locks, which names the lock directory in the cache. Only a task
     // that starts after the first batch is looked up again and restored here (a hit with outputs in the first batch is
     // Node's), so a run that starts every task at once, or looks nothing up, cannot print it.
-    let later_batch = !no_cache && ids.len() > slots.unwrap_or(DEFAULT_SLOTS);
+    let later_batch = !no_cache && (ids.len() > slots.unwrap_or(DEFAULT_SLOTS) || !graph.is_flat());
 
     if later_batch
         && keyer.tasks().iter().any(|task| !task.outputs.is_empty())
@@ -366,7 +382,7 @@ pub(super) fn prepare(
         return decline(reason::RUN_MISS_NOT_WRITABLE);
     }
 
-    Some(Prepared { tasks, start_order, slots })
+    Some(Prepared { tasks, start_order, graph, slots })
 }
 
 /// Whether this file system folds case (macOS, whose default volumes do): `.VIS` is `.vis` there.
@@ -505,7 +521,7 @@ pub(super) fn settle_outputs(root: &Path, cache: &Path, tasks: &[RunTask]) -> Op
 /// where it is one of the shapes this path does not answer.
 pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
     let gates = context.gates;
-    let Prepared { mut tasks, start_order, slots } = context.prepared;
+    let Prepared { mut tasks, start_order, graph, slots } = context.prepared;
 
     // The notice of a task that changes its own inputs names them, wrapped where the renderer wraps it.
     if !context.tasks.iter().all(|(key, _)| key.details.nodes.iter().all(|node| fits_one_column(&node[0]))) {
@@ -540,7 +556,8 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
         .collect();
 
     // The pinned tools, and Node's version for the summary; asking them can change the keys, which are checked again.
-    let probed = probe_and_recheck(gates, context.target, context.projects, Some(&finished))?;
+    let probed =
+        probe_and_recheck(gates, context.target, context.projects, context.keyer.depends_on(), Some(&finished))?;
 
     // The files a glob lists depend on the Node that lists them; the binary follows only the versions it was compared
     // with (`glob_behaviour_proven`), and a run that stores a glob's files on any other is Node's.
@@ -575,11 +592,14 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
             arch: gates.arch,
             platform: gates.platform,
             node_version: probed.node_version,
+            dependencies: super::graph_ids(context.keyer.tasks()),
+            batches: Vec::new(),
         },
         root: gates.root.clone(),
         cache: gates.cache.clone(),
         tasks,
         start_order,
+        graph,
         slots,
         keyer: context.keyer.clone(),
         no_cache: context.no_cache,
@@ -593,10 +613,10 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
 /// result: Node's runner has an empty graph for them (its summary says so) and the persistent runner starts them all.
 pub(super) fn persistent_plan(context: Context<'_>) -> Option<Plan> {
     let gates = context.gates;
-    let Prepared { tasks, start_order, slots } = context.prepared;
+    let Prepared { tasks, start_order, graph, slots } = context.prepared;
     let now = SystemTime::now();
     // The pinned tools, and Node's version for the summary. No key is made, so none can move.
-    let probed = probe_and_recheck(gates, context.target, context.projects, None)?;
+    let probed = probe_and_recheck(gates, context.target, context.projects, context.keyer.depends_on(), None)?;
 
     // Node makes the service registry and the cache directory on every run.
     if !make_service_registry(gates.services.as_deref()) {
@@ -624,11 +644,14 @@ pub(super) fn persistent_plan(context: Context<'_>) -> Option<Plan> {
             arch: gates.arch,
             platform: gates.platform,
             node_version: probed.node_version,
+            dependencies: super::graph_ids(context.keyer.tasks()),
+            batches: Vec::new(),
         },
         root: gates.root.clone(),
         cache: gates.cache.clone(),
         tasks,
         start_order,
+        graph,
         slots,
         keyer: context.keyer.clone(),
         no_cache: false,
@@ -654,11 +677,14 @@ impl Plan {
                 arch: self.answer.arch,
                 platform: self.answer.platform,
                 node_version: self.answer.node_version.clone(),
+                dependencies: self.answer.dependencies.clone(),
+                batches: Vec::new(),
             },
             root: self.root.clone(),
             cache: self.cache.clone(),
             tasks: self.tasks.iter().map(Planned::again).collect(),
             start_order: self.start_order.clone(),
+            graph: self.graph.clone(),
             slots: self.slots,
             keyer: self.keyer.clone(),
             no_cache: false,
@@ -1028,8 +1054,13 @@ struct Progress {
     /// Whether a task's entry may be written: not when its key, computed again as it started, cannot be reproduced
     /// or names an entry Node would replay in a way this module does not.
     storable: Vec<bool>,
+    /// Whether a task has a key of this run that its dependents can fold: not when its key could not be made as it started,
+    /// or one of the keys it folds could not.
+    keyed: Vec<bool>,
     /// The tasks that ended, in the order they did.
     ended: Vec<usize>,
+    /// Whether a task has ended (its end line is printed), or will never start because a task it depends on failed.
+    done: Vec<bool>,
     /// The output of each failed task, in the order they ended.
     failures: Vec<(usize, Vec<u16>)>,
     /// The entries written, whose replaced copies are still being removed.
@@ -1044,8 +1075,28 @@ struct Progress {
 /// one, one with outputs for a task that declares none), can no longer send the run to Node: the task runs and its
 /// entry is not written.
 fn look_up_again(plan: &mut Plan, index: usize, progress: &mut Progress) -> Option<CacheEntry> {
-    let Ok(key) = plan.keyer.key(index) else {
+    // The key of a task that waits for others folds the keys they had in this run: declared before they ran, and unchanged
+    // whether they hit, ran, or changed their own inputs.
+    let hashes: HashMap<String, String> = plan
+        .graph
+        .dependencies(index)
+        .iter()
+        .map(|&dependency| {
+            let key = &plan.answer.tasks[dependency].key;
+
+            (key.id.clone(), key.hash.clone())
+        })
+        .collect();
+    let key = plan
+        .graph
+        .dependencies(index)
+        .iter()
+        .all(|&dependency| progress.keyed[dependency])
+        .then(|| plan.keyer.key_with(index, &hashes).ok())
+        .flatten();
+    let Some(key) = key else {
         progress.storable[index] = false;
+        progress.keyed[index] = false;
 
         return None;
     };
@@ -1166,6 +1217,7 @@ fn finish_hit(plan: &mut Plan, index: usize, entry: CacheEntry, progress: &mut P
     task.milliseconds = clock.elapsed().as_millis() as u64;
 
     print(stdout, &plan.answer.finished(&plan.answer.tasks[index]));
+    progress.done[index] = true;
     progress.ended.push(index);
 }
 
@@ -1327,7 +1379,40 @@ fn finish_run(
         progress.failures.push((index, ran.output));
     }
 
+    progress.done[index] = true;
     progress.ended.push(index);
+}
+
+/// What `#propagateFailure` does when the task `failed` ends in failure: the tasks that wait for it, directly or through
+/// others, are never started. Each gets its end line, printed before the failed task's own, and a result that says so;
+/// a task that has a result or is running keeps it. Breadth first from the failed task, as Node walks its forward lookup.
+fn block_dependents(
+    plan: &mut Plan,
+    failed: usize,
+    pending: &mut std::collections::VecDeque<usize>,
+    progress: &mut Progress,
+    stdout: &mut impl Write,
+) {
+    for index in plan.graph.blocked_by(failed) {
+        if !pending.contains(&index) {
+            continue;
+        }
+
+        pending.retain(|&waiting| waiting != index);
+
+        let now = SystemTime::now();
+        let task = &mut plan.answer.tasks[index];
+
+        task.status = Status::Blocked;
+        task.code = 0;
+        task.started = now;
+        task.ended = now;
+        task.milliseconds = 0;
+
+        print(stdout, &plan.answer.finished(&plan.answer.tasks[index]));
+        progress.done[index] = true;
+        progress.ended.push(index);
+    }
 }
 
 /// Runs the tasks of `plan` and ends the process the way the Node run ends, printing each part where Node prints it.
@@ -1354,10 +1439,14 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
     let mut stderr = std::io::stderr().lock();
     let count = plan.tasks.len();
     let mut pending: std::collections::VecDeque<usize> = plan.start_order.iter().copied().collect();
+    // The hits of the tasks that started, in the order they started, waiting to end.
+    let mut resolved: std::collections::VecDeque<(usize, CacheEntry)> = std::collections::VecDeque::new();
     let mut progress = Progress {
         started: vec![(SystemTime::now(), Instant::now()); count],
         storable: vec![true; count],
+        keyed: vec![true; count],
         ended: Vec::with_capacity(count),
+        done: vec![false; count],
         failures: Vec::new(),
         written: Vec::new(),
         parked: (0..count).map(|_| None).collect(),
@@ -1369,11 +1458,23 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
     raise_open_files_limit();
 
     loop {
-        // Node's loop starts no batch once a signal has come (`#aborted`).
-        let free = plan.slots.saturating_sub(running).min(pending.len());
+        // Node's loop starts no batch once a signal has come (`#aborted`). The batch is the first tasks in the scheduler's
+        // order that are ready: every task they wait for has ended.
+        let free = plan.slots.saturating_sub(running);
+        let batch: Vec<usize> = if free > 0 && signal_counts() == (0, 0) {
+            pending
+                .iter()
+                .copied()
+                .filter(|&index| plan.graph.dependencies(index).iter().all(|&dependency| progress.done[dependency]))
+                .take(free)
+                .collect()
+        } else {
+            Vec::new()
+        };
 
-        if free > 0 && signal_counts() == (0, 0) {
-            let batch: Vec<usize> = pending.drain(..free).collect();
+        if !batch.is_empty() {
+            pending.retain(|index| !batch.contains(index));
+
             let lines: String =
                 batch.iter().map(|&index| plan.answer.look.start_line(&plan.answer.tasks[index].key.id)).collect();
             let mut hits = Vec::new();
@@ -1405,17 +1506,22 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
 
             first_batch = false;
 
-            for (index, entry) in hits {
-                match late_restore(&plan, index) {
-                    None => {
-                        running -= 1;
-                        plan.answer.tasks[index].restore_refused = late_refusal(&plan, index);
-                        finish_hit(&mut plan, index, entry, &mut progress, &mut stdout);
-                    }
-                    // The restore waits for a lock another restore holds, as Node's does, and runs beside the tasks that
-                    // run, so that the waits of several hits do not add up. Its event ends the hit, or starts the task.
-                    Some((root, directory)) => restore_in_thread(index, entry, root, directory, &events_sender),
+            resolved.extend(hits);
+
+            continue;
+        }
+
+        // A hit ends on its own, one at a time, and the slot it frees is filled before the next end line, as in Node's loop.
+        if let Some((index, entry)) = resolved.pop_front() {
+            match late_restore(&plan, index) {
+                None => {
+                    running -= 1;
+                    plan.answer.tasks[index].restore_refused = late_refusal(&plan, index);
+                    finish_hit(&mut plan, index, entry, &mut progress, &mut stdout);
                 }
+                // The restore waits for a lock another restore holds, as Node's does, and runs beside the tasks that
+                // run, so that the waits of several hits do not add up. Its event ends the hit, or starts the task.
+                Some((root, directory)) => restore_in_thread(index, entry, root, directory, &events_sender),
             }
 
             continue;
@@ -1429,6 +1535,11 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
             Ok(Event::Ran(index, ran)) => {
                 if let Some(ran) = end_run(&mut plan, index, ran, &mut progress, &events_sender) {
                     running -= 1;
+
+                    if plan.answer.tasks[index].status == Status::Failure {
+                        block_dependents(&mut plan, index, &mut pending, &mut progress, &mut stdout);
+                    }
+
                     finish_run(&mut plan, index, ran, Stored::default(), &mut progress, &mut stdout, &mut stderr);
                 }
             }
@@ -1556,26 +1667,6 @@ mod tests {
         assert!(is_copy(5 * second, 5 * second + second / 2 - 1));
         assert!(!is_copy(5 * second, 5 * second + second / 2));
         assert!(!is_copy(5 * second, 7 * second));
-    }
-
-    #[test]
-    fn tasks_start_in_collation_order_and_ids_that_sort_alike_are_not_ordered() {
-        assert_eq!(start_order(&["z:build", "y:build", "a:build"], &[0, 0, 0]), Some(vec![2, 1, 0]));
-        assert_eq!(start_order(&["b10:build", "b2:build", "B1:build"], &[0, 0, 0]), Some(vec![2, 0, 1]));
-        assert_eq!(start_order(&["p1:build"], &[0]), Some(vec![0]));
-        assert_eq!(start_order(&["a:build", "a:build"], &[0, 0]), None);
-    }
-
-    #[test]
-    fn the_deepest_project_starts_first_and_the_id_breaks_a_tie_in_depth() {
-        let ids = ["a:build", "b:build", "c:build", "d:build", "e:build"];
-
-        // A chain: `e` depends on `d`, and so on down to `a`.
-        assert_eq!(start_order(&ids, &[0, 1, 2, 3, 4]), Some(vec![4, 3, 2, 1, 0]));
-        // A diamond (`d` over `b` and `c` over `a`) and a project beside it.
-        assert_eq!(start_order(&ids, &[0, 1, 1, 2, 0]), Some(vec![3, 1, 2, 0, 4]));
-        // Ids that compare equal are Node's wherever depth would put them.
-        assert_eq!(start_order(&["a:build", "b:build", "a:build"], &[1, 0, 2]), None);
     }
 
     #[test]
