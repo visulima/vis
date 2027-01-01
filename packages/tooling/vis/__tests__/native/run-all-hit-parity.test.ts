@@ -33,6 +33,8 @@ interface Shape {
     busy?: boolean;
     /** Every package depends on the one before it. */
     chain?: boolean;
+    /** The first package depends on the last one: a cycle in the project graph, which Node runs and the binary hands over. */
+    cycle?: boolean;
     packages: number;
     scoped?: boolean;
     tsconfig?: boolean;
@@ -86,7 +88,7 @@ const generate = (root: string, shape: Shape): void => {
             `${directory}/package.json`,
             JSON.stringify(
                 {
-                    dependencies: shape.chain && index > 1 ? { [packageName(shape, index - 1)]: "workspace:*" } : undefined,
+                    dependencies: shape.chain && index > 1 ? { [packageName(shape, index - 1)]: "workspace:*" } : shape.cycle && index === 1 ? { [packageName(shape, shape.packages)]: "workspace:*" } : undefined,
                     name,
                     scripts: shape.emptyScripts?.includes(index) ? {} : hasScripts ? scripts : undefined,
                     version: "1.0.0",
@@ -320,6 +322,8 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         ["a global tsconfig.json", { packages: 5, tsconfig: true }],
         ["many files and two workspace patterns", { apps: true, busy: true, packages: 9 }],
         ["projects with no scripts", { emptyScripts: [4], noScripts: [2], packages: 6 }],
+        // Node starts the deepest project first: the lines are the same set, and the summary lists the tasks by start time.
+        ["a chain of twenty", { chain: true, packages: 20 }],
         // The tasks are keyed and looked up side by side: the printed order and the summary stay the project order.
         ["two hundred packages in two workspace patterns", { apps: true, busy: true, packages: 200 }],
     ];
@@ -376,13 +380,12 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
         });
     });
 
-    // Node starts a project that depends on others first, which the fixed order of a run of hits does not follow: a run of
-    // several cached tasks over project edges is Node's, untouched, however many tasks it has.
-    describe("a chain of twenty", () => {
+    // A cycle of project edges has no depth that Node's walk and this one agree on: the run is Node's, untouched.
+    describe("a cycle in the project graph", () => {
         it("hands a run of hits over before anything is written", () => {
             expect.hasAssertions();
 
-            const { root } = warm("a-chain-of-twenty", { chain: true, packages: 20 });
+            const { root } = warm("a-cycle-of-five", { chain: true, cycle: true, packages: 5 });
             const handed = fresh(root);
             const before = snapshot(handed);
             const native = runNative(handed, ["run", "build"], paths.stub);
@@ -395,9 +398,9 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
     });
 
     describe("the all-hit decision follows Node's", () => {
-        // A chain, so that a miss is handed over (Node starts a project that depends on others first), and the same
-        // workspace without the project edges, which is the one a run of hits is answered in.
-        const shape: Shape = { chain: true, packages: 5, tsconfig: true };
+        // A chain closed into a cycle, so that a miss is handed over (the binary runs the misses of every other workspace), and the
+        // same workspace without the project edges, which is the one a run of hits is answered in.
+        const shape: Shape = { chain: true, cycle: true, packages: 5, tsconfig: true };
         const base = { root: "", summary: "" };
         const answering = { root: "" };
 
@@ -434,7 +437,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             ["a file is added at the project root", (root: string) => { write(root, "packages/p5/README.md", "# p5\n"); }],
             [
                 "the script text changes",
-                (root: string) => { write(root, "packages/p3/package.json", JSON.stringify({ name: "p3", scripts: { build: "echo different" }, version: "1.0.0" }, undefined, 2)); },
+                (root: string) => { write(root, "packages/p3/package.json", JSON.stringify({ dependencies: { p2: "workspace:*" }, name: "p3", scripts: { build: "echo different" }, version: "1.0.0" }, undefined, 2)); },
             ],
             [
                 "another package.json field changes",
@@ -2030,9 +2033,9 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
                 const missed = configured("export default {};\n");
                 const manifest = JSON.parse(readFileSync(join(missed, "packages/p3/package.json"), "utf8")) as Record<string, unknown>;
 
-                // A miss in a workspace whose projects depend on each other is Node's (projects that depend on nothing
-                // would run their misses natively).
+                // A miss in a workspace whose project graph has a cycle is Node's (any other workspace runs its misses natively).
                 write(missed, "packages/p3/package.json", JSON.stringify({ ...manifest, dependencies: { p1: "workspace:*" } }));
+                write(missed, "packages/p1/package.json", JSON.stringify({ ...(JSON.parse(readFileSync(join(missed, "packages/p1/package.json"), "utf8")) as Record<string, unknown>), dependencies: { p3: "workspace:*" } }));
                 write(missed, "packages/p3/src/index.ts", "export const changed = true;\n");
 
                 const handed = runLauncher(missed, ["run", "build"], paths.stub, env);

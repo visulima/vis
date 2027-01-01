@@ -59,10 +59,10 @@ use task_runner_core::{
 };
 use tokio::sync::mpsc;
 
-use crate::collation::{collate, root_collation};
 use crate::process::reason;
 
 use super::child_env::child_environment;
+use super::depth::{start_order, ProjectDepths};
 use super::output::{error_tail, json_string, lossy, OutputBuffer};
 use super::preflight::{decline, make_service_registry, nothing_to_sweep, Gates};
 use super::summary_json::iso;
@@ -296,31 +296,23 @@ pub(super) fn summary_is_writable(root: &Path) -> bool {
     directory.is_dir() && is_writable(&directory) && (!summary.exists() || (summary.is_file() && is_writable(&summary)))
 }
 
-/// The order Node's scheduler starts the tasks with `ids` (project order) in, when every project depends on nothing:
-/// by `id.localeCompare`, the sort keeping project order for ids that compare equal. `None` where this module cannot
-/// tell that order: a locale with a collation of its own, or two ids that compare equal.
-fn start_order(ids: &[&str]) -> Option<Vec<usize>> {
-    if ids.len() > 1 && !root_collation() {
-        return None;
-    }
-
-    let mut order: Vec<usize> = (0..ids.len()).collect();
-
-    order.sort_by(|&a, &b| collate(ids[a], ids[b]));
-
-    order.windows(2).all(|pair| collate(ids[pair[0]], ids[pair[1]]).is_lt()).then_some(order)
-}
-
 /// Settles what the run of the tasks of `keyer` needs that no key decides: the start order, the shell, each task's
 /// script, directory and environment, and that the summary can be written. `None` sends the run to Node, naming the
 /// reason where it is one of the shapes this path does not answer.
-pub(super) fn prepare(gates: &Gates, keyer: &TaskKeyer, slots: Option<usize>, no_cache: bool) -> Option<Prepared> {
+pub(super) fn prepare(
+    gates: &Gates,
+    keyer: &TaskKeyer,
+    slots: Option<usize>,
+    no_cache: bool,
+    depths: &ProjectDepths,
+) -> Option<Prepared> {
     if !cfg!(unix) {
         return decline(reason::RUN_MISS_PLATFORM);
     }
 
     let ids: Vec<&str> = keyer.tasks().iter().map(|task| task.id.as_str()).collect();
-    let Some(start_order) = start_order(&ids) else {
+    let depth: Vec<usize> = keyer.tasks().iter().map(|task| depths.of(&task.project)).collect();
+    let Some(start_order) = start_order(&ids, &depth) else {
         return decline(reason::RUN_MISS_ORDER);
     };
 
@@ -1568,10 +1560,22 @@ mod tests {
 
     #[test]
     fn tasks_start_in_collation_order_and_ids_that_sort_alike_are_not_ordered() {
-        assert_eq!(start_order(&["z:build", "y:build", "a:build"]), Some(vec![2, 1, 0]));
-        assert_eq!(start_order(&["b10:build", "b2:build", "B1:build"]), Some(vec![2, 0, 1]));
-        assert_eq!(start_order(&["p1:build"]), Some(vec![0]));
-        assert_eq!(start_order(&["a:build", "a:build"]), None);
+        assert_eq!(start_order(&["z:build", "y:build", "a:build"], &[0, 0, 0]), Some(vec![2, 1, 0]));
+        assert_eq!(start_order(&["b10:build", "b2:build", "B1:build"], &[0, 0, 0]), Some(vec![2, 0, 1]));
+        assert_eq!(start_order(&["p1:build"], &[0]), Some(vec![0]));
+        assert_eq!(start_order(&["a:build", "a:build"], &[0, 0]), None);
+    }
+
+    #[test]
+    fn the_deepest_project_starts_first_and_the_id_breaks_a_tie_in_depth() {
+        let ids = ["a:build", "b:build", "c:build", "d:build", "e:build"];
+
+        // A chain: `e` depends on `d`, and so on down to `a`.
+        assert_eq!(start_order(&ids, &[0, 1, 2, 3, 4]), Some(vec![4, 3, 2, 1, 0]));
+        // A diamond (`d` over `b` and `c` over `a`) and a project beside it.
+        assert_eq!(start_order(&ids, &[0, 1, 1, 2, 0]), Some(vec![3, 1, 2, 0, 4]));
+        // Ids that compare equal are Node's wherever depth would put them.
+        assert_eq!(start_order(&["a:build", "b:build", "a:build"], &[1, 0, 2]), None);
     }
 
     #[test]

@@ -282,8 +282,8 @@ const nodeOptionsAreInert = (value) => value === undefined || value.split(NODE_O
 // anything: an unknown option or word (the handler's own error), every other declared option, task arguments after a
 // `--`. A colour flag stays in Node, where `bin.ts` turns it into `NO_COLOR`.
 // The binary re-checks everything and hands to Node, before printing anything, a run it cannot answer: one whose tasks
-// do not all hit, unless it can run the ones that miss (unix only, and for several tasks only where no project depends
-// on another; a run of several hits over projects that depend on each other is handed over on every platform) and store
+// do not all hit, unless it can run the ones that miss (unix only; a run of several tasks over projects that depend on each
+// other is answered in Node's order, the deepest project first, unless the project graph has a cycle) and store
 // the outputs they declare (the forms and the Node versions `miss.rs` accepts; the binary reads the config, which this
 // check does not). So off Windows the run may be native without a task cache, and with `--no-cache` and `--parallel=<n>`
 // after the target. Windows is answered for a run of
