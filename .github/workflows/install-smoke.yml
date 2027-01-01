@@ -36,6 +36,7 @@ on: # yamllint disable-line rule:truthy
     push:
         branches:
             - "main"
+            - "next"
         paths:
             - "packages/tooling/vis/bin/**"
             - "packages/tooling/vis/npm/**"
