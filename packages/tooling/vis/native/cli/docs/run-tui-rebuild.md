@@ -1368,7 +1368,7 @@ The one reason that is *not* decided before a side effect is a terminal that can
 | 9 | a group still alive 1.5 s after SIGTERM is killed; a forked child that outlives its leader is swept; SIGHUP/SIGQUIT in the tail kill the groups; a terminal that is gone stops the tasks and exits 1; Node's escalation is 2 s, native gives up at 6 s | native leaves no process behind, Node leaves some | none wanted: these are fixes |
 | 10 | **fixed in slice 10** (tabs, C1 controls and control strings, format characters); the NFC claim was wrong: Node does not normalise | a tab is four spaces, as in Node | see "Slice 10" |
 | 11 | the input mode ends when the panel shows another task (finding 49); text above U+00FF is forwarded at once; two requests in one read: the second is dropped; a held-back `Esc` glued to a later key | typing cannot reach a task that was not chosen | none wanted for the first; low for the rest |
-| 12 | a task whose key cannot be made again at a rerun runs with its old key (Node fails the run) | the run goes on | low |
+| 12 | **measured in slice 10: not reproducible**: in five constructed cases Node does not fail the run and native equals it | none seen | none |
 | 13 | Node's `render() called again` warning at each rerun is not drawn (finding 50) | nothing (it is erased by the next frame) | low |
 | 14 | **measured in slice 10, not a defect**: native shows a line in the panel sooner than Node does | nothing | see "Slice 10" |
 | 15 | **fixed in slice 10**: a task gets `SHELL` of the user database when the environment has none | as in Node | see "Slice 10" |
@@ -1426,6 +1426,11 @@ compare a line with a zero-width joiner or a Hangul jamo pair (`pyte` drops the 
 wide letters): the bar wraps onto more rows (the first row `/` and the text, the next ones one column in), the list above it gives the rows up, and native **already drew all of it exactly**: the table's "clipped" was true of an earlier slice only. Backspace takes one UTF-16 unit in Node: a letter and a combining mark is two of them
 and Backspace takes the mark, as native does (a Rust `char` is a code point), but an emoji is two units and Node takes half of it, leaving a lone surrogate that is drawn as `U+FFFD`, and a second Backspace takes the other half. Native takes the whole emoji. That is the
 broken half character the owner ruled not to reproduce, so the twin types an emoji and does not delete it again. (A capture of Node at 100x30 in which one Backspace of forty took no effect was noise from two keys read as one; two recaptures were equal to native.)
+
+**Row 12: a task whose key cannot be made again at a rerun.** The table says Node fails the run. It was tried in five ways while the view of hits was open, each followed by `r` (captures `rerun-key-*-native`, Node and native compared at `envelope`, `screen` and `style`, files included): a file of a project that cannot be read
+(`chmod 000`), a file of the root that every key covers (`.env`) that cannot be read, a directory of a project that cannot be read, a file whose name is no UTF-8 text, and a project whose last input file was removed (its directory still there). In none of them does Node fail: it keys the task over what it can read and runs it (or
+replays the hit) as it would otherwise, and native does the same in all five, with equal summaries and an equal exit status. Only a project whose whole directory was removed fails in Node, and it fails in native too (the command has no directory to start in). So there is no difference to remove here, and no scenario in which the
+native keyer gives no key but Node's does; the branch that keeps the old key when the keyer cannot answer stays, and is not reached by these. The twins are kept as guards.
 
 ### First slice that lands with a visible pty diff
 

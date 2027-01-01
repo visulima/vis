@@ -1,0 +1,144 @@
+{
+    "name": "rerun-key-global-native",
+    "description": "A file every key covers (`.env` of the root) cannot be read any more when `r` keys the tasks again.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "track_files": true,
+    "sizes": [
+        "120x40"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "pid": true
+            },
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "env",
+            "write": [
+                {
+                    "path": ".env",
+                    "text": "A=1\n"
+                }
+            ],
+            "quiet": 0.3
+        },
+        {
+            "name": "unreadable",
+            "chmod": [
+                {
+                    "path": ".env",
+                    "mode": "000"
+                }
+            ],
+            "quiet": 0.3
+        },
+        {
+            "name": "rerun",
+            "send": "r",
+            "sleep": 1.5,
+            "quiet": 0.6
+        },
+        {
+            "name": "readable",
+            "chmod": [
+                {
+                    "path": ".env",
+                    "mode": "644"
+                }
+            ],
+            "quiet": 0.3
+        },
+        {
+            "name": "release",
+            "release": [
+                "core",
+                "utils",
+                "docs",
+                "app"
+            ],
+            "sleep": 1.0,
+            "quiet": 0.6
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

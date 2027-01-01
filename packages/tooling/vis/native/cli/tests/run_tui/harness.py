@@ -759,6 +759,14 @@ def play_step(session: Session, workspace: Path, step: dict, index: int, root: P
     for change in step.get("write", []):  # a file of the workspace changes while the view is open: {"path": ..., "text": ...}
         (workspace / change["path"]).parent.mkdir(parents=True, exist_ok=True)
         (workspace / change["path"]).write_text(change["text"])
+    for path in step.get("remove", []):  # files or trees of the workspace that go away while the view is open
+        target = workspace / path
+        shutil.rmtree(target) if target.is_dir() and not target.is_symlink() else target.unlink(missing_ok=True)
+    for name in step.get("odd_names", []):  # a file whose name is no UTF-8 text: {"directory", "bytes": "latin1 text of the name"}
+        with open(os.path.join(os.fsencode(workspace / name["directory"]), name["bytes"].encode("latin1")), "wb") as handle:
+            handle.write(b"x\n")
+    for change in step.get("chmod", []):  # {"path", "mode": "000"}: a file of the workspace that can no longer be read (or can again)
+        (workspace / change["path"]).chmod(int(change["mode"], 8))
     if step.get("block_locks"):  # the directory of the restore locks is a file: no lock can be made, so no restore can run
         locks = workspace / "node_modules" / ".cache" / "vis" / ".outputs-locks"
         if locks.is_dir():
@@ -800,7 +808,7 @@ def play_step(session: Session, workspace: Path, step: dict, index: int, root: P
     record = {
         "step": index,
         "name": step.get("name", f"step-{index}"),
-        "input": {k: step[k] for k in ("send", "send_together", "resize", "resize_burst", "signal", "release", "close", "write", "symlinks", "corrupt_archives", "block_locks", "pre", "wait", "wait_not", "sleep", "wait_exit") if k in step},
+        "input": {k: step[k] for k in ("send", "send_together", "resize", "resize_burst", "signal", "release", "close", "write", "symlinks", "corrupt_archives", "block_locks", "chmod", "remove", "odd_names", "pre", "wait", "wait_not", "sleep", "wait_exit") if k in step},
         "reached": ok,
         "alive": session.alive,
         "screen": snap["screen"],

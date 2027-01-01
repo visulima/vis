@@ -1550,6 +1550,89 @@ write(
 )
 
 
+# Slice 10, row 12: a task whose key cannot be made again at a rerun (an input that cannot be read any more).
+write(
+    "rerun-key-files-native",
+    "A project that has no input file left (its directory is still there, empty, so its task could run) when `r` keys the tasks again.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "remove-core", "remove": ["packages/core/package.json"], "quiet": 0.3},
+        {"name": "rerun", "send": "r", "sleep": 1.5, "quiet": 0.6},
+        {"name": "release", "release": ALL_GATES, "sleep": 1.0, "quiet": 0.6},
+        *QUIT,
+    ],
+    track_files=True,
+    sizes=["120x40"],
+    **{**CACHED, "plans": with_pid(GATED)},
+)
+
+write(
+    "rerun-key-name-native",
+    "A file whose name is no UTF-8 text appears in a project while the view is open, and `r` keys the tasks again.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "odd-name", "odd_names": [{"directory": "packages/core", "bytes": "bad\xff\xfename.txt"}], "quiet": 0.3},
+        {"name": "rerun", "send": "r", "sleep": 1.5, "quiet": 0.6},
+        {"name": "release", "release": ALL_GATES, "sleep": 1.0, "quiet": 0.6},
+        *QUIT,
+    ],
+    track_files=True,
+    sizes=["120x40"],
+    **{**CACHED, "plans": with_pid(GATED)},
+)
+
+write(
+    "rerun-key-global-native",
+    "A file every key covers (`.env` of the root) cannot be read any more when `r` keys the tasks again.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "env", "write": [{"path": ".env", "text": "A=1\n"}], "quiet": 0.3},
+        {"name": "unreadable", "chmod": [{"path": ".env", "mode": "000"}], "quiet": 0.3},
+        {"name": "rerun", "send": "r", "sleep": 1.5, "quiet": 0.6},
+        {"name": "readable", "chmod": [{"path": ".env", "mode": "644"}], "quiet": 0.3},
+        {"name": "release", "release": ALL_GATES, "sleep": 1.0, "quiet": 0.6},
+        *QUIT,
+    ],
+    track_files=True,
+    sizes=["120x40"],
+    **{**CACHED, "plans": with_pid(GATED)},
+)
+
+write(
+    "rerun-key-dir-native",
+    "A directory of a project cannot be read any more when `r` keys the tasks again.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "dir", "write": [{"path": "packages/core/sub/a.txt", "text": "a\n"}], "quiet": 0.3},
+        {"name": "unreadable", "chmod": [{"path": "packages/core/sub", "mode": "000"}], "quiet": 0.3},
+        {"name": "rerun", "send": "r", "sleep": 1.5, "quiet": 0.6},
+        {"name": "readable", "chmod": [{"path": "packages/core/sub", "mode": "755"}], "quiet": 0.3},
+        {"name": "release", "release": ALL_GATES, "sleep": 1.0, "quiet": 0.6},
+        *QUIT,
+    ],
+    track_files=True,
+    sizes=["120x40"],
+    **{**CACHED, "plans": with_pid(GATED)},
+)
+
+write(
+    "rerun-key-native",
+    "A file that a task's key covers cannot be read any more when `r` keys the tasks again: what the view shows and what the run leaves.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "touch-core", "write": [{"path": "packages/core/notes.txt", "text": "changed\n"}], "quiet": 0.3},
+        {"name": "unreadable", "chmod": [{"path": "packages/core/notes.txt", "mode": "000"}], "quiet": 0.3},
+        {"name": "rerun", "send": "r", "sleep": 1.5, "quiet": 0.6},
+        {"name": "readable", "chmod": [{"path": "packages/core/notes.txt", "mode": "644"}], "quiet": 0.3},
+        {"name": "release", "release": ALL_GATES, "sleep": 1.0, "quiet": 0.6},
+        *QUIT,
+    ],
+    track_files=True,
+    sizes=["120x40"],
+    **{**CACHED, "plans": with_pid(GATED)},
+)
+
+
 # Slice 7, part 1: the config keys on runs the earlier slices left to Node (a view of cache hits with `tui.autoExit` or
 # `run.quietOnSuccess`) and what they do beside `r`, `R` and a key; `--output-style` for a terminal run.
 CACHED_Q3 = {**CACHED, "static_config": static_config(", run: { quietOnSuccess: true }")}
