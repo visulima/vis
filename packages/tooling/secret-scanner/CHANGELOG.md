@@ -1,3 +1,9 @@
+## @visulima/secret-scanner [3.1.0-next.3](https://github.com/visulima/vis/compare/@visulima/secret-scanner@3.1.0-next.2...@visulima/secret-scanner@3.1.0-next.3) (2027-01-01)
+
+### Bug Fixes
+
+* finish the scanner and CLI points [#419](https://github.com/visulima/vis/issues/419) left open ([#407](https://github.com/visulima/vis/issues/407) [#402](https://github.com/visulima/vis/issues/402) [#406](https://github.com/visulima/vis/issues/406) [#412](https://github.com/visulima/vis/issues/412) [#404](https://github.com/visulima/vis/issues/404)) ([#480](https://github.com/visulima/vis/issues/480)) ([18470d5](https://github.com/visulima/vis/commit/18470d50dffacf8b76e9de9e4f101a31fb42d8e1))
+
 ## @visulima/secret-scanner [3.1.0-next.2](https://github.com/visulima/vis/compare/@visulima/secret-scanner@3.1.0-next.1...@visulima/secret-scanner@3.1.0-next.2) (2026-12-26)
 
 ### Bug Fixes
