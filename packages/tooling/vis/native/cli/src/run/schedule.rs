@@ -126,6 +126,7 @@ mod tests {
         RunTask {
             id: id.to_owned(),
             project: id.to_owned(),
+            target: "build".to_owned(),
             root: format!("packages/{id}"),
             command: "true".to_owned(),
             outputs: Vec::new(),

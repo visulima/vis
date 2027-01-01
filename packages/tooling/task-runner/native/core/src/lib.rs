@@ -50,8 +50,8 @@ pub use outputs::{
     MANIFEST_FILE as OUTPUTS_MANIFEST_FILE,
 };
 pub use run_graph::{
-    build_task_graph, unkeyed_tasks, DependencyKind, DependsOn, NotReproducible, ProjectDependency, RunProject,
-    RunTask, RunTaskGraph,
+    build_task_graph, run_graph_from_configured, unkeyed_tasks, DependencyKind, DependsOn, NotReproducible,
+    ProjectDependency, RunProject, RunTask, RunTaskGraph,
 };
 pub use run_key::{compute_task_keys, TaskKey, TaskKeyer, TaskKeys};
 pub use task_config::{

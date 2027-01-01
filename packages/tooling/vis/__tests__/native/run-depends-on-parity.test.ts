@@ -985,12 +985,12 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(normalisedSummary(other)).toStrictEqual(normalisedSummary(root));
         });
 
-        it("counts a duplicated dependency twice in the dependency list", () => {
+        it("counts a duplicated dependency twice in the dependency list and folds it once, as Node does", () => {
             expect.hasAssertions();
 
             const root = workspace({ a: project("a"), b: project("b", ["a"]) }, config({ build: { dependsOn: ["^build", "^build"] } }));
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
 
             const run = runNode(root);
 
@@ -999,7 +999,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(run.tasks["b:build"]?.dependencies).toStrictEqual(["a:build", "a:build"]);
             expect(foldedDependencies(run.tasks["b:build"])).toStrictEqual(["a:build"]);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
         });
 
         it("keys `{ target, dependencies: true }` like `^build`", () => {
@@ -1280,7 +1280,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
 
             const root = workspace({ a: { scripts: { build: LOG("a-build"), test: LOG("a-test") } }, b: { scripts: { build: LOG("b-build"), test: LOG("b-test") } } }, TEST_AFTER_BUILD);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON, "test");
+            expectNativeWithFlags(root, { target: "test" });
 
             const run = runNode(root, ["run", "test"]);
 
@@ -1293,7 +1293,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(run.tasks["a:test"]?.dependencies).toStrictEqual(["a:build"]);
             expect(foldedDependencies(run.tasks["b:test"])).toStrictEqual(["b:build"]);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON, "test");
+            expectNativeWithFlags(root, { target: "test" });
 
             const hit = runNode(root, ["run", "test"]);
 
@@ -1326,7 +1326,41 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
 
             expect(runLog(root)).toStrictEqual(["build", "test", "build", "test"]);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON, "test");
+            // The binary keys the dependent when it starts, after the dependency rewrote its inputs: four runs, four equal answers.
+            const pair = twins(workspace(PAIR("; echo gen > generated.txt"), TEST_AFTER_BUILD));
+
+            for (const state of ["MISS, MISS", "MISS, MISS", "HIT, HIT", "HIT, HIT"]) {
+                const { native } = expectNativeEqualsNode(pair, ["run", "test"], { exact: true });
+
+                expect(native.stdout.includes("[cache]"), state).toBe(state.startsWith("HIT"));
+            }
+
+            expectNativeWithFlags(root, { target: "test" });
+        });
+
+        it("answers a warm run whose dependency's outputs the key cannot see, and hands it over when they could change the key", () => {
+            expect.hasAssertions();
+
+            const workspaceWithOutputs = (directory: string): string =>
+                workspace(
+                    { p: { scripts: { build: `mkdir -p ${directory} && echo x > ${directory}/o.txt && ${LOG("build")}`, test: LOG("test") } } },
+                    config({ build: { outputs: [`{projectRoot}/${directory}`] }, test: { dependsOn: ["build"] } }),
+                );
+
+            // `dist` is a directory the key's walk skips: restoring it cannot change the key of the task that waits for it.
+            const skipped = twins(workspaceWithOutputs("dist"));
+
+            expectNativeEqualsNode(skipped, ["run", "test"]);
+            expectNativeEqualsNode(skipped, ["run", "test"]);
+
+            // A directory the walk reads can: Node keys `test` after the restore, so a run of hits keyed up front is Node's.
+            const read = workspaceWithOutputs("generated");
+
+            for (let run = 0; run < 3; run += 1) {
+                runNode(read, ["run", "test"]);
+            }
+
+            expectHandedOver(read, ["run", "test"], "a cache hit whose outputs the binary cannot restore as Node does");
         });
 
         it("never settles when the dependency writes new content each run, and says so from the second run on", () => {
@@ -1341,6 +1375,13 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(runs.map((run) => run.stdout.includes("caching skipped — task modified its own input"))).toStrictEqual([false, true, true]);
             expect(new Set(runs.map((run) => run.tasks["p:test"]?.hash)).size).toBe(3);
             expect(runLog(root)).toHaveLength(6);
+
+            // The same three runs through the binary: the notice, the keys and the entries are Node's.
+            const pair = twins(workspace(PAIR("; echo line >> generated.txt"), TEST_AFTER_BUILD));
+
+            for (let run = 0; run < 3; run += 1) {
+                expectNativeEqualsNode(pair, ["run", "test"], { exact: true });
+            }
         });
     });
 
@@ -1353,7 +1394,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             const scripts = (id: string) => { return { build: LOG(`${id}-build`), gen: LOG(`${id}-gen`) }; };
             const root = workspace({ a: { scripts: scripts("a") }, b: { scripts: scripts("b") } }, GEN_BEFORE_BUILD);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
 
             const run = runNode(root);
 
@@ -1364,7 +1405,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(run.summary?.stats).toStrictEqual({ cached: 0, failed: 0, skipped: 0, succeeded: 4, total: 4 });
             expect(foldedDependencies(run.tasks["a:build"])).toStrictEqual(["a:gen"]);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
         });
 
         it("names a project that only has the dependency's target in no header count, and skips a project without the target", () => {
@@ -1373,7 +1414,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             // lib has only `gen`, so `build` of app waits for lib:gen and the header counts one project.
             const root = workspace({ app: { deps: ["lib"], scripts: { build: LOG("app-build") } }, lib: { scripts: { gen: LOG("lib-gen") } } }, config({ build: { dependsOn: ["^gen"] } }));
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
 
             const run = runNode(root);
 
@@ -1412,6 +1453,101 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(asDependency.tasks["q:gen"]?.hash).toBe(asTarget.tasks["q:gen"]?.hash);
             // The dependent's key folds the dependency's: it is not the key it has without the edge.
             expect(foldedDependencies(asDependency.tasks["p:build"])).toStrictEqual(["p:gen"]);
+
+            // The binary gives the same keys, and as a run of its own target a gen task reads the entry a dependency run stored.
+            const pair = twins(workspace(projects, GEN_BEFORE_BUILD));
+
+            expectNativeEqualsNode(pair, ["run", "build"]);
+            expectNativeEqualsNode(pair, ["run", "gen"]);
+        });
+    });
+
+    describe("what a graph of several targets must not take from the config", () => {
+        const WRITES = (id: string, directory: string): string => `mkdir -p ${directory} && echo ${id} > ${directory}/o.txt && ${LOG(id)}`;
+
+        it("hands over a dependsOn that forwards the parameters of the task that declares it", () => {
+            expect.hasAssertions();
+
+            const root = workspace({ p: { scripts: { build: LOG("build"), test: LOG("test") } } }, config({ test: { dependsOn: [{ params: "forward", target: "build" }] } }));
+
+            expectHandedOverWithFlags(root, CONFIG_REASON, "test");
+        });
+
+        it("keys and stores a bare output of the run target as Node does, or hands the run over", () => {
+            expect.hasAssertions();
+
+            const root = workspace({ p: { scripts: { build: WRITES("build", "dist"), gen: LOG("gen") } } }, config({ build: { dependsOn: ["gen"], outputs: ["dist"] } }));
+            const pair = twins(root);
+            const node = runNode(pair.node);
+
+            takeDeclines();
+
+            const native = runNative(pair.native, ["run", "build"]);
+
+            // Either the binary answered and wrote what Node wrote, or it handed the run over untouched.
+            const answered = !native.stdout.startsWith(marker);
+
+            expect(answered || native.status === 99).toBe(true);
+            expect(answered ? normalisedSummary(pair.native) : undefined).toStrictEqual(answered ? normalisedSummary(pair.node) : undefined);
+            expect(answered ? cacheEntries(pair.native) : []).toStrictEqual(answered ? cacheEntries(pair.node) : []);
+
+            expect(node.status).toBe(0);
+        });
+
+        it("hands over a target whose name a selector reads as a project and a target", () => {
+            expect.hasAssertions();
+
+            const root = workspace({ p: { scripts: { build: LOG("build"), "test-e2e:ci": LOG("ci") } } }, config({ "test-e2e:ci": { dependsOn: ["build"] } }));
+
+            expectHandedOver(root, ["run", "test-e2e:ci"], "");
+        });
+
+        it("hands over a cycle that runs through another target", () => {
+            expect.hasAssertions();
+
+            const root = workspace({ p: { scripts: { build: LOG("build"), gen: LOG("gen") } } }, config({ build: { dependsOn: ["gen"] }, gen: { dependsOn: ["build"] } }));
+
+            expectHandedOver(root, ["run", "build"], "");
+        });
+
+        it("hands over a project selector on a target the run does not reach", () => {
+            expect.hasAssertions();
+
+            const root = workspace({ a: project("a"), b: project("b") }, config({ build: { dependsOn: ["^build"] }, lint: { dependsOn: [{ projects: ["a"], target: "build" }] } }));
+
+            expectHandedOverWithFlags(root, CONFIG_REASON);
+        });
+
+        it("hands a run of hits over when two tasks of a project have no edge and one restores into files the other's key reads", () => {
+            expect.hasAssertions();
+
+            const scripts = { build: LOG("lib-build"), gen: WRITES("lib-gen", "generated") };
+            const root = workspace({ app: { deps: ["lib"], scripts: { build: LOG("app-build") } }, lib: { scripts } }, config({ build: { dependsOn: ["^gen"] }, gen: { outputs: ["{projectRoot}/generated"] } }));
+
+            for (let run = 0; run < 3; run += 1) {
+                runNode(root);
+            }
+
+            expectHandedOver(root, ["run", "build"], "a cache hit whose outputs the binary cannot restore as Node does");
+        });
+
+        it("restores the outputs of a dependency in a skipped directory before the dependent's line, as Node does", () => {
+            expect.hasAssertions();
+
+            const root = workspace({ p: { scripts: { build: WRITES("build", "dist"), test: LOG("test") } } }, config({ build: { outputs: ["{projectRoot}/dist"] }, test: { dependsOn: ["build"] } }));
+            const pair = twins(root);
+
+            expectNativeEqualsNode(pair, ["run", "test"]);
+            expectNativeEqualsNode(pair, ["run", "test"]);
+
+            for (const side of [pair.node, pair.native]) {
+                rmSync(join(side, "packages", "p", "dist"), { force: true, recursive: true });
+            }
+
+            expectNativeEqualsNode(pair, ["run", "test"]);
+
+            expect(tree(pair.native, "packages")).toStrictEqual(tree(pair.node, "packages"));
+            expect(readFileSync(join(pair.native, "packages", "p", "dist", "o.txt"), "utf8")).toBe("build\n");
         });
     });
 
@@ -1440,7 +1576,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             for (const dependsOn of [["nope"], ["^nope"]]) {
                 const root = workspace({ a: project("a"), b: project("b", ["a"]) }, config({ build: { dependsOn } }));
 
-                expectHandedOverWithFlags(root, CONFIG_REASON);
+                expectNativeWithFlags(root);
 
                 const run = runNode(root);
 
@@ -1448,7 +1584,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
                 expect(run.stderr).toBe("");
                 expect(Object.values(run.summary?.taskGraph.dependencies ?? {}).flat()).toStrictEqual([]);
 
-                expectHandedOverWithFlags(root, CONFIG_REASON);
+                expectNativeWithFlags(root);
             }
         });
 

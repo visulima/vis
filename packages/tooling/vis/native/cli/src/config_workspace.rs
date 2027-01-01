@@ -233,15 +233,20 @@ pub(crate) fn declared_outputs(
     let mut graph_keys = Map::new();
 
     graph_keys.insert("tasks".to_owned(), stripped.clone());
+    // `params: "forward"` makes a dependency run with the parameters of the task that declares it, which the parser checks and
+    // the run does not read: any `params` on a `dependsOn` entry is Node's.
+    let forwards = stripped.as_object()?.values().any(|entry| {
+        entry.get("dependsOn").and_then(Value::as_array).is_some_and(|entries| {
+            entries.iter().any(|item| item.as_object().is_some_and(|item| item.contains_key("params")))
+        })
+    });
+
+    if forwards {
+        return None;
+    }
+
     let parsed = TaskConfig::parse(&Value::Object(graph_keys), &order).ok()?;
     let mut declared = crate::vis_config::DeclaredOutputs::new();
-    let mut depends_on = crate::vis_config::DeclaredDependsOn::new();
-
-    for (target, defaults) in parsed.defaults {
-        if let Some(entries) = defaults.depends_on {
-            depends_on.insert(target, entries);
-        }
-    }
 
     for (target, entry) in stripped.as_object()? {
         let entry = entry.as_object()?;
@@ -266,11 +271,11 @@ pub(crate) fn declared_outputs(
     }
 
     // A long-lived target that waits for others is the view's, once the view draws the order.
-    if persistent.iter().any(|target| depends_on.contains_key(target)) {
+    if parsed.defaults.iter().any(|(target, defaults)| defaults.depends_on.is_some() && persistent.contains(target)) {
         return None;
     }
 
-    Some((declared, persistent, depends_on))
+    Some((declared, persistent, parsed))
 }
 
 /// The config of the workspace root, read and vetted for `consumer`, or `None` when Node must answer.

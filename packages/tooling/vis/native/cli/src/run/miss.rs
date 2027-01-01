@@ -137,9 +137,7 @@ impl Plan {
         let keyer = self
             .root
             .to_str()
-            .and_then(|root| {
-                TaskKeyer::with_depends_on(root, &self.answer.target, &self.projects, self.keyer.depends_on()).ok()
-            })
+            .and_then(|_| self.keyer.refreshed().ok())
             .filter(|again| again.tasks().len() == self.tasks.len())
             .unwrap_or_else(|| self.keyer.clone());
         let now = SystemTime::now();
@@ -556,8 +554,7 @@ pub(super) fn plan(context: Context<'_>) -> Option<Plan> {
         .collect();
 
     // The pinned tools, and Node's version for the summary; asking them can change the keys, which are checked again.
-    let probed =
-        probe_and_recheck(gates, context.target, context.projects, context.keyer.depends_on(), Some(&finished))?;
+    let probed = probe_and_recheck(gates, context.keyer, Some(&finished))?;
 
     // The files a glob lists depend on the Node that lists them; the binary follows only the versions it was compared
     // with (`glob_behaviour_proven`), and a run that stores a glob's files on any other is Node's.
@@ -616,7 +613,7 @@ pub(super) fn persistent_plan(context: Context<'_>) -> Option<Plan> {
     let Prepared { tasks, start_order, graph, slots } = context.prepared;
     let now = SystemTime::now();
     // The pinned tools, and Node's version for the summary. No key is made, so none can move.
-    let probed = probe_and_recheck(gates, context.target, context.projects, context.keyer.depends_on(), None)?;
+    let probed = probe_and_recheck(gates, context.keyer, None)?;
 
     // Node makes the service registry and the cache directory on every run.
     if !make_service_registry(gates.services.as_deref()) {
@@ -1681,6 +1678,7 @@ mod tests {
         RunTask {
             id: format!("{project}:build"),
             project: project.to_owned(),
+            target: "build".to_owned(),
             root: root.to_owned(),
             command: "true".to_owned(),
             outputs: outputs.iter().map(|output| (*output).to_owned()).collect(),
@@ -2015,6 +2013,7 @@ mod tests {
         Finished {
             key: TaskKey {
                 id: id.to_owned(),
+                target: "build".to_owned(),
                 hash: "0".repeat(32),
                 keyed: true,
                 details: task_runner_core::TaskHashDetails {

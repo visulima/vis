@@ -452,9 +452,9 @@ pub(super) fn gates(args: &[String]) -> Option<Gates> {
     let services = None;
 
     let (declared, depends_on) = match config {
-        RunConfig::Outputs(declared) => (Some(declared), DeclaredDependsOn::new()),
+        RunConfig::Outputs(declared) => (Some(declared), DeclaredDependsOn::default()),
         RunConfig::Edges(declared, depends_on) => (Some(declared), depends_on),
-        _ => (None, DeclaredDependsOn::new()),
+        _ => (None, DeclaredDependsOn::default()),
     };
 
     Some(Gates {

@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::fmt;
 
 use crate::graph::{topological_sort, TaskGraph};
+use crate::task_config::{ConfiguredTaskGraph, OutputEntry};
 
 /// Why a run cannot be answered here. Each variant names one input outside the
 /// supported shape; the Node implementation handles all of them.
@@ -47,6 +48,9 @@ pub enum NotReproducible {
     EntryNotUtf8 { entry: String, file: &'static str },
     /// A task's key needs the key of a dependency that has none.
     DependencyNotKeyed { task: String, dependency: String },
+    /// A task of a configured graph that the native run does not answer (`{ auto: true }` outputs, inputs of its own, a
+    /// setting that turns the cache off), or a graph Node warns about.
+    UnsupportedTask(String),
 }
 
 impl fmt::Display for NotReproducible {
@@ -73,6 +77,7 @@ impl fmt::Display for NotReproducible {
             Self::DependencyNotKeyed { task, dependency } => {
                 write!(f, "task {task} depends on {dependency}, which has no key")
             }
+            Self::UnsupportedTask(reason) => write!(f, "{reason}"),
         }
     }
 }
@@ -133,6 +138,8 @@ pub enum DependsOn {
 pub struct RunTask {
     pub id: String,
     pub project: String,
+    /// The target the task runs: the run's target, or one a `dependsOn` reaches.
+    pub target: String,
     /// The project directory, relative to the workspace root.
     pub root: String,
     /// The script text, which Node runs and hashes.
@@ -281,10 +288,85 @@ pub fn build_task_graph(
         tasks.push(RunTask {
             id,
             project: project.name.clone(),
+            target: target.to_owned(),
             root: project.root.clone(),
             command: script.clone(),
             outputs: project.outputs.clone(),
             dependencies,
+        });
+    }
+
+    if tasks.is_empty() {
+        return Err(NotReproducible::NoTasks);
+    }
+
+    let depended_on: HashSet<&str> =
+        tasks.iter().flat_map(|task| task.dependencies.iter().map(String::as_str)).collect();
+    let roots =
+        tasks.iter().filter(|task| !depended_on.contains(task.id.as_str())).map(|task| task.id.clone()).collect();
+    let graph = RunTaskGraph { tasks, roots };
+
+    graph.execution_order()?;
+
+    Ok(graph)
+}
+
+/// The task graph of a run from the graph the `tasks` config builds (`build_configured_graph`), tasks in the order Node
+/// first visits them. `NotReproducible` for a task the native run does not answer, or a graph Node warns about.
+pub fn run_graph_from_configured(
+    configured: &ConfiguredTaskGraph,
+    run_target: &str,
+) -> Result<RunTaskGraph, NotReproducible> {
+    if !is_plain_target(run_target) {
+        return Err(NotReproducible::InvalidTarget(run_target.to_owned()));
+    }
+
+    if !configured.warnings.is_empty() {
+        return Err(NotReproducible::UnsupportedTask("the task graph has a warning".to_owned()));
+    }
+
+    let mut tasks = Vec::with_capacity(configured.tasks.len());
+
+    for task in &configured.tasks {
+        if !is_plain_project_root(&task.root) {
+            return Err(NotReproducible::UnsafeProjectRoot { project: task.project.clone(), root: task.root.clone() });
+        }
+
+        if task.command.is_empty() {
+            return Err(NotReproducible::EmptyScript(task.id.clone()));
+        }
+
+        if task.command.contains("${") {
+            return Err(NotReproducible::ScriptNeedsTokenExpansion(task.id.clone()));
+        }
+
+        if task.cache == Some(false) {
+            return Err(NotReproducible::CacheDisabled(task.id.clone()));
+        }
+
+        if task.declares_inputs {
+            return Err(NotReproducible::UnsupportedTask(format!("task {} declares inputs", task.id)));
+        }
+
+        let outputs = task
+            .outputs
+            .iter()
+            .map(|output| match output {
+                OutputEntry::Pattern(pattern) => Ok(pattern.clone()),
+                OutputEntry::Auto => {
+                    Err(NotReproducible::UnsupportedTask(format!("task {} declares `auto` outputs", task.id)))
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        tasks.push(RunTask {
+            id: task.id.clone(),
+            project: task.project.clone(),
+            target: task.target.clone(),
+            root: task.root.clone(),
+            command: task.command.clone(),
+            outputs,
+            dependencies: task.dependencies.clone(),
         });
     }
 
@@ -503,6 +585,64 @@ mod tests {
             build_task_graph("build", &projects, DependsOn::Nothing),
             Err(NotReproducible::DuplicateProject("a".into()))
         );
+    }
+
+    #[test]
+    fn a_configured_graph_keeps_each_tasks_target_and_refuses_what_the_run_does_not_answer() {
+        use crate::task_config::{ConfiguredTask, ConfiguredTaskGraph};
+
+        let task = |id: &str, target: &str, dependencies: &[&str]| ConfiguredTask {
+            id: format!("p:{id}"),
+            project: "p".into(),
+            target: target.into(),
+            root: "packages/p".into(),
+            command: "run".into(),
+            cache: None,
+            outputs: vec![OutputEntry::Pattern("packages/p/dist".into())],
+            declares_inputs: false,
+            dependencies: dependencies.iter().map(|id| (*id).to_owned()).collect(),
+        };
+        let configured =
+            |tasks: Vec<ConfiguredTask>| ConfiguredTaskGraph { tasks, roots: Vec::new(), warnings: Vec::new() };
+        let graph = run_graph_from_configured(
+            &configured(vec![task("build", "build", &["p:gen"]), task("gen", "gen", &[])]),
+            "build",
+        )
+        .unwrap();
+
+        assert_eq!(
+            graph.tasks.iter().map(|task| (task.id.as_str(), task.target.as_str())).collect::<Vec<_>>(),
+            [("p:build", "build"), ("p:gen", "gen")]
+        );
+        assert_eq!(graph.tasks[0].outputs, ["packages/p/dist"]);
+        assert_eq!(graph.roots, ["p:build"]);
+
+        let refused = |change: &dyn Fn(&mut ConfiguredTaskGraph)| {
+            let mut only = configured(vec![task("build", "build", &[])]);
+
+            change(&mut only);
+            run_graph_from_configured(&only, "build").unwrap_err()
+        };
+
+        assert!(matches!(
+            refused(&|graph| graph.tasks[0].outputs = vec![OutputEntry::Auto]),
+            NotReproducible::UnsupportedTask(_)
+        ));
+        assert!(matches!(refused(&|graph| graph.tasks[0].declares_inputs = true), NotReproducible::UnsupportedTask(_)));
+        assert_eq!(
+            refused(&|graph| graph.tasks[0].cache = Some(false)),
+            NotReproducible::CacheDisabled("p:build".into())
+        );
+        assert_eq!(
+            refused(&|graph| graph.tasks[0].command = String::new()),
+            NotReproducible::EmptyScript("p:build".into())
+        );
+        assert!(matches!(
+            refused(&|graph| graph
+                .warnings
+                .push(crate::task_config::GraphWarning::UnmatchedProjectSelector("x".into()))),
+            NotReproducible::UnsupportedTask(_)
+        ));
     }
 
     #[test]

@@ -264,9 +264,8 @@ pub(crate) fn is_inert_for_cached_run(config: &Map<String, Value>) -> bool {
 /// replaced), each a plain string. A target that declares none is not in the map.
 pub(crate) type DeclaredOutputs = std::collections::BTreeMap<String, Vec<String>>;
 
-/// The `dependsOn` of the targets a config's `tasks` names, by target, as the parser reads them. A target that declares
-/// none is not in the map.
-pub(crate) type DeclaredDependsOn = std::collections::BTreeMap<String, Vec<task_runner_core::DependsOnEntry>>;
+/// The `tasks` block of a config as the parser reads it: each target's `dependsOn` and outputs, in the order of the file.
+pub(crate) type DeclaredDependsOn = task_runner_core::TaskConfig;
 
 /// The targets a terminal run's config makes persistent (`tasks.<target>.options = { persistent: true }`): their tasks are
 /// long-lived and every project that has the target runs it so.
@@ -406,7 +405,9 @@ pub(crate) fn read_run_config(root: &Path, terminal: bool) -> (RunConfig, LiveSe
                 match (is_inert_for_cached_run(&keys), tasks) {
                     (true, None) => (RunConfig::Inert, live, Persistent::new()),
                     (true, Some(tasks)) => match crate::config_workspace::declared_outputs(&path, &tasks, terminal) {
-                        Some((declared, persistent, depends_on)) if depends_on.is_empty() => {
+                        Some((declared, persistent, depends_on))
+                            if depends_on.defaults.iter().all(|(_, defaults)| defaults.depends_on.is_none()) =>
+                        {
                             (RunConfig::Outputs(declared), live, persistent)
                         }
                         Some((declared, persistent, depends_on)) => {
@@ -1200,8 +1201,8 @@ mod tests {
                 "several forms and targets",
                 "export default { tasks: { test: { dependsOn: ['build', '^build'] }, lint: { dependsOn: [{ target: 'gen', projects: ['a*'] }] } } };",
                 vec![
-                    ("lint", vec![Projects { target: "gen".to_owned(), selectors: vec!["a*".to_owned()] }]),
                     ("test", vec![SameProject("build".to_owned()), Dependencies("build".to_owned())]),
+                    ("lint", vec![Projects { target: "gen".to_owned(), selectors: vec!["a*".to_owned()] }]),
                 ],
             ),
         ] {
@@ -1211,13 +1212,17 @@ mod tests {
             };
 
             assert_eq!(
-                declared.into_iter().collect::<Vec<_>>(),
+                declared
+                    .defaults
+                    .into_iter()
+                    .filter_map(|(target, defaults)| defaults.depends_on.map(|entries| (target, entries)))
+                    .collect::<Vec<_>>(),
                 expected.into_iter().map(|(target, entries)| (target.to_owned(), entries)).collect::<Vec<_>>(),
                 "{name}"
             );
         }
 
-        // An entry the parser refuses (a file pattern) is Node's, as is a persistent target that waits for others.
+        // An entry the parser refuses (a file pattern) is Node's.
         assert_eq!(
             run_config(
                 "run-edges-refused",

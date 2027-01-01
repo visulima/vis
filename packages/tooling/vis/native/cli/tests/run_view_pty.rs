@@ -3493,6 +3493,16 @@ fn every_hand_over_of_a_terminal_run_is_decided_before_the_screen_or_a_file_is_t
             config("export default { tasks: { build: { dependsOn: [\"codegen\"] } } };\n"),
             build(),
             vec![],
+            TERMINAL_DEPENDENCIES,
+        ),
+        case(
+            "a dependsOn with a project selector",
+            true,
+            config(
+                "export default { tasks: { build: { dependsOn: [{ target: \"codegen\", projects: [\"a\"] }] } } };\n",
+            ),
+            build(),
+            vec![],
             CONFIG_NOT_INERT,
         ),
         case(

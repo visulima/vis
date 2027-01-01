@@ -254,6 +254,7 @@ mod tests {
         RunTask {
             id: format!("{project}:build"),
             project: project.to_owned(),
+            target: "build".to_owned(),
             root: root.to_owned(),
             command: "true".to_owned(),
             outputs: Vec::new(),
@@ -489,6 +490,7 @@ mod tests {
             .map(|index| Finished {
                 key: task_runner_core::TaskKey {
                     id: format!("p{index}:build"),
+                    target: "build".to_owned(),
                     hash: format!("{index:032x}"),
                     keyed: true,
                     details: Default::default(),

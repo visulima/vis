@@ -50,8 +50,9 @@ use rayon::prelude::*;
 #[cfg(unix)]
 use task_runner_core::CacheEntry;
 use task_runner_core::{
-    lookup_entry, lookup_entry_with_outputs, CacheLookup, DependsOn, DependsOnEntry, RunProject, RunTask, TaskKey,
-    TaskKeyer,
+    build_configured_graph, lookup_entry, lookup_entry_with_outputs, run_graph_from_configured, Assumptions,
+    CacheLookup, ConfigProject, DependsOn, DependsOnEntry, InferenceState, OutputEntry, RunProject, RunTask, Seeds,
+    TaskConfig, TaskKey, TaskKeyer,
 };
 #[cfg(unix)]
 use task_runner_core::{OUTPUTS_ARCHIVE_FILE, OUTPUTS_MANIFEST_FILE};
@@ -64,7 +65,7 @@ use crate::graph::project_graph_vetted_with_manifests;
 use crate::targets::{script_targets_below, Targets};
 use crate::text::is_ascii_graphic;
 use crate::toolchain::{self, Versions};
-use crate::vis_config::{DeclaredDependsOn, DeclaredOutputs};
+use crate::vis_config::DeclaredOutputs;
 use depth::ProjectDepths;
 
 #[cfg(unix)]
@@ -467,15 +468,118 @@ fn projects(
     Some(projects)
 }
 
-/// What the config says the run target depends on, in the shapes this module answers: nothing, or the same target of
-/// every project the project depends on (`"^build"` for `build`, or `{ target: "build", dependencies: true }`). `None`
-/// for anything else, which is Node's.
-fn run_depends_on(declared: &DeclaredDependsOn, target: &str) -> Option<DependsOn> {
-    match declared.get(target).map(Vec::as_slice) {
-        None | Some([]) => Some(DependsOn::Nothing),
-        Some([DependsOnEntry::Dependencies(name)]) if name == target => Some(DependsOn::DependenciesSameTarget),
-        Some(_) => None,
+/// What the config says the run target waits for, in the shapes this module answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunEdges {
+    /// No `dependsOn`: no task waits for another.
+    Nothing,
+    /// `"^<target>"` or `{ target: "<target>", dependencies: true }` and nothing else: each task waits for the same target
+    /// of the projects its project depends on.
+    SameTarget,
+    /// Any other mix of `"<target>"` (the same project), `"^<target>"` and `{ target, dependencies }` entries, on the run
+    /// target and on the targets it reaches: the task graph the config builds.
+    Config,
+}
+
+/// What the config says the run target depends on, in the shapes this module answers. `None` for anything else, which is
+/// Node's: a `{ target, projects }` selector anywhere in the config (its matches, and the warning for one that matches
+/// nothing, are not read yet).
+fn run_edges(config: &TaskConfig, target: &str) -> Option<RunEdges> {
+    let mut all = config.defaults.iter().filter_map(|(_, defaults)| defaults.depends_on.as_deref()).flatten();
+
+    if all.any(|entry| matches!(entry, DependsOnEntry::Projects { .. })) {
+        return None;
     }
+
+    let entries = config
+        .defaults
+        .iter()
+        .find(|(name, _)| name == target)
+        .and_then(|(_, defaults)| defaults.depends_on.as_deref());
+
+    Some(match entries {
+        None | Some([]) => RunEdges::Nothing,
+        Some([DependsOnEntry::Dependencies(name)]) if name == target => RunEdges::SameTarget,
+        Some(_) => RunEdges::Config,
+    })
+}
+
+/// The keyer of the task graph the config builds for `target`: every task the run reaches, with its own target, command,
+/// outputs and edges, in the order Node first visits them. `None` for a graph the run does not answer (a cycle, a warning,
+/// a task the keyer cannot answer for), which is Node's.
+fn configured_keyer(root: &Path, target: &str, config: &TaskConfig, depths: &ProjectDepths) -> Option<TaskKeyer> {
+    let Targets::Native(workspace) = script_targets_below(root, MAX_TASKS) else { return None };
+    let projects: Vec<ConfigProject> = workspace
+        .into_iter()
+        .map(|project| {
+            is_target_word(&project.name).then(|| ConfigProject {
+                dependencies: depths.dependencies_of(&project.name),
+                name: project.name,
+                root: project.directory,
+                scripts: project.targets.into_iter().collect(),
+            })
+        })
+        .collect::<Option<_>>()?;
+    // The workspace is script-only (no `project.json`, no overlay, nothing inferred): `script_targets_below` answered for it.
+    let checked = Assumptions { inference: InferenceState::NothingToInfer, no_project_files: true };
+    let graph = build_configured_graph(&projects, config, Seeds::Target(target), checked).ok()?;
+
+    let mut graph = run_graph_from_configured(&graph, target).ok()?;
+
+    // The tasks of the target the run asked for are built by the run command, which only replaces the tokens of an output;
+    // the tasks it reaches are rooted at their project first (`getTaskOutputs`), as the graph builder has done for all.
+    for task in graph.tasks.iter_mut().filter(|task| task.target == target) {
+        let declared =
+            config.defaults.iter().find(|(name, _)| name == target).and_then(|(_, defaults)| defaults.outputs.as_ref());
+
+        task.outputs = match declared {
+            None => Vec::new(),
+            Some(entries) => entries
+                .iter()
+                .map(|entry| match entry {
+                    OutputEntry::Pattern(pattern) => expand_output(pattern, &task.root, &task.project),
+                    OutputEntry::Auto => None,
+                })
+                .collect::<Option<_>>()?,
+        };
+    }
+
+    TaskKeyer::from_graph(root.to_str()?, target, graph).ok()
+}
+
+/// Whether restoring the outputs of `task` can leave alone the key of any other task of its project: an output inside a
+/// hidden path, or inside a directory the key's file walk skips (`dist`, `coverage`, `node_modules`, `.cache`, `.git`),
+/// cannot change one. Anything else (a glob at the project root, a source directory, a `.` or `..` segment) can, and so can
+/// a file or a link that only has the name of a skipped directory: the walk skips directories only. A run of hits keys every
+/// task before it restores anything, where Node keys a task once the tasks started before it have ended and restored.
+fn restore_leaves_keys_alone(root: &Path, task: &RunTask) -> bool {
+    const SKIPPED: [&str; 5] = ["node_modules", ".git", "dist", "coverage", ".cache"];
+
+    task.outputs.iter().all(|output| {
+        let Some(below) = output.strip_prefix(&format!("{}/", task.root)) else { return false };
+        let mut path = root.join(&task.root);
+
+        for segment in below.split('/') {
+            if segment.is_empty()
+                || matches!(segment, "." | "..")
+                || segment.contains(['*', '?', '[', '{', '(', '!', '\\'])
+            {
+                return false;
+            }
+
+            path.push(segment);
+
+            if segment.starts_with('.') {
+                return true;
+            }
+
+            if SKIPPED.contains(&segment) {
+                return fs::symlink_metadata(&path).map_or(true, |found| found.is_dir());
+            }
+        }
+
+        false
+    })
 }
 
 /// Where the Node version of the summary comes from.
@@ -514,13 +618,7 @@ struct Probed {
 /// Asks the pinned tools (and Node, for the summary) for their versions, which costs a process each, so it waits
 /// until every task has hit (or, for a task that misses, until just before it starts); they are asked at the same time. Node asks before it starts the clock of the run, so the
 /// time this takes is not part of the run's duration. Then checks that asking changed nothing the hits depended on.
-fn probe_and_recheck(
-    gates: &Gates,
-    target: &str,
-    projects: &[RunProject],
-    depends_on: DependsOn,
-    hits: Option<&[Finished]>,
-) -> Option<Probed> {
+fn probe_and_recheck(gates: &Gates, keyer: &TaskKeyer, hits: Option<&[Finished]>) -> Option<Probed> {
     let clock = Instant::now();
     let started = SystemTime::now();
     let pin_binaries = gates.pins.binaries()?;
@@ -543,7 +641,7 @@ fn probe_and_recheck(
     // answer moved them is Node's. Any executable asked after the hits can do that, the Node of a start without the
     // launcher included (a wrapper or a version manager's shim), so this does not depend on a pin.
     if !gates.pins.is_empty() || node.probe().is_some() {
-        let again = TaskKeyer::with_depends_on(gates.root.to_str()?, target, projects, depends_on).ok()?;
+        let again = keyer.refreshed().ok()?;
         let keys = keys_of(&again)?;
 
         // A run that keys nothing (long-lived tasks are never looked up) has only the lockfile to check.
@@ -631,28 +729,38 @@ fn attempt(args: &[String]) -> Option<Decision> {
 
     // The config's `dependsOn` for the target, in the shapes this module answers; a target whose tasks wait for others is a
     // run for the static renderer alone, until the view draws them.
-    let Some(depends_on) = run_depends_on(&gates.depends_on, &target) else {
-        return decline(reason::RUN_CONFIG_NOT_INERT);
-    };
+    let Some(edges) = run_edges(&gates.depends_on, &target) else { return decline(reason::RUN_CONFIG_NOT_INERT) };
 
-    if depends_on != DependsOn::Nothing && gates.terminal.is_some() {
+    if edges != RunEdges::Nothing && gates.terminal.is_some() {
         return decline(reason::RUN_TERMINAL_DEPENDENCIES);
     }
 
     // Node starts the tasks of a deeper project first (`depth.rs`); `None` is a project graph that is not read. A target
     // whose tasks wait for others needs the project graph for its edges as well, so it is read first.
-    let early = (depends_on != DependsOn::Nothing).then(|| ProjectDepths::read(&gates.root));
+    let early = (edges != RunEdges::Nothing).then(|| ProjectDepths::read(&gates.root));
 
     if early.as_ref().is_some_and(Option::is_none) {
         return decline(reason::RUN_MISS_DEPENDENCIES);
     }
 
-    let projects = projects(&gates.root, &target, gates.declared.as_ref(), early.as_ref().and_then(Option::as_ref))?;
-    let keyer = TaskKeyer::with_depends_on(gates.root.to_str()?, &target, &projects, depends_on).ok()?;
+    let early_depths = early.as_ref().and_then(Option::as_ref);
+    let (projects, keyer) = if edges == RunEdges::Config {
+        let keyer = configured_keyer(&gates.root, &target, &gates.depends_on, early_depths?)?;
+
+        (Vec::new(), keyer)
+    } else {
+        let projects = projects(&gates.root, &target, gates.declared.as_ref(), early_depths)?;
+        let depends_on =
+            if edges == RunEdges::SameTarget { DependsOn::DependenciesSameTarget } else { DependsOn::Nothing };
+        let keyer = TaskKeyer::with_depends_on(gates.root.to_str()?, &target, &projects, depends_on).ok()?;
+
+        (projects, keyer)
+    };
     let ids: Vec<&str> = keyer.tasks().iter().map(|task| task.id.as_str()).collect();
+    let run_tasks: Vec<&RunTask> = keyer.tasks().iter().filter(|task| task.target == target).collect();
 
     // What the answer could not print is known before a file is read.
-    if !ids.iter().all(|id| is_target_word(id)) || !layout_fits(&target, &ids) {
+    if !ids.iter().all(|id| is_target_word(id)) || !layout_fits(&target, &ids, run_tasks.len(), &run_tasks[0].project) {
         return None;
     }
 
@@ -697,6 +805,22 @@ fn attempt(args: &[String]) -> Option<Decision> {
 
         return plan_run(&gates, &invocation, &projects, &keyer, depths.as_ref(), started, clock);
     };
+
+    // A run of hits keys every task before it restores anything, where Node keys a task once the tasks started before it
+    // have ended and restored: when a project has several tasks, one of them restoring into files another's key reads changes
+    // that key. Nothing has been printed or written yet.
+    let mut per_project: HashMap<&str, Vec<&RunTask>> = HashMap::new();
+
+    for task in keyer.tasks() {
+        per_project.entry(task.project.as_str()).or_default().push(task);
+    }
+
+    if per_project.values().any(|tasks| {
+        tasks.len() > 1
+            && tasks.iter().any(|task| !task.outputs.is_empty() && !restore_leaves_keys_alone(&gates.root, task))
+    }) {
+        return decline(reason::RUN_OUTPUTS_RESTORE);
+    }
 
     // Node starts the tasks of a deeper project first, then by id, and prints the run in that order. The view draws the
     // order of tasks that depend on nothing only, in project order. Nothing has been printed or written yet; on Windows
@@ -747,7 +871,7 @@ fn attempt(args: &[String]) -> Option<Decision> {
         return None;
     }
 
-    let probed = probe_and_recheck(&gates, &target, &projects, depends_on, Some(&hits))?;
+    let probed = probe_and_recheck(&gates, &keyer, Some(&hits))?;
 
     // The run ends where the questions began, which is after every task on this one timeline; a wall clock that was
     // set back in between must not put the end before a task's own end.
@@ -1738,5 +1862,81 @@ mod tests {
             serde_json::json!({ "cached": 1, "failed": 1, "skipped": 0, "succeeded": 1, "total": 3 })
         );
         assert_eq!(summary["tasks"][0]["cacheStatus"], "HIT");
+    }
+
+    #[test]
+    fn the_config_shapes_the_run_answers_are_read_as_the_parser_reads_them() {
+        let edges = |tasks: serde_json::Value, target: &str| {
+            let order: Vec<String> = tasks.as_object().map(|tasks| tasks.keys().cloned().collect()).unwrap_or_default();
+            let config = TaskConfig::parse(&serde_json::json!({ "tasks": tasks }), &order).expect("config");
+
+            run_edges(&config, target)
+        };
+        let caret = serde_json::json!({ "build": { "dependsOn": ["^build"] } });
+
+        assert_eq!(edges(serde_json::json!({}), "build"), Some(RunEdges::Nothing));
+        assert_eq!(edges(serde_json::json!({ "build": { "dependsOn": [] } }), "build"), Some(RunEdges::Nothing));
+        assert_eq!(edges(caret.clone(), "build"), Some(RunEdges::SameTarget));
+        assert_eq!(edges(caret, "test"), Some(RunEdges::Nothing));
+        // Anything else on the run target, or more than one entry, is the graph the config builds.
+        assert_eq!(edges(serde_json::json!({ "test": { "dependsOn": ["build"] } }), "test"), Some(RunEdges::Config));
+        assert_eq!(
+            edges(serde_json::json!({ "build": { "dependsOn": ["^build", "^build"] } }), "build"),
+            Some(RunEdges::Config)
+        );
+        assert_eq!(edges(serde_json::json!({ "build": { "dependsOn": ["^gen"] } }), "build"), Some(RunEdges::Config));
+        // A selector anywhere in the config is Node's, whether or not the run reaches it.
+        assert_eq!(
+            edges(serde_json::json!({ "lint": { "dependsOn": [{ "target": "gen", "projects": ["a"] }] } }), "build"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_restore_leaves_keys_alone_only_inside_a_directory_the_key_skips() {
+        let root = std::env::temp_dir().join(format!("run-restore-keys-{}", std::process::id()));
+        let task = |outputs: &[&str]| RunTask {
+            id: "p:build".into(),
+            project: "p".into(),
+            target: "build".into(),
+            root: "packages/p".into(),
+            command: "true".into(),
+            outputs: outputs.iter().map(|output| (*output).to_owned()).collect(),
+            dependencies: Vec::new(),
+        };
+
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("packages/p/dist")).expect("dist");
+        fs::create_dir_all(root.join("packages/p/coverage")).expect("coverage");
+        fs::write(root.join("packages/p/node_modules"), "a file, not a directory").expect("file");
+        std::os::unix::fs::symlink("dist", root.join("packages/p/.cache")).expect("link");
+
+        for safe in [
+            &["packages/p/dist"][..],
+            &["packages/p/dist/**"],
+            &["packages/p/coverage/lcov.info"],
+            // The walk skips a directory of that name at any depth below the project.
+            &["packages/p/src/dist"],
+            &["packages/p/.hidden/out"],
+            &["packages/p/.cache"],
+            &["packages/p/dist", "packages/p/coverage"],
+            &[],
+        ] {
+            assert!(restore_leaves_keys_alone(&root, &task(safe)), "{safe:?}");
+        }
+
+        for unsafe_outputs in [
+            &["packages/p/generated"][..],
+            &["packages/p/*.txt"],
+            &["packages/p/./generated"],
+            &["packages/p/../p/generated"],
+            &["packages/p/node_modules"],
+            &["other/dist"],
+            &["packages/p/dist", "packages/p/generated"],
+        ] {
+            assert!(!restore_leaves_keys_alone(&root, &task(unsafe_outputs)), "{unsafe_outputs:?}");
+        }
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

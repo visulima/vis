@@ -221,18 +221,28 @@ pub(super) fn describe(target: &str, count: usize, first_id: &str) -> String {
 }
 
 /// Whether the lines of a run of `ids` fit what the renderer prints on one line, and the count stays below the one
-/// where Node's layout changes. Every line this module prints has to fit the 80 columns Node renders them in.
-pub(super) fn layout_fits(target: &str, ids: &[&str]) -> bool {
-    ids.len() < MAX_TASKS
+/// where Node's layout changes. Every line this module prints has to fit the 80 columns Node renders them in. The title
+/// names the projects that have the run target: `projects` of them, the first being `first_project`.
+pub(super) fn layout_fits(target: &str, ids: &[&str], projects: usize, first_project: &str) -> bool {
+    !ids.is_empty()
+        && ids.len() < MAX_TASKS
         && ids.iter().all(|id| id.len() <= MAX_ID_WIDTH)
-        && ids.first().is_some_and(|first| {
-            format!("Successfully ran {}", describe(target, ids.len(), first)).len() <= MAX_TITLE_WIDTH
-        })
+        && format!("Successfully ran {}", describe(target, projects, &format!("{first_project}:{target}"))).len()
+            <= MAX_TITLE_WIDTH
 }
 
 impl Answer {
+    /// The title: the projects that have the run target, which is not every task of a run whose tasks wait for tasks of
+    /// other targets.
     fn description(&self) -> String {
-        describe(&self.target, self.tasks.len(), &self.tasks[0].key.id)
+        let mut run_tasks: Vec<&Finished> = self.tasks.iter().filter(|task| task.key.target == self.target).collect();
+
+        run_tasks.sort_by_key(|task| task.graph_index);
+
+        match run_tasks.first() {
+            Some(first) => describe(&self.target, run_tasks.len(), &first.key.id),
+            None => describe(&self.target, self.tasks.len(), &self.tasks[0].key.id),
+        }
     }
 
     /// Whether the times of a run of hits fit what the renderer prints for it (`formatMs` below one second, which is
@@ -515,8 +525,11 @@ mod tests {
     #[test]
     fn the_layout_is_checked_before_any_file_is_read() {
         let ids = |count: usize| (0..count).map(|index| format!("p{index}:build")).collect::<Vec<_>>();
-        let fits =
-            |target: &str, ids: &[String]| layout_fits(target, &ids.iter().map(String::as_str).collect::<Vec<_>>());
+        let fits = |target: &str, ids: &[String]| {
+            let first = ids.first().and_then(|id| id.rsplit_once(':')).map_or("", |(project, _)| project);
+
+            layout_fits(target, &ids.iter().map(String::as_str).collect::<Vec<_>>(), ids.len(), first)
+        };
 
         assert!(fits("build", &ids(1)));
         assert!(fits("build", &ids(999)));

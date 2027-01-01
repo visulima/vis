@@ -116,7 +116,8 @@ impl Answer {
 
     /// One entry of `tasks`.
     fn task(&self, hit: &Finished) -> Json {
-        let (project, _) = hit.key.id.rsplit_once(':').unwrap_or((&hit.key.id, ""));
+        let target = hit.key.target.as_str();
+        let project = hit.key.id.strip_suffix(&format!(":{target}")).unwrap_or(&hit.key.id);
         let dependencies = Json::Array(
             self.dependencies.get(hit.graph_index).map_or(&[][..], Vec::as_slice).iter().map(|id| text(id)).collect(),
         );
@@ -132,7 +133,7 @@ impl Answer {
                 ("exitCode", Json::Int(0)),
                 ("outputs", Json::Array(hit.key.outputs.iter().map(|output| text(output)).collect())),
                 ("startTime", Json::Str(iso(hit.started))),
-                ("target", object(vec![("project", text(project)), ("target", text(&self.target))])),
+                ("target", object(vec![("project", text(project)), ("target", text(target))])),
                 ("taskId", Json::Str(hit.key.id.clone())),
             ]);
         }
@@ -164,7 +165,7 @@ impl Answer {
             ("hashDetails", object(hash_details)),
             ("outputs", Json::Array(hit.key.outputs.iter().map(|output| text(output)).collect())),
             ("startTime", Json::Str(iso(hit.started))),
-            ("target", object(vec![("project", text(project)), ("target", text(&self.target))])),
+            ("target", object(vec![("project", text(project)), ("target", text(target))])),
             ("taskId", Json::Str(hit.key.id.clone())),
         ]);
 

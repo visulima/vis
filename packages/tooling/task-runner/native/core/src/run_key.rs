@@ -22,6 +22,8 @@ const GLOBAL_INPUTS: [&str; 6] =
 #[derive(Clone, Debug)]
 pub struct TaskKey {
     pub id: String,
+    /// The target the task runs.
+    pub target: String,
     /// The cache key: the name of the task's cache entry directory.
     pub hash: String,
     /// False when a dependency could not be keyed, so a cache hit could not vouch
@@ -46,14 +48,14 @@ impl TaskKeys {
     }
 }
 
-/// The command hash of a plain script task: the overrides the run builds for it are
+/// The command hash of a plain script task, which covers the target the task runs (not the run's): the overrides the run builds for it are
 /// `{"command":…,"visOptions":{}}`, and its outputs are the declared ones, canonicalised as the Node hasher does.
-fn command_hash(task: &RunTask, target: &str) -> String {
+fn command_hash(task: &RunTask) -> String {
     let command = json_string(&task.command);
 
     hash_task_command(
         &task.project,
-        target,
+        &task.target,
         None,
         &command,
         &canonical_outputs_json(&task.outputs),
@@ -131,9 +133,13 @@ fn prepare(
     projects: &[RunProject],
     depends_on: DependsOn,
 ) -> Result<Prepared, NotReproducible> {
+    prepare_graph(workspace_root, build_task_graph(target, projects, depends_on)?)
+}
+
+/// [`prepare`] for a task graph that is already built.
+fn prepare_graph(workspace_root: &str, graph: RunTaskGraph) -> Result<Prepared, NotReproducible> {
     let root = if cfg!(windows) { windows_root(workspace_root) } else { posix_root(workspace_root) }
         .ok_or_else(|| NotReproducible::UnsafeWorkspaceRoot(workspace_root.to_owned()))?;
-    let graph = build_task_graph(target, projects, depends_on)?;
     let global = global_hash(&root)?;
 
     Ok(Prepared { root, graph, global })
@@ -170,7 +176,6 @@ fn windows_root(workspace_root: &str) -> Option<String> {
 /// command and the files of its project.
 fn task_details(
     prepared: &Prepared,
-    target: &str,
     task: &RunTask,
     hashes: &HashMap<String, String>,
 ) -> Result<TaskHashDetails, NotReproducible> {
@@ -198,7 +203,7 @@ fn task_details(
     }
 
     Ok(TaskHashDetails {
-        command: command_hash(task, target),
+        command: command_hash(task),
         nodes: project_nodes(&prepared.root, task)?,
         implicit_deps: (!implicit_deps.is_empty()).then_some(implicit_deps),
         runtime: None,
@@ -225,7 +230,7 @@ pub fn compute_task_keys(
 
     for id in graph.execution_order()? {
         // A dependency's hash is already known: the order puts dependencies first.
-        let details = task_details(&prepared, target, by_id[id.as_str()], &hashes)?;
+        let details = task_details(&prepared, by_id[id.as_str()], &hashes)?;
 
         hashes.insert(id.clone(), compute_task_hash(&details));
         details_by_id.insert(id, details);
@@ -236,6 +241,7 @@ pub fn compute_task_keys(
         .iter()
         .map(|task| TaskKey {
             id: task.id.clone(),
+            target: task.target.clone(),
             hash: hashes[&task.id].clone(),
             keyed: !unkeyed.contains(&task.id),
             details: details_by_id.remove(&task.id).expect("every task was hashed"),
@@ -278,9 +284,30 @@ impl TaskKeyer {
         Ok(Self { prepared, target: target.to_owned(), depends_on })
     }
 
+    /// A keyer for an already built task graph (`run_graph_from_configured`): the tasks may be of several targets, `target`
+    /// being the one the run asked for. Its [`Self::depends_on`] is [`DependsOn::Nothing`]: the graph holds the edges.
+    pub fn from_graph(workspace_root: &str, target: &str, graph: RunTaskGraph) -> Result<Self, NotReproducible> {
+        let prepared = prepare_graph(workspace_root, graph)?;
+
+        Ok(Self { prepared, target: target.to_owned(), depends_on: DependsOn::Nothing })
+    }
+
+    /// The same tasks keyed again from the files as they are now: the global inputs are read again. What a caller that
+    /// must know nothing changed between two reads of the workspace asks for.
+    pub fn refreshed(&self) -> Result<Self, NotReproducible> {
+        let prepared = prepare_graph(&self.prepared.root, self.prepared.graph.clone())?;
+
+        Ok(Self { prepared, target: self.target.clone(), depends_on: self.depends_on })
+    }
+
     /// The `dependsOn` the tasks were built with.
     pub fn depends_on(&self) -> DependsOn {
         self.depends_on
+    }
+
+    /// The target the run asked for.
+    pub fn target(&self) -> &str {
+        &self.target
     }
 
     /// The tasks in project order.
@@ -344,10 +371,11 @@ impl TaskKeyer {
     /// of this run, which is where a dependency that rewrote its dependent's files (or failed to store) shows.
     pub fn key_with(&self, index: usize, hashes: &HashMap<String, String>) -> Result<TaskKey, NotReproducible> {
         let task = &self.prepared.graph.tasks[index];
-        let details = task_details(&self.prepared, &self.target, task, hashes)?;
+        let details = task_details(&self.prepared, task, hashes)?;
 
         Ok(TaskKey {
             id: task.id.clone(),
+            target: task.target.clone(),
             hash: compute_task_hash(&details),
             keyed: true,
             details,
@@ -413,12 +441,13 @@ mod tests {
         let task = RunTask {
             id: "p2:build".into(),
             project: "p2".into(),
+            target: "build".into(),
             root: "packages/p2".into(),
             command: "true".into(),
             outputs: Vec::new(),
             dependencies: Vec::new(),
         };
-        let command = command_hash(&task, "build");
+        let command = command_hash(&task);
 
         assert_eq!(command, "d75e4fcbc4e2e3070ddf198b6c714098");
 
@@ -566,6 +595,47 @@ mod tests {
             keyer.key(3).unwrap_err(),
             NotReproducible::DependencyNotKeyed { task: "d:build".into(), dependency: "b:build".into() }
         );
+    }
+
+    #[test]
+    fn a_task_of_another_target_is_keyed_by_its_own_target_whatever_the_run_asked_for() {
+        let root = workspace("keyer-targets");
+
+        write(&root, "packages/p/package.json", "{}");
+        write(&root, "packages/p/src/index.ts", "p");
+
+        let task = |target: &str, dependencies: &[&str]| RunTask {
+            id: format!("p:{target}"),
+            project: "p".into(),
+            target: target.into(),
+            root: "packages/p".into(),
+            command: "echo same".into(),
+            outputs: Vec::new(),
+            dependencies: dependencies.iter().map(|id| (*id).to_owned()).collect(),
+        };
+        let graph =
+            || RunTaskGraph { tasks: vec![task("build", &["p:gen"]), task("gen", &[])], roots: vec!["p:build".into()] };
+        let root_str = root.to_str().unwrap();
+        let keyer_for = |target: &str| TaskKeyer::from_graph(root_str, target, graph()).unwrap();
+        let hashes = |keyer: &TaskKeyer| {
+            let gen = keyer.key_with(1, &HashMap::new()).unwrap();
+            let build = keyer.key_with(0, &[("p:gen".to_owned(), gen.hash.clone())].into()).unwrap();
+
+            (gen, build)
+        };
+        let (gen_a, build_a) = hashes(&keyer_for("build"));
+        let (gen_b, build_b) = hashes(&keyer_for("gen"));
+
+        // The same script text under two targets keys differently, and a task keys alike as the run's target or as a dependency.
+        assert_ne!(gen_a.details.command, build_a.details.command);
+        assert_eq!((gen_a.hash.clone(), build_a.hash.clone()), (gen_b.hash, build_b.hash));
+        assert_eq!((gen_a.target.as_str(), build_a.target.as_str()), ("gen", "build"));
+        assert_eq!(
+            build_a.details.implicit_deps.as_ref().unwrap().last().unwrap(),
+            &vec!["dep:p:gen".to_owned(), gen_a.hash]
+        );
+        assert_eq!(keyer_for("build").layers(), vec![vec![1], vec![0]]);
+        assert!(keyer_for("build").refreshed().is_ok());
     }
 
     #[test]
