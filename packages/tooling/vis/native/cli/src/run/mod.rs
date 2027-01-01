@@ -1892,6 +1892,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_restore_leaves_keys_alone_only_inside_a_directory_the_key_skips() {
         let root = std::env::temp_dir().join(format!("run-restore-keys-{}", std::process::id()));
