@@ -360,8 +360,10 @@ jobs:
                   toolchain: "stable"
 
             # The terminal `vis run` notice tests (`cli/tests/run_notices_pty.rs`) hold the binary's output to the Node CLI's
-            # own, so they start `dist/bin.js` and, with `CI` set, fail when it is missing. Windows has no pty: those tests
-            # are `cfg(unix)`. Set up before the plain-npm Node below, which has to be the last one on PATH.
+            # own: they start `dist/bin.js` and, with `CI` set, fail when it is missing. Node loads `vis.config` through the
+            # vis native addon's transpiler; without the addon it prints no sponsor line and no MCP promo, and four of the
+            # tests then differ from the binary. Windows has no pty: those tests are `cfg(unix)`. Set up before the
+            # plain-npm Node below, which has to be the last one on PATH.
             - name: "Setup resources and environment"
               if: "runner.os != 'Windows'"
               uses: "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
@@ -373,6 +375,12 @@ jobs:
                   upgrade-npm-version: false
                   run-signatures-audit: false
                   run-npm-audit: false
+
+            - name: "Build the vis native addon"
+              if: "runner.os != 'Windows'"
+              shell: "bash"
+              working-directory: "packages/tooling/vis"
+              run: "pnpm build:native:debug"
 
             - name: "Build the Node CLI"
               if: "runner.os != 'Windows'"
@@ -406,10 +414,13 @@ jobs:
     benchmark-native:
         name: "Bench native (${{ matrix.package.name }})"
         needs: "files-changed"
+        # The `benchmarks` environment accepts deployments from `main` and pull request merge refs only, so on any
+        # other branch (a push to `next`) the job would be refused before it starts.
         if: |
-            github.event_name == 'workflow_dispatch' ||
+            (github.event_name == 'pull_request' || github.ref_name == 'main') &&
+            (github.event_name == 'workflow_dispatch' ||
             needs.files-changed.outputs.task-runner == 'true' ||
-            needs.files-changed.outputs.vis == 'true'
+            needs.files-changed.outputs.vis == 'true')
         runs-on: "ubuntu-24.04"
         timeout-minutes: 30
         # Scope the CodSpeed OIDC token to an environment so the same secrets /
