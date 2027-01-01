@@ -50,6 +50,7 @@ export interface SecretsFlags {
     since?: string;
     staged?: boolean;
     stdin?: string | null;
+    strict?: boolean;
     updateBaseline?: boolean;
     validate?: boolean;
     verbose?: boolean;
@@ -359,6 +360,7 @@ export const assertReportingFlags = (flags: SecretsFlags, hasPathArguments: bool
         flags.profile ? "--profile" : undefined,
         flags.failOnUnreadable ? "--fail-on-unreadable" : undefined,
         flags.failOnUnusedIgnores ? "--fail-on-unused-ignores" : undefined,
+        flags.strict ? "--strict" : undefined,
     ].filter((flag): flag is string => flag !== undefined);
 
     if (reportless !== undefined && reportingFlags.length > 0) {
@@ -423,6 +425,7 @@ export const assertFixFlags = (flags: SecretsFlags, scanOptions: ScanOptions, pa
         flags.logIgnored ? "--log-ignored" : undefined,
         flags.failOnUnreadable ? "--fail-on-unreadable" : undefined,
         flags.failOnUnusedIgnores ? "--fail-on-unused-ignores" : undefined,
+        flags.strict ? "--strict" : undefined,
         flags.validate || scanOptions.config?.validate ? "--validate" : undefined,
         format === "text" ? undefined : `--format ${format}`,
     ].filter((flag): flag is string => flag !== undefined);

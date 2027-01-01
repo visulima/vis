@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, resolve } from "@visulima/path";
 import type { Finding, RuleInfo, ScanOptions } from "@visulima/secret-scanner";
 import {
     DEFAULT_MAX_FILE_SIZE,
+    inspectRuleset,
     isPathExcluded,
     listRequiredValidators,
     listRules,
@@ -476,7 +477,7 @@ const execute = async (toolbox: Toolbox<Console, SecretsOptions>): Promise<void>
         status.success(history ? "No secrets detected in git history." : "No secrets detected.");
     }
 
-    applyDiagnosticGates(outcome, flags);
+    applyDiagnosticGates(outcome, flags, flags.strict ? await inspectRuleset(scanTimeOptions) : []);
 };
 
 // fallow-ignore-next-line unused-export -- lazy-loaded command entry (cerebro loader/lazyNamed dynamic import)

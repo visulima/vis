@@ -70,6 +70,13 @@ export const secretsOptionDefinitions = {
         name: "fail-on-unused-ignores",
         type: Boolean,
     }),
+    ...negatable({
+        defaultValue: false,
+        description:
+            "Exit non-zero when a rule failed to compile and was skipped (invalid regex or unsatisfiable \"required\"), so the scan ran with fewer rules than configured.",
+        name: "strict",
+        type: Boolean,
+    }),
     format: {
         defaultValue: "text",
         description: "Report format on stdout: text (default), json, sarif, csv, junit, gitlab-code-quality, github",
@@ -284,6 +291,7 @@ const secrets = defineCommand({
         ["vis secrets --no-inline-allow --log-ignored", "Audit suppressions: ignore inline markers and list everything still suppressed"],
         ["vis secrets --profile", "Print scan timing by phase, rule and file to stderr"],
         ["vis secrets --fail-on-unreadable --fail-on-unused-ignores", "CI: fail on unreadable files and stale .gitleaksignore entries"],
+        ["vis secrets --strict", "CI: fail when a rule failed to compile and was skipped"],
     ],
     group: "Security",
     loader: () => import("./handler"),
