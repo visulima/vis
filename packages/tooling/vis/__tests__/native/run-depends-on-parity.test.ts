@@ -483,7 +483,6 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
         expectHandedOver(root, ["run", "build"], HIT_DEPENDENCIES_REASON);
     };
 
-
     /**
      * The cache entries of a workspace: each entry's name and each file's name and bytes. A replaced entry's trash is left out,
      * and so is the directory of a restore's locks, whose file names are random.
@@ -680,12 +679,12 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect.hasAssertions();
 
             const shapes: Record<string, Record<string, Project>> = {
+                // A project that only bridges two others still adds a level, and one without the target is not a task.
+                "a bridge without the target": { a: project("a"), gap: { deps: ["a"], scripts: {} }, lone: project("lone"), top: project("top", ["gap"]) },
                 chain: FIVE,
                 diamond: DIAMOND,
                 // Three levels and a project beside them: the ids alone would order them w, x, y, z.
                 "y over x beside w, z over y": { w: project("w"), x: project("x"), y: project("y", ["x"]), z: project("z", ["y"]) },
-                // A project that only bridges two others still adds a level, and one without the target is not a task.
-                "a bridge without the target": { a: project("a"), gap: { deps: ["a"], scripts: {} }, top: project("top", ["gap"]), lone: project("lone") },
             };
 
             for (const [name, projects] of Object.entries(shapes)) {
@@ -696,6 +695,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
                 const node = runNode(copyTree(root));
 
                 expect(node.status, name).toBe(0);
+
                 expectNativeEqualsNode(twins(root), ["run", "build"], { fixedStarts: true });
             }
         });
@@ -1524,6 +1524,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(miss.node.status).toBe(0);
             // Node starts the project that depends on another first: b before a.
             expect(startOrder(miss.node.events)).toStrictEqual(["b:build", "a:build"]);
+
             expectNativeEqualsNode(pair, ["run", "build"], { fixedStarts: true });
             // A flag over hits that hold outputs is Node's: it restores them beside the tasks that run.
             expectHandedOver(pair.native, ["run", "build", "--parallel=1"], "a cache hit that restores outputs in a run that is not only hits, or that takes a flag");
@@ -1536,6 +1537,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             }
 
             expectNativeEqualsNode(pair, ["run", "build"], { fixedStarts: true });
+
             expect(tree(pair.native, "packages")).toStrictEqual(tree(pair.node, "packages"));
             expect(readFileSync(join(pair.native, "packages", "b", "dist", "out.js"), "utf8")).toBe(readFileSync(join(pair.node, "packages", "b", "dist", "out.js"), "utf8"));
         });
