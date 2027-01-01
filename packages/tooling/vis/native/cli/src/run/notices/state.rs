@@ -139,7 +139,7 @@ impl<'de> Deserialize<'de> for Json {
             }
 
             fn visit_i64<E: de::Error>(self, number: i64) -> Result<Json, E> {
-                if number.abs() > MAX_SAFE {
+                if number.unsigned_abs() > MAX_SAFE as u64 {
                     return Err(E::custom("a number a double does not hold exactly"));
                 }
 
@@ -315,6 +315,7 @@ mod tests {
             r#"{"a":1e3}"#,
             r#"{"a":9007199254740993}"#,
             r#"{"a":-9007199254740993}"#,
+            r#"{"a":-9223372036854775808}"#,
             r#"{"a":18446744073709551615}"#,
             r#"{"a":[1]}"#,
             r#"{"a":1,"a":2}"#,

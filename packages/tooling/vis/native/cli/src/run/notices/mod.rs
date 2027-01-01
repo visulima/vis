@@ -92,7 +92,9 @@ pub(super) fn plan(run: &Run<'_>) -> Plan {
         let inputs = upgrade::Inputs {
             now,
             version: version.as_deref(),
-            network_is_plain: crate::http::node_fetch::network_environment_is_plain(),
+            // `NODE_USE_SYSTEM_CA` makes Node trust the operating system's roots, which the refresh's client does not.
+            network_is_plain: crate::http::node_fetch::network_environment_is_plain()
+                && env::var_os("NODE_USE_SYSTEM_CA").is_none(),
             ascii_arrow: env::var("TERM").is_ok_and(|term| term == "linux"),
         };
 

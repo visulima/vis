@@ -141,6 +141,18 @@ fn servers(path: &Path, key: &str) -> Result<Option<Value>, ()> {
     Ok(document.remove(key))
 }
 
+/// `String(value)` of a JSON value, as far as it can hold the text this code looks for: a string is itself, `null` is empty,
+/// an array is its items joined by commas, and a number, a boolean or an object is text that cannot contain it.
+fn javascript_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Null => String::new(),
+        Value::Array(list) => list.iter().map(javascript_text).collect::<Vec<_>>().join(","),
+        Value::Object(_) => "[object Object]".to_owned(),
+        Value::Bool(_) | Value::Number(_) => String::new(),
+    }
+}
+
 /// `mapHasVisMcp` (`with_name` false) and `arrayHasVisMcp` (`true`) over the entries of an object or an array. `None` for an
 /// entry this code does not read the way JavaScript does.
 fn entries_have_vis_mcp(value: &Value, with_name: bool) -> Option<bool> {
@@ -156,11 +168,9 @@ fn entries_have_vis_mcp(value: &Value, with_name: bool) -> Option<bool> {
             Some(Value::String(command)) => command.as_str(),
             _ => "",
         };
-        // `args.join(" ")`: only strings are joined here; anything else JavaScript would turn into text is left to it.
+        // `args.join(" ")`: an item is turned into text as JavaScript does (`null` is empty, an array is joined by commas).
         let args = match record.get("args") {
-            Some(Value::Array(list)) => {
-                list.iter().map(|item| item.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>()?.join(" ")
-            }
+            Some(Value::Array(list)) => list.iter().map(javascript_text).collect::<Vec<_>>().join(" "),
             _ => String::new(),
         };
         let name = match record.get("name") {
@@ -461,10 +471,16 @@ mod tests {
 
         assert!(text(promo(&home)).0.contains("for Claude Code."));
 
-        // Arguments that are not strings are joined by JavaScript: left to it.
-        let home = home_with("mcp-odd-args", &[(".claude.json", r#"{"mcpServers":{"a":{"args":[1,{}]}}}"#)]);
+        // Arguments that are not strings are joined as JavaScript joins them: numbers and objects say nothing, a nested array
+        // is joined by commas, so the text in it counts.
+        let home = home_with("mcp-odd-args", &[(".claude.json", r#"{"mcpServers":{"a":{"args":[1,{},null,true]}}}"#)]);
 
-        assert!(matches!(promo(&home), Decision::NeedsNode));
+        assert!(text(promo(&home)).0.contains("for Claude Code."));
+
+        let home =
+            home_with("mcp-nested-args", &[(".claude.json", r#"{"mcpServers":{"a":{"args":[1,["x","vis-mcp"]]}}}"#)]);
+
+        assert!(matches!(promo(&home), Decision::Quiet));
 
         // Cursor's config is not read when Claude Code is already the target.
         let home = home_with("mcp-later-odd", &[(".claude/x", ""), (".cursor/mcp.json", "{ // c\n}")]);

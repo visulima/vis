@@ -4,7 +4,21 @@
 /// one leading `v` tolerated. Anything else is `None`.
 fn parse_version(text: &str) -> Option<([u64; 3], Vec<&str>)> {
     let text = text.strip_prefix('v').unwrap_or(text);
-    let text = text.split_once('+').map_or(text, |(version, _)| version);
+    let text = match text.split_once('+') {
+        // Build metadata is ignored in a comparison, but `semver` rejects a version whose build part is not dot-separated
+        // identifiers of letters, digits and hyphens.
+        Some((version, build)) => {
+            if build
+                .split('.')
+                .any(|id| id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))
+            {
+                return None;
+            }
+
+            version
+        }
+        None => text,
+    };
     let (core, pre) = match text.split_once('-') {
         Some((core, pre)) => (core, Some(pre)),
         None => (text, None),
@@ -22,7 +36,8 @@ fn parse_version(text: &str) -> Option<([u64; 3], Vec<&str>)> {
             return None;
         }
 
-        *part = digits.parse().ok()?;
+        // `semver` throws for a number a double does not hold exactly (`Number.MAX_SAFE_INTEGER`).
+        *part = digits.parse().ok().filter(|number| *number <= 9_007_199_254_740_991)?;
     }
 
     if numbers.next().is_some() {
@@ -100,6 +115,11 @@ mod tests {
             ("6.8.0", "8.0.0-next.15", Some(false)),
             ("v1.2.4", "1.2.3", Some(true)),
             ("1.2.3+build", "1.2.3", Some(false)),
+            ("1.2.3+", "1.2.3", None),
+            ("1.2.3+a..b", "1.2.3", None),
+            ("99.0.0+\u{1b}[2J", "1.2.3", None),
+            ("9007199254740992.0.0", "1.2.3", None),
+            ("9007199254740991.0.0", "1.2.3", Some(true)),
             ("1.2", "1.2.3", None),
             ("1.2.3.4", "1.2.3", None),
             ("01.2.3", "1.2.3", None),

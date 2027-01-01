@@ -859,21 +859,14 @@ fn a_failed_query_is_noted_so_that_the_next_run_does_not_ask_again_and_a_stalled
 }
 
 #[test]
-fn a_proxy_in_the_environment_leaves_the_registry_query_to_node() {
+fn an_environment_that_changes_how_the_registry_is_reached_leaves_the_query_to_node() {
     let _lock = REFRESH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(scene) = make_scene("proxy", CONFIG, false) else { return };
     let stub = registry(Mode::Version("99.0.0"));
-
-    seed(
-        &scene,
-        &state_with(vec![(
-            ".vis/state/upgrade-check.json",
-            format!(
-                "{{\"lastNoticeAt\":0,\"lastQueryAt\":{},\"latestVersion\":\"1.0.0\"}}",
-                now_ms() - 25 * 60 * MINUTE
-            ),
-        )]),
-    );
+    let stale = state_with(vec![(
+        ".vis/state/upgrade-check.json",
+        format!("{{\"lastNoticeAt\":0,\"lastQueryAt\":{},\"latestVersion\":\"1.0.0\"}}", now_ms() - 25 * 60 * MINUTE),
+    )]);
 
     // Node's entry is a stub that records that it was started (and prints nothing).
     let stub_entry = scene.base.join("stub-entry.js");
@@ -883,20 +876,30 @@ fn a_proxy_in_the_environment_leaves_the_registry_query_to_node() {
         "require('node:fs').appendFileSync(process.env.STUB_LOG, JSON.stringify(process.argv.slice(2)) + '\\n');",
     );
 
-    let log = scene.base.join("stub.log");
-    let native = run_native(
-        &scene,
-        &[
-            ("HTTPS_PROXY", "http://127.0.0.1:9"),
-            ("VIS_PARITY_UPGRADE_REGISTRY", stub.url.as_str()),
-            ("STUB_LOG", log.to_str().unwrap()),
-        ],
-        Some(&stub_entry),
-        false,
-    );
+    // A proxy, and Node's switch for trusting the system's certificate roots: the refresh's client does neither.
+    for (variable, value) in [("HTTPS_PROXY", "http://127.0.0.1:9"), ("NODE_USE_SYSTEM_CA", "1")] {
+        let log = scene.base.join(format!("stub-{variable}.log"));
 
-    assert!(!has_notice(&native.terminal));
-    assert_eq!(std::fs::read_to_string(&log).unwrap(), "[\"__post-command\",\"0\",\"run\",\"build\"]\n");
-    assert!(refreshes().is_empty(), "the binary started no refresh of its own");
-    assert_eq!(stub.connections.load(Ordering::SeqCst), 0);
+        seed(&scene, &stale);
+
+        let native = run_native(
+            &scene,
+            &[
+                (variable, value),
+                ("VIS_PARITY_UPGRADE_REGISTRY", stub.url.as_str()),
+                ("STUB_LOG", log.to_str().unwrap()),
+            ],
+            Some(&stub_entry),
+            false,
+        );
+
+        assert!(!has_notice(&native.terminal), "{variable}");
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "[\"__post-command\",\"0\",\"run\",\"build\"]\n",
+            "{variable}"
+        );
+        assert!(refreshes().is_empty(), "{variable}: the binary started no refresh of its own");
+        assert_eq!(stub.connections.load(Ordering::SeqCst), 0, "{variable}");
+    }
 }
