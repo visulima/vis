@@ -1001,6 +1001,201 @@ fn paint_node(scene: &Scene, state: &State, id: Id, origin: (i32, i32), clip: Re
     }
 }
 
+// ------------------------------------------------------------------------------------ the blocks of the exit summary
+
+/// A styled text as a leaf: its width and height under the constraints are those of the rows `rich` wraps it into, as
+/// `measureTextNode` gives them.
+fn styled_text(b: &mut Builder, text: &str) -> Id {
+    let wrapped = Rc::new(Wrapped::new(text));
+    let measured = Rc::clone(&wrapped);
+    let row_width = |row: &rich::Line| row.iter().map(|cell| f32::from(cell.layout)).sum::<f32>();
+    let id = b.tree.leaf(
+        flex::Style::default(),
+        Box::new(move |width, mode, _, _| {
+            let natural_rows = measured.rows(usize::MAX / 4);
+            let natural = natural_rows.iter().map(&row_width).fold(0.0_f32, f32::max);
+            let lines = natural_rows.len() as f32;
+
+            if measured.empty {
+                return (0.0, 0.0);
+            }
+
+            if mode == Mode::Undefined || width.is_nan() || natural <= width || width <= 0.0 {
+                return (natural, lines);
+            }
+
+            let rows = measured.rows(width.floor().max(1.0) as usize);
+
+            (rows.iter().map(&row_width).fold(0.0, f32::max), rows.len() as f32)
+        }),
+    );
+
+    b.entries.entry(id).or_default().paints.push(Paint::Rows(wrapped));
+
+    id
+}
+
+/// What the block of `Header` and its body look like when the terminal has `width` columns (`CommandSummary`: a row of a badge, a
+/// bullet and the title with a gap of one, then a column of texts that starts a row lower and three cells in), as the rows of text
+/// that Node's renderer writes: every style as the SGR codes it opens and closes, and a line break after each row.
+///
+/// `body` holds the texts (each with its own SGR sequences); a text with nothing in it is no row at all.
+pub(super) fn summary_block(width: u16, bullet: Color, title: &str, body: &[String]) -> String {
+    let mut b = Builder { tree: Tree::new(), entries: HashMap::new() };
+    let gap = |b: &mut Builder| {
+        b.node(
+            flex_style(|s| {
+                s.width = Dim::Points(1.0);
+                s.shrink = 0.0;
+            }),
+            &[],
+        )
+    };
+    let badge = b.text(" VIS ", bold().add_modifier(Modifier::REVERSED));
+    let dot = b.text("\u{2022}", bold().fg(bullet));
+    let title = b.text(title, plain());
+    let (first, second) = (gap(&mut b), gap(&mut b));
+    let head = b.node(flex_style(|_| {}), &[badge, first, dot, second, title]);
+    let texts: Vec<Id> = body.iter().map(|text| styled_text(&mut b, text)).collect();
+    let column = b.node(
+        flex_style(|s| {
+            s.direction = Direction::Column;
+            s.margin = [0.0, 1.0, 0.0, 0.0];
+            s.padding = [3.0, 0.0, 0.0, 0.0];
+        }),
+        &texts,
+    );
+    let root = b.node(
+        flex_style(|s| {
+            s.direction = Direction::Column;
+            s.shrink = 0.0;
+        }),
+        &[head, column],
+    );
+
+    b.tree.calculate(root, f32::from(width), UNDEFINED);
+
+    let height = b.tree.layout(root).height.max(0.0) as u16;
+    let mut buffer = Buffer::empty(Rect::new(0, 0, width, height));
+
+    paint_static(&b.tree, &b.entries, root, (0, 0), &mut buffer);
+
+    sgr_rows(&buffer)
+}
+
+/// Paints the texts of a tree of [`summary_block`] in tree order.
+fn paint_static(tree: &Tree, entries: &HashMap<Id, Entry>, id: Id, origin: (i32, i32), buffer: &mut Buffer) {
+    let layout = tree.layout(id);
+    let (x, y) = (origin.0 + layout.left as i32, origin.1 + layout.top as i32);
+    let clip = buffer.area;
+
+    for paint in entries.get(&id).map(|entry| entry.paints.as_slice()).unwrap_or_default() {
+        match paint {
+            Paint::Text(text, style) => {
+                let natural = text.lines().map(laid_out_width).fold(0.0_f32, f32::max);
+                let lines: Vec<String> = if natural > layout.width && layout.width > 0.0 {
+                    rich::wrap_plain(text, layout.width as usize)
+                } else {
+                    text.split('\n').map(str::to_owned).collect()
+                };
+
+                for (row, line) in lines.iter().enumerate() {
+                    write(buffer, clip, x, y + row as i32, line, *style);
+                }
+            }
+            Paint::Rows(wrapped) => {
+                for (row, line) in wrapped.rows(layout.width.max(0.0) as usize).iter().enumerate() {
+                    let mut column = x;
+
+                    for run in super::pane::runs(line) {
+                        write(buffer, clip, column, y + row as i32, &run.text, run.style);
+                        column += i32::from(run.width);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for &child in tree.children(id) {
+        paint_static(tree, entries, child, (x, y), buffer);
+    }
+}
+
+/// The SGR codes a style opens and closes, in the order the renderer writes them: bold, dim, reverse, then the colour.
+fn sgr_codes(style: Style) -> Vec<(String, String)> {
+    let mut codes = Vec::new();
+    let modifiers = style.add_modifier;
+
+    if modifiers.contains(Modifier::BOLD) {
+        codes.push(("1".to_owned(), "22".to_owned()));
+    }
+
+    if modifiers.contains(Modifier::DIM) {
+        codes.push(("2".to_owned(), "22".to_owned()));
+    }
+
+    if modifiers.contains(Modifier::REVERSED) {
+        codes.push(("7".to_owned(), "27".to_owned()));
+    }
+
+    match style.fg {
+        Some(Color::Red) => codes.push(("31".to_owned(), "39".to_owned())),
+        Some(Color::Green) => codes.push(("32".to_owned(), "39".to_owned())),
+        Some(Color::Yellow) => codes.push(("33".to_owned(), "39".to_owned())),
+        _ => {}
+    }
+
+    codes
+}
+
+/// The rows of a painted buffer as text with SGR sequences: a style is opened when a cell needs it and closed when the next one does
+/// not (what it keeps open stays open), every row closes what is open at its end and drops the plain spaces it ends with.
+fn sgr_rows(buffer: &Buffer) -> String {
+    let mut out = String::new();
+
+    for y in 0..buffer.area.height {
+        let mut cells: Vec<(String, Vec<(String, String)>)> = Vec::new();
+
+        for x in 0..buffer.area.width {
+            let cell = &buffer[(x, y)];
+
+            if cell.symbol().is_empty() {
+                continue;
+            }
+
+            cells.push((cell.symbol().to_owned(), sgr_codes(Style::new().fg(cell.fg).add_modifier(cell.modifier))));
+        }
+
+        while cells.last().is_some_and(|(symbol, codes)| symbol == " " && codes.is_empty()) {
+            cells.pop();
+        }
+
+        let mut open: Vec<(String, String)> = Vec::new();
+
+        for (symbol, codes) in &cells {
+            for code in open.iter().filter(|code| !codes.contains(code)) {
+                out.push_str(&format!("\u{1b}[{}m", code.1));
+            }
+
+            for code in codes.iter().filter(|code| !open.contains(code)) {
+                out.push_str(&format!("\u{1b}[{}m", code.0));
+            }
+
+            open = codes.clone();
+            out.push_str(symbol);
+        }
+
+        for code in &open {
+            out.push_str(&format!("\u{1b}[{}m", code.1));
+        }
+
+        out.push('\n');
+    }
+
+    out
+}
+
 /// Paints the scene into the buffer in tree order.
 pub(super) fn paint(scene: &Scene, state: &State, buffer: &mut Buffer) {
     let clip = buffer.area;

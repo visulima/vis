@@ -474,7 +474,7 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
 
     let outputs: Vec<String> = answer.tasks.iter().map(|task| task.terminal_output.clone()).collect();
 
-    write_summary_text(&summary::exit_summary(&state, &outputs, took, quiet));
+    write_summary_text(&summary::exit_summary(&state, &outputs, took, quiet, exec::terminal_size().0));
 
     Outcome::Done
 }
@@ -725,7 +725,13 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
 
     // The exit summary shows the rows as they stand now: tasks that are still going are skipped in it.
     let text = |state: &State, sched: &Sched| {
-        summary::exit_summary(state, &sched.outputs, state.started.elapsed().as_millis() as u64, quiet)
+        summary::exit_summary(
+            state,
+            &sched.outputs,
+            state.started.elapsed().as_millis() as u64,
+            quiet,
+            exec::terminal_size().0,
+        )
     };
 
     sched.terminate_running();

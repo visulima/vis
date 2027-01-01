@@ -354,8 +354,14 @@ fn dialog_frame(buffer: &mut Buffer, left: u16, top: u16, width: u16, height: u1
 
 /// The quit dialog: `Exiting in N…`, a line of text and the hint to quit or stay.
 fn quit_dialog(seconds: u64, columns: u16, rows: u16, buffer: &mut Buffer) {
-    let width = DIALOG_WIDTH.min(columns);
-    let height = DIALOG_HEIGHT.min(rows);
+    // The dialog is `Math.min(50, columns - 4)` wide, and its text wraps inside the padding of two cells either side; a line more of text
+    // makes it a row taller.
+    let width = DIALOG_WIDTH.min(columns.saturating_sub(4)).max(DIALOG_WIDTH.min(columns).min(7));
+    let text = super::rich::wrap_plain(
+        "Stay to explore the results interactively.",
+        usize::from(width).saturating_sub(6).max(1),
+    );
+    let height = (DIALOG_HEIGHT + text.len().saturating_sub(1) as u16).min(rows);
     // The half is rounded up: 80x24 puts the top at row 8 and the left at column 15; 81x25 at 8 and 16.
     let left = (columns - width).div_ceil(2);
     let top = (rows - height).div_ceil(2);
@@ -373,14 +379,12 @@ fn quit_dialog(seconds: u64, columns: u16, rows: u16, buffer: &mut Buffer) {
         base.fg(Color::Cyan).add_modifier(Modifier::BOLD),
         limit,
     );
-    put_until(
-        buffer,
-        text_x,
-        top + 4,
-        "Stay to explore the results interactively.",
-        base.add_modifier(Modifier::DIM),
-        limit,
-    );
+
+    for (row, line) in text.iter().enumerate() {
+        put_until(buffer, text_x, top + 4 + row as u16, line, base.add_modifier(Modifier::DIM), limit);
+    }
+
+    let footer_row = top + 5 + text.len() as u16;
 
     // The footer is centred in the inner width; the keys are bold white inside dim text, and the text between them is
     // bold as well (as captured).
@@ -396,7 +400,7 @@ fn quit_dialog(seconds: u64, columns: u16, rows: u16, buffer: &mut Buffer) {
     let mut x = left + 1 + (inner.saturating_sub(text_width) / 2) as u16;
 
     for (text, style) in pieces {
-        put_until(buffer, x, top + 6, text, style, limit);
+        put_until(buffer, x, footer_row, text, style, limit);
         x += text.chars().count() as u16;
     }
 }

@@ -1,0 +1,93 @@
+{
+    "name": "summary-narrow-native",
+    "description": "A run that executes tasks, resized to a terminal narrower than the lines of its exit summary (a long task output among them) while it goes and left there.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: a very long line of output that is certainly wider than the forty-two columns of the terminal the run ends in"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "narrow",
+            "resize": "42x24",
+            "sleep": 0.4
+        },
+        {
+            "name": "all-done",
+            "release": [
+                "core",
+                "utils",
+                "docs",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

@@ -1,0 +1,103 @@
+{
+    "name": "summary-widths-cached",
+    "description": "The exit summary of a view of hits that was started at each of these widths.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "sizes": [
+        "40x24",
+        "41x24",
+        "42x24",
+        "44x24",
+        "46x24",
+        "48x24",
+        "50x24",
+        "51x24",
+        "52x24",
+        "53x24",
+        "54x24",
+        "56x24",
+        "58x24",
+        "60x24",
+        "62x24",
+        "64x24",
+        "66x24",
+        "70x24",
+        "76x24",
+        "80x24"
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

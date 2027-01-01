@@ -1,0 +1,106 @@
+{
+    "name": "summary-widths-failed",
+    "description": "The exit summary of a run with a failed task that was started at each of these widths.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "40x24",
+        "44x24",
+        "48x24",
+        "52x24",
+        "56x24",
+        "60x24",
+        "64x24",
+        "70x24"
+    ],
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "err": "docs: error: page `guide.md` has a broken link to `/missing`"
+            },
+            {
+                "err": "  at render (docs/render.js:41:9)"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "exit": 1
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "failed",
+            "release": [
+                "docs"
+            ],
+            "wait": "✖.*docs:build"
+        },
+        {
+            "name": "finish",
+            "release": [
+                "core",
+                "utils",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

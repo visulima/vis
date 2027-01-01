@@ -1550,6 +1550,35 @@ write(
 )
 
 
+# Slice 10, row 2: the exit summary of a view that was left at another size than it started at.
+write(
+    "summary-narrow-cached",
+    "A view of hits resized to a terminal narrower than the lines of its exit summary before it is left: the summary is wrapped to the width the terminal has then.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "narrow", "resize": "42x24", "sleep": 0.4},
+        *QUIT,
+    ],
+    sizes=["120x40", "80x24"],
+    **CACHED,
+)
+
+write(
+    "summary-narrow-native",
+    "A run that executes tasks, resized to a terminal narrower than the lines of its exit summary (a long task output among them) while it goes and left there.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "narrow", "resize": "42x24", "sleep": 0.4},
+        {"name": "all-done", "release": ALL_GATES, "wait": "Completed"},
+        *QUIT,
+    ],
+    sizes=["120x40", "80x24"],
+    plans={**GATED, "core:build": [{"out": "core: a very long line of output that is certainly wider than the forty-two columns of the terminal the run ends in"}, {"wait": "core"}, {"out": "core: done"}]},
+    static_config=STATIC,
+    **NATIVE,
+)
+
+
 # Slice 10, row 12: a task whose key cannot be made again at a rerun (an input that cannot be read any more).
 write(
     "rerun-key-files-native",
@@ -1782,6 +1811,42 @@ write(
     ],
     sizes=["120x40"],
     **CACHED,
+)
+
+
+# Slice 10, row 2: the exit summary at many widths (Node only: a view that starts this narrow is Node's). The corpus of
+# `tests/fixtures/summary_width_corpus.json` is made from these captures.
+SUMMARY_WIDTHS = [40, 41, 42, 44, 46, 48, 50, 51, 52, 53, 54, 56, 58, 60, 62, 64, 66, 70, 76, 80]
+
+write(
+    "summary-widths-cached",
+    "The exit summary of a view of hits that was started at each of these widths.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        *QUIT,
+    ],
+    argv=["run", "build"],
+    static_config='export default { defaultBase: "main" };\n',
+    installed=True,
+    independent=True,
+    plans=GATED,
+    pre=[{"argv": ["run", "build"]}],
+    sizes=[f"{width}x24" for width in SUMMARY_WIDTHS],
+)
+
+write(
+    "summary-widths-failed",
+    "The exit summary of a run with a failed task that was started at each of these widths.",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "failed", "release": ["docs"], "wait": "✖.*docs:build"},
+        {"name": "finish", "release": ["core", "utils", "app"], "wait": "Completed"},
+        *QUIT,
+    ],
+    sizes=[f"{width}x24" for width in [40, 44, 48, 52, 56, 60, 64, 70]],
+    plans=FAIL,
+    static_config=STATIC,
+    **NATIVE,
 )
 
 

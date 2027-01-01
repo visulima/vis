@@ -53,10 +53,38 @@ pub(super) fn widest_line(description: &str, ids: &[&str]) -> usize {
     status.max(banner).max(failed).max(completed)
 }
 
+/// The banner and the count (or the failed tasks) of the summary, wrapped for a terminal of `columns` as Node's renderer does.
+fn head(columns: u16, failed: &[&str], completed: usize, cached: usize, description: &str, took: &str) -> String {
+    if failed.is_empty() {
+        let note = if cached > 0 { format!(" ({cached} read from cache)") } else { String::new() };
+        let count =
+            format!("\x1b[32m\u{2713}\x1b[39m  {completed} tasks completed\x1b[2m{note}  \u{b7}  Took {took}\x1b[22m");
+
+        return super::scene::summary_block(
+            columns,
+            ratatui::style::Color::Green,
+            &format!("Successfully ran {description}"),
+            &[count],
+        );
+    }
+
+    let mut body =
+        vec![format!("\x1b[31m{}\x1b[39m task{} failed:", failed.len(), if failed.len() == 1 { "" } else { "s" })];
+
+    for id in failed {
+        body.push(format!("   \x1b[31m\u{2716}\x1b[39m  {id}"));
+    }
+
+    body.push(format!("\x1b[2m    Took {took}\x1b[22m"));
+
+    super::scene::summary_block(columns, ratatui::style::Color::Red, &format!("Ran {description}"), &body)
+}
+
 /// The text Node prints on the normal screen after the view closes, from the rows as they were when it closed and each
 /// task's output (`outputs`, by row), for a run that took `took_ms` from the start of the store to the end of the view.
-/// `quiet` leaves out the dump of the outputs (`run.quietOnSuccess`). Rows that were still going are `[skipped]`.
-pub(super) fn exit_summary(state: &State, outputs: &[String], took_ms: u64, quiet: bool) -> String {
+/// `quiet` leaves out the dump of the outputs (`run.quietOnSuccess`). Rows that were still going are `[skipped]`. The banner and the
+/// count are laid out for a terminal of `columns` (the width it has when the view ends): Node's renderer wraps them there.
+pub(super) fn exit_summary(state: &State, outputs: &[String], took_ms: u64, quiet: bool, columns: u16) -> String {
     let mut out = String::from("\n");
 
     for row in &state.rows {
@@ -78,29 +106,14 @@ pub(super) fn exit_summary(state: &State, outputs: &[String], took_ms: u64, quie
 
     out.push('\n');
 
-    let (failed, completed, cached) = (state.failed(), state.succeeded() + state.cached(), state.cached());
+    let (completed, cached) = (state.succeeded() + state.cached(), state.cached());
     let took = format_ms(took_ms);
     let description = &state.description;
 
-    if failed == 0 {
-        let note = if cached > 0 { format!(" ({cached} read from cache)") } else { String::new() };
+    let failed_ids: Vec<&str> =
+        state.rows.iter().filter(|row| row.phase == Phase::Failure).map(|row| row.id.as_str()).collect();
 
-        out.push_str(&format!(
-            "\x1b[1m\x1b[7m VIS \x1b[22m\x1b[27m \x1b[1m\x1b[32m\u{2022}\x1b[22m\x1b[39m  Successfully ran {description}\n\n   \
-             \x1b[32m\u{2713}\x1b[39m  {completed} tasks completed\x1b[2m{note}  \u{b7}  Took {took}\x1b[22m\n"
-        ));
-    } else {
-        out.push_str(&format!(
-            "\x1b[1m\x1b[7m VIS \x1b[22m\x1b[27m \x1b[1m\x1b[31m\u{2022}\x1b[22m\x1b[39m  Ran {description}\n\n   \x1b[31m{failed}\x1b[39m task{} failed:\n",
-            if failed == 1 { "" } else { "s" }
-        ));
-
-        for row in state.rows.iter().filter(|row| row.phase == Phase::Failure) {
-            out.push_str(&format!("      \x1b[31m\u{2716}\x1b[39m  {}\n", row.id));
-        }
-
-        out.push_str(&format!("   \x1b[2m    Took {took}\x1b[22m\n"));
-    }
+    out.push_str(&head(columns, &failed_ids, completed, cached, description, &took));
 
     if quiet {
         return out;
@@ -133,6 +146,42 @@ pub(super) fn exit_summary(state: &State, outputs: &[String], took_ms: u64, quie
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The banner and the count of the summary Node printed at 27 widths from 40 to 80 columns (a view started there), a clean run of hits
+    /// and a run with a failed task: every byte, the styles and the wraps included.
+    #[test]
+    fn the_banner_and_the_count_are_wrapped_as_node_wraps_them() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            kind: String,
+            width: u16,
+            took: String,
+            block: String,
+        }
+
+        let cases: Vec<Case> = serde_json::from_str(include_str!("../../../tests/fixtures/summary_width_corpus.json"))
+            .expect("the corpus");
+
+        assert_eq!(cases.len(), 27);
+
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|case| {
+                let text = if case.kind == "success" {
+                    head(case.width, &[], 4, 4, "target build for 4 projects", &case.took)
+                } else {
+                    head(case.width, &["docs:build"], 3, 0, "target build for 4 projects", &case.took)
+                };
+                let text = text.trim_end_matches('\n');
+
+                (text != case.block).then(|| {
+                    format!("{} {} {}:\n  node {:?}\n  here {:?}", case.kind, case.width, case.took, case.block, text)
+                })
+            })
+            .collect();
+
+        assert!(wrong.is_empty(), "{} of 27 differ:\n{}", wrong.len(), wrong.join("\n"));
+    }
 
     #[test]
     fn an_output_is_trimmed_and_every_line_indented() {
@@ -183,7 +232,7 @@ mod tests {
             &[("a:build", Phase::Failure), ("b:build", Phase::Success), ("c:build", Phase::Failure)],
             &["a: boom\n", "b: fine\n", ""],
         );
-        let text = exit_summary(&state, &outputs, 9727, false);
+        let text = exit_summary(&state, &outputs, 9727, false, 200);
 
         assert_eq!(
             text,
@@ -199,7 +248,7 @@ mod tests {
     fn rows_that_were_still_going_are_skipped_and_do_not_make_the_run_a_failure() {
         let (state, outputs) =
             finished(&[("a:build", Phase::Running), ("b:build", Phase::Pending)], &["partial\n", ""]);
-        let text = exit_summary(&state, &outputs, 1597, false);
+        let text = exit_summary(&state, &outputs, 1597, false, 200);
 
         assert_eq!(
             text,
@@ -225,7 +274,7 @@ mod tests {
         state.start_tasks(&[0, 1], std::time::Instant::now());
         state.end_task(0, Phase::Success, 40);
 
-        let text = exit_summary(&state, &["a: up\n".to_owned(), String::new()], 1000, false);
+        let text = exit_summary(&state, &["a: up\n".to_owned(), String::new()], 1000, false, 200);
 
         assert!(text.contains("\u{2713}\x1b[39m  vis run a:dev\n"), "{text:?}");
         assert!(text.contains("\x1b[38;5;8m\u{25a0}\x1b[39m  vis run b:dev\x1b[2m   [stopped]\x1b[22m\n"), "{text:?}");
@@ -237,7 +286,7 @@ mod tests {
     fn quiet_leaves_out_the_outputs_and_the_cache_is_named_in_the_count() {
         let (state, outputs) =
             finished(&[("a:build", Phase::Hit), ("b:build", Phase::Success)], &["cached out\n", "ran out\n"]);
-        let quiet = exit_summary(&state, &outputs, 3520, true);
+        let quiet = exit_summary(&state, &outputs, 3520, true, 200);
 
         assert!(
             quiet.ends_with("2 tasks completed\x1b[2m (1 read from cache)  \u{b7}  Took 3 s 520 ms\x1b[22m\n"),
@@ -245,7 +294,7 @@ mod tests {
         );
         assert!(quiet.contains("vis run a:build\x1b[2m   [local cache]\x1b[22m\n"));
         assert!(!quiet.contains("cached out") && !quiet.contains("ran out"));
-        assert!(exit_summary(&state, &outputs, 3520, false).contains("     ran out\n"));
+        assert!(exit_summary(&state, &outputs, 3520, false, 200).contains("     ran out\n"));
     }
 
     #[test]

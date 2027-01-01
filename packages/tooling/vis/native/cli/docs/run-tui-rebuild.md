@@ -1358,7 +1358,7 @@ The one reason that is *not* decided before a side effect is a terminal that can
 | # | difference | what a person sees | cost to match Node |
 | - | ---------- | ------------------ | ------------------ |
 | 1 | colour-query replies are swallowed (finding 19), Node probably types them | nothing; in Node a slow terminal's reply may land in the filter bar | low, but it reproduces a defect |
-| 2 | the exit summary is not wrapped to a terminal narrower than its lines at the end of the view | long lines overflow instead of wrapping, after a resize while the run was going | medium (the summary's wrapper) |
+| 2 | **fixed in slice 10**: the banner and the count of the exit summary are laid out for the width the terminal has when the view ends (task output and status lines are not wrapped, as in Node) | as in Node | see "Slice 10" |
 | 3 | **measured in slice 10: the bar already wraps as Node's does**; `Backspace` takes a whole character where Node takes half of a non-BMP one, which is kept (it would leave a broken character) | only an emoji in the filter | none wanted |
 | 4 | **fixed in slice 10** (kitty keyboard reports, bracketed paste, the 50 ms hold-back of text above U+00FF) | none seen | see "Slice 10" |
 | 5 | a resize into a layout the entry check declines draws a clipped frame; a popup scrolled to its end and enlarged is clamped | cosmetic, after unusual resizes | medium |
@@ -1493,6 +1493,14 @@ fit 4 KB gave no login shell (it is asked again with a larger buffer, up to a me
 - **Two requests in one read** (`r`, an escape sequence, `r`) ran the tasks the same number of times in Node and native in the capture (`input-requests-native`), so no difference was found to remove. An escape sequence inside a paste is swallowed by the decoder's first layer when it opens a
   string (`ESC ]`, `ESC P`...), which Node keeps as text: not changed. **Deliberate differences** kept on purpose: an unterminated paste ends at `Ctrl-C` and is given up at 1 MiB (Node keeps it, and every later key, for ever); a colour reply that a stalled loop cut in two stays swallowed
   (the overdue-`Esc` rule does not reach a string's opener or tail).
+
+**Row 2: the exit summary at the width the terminal has when the view ends.** Node prints the summary's banner (`Header`: a row of the badge, a bullet and the title with a gap of one) and its count (or the failed tasks) as components laid out at the terminal's width at that moment; the status lines above them and
+the tasks' output below are plain text and are not wrapped (the terminal wraps them). Measured at 27 widths (captures `summary-widths-cached` and `-failed`, a view started at each width; the corpus `tests/fixtures/summary_width_corpus.json` holds the bytes): below 54 columns the title shrinks and wraps under itself with a hanging indent of eight, the gap
+between the bullet and the title can be one cell instead of two, a dim run that is cut is closed at the end of its row and opened again at the start of the next (`\x1b[2m (4 read from \x1b[22m`, `   \x1b[2mcache)  ·  Took ...`), and the banner can leave a blank row after it (52 columns: the title measures two rows and paints one). A duration can be cut in
+the middle. The native summary now builds the same tree with the layout engine of the view (`scene::summary_block`: the badge, the bullet and the title as text nodes with a gap node between them, the body as a column of styled texts with `marginTop 1` and `paddingLeft 3`, painted into a buffer and written as rows with Node's
+SGR transitions: what a row closes is closed in the order it was opened, what the next cell keeps stays open), and a unit test holds its bytes to the 27 captured blocks (every width from 40 to 80, a clean run of hits and a run with a failed task), which include the wide form the old fixed text had. `exit_summary` takes the width at the moment the view is left.
+Captures `summary-narrow-native` (a run that executes tasks, resized to 42 columns with a long output line, and left there: equal at the three levels, the envelope included) and `summary-narrow-cached` (the same for a view of hits; its view frames at 42 columns carry a duration that wraps and are not compared: `compare --step confirm-quit`).
+The twin that resizes a view narrow showed a second difference, fixed with it: **the quit dialog** is `min(50, columns - 4)` wide in Node and wraps its text inside two cells of padding (a row taller for each extra row of text); native drew it 50 wide, clipped. Not changed: the help popup (`Dialog` of width 52) below 56 columns (its two-column rows are not wrapped as Node wraps them).
 
 ### First slice that lands with a visible pty diff
 

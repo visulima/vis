@@ -274,11 +274,18 @@ def style_dict(style, column: int, length: int) -> dict:
 DURATION = re.compile(r"(?<![\w.])\d+(?:\.\d+)?\s?(?:ms|s|m|h)(?:\s\d+\s?(?:ms|s|m))*(?![\w])")
 SPINNER = re.compile("[\u2800-\u28ff]")
 PARTIAL_DURATION = re.compile(r"(?<=\()\d+(?:\.\d+)?(?= {2,}[\u2502\u2503])")
+# The start of the time of a run that the exit summary wrapped in the middle (`Took 4 s 511` and `ms` on the next row).
+PARTIAL_TOOK = re.compile(r"(?<=Took )\d+(?: (?:s|m|h)(?: \d+)?)?(?= *$)")
+PARTIAL_TOOK_BYTES = re.compile(r"(?<=Took )\d+(?: (?:s|m|h)(?: \d+)?)?(?= ?\x1b\[22m)")
 
 
 def normalise_line(line: str) -> str:
     """Durations become `<D>` and spinner frames `<S>`; the line keeps its length, so columns stay put."""
     line = SPINNER.sub("\u2837", line)
+
+    # The time of a run that the exit summary wrapped in the middle ends the row with `Took 4 s 511`; the rest is on the next row.
+    if "Took " in line:
+        line = PARTIAL_TOOK.sub("<D>", line.rstrip(" "))
 
     def sub(match: re.Match) -> str:
         start, end = match.span()
@@ -859,7 +866,7 @@ def envelope(raw: list, root: str = "") -> dict:
 
 def normalise_bytes(data: bytes) -> bytes:
     text = data.decode("utf8", "replace")
-    text = DURATION.sub("<D>", text)
+    text = DURATION.sub("<D>", PARTIAL_TOOK_BYTES.sub("<D>", text))
     return text.encode()
 
 
