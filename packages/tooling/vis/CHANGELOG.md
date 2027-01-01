@@ -1,3 +1,35 @@
+## @visulima/vis [8.0.0-next.18](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.17...@visulima/vis@8.0.0-next.18) (2027-01-01)
+
+### Features
+
+* **vis:** hold text above U+00FF back for 50 ms as Node's input layer does, and bound an open paste ([8035d75](https://github.com/visulima/vis/commit/8035d759d949a2b2fb1f1d400faf5cc4d70c3b87))
+* **vis:** print the notices after a terminal run natively ([02f8ec2](https://github.com/visulima/vis/commit/02f8ec280bf8afb75eac3539c2a267104f1c8bc5))
+* **vis:** read a bracketed paste, kitty keyboard reports and an overdue Esc as Node's input layer does ([017cc67](https://github.com/visulima/vis/commit/017cc67025de62c48ea0ead1c80721a7122abd3c))
+* **vis:** restore the outputs of a cache hit found when a task starts in the native run view ([3fc4576](https://github.com/visulima/vis/commit/3fc45763d935607d4b6aa77c9ed8aa3cfdc82f7e))
+* **vis:** wrap the exit summary's banner and count to the terminal's width when the view ends, and the quit dialog to its own ([f8faa00](https://github.com/visulima/vis/commit/f8faa00753878b73d3177b30e80f5e60d524b47d))
+
+### Bug Fixes
+
+* **vis:** give a task on a pty the login shell as `SHELL` when the run's environment has none ([73030ba](https://github.com/visulima/vis/commit/73030ba7554c870fd80e552af4138a8670bf56e0))
+* **vis:** go on with an open colour at the next line of a task's output and read SGR parameters as Node does ([6dba01a](https://github.com/visulima/vis/commit/6dba01a126ce3c133191a3c3b073b80f4a9b8257))
+* **vis:** lay a task's output out as Node's text layer does: tabs, C1 controls, control strings ([0e0ef35](https://github.com/visulima/vis/commit/0e0ef35e2e7631b6c1e5b096361e48b8ba4a4e0a))
+* **vis:** leave more of the notice step to Node and compare versions as semver does ([0919606](https://github.com/visulima/vis/commit/0919606d3337f986e683b122d5e7c6633828a236))
+
+### Documentation
+
+* **vis:** record the measured cost and the limits of the native notice step ([0f4ae61](https://github.com/visulima/vis/commit/0f4ae61fe23eff3b2bb7bfca5f79a80c07e705b5))
+
+### Code Refactoring
+
+* **vis:** keep the tips as data that both CLIs read ([c10d11a](https://github.com/visulima/vis/commit/c10d11aa2b27c5f0816cde333f99564d9da5a25b))
+
+### Tests
+
+* **vis:** hold a rerun over inputs that cannot be read to Node's captures ([11447e8](https://github.com/visulima/vis/commit/11447e88f61725f3361224f48b99ecf4c799d095))
+* **vis:** hold the notice refresh to its limits and check the timing script ([48c4655](https://github.com/visulima/vis/commit/48c4655106a96a7d0f681f66142411cc91e997aa))
+* **vis:** hold the wrapped filter bar and Backspace over a long filter to Node's captures ([fcfa356](https://github.com/visulima/vis/commit/fcfa35690394a3c873c776028ac959f1428f9baa))
+* **vis:** seed the quiet notice state with the workspace ([78bcdc2](https://github.com/visulima/vis/commit/78bcdc2de0ac282884a1c12a63406d99bdeb8470))
+
 ## @visulima/vis [8.0.0-next.17](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.16...@visulima/vis@8.0.0-next.17) (2026-12-29)
 
 ### Features
