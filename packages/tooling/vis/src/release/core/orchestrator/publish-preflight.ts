@@ -32,7 +32,13 @@ const plannedPushTags = async (context: OrchestratorContext): Promise<{ created:
 
         created.push(pattern ? renderTagPattern(pattern, { channel: context.channel?.tag, name, version }) : defaultTagFor(name, version));
 
-        if (context.config.floatingMajorTag === true && !isPrerelease && !pattern?.includes("{major}") && perPkg?.skipNpmPublish !== true) {
+        if (
+            context.config.floatingMajorTag === true
+            && !isPrerelease
+            && !pattern?.includes("{major}")
+            && perPkg?.skipNpmPublish !== true
+            && context.depGraph.getPackage(name)?.manifest?.private !== true
+        ) {
             const floatTag = floatingMajorTagFor(name, version);
 
             if (floatTag !== undefined) {

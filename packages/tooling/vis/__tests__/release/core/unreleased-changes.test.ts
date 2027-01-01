@@ -255,6 +255,37 @@ describe("release.unreleasedDependencies", () => {
         await expect(run(cwd)).rejects.toThrow('release.unreleasedDependencies must be "off", "warn" or "release"');
     });
 
+    it("leaves a dependency a change file has decided about, `none` included", async () => {
+        expect.hasAssertions();
+
+        cwd = setup();
+        commit(cwd, "fix(b): changed", "packages/b/src/index.ts");
+        write(cwd, ".vis/release/pending.md", `---\n"@scope/a": patch\n"@scope/b": none\n---\n\nnot b\n`);
+        git(cwd, "add", ".");
+        git(cwd, "commit", "-q", "-m", "chore: add a change file");
+
+        const { warning } = await run(cwd);
+
+        expect(warning).toBeUndefined();
+    });
+
+    it("does not count a package nested in the dependency as a change to the dependency", async () => {
+        expect.hasAssertions();
+
+        cwd = setup();
+        write(cwd, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n  - 'packages/b/nested'\n");
+        write(cwd, "packages/b/nested/package.json", manifest("@scope/nested"));
+        git(cwd, "add", ".");
+        git(cwd, "commit", "-q", "-m", "chore: a nested package");
+        git(cwd, "tag", "@scope/nested@1.0.0");
+        commit(cwd, "fix(nested): changed", "packages/b/nested/src/index.ts");
+        addChangeFile(cwd);
+
+        const { warning } = await run(cwd);
+
+        expect(warning).toBeUndefined();
+    });
+
     describe("in release mode", () => {
         it("adds a patch release with the commits as its changelog entry, and the dependencies of that dependency too", async () => {
             expect.hasAssertions();
@@ -275,6 +306,29 @@ describe("release.unreleasedDependencies", () => {
 
             expect(planned?.changeFiles.map((file) => file.body).join("\n")).toContain("- refactor(b): use it");
             expect(result.warning).toContain("A patch release for it is added.");
+        });
+
+        it("gives two dependencies whose names slugify alike a file each", async () => {
+            expect.hasAssertions();
+
+            cwd = setup({ unreleasedDependencies: "release" });
+            write(cwd, "packages/x/package.json", manifest("@a/b-c"));
+            write(cwd, "packages/y/package.json", manifest("@a-b/c"));
+            write(cwd, "packages/a/package.json", manifest("@scope/a", { "@a-b/c": "workspace:^", "@a/b-c": "workspace:^", "@scope/b": "workspace:^" }));
+            git(cwd, "add", ".");
+            git(cwd, "commit", "-q", "-m", "chore: two packages");
+            git(cwd, "tag", "@a/b-c@1.0.0");
+            git(cwd, "tag", "@a-b/c@1.0.0");
+            commit(cwd, "fix(x): changed", "packages/x/src/index.ts");
+            commit(cwd, "fix(y): changed", "packages/y/src/index.ts");
+            addChangeFile(cwd);
+
+            const result = await run(cwd);
+            const names = new Set(result.context.plan.releases.map((release) => release.name));
+
+            expect(names).toContain("@a/b-c");
+            expect(names).toContain("@a-b/c");
+            expect(result.written.map((path) => path.split("/").pop()).toSorted()).toStrictEqual(["t-a-b-c-2.md", "t-a-b-c.md"]);
         });
 
         it("finds nothing more once the dependency is in the release", async () => {

@@ -193,3 +193,49 @@ describe("generate: which package a file belongs to", () => {
         await expect(bumped(fixture)).resolves.toStrictEqual([]);
     });
 });
+
+describe("generate: a workspace that is a subdirectory of the git repository", () => {
+    let repo: string | undefined;
+
+    afterEach(async () => {
+        if (repo) {
+            await rm(repo, { force: true, recursive: true });
+            repo = undefined;
+        }
+    });
+
+    it("judges files by their path in the workspace, and ignores what lies outside it", async () => {
+        expect.hasAssertions();
+
+        repo = mkdtempSync(join(tmpdir(), "vis-generate-subdir-"));
+
+        const cwd = join(repo, "js");
+
+        write(cwd, "package.json", `${JSON.stringify({ name: "root-app", version: "1.0.0" })}\n`);
+        write(cwd, "packages/app/package.json", `${JSON.stringify({ name: "@scope/app", version: "1.0.0" })}\n`);
+        write(repo, "other/x.py", "print()\n");
+        git(repo, "init", "-q", "--initial-branch", "main");
+        git(repo, "config", "user.email", "test@test");
+        git(repo, "config", "user.name", "Test");
+        git(repo, "config", "commit.gpgsign", "false");
+        git(repo, "add", ".");
+        git(repo, "commit", "-q", "-m", "chore: initial");
+
+        const rootSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+
+        commitFile(repo, "other/x.py", "feat!: change the python side");
+        commitFile(repo, "js/packages/app/index.ts", "fix: app");
+
+        const result = await runGenerate({
+            config: {},
+            cwd,
+            dryRun: true,
+            from: rootSha,
+            fs: testFs,
+            packages: [makePackage(cwd, "root-app", ""), makePackage(cwd, "@scope/app", "packages/app")],
+            runner: createShellRunner(),
+        });
+
+        expect(result.status === "dry-run" ? [...result.bumps] : result).toStrictEqual([["@scope/app", "patch"]]);
+    });
+});

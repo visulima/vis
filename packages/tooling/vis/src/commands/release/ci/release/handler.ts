@@ -342,9 +342,19 @@ const runRelease = async ({ fs, logger, options, workspaceRoot }: Toolbox<Consol
             logError(logger, `Recovering ${entry.name} failed: ${entry.reason}`);
         }
 
+        // Auto-publish releases these from HEAD through its own change files; on the merged-PR path nothing does.
+        const unreleased = recovery.includeUntaggedInPush ? recovered.stranded : [];
+
+        for (const entry of unreleased) {
+            logError(
+                logger,
+                `${entry.name}@${entry.version} was versioned by ${entry.sha.slice(0, 7)} but never released, and the package changed since, so it cannot be rebuilt from that commit. Release it from HEAD with a change file (releaseAs: ${entry.version}).`,
+            );
+        }
+
         warnings.recovery.push(...recovered.warnings);
 
-        return { failed: recovered.failed.length > 0, found: recovered.missing.length };
+        return { failed: recovered.failed.length > 0 || unreleased.length > 0, found: recovered.missing.length };
     };
 
     // A wave that failed part-way left versions committed but never published
@@ -378,6 +388,31 @@ const runRelease = async ({ fs, logger, options, workspaceRoot }: Toolbox<Consol
 
         if (recovered.found > 0) {
             ctx = await buildContext({ channel: options.channel, cwd });
+        }
+    }
+
+    // The push that merges a release PR has no change file to plan from, and `--generate` would derive the same bumps
+    // again from the last tag (the merge's own tag does not exist yet): recover what the release commit versioned first,
+    // so the range starts after it.
+    let recoveredMerged = false;
+
+    if (mode === "version-pr" && generating && options.publishMissing) {
+        const { files: beforeGenerating } = await readChangeFiles({ changesDir: ctx.config.changesDir, cwd });
+
+        if (beforeGenerating.length === 0) {
+            const recovered = await recoverMissing({ deferRecovery: false, includeUntaggedInPush: true, noBranchPush: false });
+
+            recoveredMerged = true;
+
+            if (recovered.failed) {
+                process.exitCode = 2;
+
+                return;
+            }
+
+            if (recovered.found > 0) {
+                ctx = await buildContext({ channel: options.channel, cwd });
+            }
         }
     }
 
@@ -606,7 +641,7 @@ const runRelease = async ({ fs, logger, options, workspaceRoot }: Toolbox<Consol
 
         // The release PR's merge left no change file, so the plan above is empty: what it versioned is
         // found by the version the release commit set in each manifest, which no tag follows yet.
-        const recovered = resumeWave || !options.publishMissing ? undefined : await recoverMissing({ deferRecovery: false, includeUntaggedInPush: true, noBranchPush: false });
+        const recovered = resumeWave || recoveredMerged || !options.publishMissing ? undefined : await recoverMissing({ deferRecovery: false, includeUntaggedInPush: true, noBranchPush: false });
 
         const publishResult = await publishContext(ctx, { resume: resumeWave, tag: ctx.channel?.tag });
 

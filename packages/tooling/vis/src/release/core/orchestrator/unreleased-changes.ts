@@ -1,11 +1,11 @@
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 
 import zeptomatch from "zeptomatch";
 
 import { DEFAULT_CHANGES_DIR } from "../../config";
 import { VisReleaseError } from "../../errors";
 import type { UnreleasedDependenciesMode } from "../../types";
-import { formatChangeFile } from "../change-file";
+import { collectExplicitBumps, formatChangeFile } from "../change-file";
 import { buildIgnoreCommitMatchers, isIgnoredCommit } from "../generate/conventional-commits";
 import type { CommandRunner } from "../package-managers/interface";
 import { resolveCurrentVersion } from "../version-resolver";
@@ -59,9 +59,11 @@ export const resolveUnreleasedDependenciesMode = (mode: string | undefined): Unr
  * Commits since `tag` that touch `dir`, with the files they change there (relative to it). Read from `dir` so git
  * limits the paths to it and reports them relative to it.
  */
-const commitsSince = async (runner: CommandRunner, dir: string, tag: string): Promise<{ files: string[]; subject: string }[]> => {
+const commitsSince = async (runner: CommandRunner, dir: string, tag: string, nested: ReadonlyArray<string>): Promise<{ files: string[]; subject: string }[]> => {
     const marker = "@@VIS_UNRELEASED_COMMIT@@";
-    const log = await runner.run("git", ["log", `${tag}..HEAD`, `--pretty=format:${marker}%s`, "--name-only", "--relative", "--", "."], { cwd: dir, silent: true });
+    // A package nested in this one has its own tag and its own changes: its files are not this package's.
+    const excluded = nested.map((path) => `:(exclude)${relative(dir, path).replaceAll("\\", "/")}`);
+    const log = await runner.run("git", ["log", `${tag}..HEAD`, `--pretty=format:${marker}%s`, "--name-only", "--relative", "--", ".", ...excluded], { cwd: dir, silent: true });
 
     if (log.exitCode !== 0) {
         return [];
@@ -99,11 +101,18 @@ export const findDependenciesWithUnreleasedChanges = async (
         }
     }
 
+    // A change file that names a package (`none` included) has decided about it.
+    const decided = new Set(collectExplicitBumps(context.plan.consumedChangeFiles).keys());
+    const workspaceDirs = [...context.packages.map((pkg) => pkg.dir), ...(context.workspaceDirs ?? [])];
     const releaseCommit = buildIgnoreCommitMatchers({ ignoreReleaseCommits: config.ignoreReleaseCommits });
     const versionedBy = config.versionPr?.title ?? "🚀 Versioned release";
     const found: DependencyWithUnreleasedChanges[] = [];
 
     for (const [name, dependents] of dependentsByDependency) {
+        if (decided.has(name)) {
+            continue;
+        }
+
         const pkg = context.depGraph.getPackage(name)!;
         const perPkg = perPackageConfig.get(name);
         const last = await resolveCurrentVersion(pkg, "git-tag", context.depGraph, {
@@ -122,7 +131,12 @@ export const findDependenciesWithUnreleasedChanges = async (
         const patterns = perPkg?.changedFilePatterns ?? config.changedFilePatterns ?? DEFAULT_CHANGED_FILE_PATTERNS;
         const byDefault = patterns.length === 1 && patterns[0] === "**";
         const counts = (file: string): boolean => (byDefault ? !NON_RELEASE_FILES.some((glob) => zeptomatch(glob, file)) : patterns.some((glob) => zeptomatch(glob, file)));
-        const commits = await commitsSince(options.runner, pkg.dir, last.tag);
+        const commits = await commitsSince(
+            options.runner,
+            pkg.dir,
+            last.tag,
+            workspaceDirs.filter((dir) => dir.startsWith(`${pkg.dir}${sep}`) || dir.startsWith(`${pkg.dir}/`)),
+        );
         const subjects = commits
             .filter((commit) => !isIgnoredCommit(commit.subject, releaseCommit) && !commit.subject.startsWith(versionedBy) && commit.files.some((file) => counts(file)))
             .map((commit) => commit.subject);
@@ -165,14 +179,26 @@ export const writeUnreleasedDependencyChangeFiles = async (
     found: ReadonlyArray<DependencyWithUnreleasedChanges>,
     options: { fileNamePrefix: string; runner: CommandRunner },
 ): Promise<string[]> => {
-    const { mkdir, writeFile } = await import("node:fs/promises");
+    const { access, mkdir, writeFile } = await import("node:fs/promises");
+    const exists = async (path: string): Promise<boolean> => await access(path).then(
+        () => true,
+        () => false,
+    );
     const dir = join(context.cwd, context.config.changesDir ?? DEFAULT_CHANGES_DIR);
     const written: string[] = [];
 
     await mkdir(dir, { recursive: true });
 
     for (const entry of found) {
-        const path = join(dir, `${options.fileNamePrefix}-${fileSlug(entry.dependency)}.md`);
+        // Two names can slugify alike (`@a/b-c`, `@a-b/c`): the second takes a counter rather than overwrite the first.
+        const base = `${options.fileNamePrefix}-${fileSlug(entry.dependency)}`;
+        let path = join(dir, `${base}.md`);
+        let counter = 1;
+
+        while (await exists(path)) {
+            counter += 1;
+            path = join(dir, `${base}-${counter}.md`);
+        }
 
         await writeFile(path, formatChangeFile({ bumps: { [entry.dependency]: "patch" } }, entry.subjects.map((subject) => `- ${subject}`).join("\n")));
         written.push(path);
@@ -213,13 +239,16 @@ export const applyUnreleasedDependencies = async (
     let current = context;
     const written: string[] = [];
     const warnings: string[] = [];
+    // A dependency written in an earlier round that the rebuilt plan still does not carry is not written again.
+    const added = new Set<string>();
 
     if (mode === "off") {
         return { context, written };
     }
 
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
-        const found = await findDependenciesWithUnreleasedChanges(current, current.plan.releases, { runner: options.runner });
+        const candidates = await findDependenciesWithUnreleasedChanges(current, current.plan.releases, { runner: options.runner });
+        const found = candidates.filter((entry) => !added.has(entry.dependency));
 
         if (found.length === 0) {
             break;
@@ -232,6 +261,11 @@ export const applyUnreleasedDependencies = async (
         }
 
         written.push(...(await writeUnreleasedDependencyChangeFiles(current, found, options)));
+
+        for (const entry of found) {
+            added.add(entry.dependency);
+        }
+
         current = await options.rebuild();
     }
 

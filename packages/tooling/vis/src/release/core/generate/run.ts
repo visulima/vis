@@ -324,7 +324,7 @@ export const runGenerate = async (options: RunGenerateOptions): Promise<RunGener
     const sentinelSalt = Math.random().toString(16).slice(2, 10);
     const SENTINEL_COMMIT = `@@VIS_RELEASE_COMMIT_${sentinelSalt}@@`;
     const SENTINEL_FILES = `@@VIS_RELEASE_FILES_${sentinelSalt}@@`;
-    const log = await runner.run("git", ["log", `${fromRef}..HEAD`, `--pretty=format:${SENTINEL_COMMIT}%n%H%n%s%n%b%n${SENTINEL_FILES}`, "--name-only"], {
+    const log = await runner.run("git", ["log", `${fromRef}..HEAD`, `--pretty=format:${SENTINEL_COMMIT}%n%H%n%s%n%b%n${SENTINEL_FILES}`, "--name-only", "--relative"], {
         cwd,
         silent: true,
     });

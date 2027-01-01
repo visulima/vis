@@ -222,19 +222,13 @@ const matchesAny = (name: string, patterns: string[]): boolean => patterns.some(
  *   2. `napi` field present → `native-addon`
  *   3. `private: true` → `private`
  *   4. Default → `npm`
+ *
+ * A private package resolving to `npm` or `native-addon` (explicitly or through `napi`) is `private` instead.
  */
 export const resolveVersionActionsId = (pkg: WorkspacePackage, perPkg: PerPackageReleaseConfig): string => {
-    if (perPkg.versionActions !== undefined) {
-        return perPkg.versionActions;
-    }
+    const id = perPkg.versionActions ?? (pkg.manifest.napi === undefined ? pkg.private ? "private" : "npm" : "native-addon");
 
-    if (pkg.manifest.napi !== undefined) {
-        return "native-addon";
-    }
-
-    if (pkg.private) {
-        return "private";
-    }
-
-    return "npm";
+    // A private package never goes to the npm registry, whatever the config or its `napi` field say. The other
+    // ids (`container`, `shell`, ...) are an explicit choice of somewhere else to ship it.
+    return pkg.private && (id === "npm" || id === "native-addon") ? "private" : id;
 };

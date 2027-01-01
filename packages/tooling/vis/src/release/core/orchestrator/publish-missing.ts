@@ -8,6 +8,7 @@ import type { PlannedRelease } from "../../types";
 import { formatChangeFile } from "../change-file";
 import { DEFAULT_RELEASE_COMMIT_PATTERNS } from "../generate/conventional-commits";
 import { createTag, defaultTagFor, pushTags, renderTagPattern, resolveReleaseSource } from "../git";
+import { resolveSyncTagGroups } from "../group-tags";
 import type { CommandRunner } from "../package-managers/interface";
 import { createShellRunner } from "../shell-runner";
 import { clearCurrentVersionMemo, resolveCurrentVersion } from "../version-resolver";
@@ -124,7 +125,24 @@ export const findMissingReleases = async (
         subject.startsWith(versionedBy) || DEFAULT_RELEASE_COMMIT_PATTERNS.some((pattern) => pattern.test(subject));
     const { default: zeptomatch } = await import("zeptomatch");
     const globs = options.projects ?? [];
-    const pushed = options.includeUntaggedInPush === true ? await commitsOfPush(runner, context.cwd) : new Set<string>();
+    let pushed = options.includeUntaggedInPush === true ? await commitsOfPush(runner, context.cwd) : new Set<string>();
+    const groupedTags = resolveSyncTagGroups(
+        context.config,
+        context.packages.map(({ name, version }) => {
+            return { name, version };
+        }),
+    ).grouped;
+
+    // A shallow clone has no tags, so every package would look untagged, and HEAD would be the commit that set every version.
+    const shallow = pushed.size > 0 ? await runner.run("git", ["rev-parse", "--is-shallow-repository"], { cwd: context.cwd, silent: true }) : undefined;
+
+    if (shallow?.stdout.trim() === "true") {
+        result.skipped.push({
+            name: "*",
+            reason: "the repository is a shallow clone, so release tags may be missing and no package without one is recovered; fetch the full history (fetch-depth: 0)",
+        });
+        pushed = new Set<string>();
+    }
 
     for (const pkg of context.packages) {
         const perPkg = context.perPackageConfig.get(pkg.name);
@@ -161,6 +179,12 @@ export const findMissingReleases = async (
 
         const commit = await findVersionCommit(runner, context.cwd, pkg.manifestPath);
 
+        // A package that was never tagged is a candidate only through the push at HEAD: anything else about it
+        // (an old commit, a version set by hand, a group's shared tag) is not a release that failed, so it is not reported.
+        if (!hasTag && (!commit || !pushed.has(commit.sha) || !isReleaseCommit(commit.subject) || groupedTags.has(pkg.name))) {
+            continue;
+        }
+
         if (!commit) {
             skip("the commit that set it could not be found");
             continue;
@@ -168,11 +192,6 @@ export const findMissingReleases = async (
 
         if (!isReleaseCommit(commit.subject)) {
             skip(`it was set by ${commit.sha.slice(0, 7)} ("${commit.subject}"), which is not a release commit`);
-            continue;
-        }
-
-        if (!hasTag && !pushed.has(commit.sha)) {
-            skip(`it has no release tag and ${commit.sha.slice(0, 7)}, which set it, is not part of this push`);
             continue;
         }
 
@@ -187,7 +206,9 @@ export const findMissingReleases = async (
 
         // ponytail: only the package dir is compared; content inlined from outside it (a shared
         // source dir, a catalog version) can drift unnoticed. Compare the packed tarball if that bites.
-        if (diff.exitCode !== 0) {
+        // The push that merged a release PR brought the version commit in with whatever else landed on the branch
+        // meanwhile; HEAD is then what is released, so a change since that commit is no reason to hold it back.
+        if (diff.exitCode !== 0 && !pushed.has(commit.sha)) {
             // The commit's content is no longer on HEAD, so it can't be published as set. Release the
             // version from HEAD as the next patch instead. If the registry already has it, tag by hand.
             if (onRegistry) {
@@ -284,6 +305,8 @@ export interface PublishMissingResult extends PublishContextResult {
     completed: MissingRelease[];
     /** Versions found missing (published, or tagged when already on the registry). */
     missing: MissingRelease[];
+    /** Versions a release commit set that cannot be rebuilt from HEAD: the package changed since, and nothing has released them. */
+    stranded: StrandedRelease[];
     /** The context's plan warnings, then the post-publish ones (forge releases, success walk, notifications) for the recovered versions. */
     warnings: string[];
 }
@@ -323,6 +346,7 @@ export const publishMissing = async (context: OrchestratorContext, options: Publ
         missing: found.missing,
         published: [],
         skipped: [...found.skipped],
+        stranded: found.stranded,
         tags: [],
         tagsPushed: false,
         warnings: [...context.plan.warnings],
