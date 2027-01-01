@@ -208,6 +208,10 @@ belongs to the package at the workspace root, when that package is part of the r
 package is the deployed app bumps it for changes outside `packages/`. Change files in the change directory
 never count as a change to the root package.
 
+### Dependencies with unreleased changes
+
+After it has written the change files, `generate` (and `ci release`) checks the plan for an internal runtime dependency that is not in it but has commits since its own last tag. By default it prints them; `release.unreleasedDependencies: "release"` also writes a patch change file for each, and `"off"` skips the check. See [Dependencies with unreleased changes](../guides/release.mdx#dependencies-with-unreleased-changes).
+
 ### Output
 
 `generate` writes **one change file per bumped package**, and each file's body lists only

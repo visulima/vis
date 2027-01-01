@@ -45,6 +45,7 @@ import {
 } from "../../../../release/core/git";
 import {
     applyContext,
+    applyUnreleasedDependencies,
     buildContext,
     describeUnreleasedDependencies,
     findMissingReleases,
@@ -454,6 +455,25 @@ const runRelease = async ({ fs, logger, options, workspaceRoot }: Toolbox<Consol
             ctx = await buildContext({ channel: options.channel, cwd });
         } else {
             logger.info(`--generate derived no bumps from ${result.fromRef}..HEAD.`);
+        }
+    }
+
+    // An internal dependency of the release that is not in it but has commits since its own tag: warn, or release it too.
+    {
+        const checked = await applyUnreleasedDependencies(ctx, {
+            fileNamePrefix: `ci-${(await getShortSha({ cwd, runner })) ?? "head"}-unreleased`,
+            rebuild: async () => await buildContext({ channel: options.channel, cwd }),
+            runner,
+        });
+
+        ctx = checked.context;
+
+        if (checked.warning !== undefined) {
+            logWarning(logger, checked.warning);
+        }
+
+        if (checked.written.length > 0) {
+            logger.info(`Added ${checked.written.length} change file(s) for dependencies with unreleased changes.`);
         }
     }
 

@@ -289,6 +289,9 @@ export interface DependencyBumpRule {
 
 export type DependencyBumpRules = Partial<Record<DependencyKind, DependencyBumpRule | false>>;
 
+/** What `release.unreleasedDependencies` does about an internal dependency with unreleased changes. */
+export type UnreleasedDependenciesMode = "off" | "release" | "warn";
+
 export type UpdateInternalDependenciesMode = "patch" | "minor" | "out-of-range";
 
 /**
@@ -1732,6 +1735,27 @@ export interface VisReleaseConfig {
      *   holds the previous manifest versions.
      */
     tagTarget?: "release-commit" | "source";
+
+    /**
+     * What to do when a package in the release depends (`dependencies`, `peerDependencies`,
+     * `optionalDependencies`) on an internal package that is not in it but has commits since its own last
+     * release tag that touch more than tests or docs: the published dependent would resolve that package to
+     * a version without them.
+     *
+     * - `"off"`: nothing.
+     * - `"warn"`: name the dependency, its dependents and the commit subjects in `generate` and `ci release`.
+     * - `"release"`: also add a patch bump for the dependency, with those subjects as its changelog entry,
+     *   so it ships with the dependent.
+     *
+     * The comparison is against the dependency's own tag, so a dependency with no release tag is not
+     * judged, and neither is one in a `syncGitTag` group (its members carry the group's tag only).
+     * `changedFilePatterns` (package-relative globs) decides which files count; without it, tests, snapshots,
+     * fixtures, docs and Markdown do not. Commits `ignoreReleaseCommits` recognises as release commits never count,
+     * while `ignoreCommitPattern` does not apply: the commits it drops are the ones this exists to find.
+     *
+     * Default: `"warn"`.
+     */
+    unreleasedDependencies?: UnreleasedDependenciesMode;
 
     /** Dep-propagation mode. Default: `"out-of-range"`. */
     updateInternalDependencies?: UpdateInternalDependenciesMode;

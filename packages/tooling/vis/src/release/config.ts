@@ -44,6 +44,7 @@ export const DEFAULT_CONFIG: Required<
         | "access"
         | "changelog"
         | "changedFilePatterns"
+        | "unreleasedDependencies"
         | "updateInternalDependencies"
         | "internalDependencyRanges"
         | "fixed"
@@ -78,6 +79,7 @@ export const DEFAULT_CONFIG: Required<
     prePublishCommand: "",
     preVersionCommand: "",
     privatePackages: { tag: false, version: false },
+    unreleasedDependencies: "warn",
     updateInternalDependencies: "out-of-range",
 };
 

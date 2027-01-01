@@ -224,6 +224,7 @@ export const printConfigIfRequested = <O extends PrintConfigOptions & Record<str
         signing: config.signing,
         snapshot: config.snapshot,
         successWalk: config.successWalk,
+        unreleasedDependencies: config.unreleasedDependencies,
         updateInternalDependencies: config.updateInternalDependencies,
         versionPr: config.versionPr,
     };

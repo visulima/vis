@@ -57,21 +57,24 @@ const publishedRange = (spec: string, dependencyVersion: string): string | undef
     return semver.validRange(range, { includePrerelease: true }) === null ? undefined : range;
 };
 
+/** One runtime dependency of a released package on a workspace package that is not released with it. */
+export interface RuntimeDependencyEdge {
+    /** The dependency's own package. */
+    dependency: WorkspacePackage;
+    /** The dependent's range spec as written (`workspace:^`, `^1.2.0`, ...). */
+    range: string;
+    /** The package in the release that depends on it. */
+    release: WorkspacePackage;
+}
+
 /**
- * Every release whose runtime dependencies (`dependencies`, `peerDependencies`, `optionalDependencies`) on
- * other workspace packages resolve to nothing on the registry. A dependency released in the same wave is
- * fine: dependencies publish first, and a dependent of one that fails is skipped by the wave itself.
- * Anything else must already be published, or the dependent would reach the registry uninstallable.
+ * Every runtime dependency (`dependencies`, `peerDependencies`, `optionalDependencies`) of a released npm
+ * package on a workspace package outside the release. A private package, a package of another ecosystem and a
+ * `skipNpmPublish` package never reaches the registry, so it is neither a dependent nor a dependency here.
  */
-export const findUnreleasedDependencies = async (
-    context: OrchestratorContext,
-    releases: ReadonlyArray<PlannedRelease>,
-    options: { registryProbe?: RegistryProbe; runner: CommandRunner },
-): Promise<Map<string, UnreleasedDependency[]>> => {
-    const probe = options.registryProbe ?? npmRegistryProbe(options.runner, context.cwd);
+export const runtimeDependencyEdges = (context: OrchestratorContext, releases: ReadonlyArray<Pick<PlannedRelease, "name">>): RuntimeDependencyEdge[] => {
     const inWave = new Set(releases.map((release) => release.name));
-    const answers = new Map<string, Promise<boolean | undefined>>();
-    const checks: { dependency: string; key: string; name: string; range: string }[] = [];
+    const edges: RuntimeDependencyEdge[] = [];
 
     for (const release of releases) {
         const pkg = context.depGraph.getPackage(release.name);
@@ -88,21 +91,46 @@ export const findUnreleasedDependencies = async (
                 continue;
             }
 
-            const range = publishedRange(dep.range, depPkg.version);
-
-            if (range === undefined) {
-                continue;
-            }
-
-            const key = `${dep.name}@${range}`;
-
-            // Started together: a cascade wave can ask about dozens of dependencies.
-            if (!answers.has(key)) {
-                answers.set(key, probe(depPkg, range, context.perPackageConfig.get(dep.name)?.registry));
-            }
-
-            checks.push({ dependency: dep.name, key, name: pkg.name, range });
+            edges.push({ dependency: depPkg, range: dep.range, release: pkg });
         }
+    }
+
+    return edges;
+};
+
+/**
+ * Every release whose runtime dependencies (`dependencies`, `peerDependencies`, `optionalDependencies`) on
+ * other workspace packages resolve to nothing on the registry. A dependency released in the same wave is
+ * fine: dependencies publish first, and a dependent of one that fails is skipped by the wave itself.
+ * Anything else must already be published, or the dependent would reach the registry uninstallable.
+ *
+ * This asks the registry about the version range the dependent will carry. Whether the dependency changed
+ * since that version was released is `findDependenciesWithUnreleasedChanges`, which reads git.
+ */
+export const findUnreleasedDependencies = async (
+    context: OrchestratorContext,
+    releases: ReadonlyArray<PlannedRelease>,
+    options: { registryProbe?: RegistryProbe; runner: CommandRunner },
+): Promise<Map<string, UnreleasedDependency[]>> => {
+    const probe = options.registryProbe ?? npmRegistryProbe(options.runner, context.cwd);
+    const answers = new Map<string, Promise<boolean | undefined>>();
+    const checks: { dependency: string; key: string; name: string; range: string }[] = [];
+
+    for (const edge of runtimeDependencyEdges(context, releases)) {
+        const range = publishedRange(edge.range, edge.dependency.version);
+
+        if (range === undefined) {
+            continue;
+        }
+
+        const key = `${edge.dependency.name}@${range}`;
+
+        // Started together: a cascade wave can ask about dozens of dependencies.
+        if (!answers.has(key)) {
+            answers.set(key, probe(edge.dependency, range, context.perPackageConfig.get(edge.dependency.name)?.registry));
+        }
+
+        checks.push({ dependency: edge.dependency.name, key, name: edge.release.name, range });
     }
 
     const found = new Map<string, UnreleasedDependency[]>();
