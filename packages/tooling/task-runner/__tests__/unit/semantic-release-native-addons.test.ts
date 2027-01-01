@@ -225,6 +225,47 @@ describe("binding ranges of the native parents", () => {
         });
     });
 
+    describe.skipIf(process.platform === "win32")("a release retried after its bindings were published", () => {
+        it("still checks the packed parent before the pnpm plugin publishes it", async () => {
+            expect.assertions(4);
+
+            const version = "9.9.10-next.1";
+            const cwd = stageWorkspace("packages/tooling/vis");
+            const fakeBin = mkdtempSync(join(tmpdir(), "native-addons-bin-"));
+
+            temporaryDirectories.push(fakeBin);
+
+            // The loader napi-rs generates holds the version twice; `prepare` rewrites both.
+            const reference = ["$", "{bindingPackageVersion}"].join("");
+
+            writeFileSync(join(cwd, "index.js"), `if (bindingPackageVersion !== '9.9.9') { throw new Error('expected 9.9.9 but got ${reference}') }\n`);
+
+            // `pnpm publish` is refused the way the registry refuses a version it already has; every other command is the real pnpm.
+            const realPnpm = execFileSync("which", ["pnpm"], { encoding: "utf8" }).trim();
+            const fakePnpm = join(fakeBin, "pnpm");
+
+            writeFileSync(
+                fakePnpm,
+                `#!/bin/sh\nif [ "$1" = "publish" ]; then echo "[E403] You cannot publish over the previously published versions: ${version}."; exit 1; fi\nexec "${realPnpm}" "$@"\n`,
+                { mode: 0o755 },
+            );
+
+            // No OIDC variables: the token exchange would reach the network.
+            const env = { NPM_TOKEN: "token", PATH: `${fakeBin}:${process.env.PATH}` };
+            const warn = vi.fn<(message: string) => void>();
+            const context = { cwd, env, logger: { log: vi.fn<(message: string) => void>(), warn }, nextRelease: { version } };
+
+            await prepare({}, context);
+
+            expect(warn).toHaveBeenCalledTimes(bindingsOf("packages/tooling/vis").length);
+            expect(warn.mock.calls[0]?.[0]).toContain("already published, skipping");
+
+            await expect(publish({}, context)).resolves.toBeUndefined();
+
+            expect(packedOptionalDependencies(cwd)).toStrictEqual(withRange("packages/tooling/vis", version));
+        });
+    });
+
     it("stops verifyConditions when a binding range would not follow the version", async () => {
         expect.assertions(1);
 

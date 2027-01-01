@@ -27,10 +27,10 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
 const OFFICIAL_REGISTRY = "https://registry.npmjs.org/";
 const OIDC_AUDIENCE = "npm:registry.npmjs.org";
@@ -390,11 +390,13 @@ export const publish = async (_pluginConfig, context) => {
 
     try {
         // `--ignore-scripts`: a `prepack` script would run the build again; the package is already built.
-        const packed = execFileSync("pnpm", ["pack", "--ignore-scripts", "--pack-destination", tarballDir], { cwd, encoding: "utf-8", env, stdio: "pipe" });
-        const tarball = packed.trim().split("\n").pop().trim();
+        execFileSync("pnpm", ["pack", "--ignore-scripts", "--pack-destination", tarballDir], { cwd, env, stdio: "pipe" });
+
+        // The directory holds only this tarball. pnpm's stdout is not read for its name: warnings can follow it.
+        const [tarball] = readdirSync(tarballDir).filter((file) => file.endsWith(".tgz"));
 
         // Relative to `tarballDir`: an absolute Windows path makes tar read `C:` as a host.
-        execFileSync("tar", ["-xzf", basename(tarball), "package/package.json"], { cwd: tarballDir, stdio: "pipe" });
+        execFileSync("tar", ["-xzf", tarball, "package/package.json"], { cwd: tarballDir, stdio: "pipe" });
 
         const manifest = readManifest(join(tarballDir, "package", "package.json"));
         const problems = findBindingRangeProblems(manifest.optionalDependencies, readBindingNames(cwd, platformDirs), [nextRelease.version]);
