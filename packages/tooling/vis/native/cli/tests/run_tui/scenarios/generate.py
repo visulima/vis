@@ -1462,6 +1462,69 @@ write(
 )
 
 
+# Slice 10, row 10: what a task prints that the terminal buffer interprets or the text layer normalises.
+CONTROLS = {
+    "app:build": [
+        {"out": "app: nfd e\u0301 a\u030a o\u0308 end"},
+        {"out": "app: nfc \u00e9 \u00e5 \u00f6 \uac00 end"},
+        {"out": "app: mixed caf\u0065\u0301 na\u0131\u0308ve \u212b \u00c5 end"},
+        {"out": "app: zero-width a\u200bb\u2060c\ufeffd\u00ade\u200ef end"},
+        {"out": "app: bidi a\u202eb\u2066c\u2069 end"},
+        {"wait": "app"},
+        {"out": "app: done"},
+    ],
+    "core:build": [
+        {"out": "core: tabs a\tb\tc\td"},
+        {"out": "core: tab-at-stop 1234567\tX"},
+        {"out": "core: bell \u0007 soh \u0001 stx \u0002 etx \u0003 eot \u0004 so \u000e si \u000f end"},
+        {"out": "core: backspace abc\b\bXY"},
+        {"out": "core: carriage hello\rHE"},
+        {"out": "core: form \u000c vertical \u000b feed end"},
+        {"out": "core: del a\u007fb end"},
+        {"wait": "core"},
+        {"out": "core: done"},
+    ],
+    "docs:build": [
+        {"out": "docs: before"},
+        {"out": "docs: c1 ind a\u0084b nel c\u0085d ri e\u008df end"},
+        {"out": "docs: c1 csi g\u009b1mh end"},
+        {"wait": "docs"},
+        {"out": "docs: done"},
+    ],
+    "utils:build": [
+        {"out": "utils: before"},
+        {"out": "utils: dcs \u0090abc\u009c after-dcs"},
+        {"out": "utils: osc \u009dabc\u009c after-osc"},
+        {"out": "utils: sos \u0098abc\u009c pm \u009eabc\u009c apc \u009fabc\u009c end"},
+        {"wait": "utils"},
+        {"out": "utils: done"},
+    ],
+}
+
+write(
+    "task-output-controls-native",
+    "A task prints tabs, control characters, C1 controls and decomposed text: the panel and the exit summary show what Node's terminal buffer and text layer make of them (one task for each kind, so that a control string that swallows the rest ends only its own output).",
+    [
+        {"name": "running", "wait": "Running target build", "quiet": 0.5},
+        {"name": "all-done", "release": ALL_GATES, "wait": "Completed"},
+        {"name": "open-app", "send": "<Enter>", "wait": "app: done"},
+        {"name": "back-app", "send": "<Esc><Esc>", "quiet": 0.4},
+        {"name": "open-core", "send": "<Down><Enter>", "wait": "core: done"},
+        {"name": "fullscreen-core", "send": "<Enter>", "wait": "core: done", "quiet": 0.4},
+        {"name": "back-core", "send": "<Esc><Esc><Esc>", "quiet": 0.4},
+        {"name": "open-docs", "send": "<Down><Enter>", "wait": "docs: done"},
+        {"name": "back-docs", "send": "<Esc><Esc>", "quiet": 0.4},
+        {"name": "open-utils", "send": "<Down><Enter>", "wait": "utils: before"},
+        {"name": "back-utils", "send": "<Esc><Esc>", "quiet": 0.4},
+        *QUIT,
+    ],
+    sizes=["120x40", "80x24"],
+    plans=CONTROLS,
+    static_config=STATIC,
+    **NATIVE,
+)
+
+
 
 
 # Slice 7, part 1: the config keys on runs the earlier slices left to Node (a view of cache hits with `tui.autoExit` or

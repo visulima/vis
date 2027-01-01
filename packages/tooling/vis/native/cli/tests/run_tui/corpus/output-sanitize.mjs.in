@@ -1,0 +1,39 @@
+// The rows Node's `Text` draws for text with tabs, control characters, C1 controls and escape sequences in it (slice 10, row 10): the
+// generator of `tests/fixtures/output_sanitize_corpus.json`, which the unit test of `src/run/live/rich.rs` holds the native text layer to.
+// Copy it into `packages/tooling/vis` as `x.mjs` (it imports the renderer packages from there) and run `node x.mjs <output file>`.
+import React from "react";
+import { renderToString } from "@visulima/tui";
+import { Box } from "@visulima/tui/components/box";
+import { Text } from "@visulima/tui/components/text";
+import fs from "node:fs";
+const h = React.createElement;
+const E = "\u001b";
+const cases = [
+  "a\tb\tc", "1234567\tX", "\tlead", "trail\t", "a\t\tb", "wide 日\tX",
+  "bell\u0007x", "bs a\u0008b", "cr a\rb", "ff a\u000cb", "vt a\u000bb", "del a\u007fb", "nul a\u0000b", "can a\u0018b sub c\u001ad",
+  "fs a\u001cb gs \u001d rs \u001e us \u001f", "a\r\nb", "a\n\rb",
+  "c1 a\u0080b\u0081c\u0082d\u0083e\u0084f\u0085g\u0086h\u0087i\u0088j\u0089k\u008al\u008bm\u008cn\u008do\u008ep\u008fq",
+  "c1b a\u0091b\u0092c\u0093d\u0094e\u0095f\u0096g\u0097h\u0099i\u009ak",
+  "csi g\u009b1mh", "csi2 g\u009b31mRED\u009b0m h", "csi-nonsgr g\u009b2Jh", "csi-final-f g\u009bfh", "csi-params a\u009b1;2;3Hb", "csi-inter a\u009b1 qb",
+  "csi-unterminated a\u009b1\u0001b", "csi-unterminated-nl a\u009b1\nb\nc",
+  "dcs x\u0090abc\u009cy", "dcs-no-st x\u0090abc", "dcs-no-st-multi x\u0090abc\nmore\nlines", "osc x\u009dabc\u009cy", "osc-bel x\u009dabc\u0007y", "dcs-bel x\u0090abc\u0007y\u009cz",
+  "sos x\u0098abc\u009cy", "pm x\u009eabc\u009cy", "apc x\u009fabc\u009cy", "st x\u009cy", "st-lone \u009c",
+  `esc-dcs x${E}Pabc${E}\\y`, `esc-dcs-bel x${E}Pabc\u0007y`, `esc-osc x${E}]0;t\u0007y`, `esc-osc-st x${E}]0;t${E}\\y`, `esc-osc-nost x${E}]0;t`,
+  `esc-sos x${E}Xabc${E}\\y`, `esc-pm x${E}^abc${E}\\y`, `esc-apc x${E}_abc${E}\\y`, `esc-inner-esc x${E}Pa${E}${E}b${E}\\y`,
+  `sgr a${E}[31mRED${E}[0m b`, `sgr-colon a${E}[38:2::1:2:3mX${E}[0m b`, `sgr-empty a${E}[mb`, `csi-private a${E}[?25lb`, `csi-cursor a${E}[2Ab${E}[3Bc`,
+  `csi-unterminated a${E}[31`, `csi-unterminated-nl a${E}[31\nb\nc`, `esc-single a${E}7b${E}8c${E}=d${E}>e${E}cf${E}Mg`, `esc-inter a${E}(Bb${E}(0c`, `esc-inter-unterminated a${E}(`,
+  `esc-lone a${E}`, `esc-lone-mid a${E} b`, `esc-nl a${E}\nb`, `esc-ctl a${E}\u0001b`, `esc-esc a${E}${E}[31mb`,
+  "nfd e\u0301 a\u030a", "nfd2 \u1100\u1161 end", "nfc \u00e9 \uac00 end", "angstrom \u212b \u00c5", "ohm \u2126 x", "fi \ufb01 x", "combining-only \u0301x",
+  "nfd-wide \u1100\u1161\u11a8 end", "decomposed-kana \u304b\u3099 x",
+  "zwsp a\u200bb", "zwnj a\u200cb", "zwj a\u200db", "wj a\u2060b", "bom a\ufeffb", "lrm a\u200eb rlm\u200f", "shy a\u00adb",
+];
+const strip = (s) => s.replace(/\u001b\[[0-9;:]*m/g, "");
+const out = [];
+for (const text of cases) {
+  const width = 60;
+  const rendered = renderToString(h(Box, { borderStyle: "single", flexDirection: "column", width: width + 2 }, h(Text, null, text)), { columns: width + 2 });
+  const rows = strip(rendered).split("\n").slice(1, -1).map((r) => r.slice(1, -1).trimEnd());
+  out.push({ text, width, rows });
+}
+fs.writeFileSync(process.argv[2], JSON.stringify(out));
+console.log("cases", out.length);

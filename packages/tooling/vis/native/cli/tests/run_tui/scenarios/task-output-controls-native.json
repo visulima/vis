@@ -1,0 +1,179 @@
+{
+    "name": "task-output-controls-native",
+    "description": "A task prints tabs, control characters, C1 controls and decomposed text: the panel and the exit summary show what Node's terminal buffer and text layer make of them (one task for each kind, so that a control string that swallows the rest ends only its own output).",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "plans": {
+        "app:build": [
+            {
+                "out": "app: nfd é å ö end"
+            },
+            {
+                "out": "app: nfc é å ö 가 end"
+            },
+            {
+                "out": "app: mixed café naı̈ve Å Å end"
+            },
+            {
+                "out": "app: zero-width a​b⁠c﻿d­e‎f end"
+            },
+            {
+                "out": "app: bidi a‮b⁦c⁩ end"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ],
+        "core:build": [
+            {
+                "out": "core: tabs a\tb\tc\td"
+            },
+            {
+                "out": "core: tab-at-stop 1234567\tX"
+            },
+            {
+                "out": "core: bell \u0007 soh \u0001 stx \u0002 etx \u0003 eot \u0004 so \u000e si \u000f end"
+            },
+            {
+                "out": "core: backspace abc\b\bXY"
+            },
+            {
+                "out": "core: carriage hello\rHE"
+            },
+            {
+                "out": "core: form \f vertical \u000b feed end"
+            },
+            {
+                "out": "core: del ab end"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: before"
+            },
+            {
+                "out": "docs: c1 ind ab nel cd ri ef end"
+            },
+            {
+                "out": "docs: c1 csi g1mh end"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: before"
+            },
+            {
+                "out": "utils: dcs abc after-dcs"
+            },
+            {
+                "out": "utils: osc abc after-osc"
+            },
+            {
+                "out": "utils: sos abc pm abc apc abc end"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ]
+    },
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target build",
+            "quiet": 0.5
+        },
+        {
+            "name": "all-done",
+            "release": [
+                "core",
+                "utils",
+                "docs",
+                "app"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "open-app",
+            "send": "<Enter>",
+            "wait": "app: done"
+        },
+        {
+            "name": "back-app",
+            "send": "<Esc><Esc>",
+            "quiet": 0.4
+        },
+        {
+            "name": "open-core",
+            "send": "<Down><Enter>",
+            "wait": "core: done"
+        },
+        {
+            "name": "fullscreen-core",
+            "send": "<Enter>",
+            "wait": "core: done",
+            "quiet": 0.4
+        },
+        {
+            "name": "back-core",
+            "send": "<Esc><Esc><Esc>",
+            "quiet": 0.4
+        },
+        {
+            "name": "open-docs",
+            "send": "<Down><Enter>",
+            "wait": "docs: done"
+        },
+        {
+            "name": "back-docs",
+            "send": "<Esc><Esc>",
+            "quiet": 0.4
+        },
+        {
+            "name": "open-utils",
+            "send": "<Down><Enter>",
+            "wait": "utils: before"
+        },
+        {
+            "name": "back-utils",
+            "send": "<Esc><Esc>",
+            "quiet": 0.4
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

@@ -1366,7 +1366,7 @@ The one reason that is *not* decided before a side effect is a terminal that can
 | 7 | a resize to 13 rows or fewer with the help popup open (finding 21) | other top lines in the popup | low |
 | 8 | **fixed in slice 10**: a hit that holds outputs and is found only when a later task starts (or at `r`) is restored, as Node does | the row replays after the restore; nothing runs | see "Slice 10" |
 | 9 | a group still alive 1.5 s after SIGTERM is killed; a forked child that outlives its leader is swept; SIGHUP/SIGQUIT in the tail kill the groups; a terminal that is gone stops the tasks and exits 1; Node's escalation is 2 s, native gives up at 6 s | native leaves no process behind, Node leaves some | none wanted: these are fixes |
-| 10 | tab expansion to a stop of eight and dropped control characters in a task's output; no NFC normalisation | output with raw tabs or controls looks tidier | low |
+| 10 | **fixed in slice 10** (tabs, C1 controls and control strings, format characters); the NFC claim was wrong: Node does not normalise | a tab is four spaces, as in Node | see "Slice 10" |
 | 11 | the input mode ends when the panel shows another task (finding 49); text above U+00FF is forwarded at once; two requests in one read: the second is dropped; a held-back `Esc` glued to a later key | typing cannot reach a task that was not chosen | none wanted for the first; low for the rest |
 | 12 | a task whose key cannot be made again at a rerun runs with its old key (Node fails the run) | the run goes on | low |
 | 13 | Node's `render() called again` warning at each rerun is not drawn (finding 50) | nothing (it is erased by the next frame) | low |
@@ -1413,6 +1413,14 @@ child's environment is complete, so the library's own `env -u SHELL` removed it.
 **Row 14: how old the panel's text is.** Measured with a probe that opens a running task's panel, writes a line from the task when a gate file appears (polled every millisecond) and reads the time until a frame with the line comes out, 12 to 15 lines at a load of 40 to 55:
 Node's latency is a median of 27 to 50 ms (minimum 10 to 15, maximum 55 to 347), native's a median of 8 ms (6 to 17). Native is the fresher one, by the amount of Node's own frame scheduling, and nothing a person sees depends on it
 (the text is the same). Matching Node would mean adding delay to reproduce how slow its commit is, so it is left as it is.
+
+**Row 10: tabs, control characters and NFC in a task's output.** Node's text layer (`sanitizeAnsi` on `ansi-tokenizer.ts`, then `squashTextNodes`) does three things to a task's text that the native port did differently: a tab is **four spaces** wherever it is (native went to a stop of eight);
+every C1 control (U+0080 to U+009F) is dropped, but the C1 introducers start what the ESC ones start (a CSI of `U+009B` is read to its final character and kept only when it is an SGR, and `U+0090`, `U+0098`, `U+009D`, `U+009E` and `U+009F` start a control string that runs to `ST` (`U+009C` or `ESC \`; BEL too for an OSC),
+where native dropped the introducer and left the string's text on the screen); and **a sequence that is malformed ends the text there**, whatever follows it, lines included. The format characters it draws nothing for were measured over every `\p{Cf}`
+(U+00AD, U+061C, U+180E, U+200B, U+200E and U+200F, U+202A to U+202E, U+2060 to U+2064, U+2066 to U+206F, U+FEFF, U+1BCA0 to U+1BCA3, U+1D173 to U+1D17A); the zero-width joiners stay. **NFC: Node does not normalise** (a decomposed `e` and U+0301 stays two code points on the wire in Node's frames), so the row's claim was wrong and nothing was
+changed for it. `rich.rs` now runs Node's tokenizer rules over the whole text before it lays it out (`sanitize`), and its unit test holds the result to 78 texts Node's own `Text` drew (`corpus/output-sanitize.mjs.in`, `tests/fixtures/output_sanitize_corpus.json`). Capture `task-output-controls-native` (one task
+for each kind, panel, fullscreen and exit summary) differed in every panel before and is equal now but for the width of the duration in the title (the known wobble). **Not reproduced:** OSC 8 hyperlinks (Node keeps a well-formed one as a link in the terminal; native draws the text and no link), and the harness cannot
+compare a line with a zero-width joiner or a Hangul jamo pair (`pyte` drops the rest of a draw call at such a character), so those were measured with the corpus only.
 
 ### First slice that lands with a visible pty diff
 

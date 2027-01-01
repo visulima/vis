@@ -62,7 +62,21 @@ fn is_space(character: char) -> bool {
 
 /// The characters `wordWrap` removes before it wraps (`removeZeroWidthCharacters`).
 fn is_removed(character: char) -> bool {
-    matches!(character, '\u{200b}' | '\u{feff}' | '\u{2060}'..='\u{2064}')
+    // The format characters Node's text layer draws nothing for (measured over every `\p{Cf}`: the others, the zero-width joiners among them, stay).
+    matches!(
+        character,
+        '\u{ad}'
+            | '\u{61c}'
+            | '\u{180e}'
+            | '\u{200b}'
+            | '\u{200e}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+    )
 }
 
 /// What `SGR` has set so far.
@@ -186,11 +200,146 @@ fn named(index: u32, bright: bool) -> Color {
     }
 }
 
+/// The C0 controls a text node keeps none of: everything but tab, newline and ESC (which starts every escape sequence), and DEL.
+fn is_stray_control(character: char) -> bool {
+    matches!(character, '\u{0}'..='\u{8}' | '\u{b}'..='\u{1a}' | '\u{1c}'..='\u{1f}' | '\u{7f}')
+}
+
+/// Where the control string that starts before `from` ends: after BEL (when `bell` allows it), after `ST` (`U+009C`) or `ESC \`;
+/// an `ESC ESC` in it is one escape (tmux doubles them). `None` when it has no end.
+fn string_end(chars: &[char], from: usize, bell: bool) -> Option<usize> {
+    let mut index = from;
+
+    while index < chars.len() {
+        match chars[index] {
+            '\u{7}' if bell => return Some(index + 1),
+            '\u{9c}' => return Some(index + 1),
+            '\u{1b}' => match chars.get(index + 1) {
+                Some('\u{1b}') => index += 1,
+                Some('\\') => return Some(index + 2),
+                _ => {}
+            },
+            _ => {}
+        }
+
+        index += 1;
+    }
+
+    None
+}
+
+/// The CSI sequence whose parameters start at `from`: its end, the parameters and its final character. `None` when it is malformed.
+fn csi_at(chars: &[char], from: usize) -> Option<(usize, String, char, bool)> {
+    let mut index = from;
+
+    while chars.get(index).is_some_and(|c| ('\u{30}'..='\u{3f}').contains(c)) {
+        index += 1;
+    }
+
+    let parameters: String = chars[from..index].iter().collect();
+    let intermediates = index;
+
+    while chars.get(index).is_some_and(|c| ('\u{20}'..='\u{2f}').contains(c)) {
+        index += 1;
+    }
+
+    let last = chars.get(index).copied().filter(|c| ('\u{40}'..='\u{7e}').contains(c))?;
+
+    Some((index + 1, parameters, last, index == intermediates))
+}
+
+/// What Node's text layer makes of a task's text before it lays it out (`sanitizeAnsi` of `ink/sanitize-ansi.ts`, on `ansi-tokenizer.ts`, then
+/// `squashTextNodes` for the tabs): plain SGR sequences stay (a C1 one is written as the ESC form), every other escape sequence and
+/// control string (ESC or C1 introducers, up to their terminator) and every C1 control goes, the C0 controls that move or ring a terminal go
+/// from the text, and a tab is four spaces. A sequence that is malformed ends the text there: what follows is dropped as one unsafe unit.
+fn sanitize(text: &str) -> String {
+    if !text.chars().any(|c| c == '\u{1b}' || ('\u{80}'..='\u{9f}').contains(&c)) {
+        return text.chars().filter(|&c| !is_stray_control(c)).collect::<String>().replace('\t', "    ");
+    }
+
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+
+    while index < chars.len() {
+        let character = chars[index];
+
+        match character {
+            '\u{1b}' => {
+                let Some(&following) = chars.get(index + 1) else { break };
+
+                if following == '[' {
+                    let Some((end, parameters, last, plain)) = csi_at(&chars, index + 2) else { break };
+
+                    if last == 'm' && plain && parameters.chars().all(|c| c.is_ascii_digit() || c == ':' || c == ';') {
+                        out.push_str("\u{1b}[");
+                        out.push_str(&parameters);
+                        out.push('m');
+                    }
+
+                    index = end;
+                } else if let Some(bell) = match following {
+                    ']' => Some(true),
+                    '^' | '_' | 'P' | 'X' => Some(false),
+                    _ => None,
+                } {
+                    let Some(end) = string_end(&chars, index + 2, bell) else { break };
+
+                    index = end;
+                } else {
+                    // `ESC`, intermediates (0x20 to 0x2f), a final (0x30 to 0x7e).
+                    let mut end = index + 1;
+
+                    while chars.get(end).is_some_and(|c| ('\u{20}'..='\u{2f}').contains(c)) {
+                        end += 1;
+                    }
+
+                    match chars.get(end) {
+                        Some(last) if ('\u{30}'..='\u{7e}').contains(last) => index = end + 1,
+                        // An escape with intermediates and no final is a malformed control string; a lone ESC is ignored.
+                        _ if ('\u{20}'..='\u{2f}').contains(&following) => break,
+                        _ => index += 1,
+                    }
+                }
+            }
+            '\u{9b}' => {
+                let Some((end, parameters, last, plain)) = csi_at(&chars, index + 1) else { break };
+
+                if last == 'm' && plain && parameters.chars().all(|c| c.is_ascii_digit() || c == ':' || c == ';') {
+                    out.push_str("\u{1b}[");
+                    out.push_str(&parameters);
+                    out.push('m');
+                }
+
+                index = end;
+            }
+            '\u{90}' | '\u{98}' | '\u{9d}' | '\u{9e}' | '\u{9f}' => {
+                let Some(end) = string_end(&chars, index + 1, character == '\u{9d}') else { break };
+
+                index = end;
+            }
+            // A lone string terminator and every other C1 control.
+            '\u{80}'..='\u{9f}' => index += 1,
+            '\t' => {
+                out.push_str("    ");
+                index += 1;
+            }
+            character if is_stray_control(character) => index += 1,
+            character => {
+                out.push(character);
+                index += 1;
+            }
+        }
+    }
+
+    out
+}
+
 /// Parses the text of a task's output into its source lines of styled cells (one per `\n`).
 pub(super) fn parse(text: &str) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
 
-    for source in text.split('\n') {
+    for source in sanitize(text).split('\n') {
         lines.push(parse_line(source.strip_suffix('\r').unwrap_or(source)));
     }
 
@@ -200,7 +349,6 @@ pub(super) fn parse(text: &str) -> Vec<Line> {
 fn parse_line(source: &str) -> Line {
     let mut cells: Line = Vec::new();
     let mut pen = Pen::default();
-    let mut column = 0_usize;
     let mut after_joiner = false;
     let mut characters = source.chars().peekable();
 
@@ -256,18 +404,6 @@ fn parse_line(source: &str) -> Line {
             continue;
         }
 
-        if character == '\t' {
-            let stop = (column / 8 + 1) * 8;
-
-            for _ in column..stop {
-                cells.push(Cell { text: " ".to_owned(), width: 1, layout: 1, style: pen.style() });
-            }
-
-            column = stop;
-
-            continue;
-        }
-
         if character.is_control() || is_removed(character) {
             continue;
         }
@@ -289,7 +425,6 @@ fn parse_line(source: &str) -> Line {
 
         if joined || width == 0 || character == '\u{fe0f}' {
             if let Some(previous) = cells.last_mut() {
-                let before = previous.width;
                 let first = previous.text.chars().next().unwrap_or(' ');
 
                 // The sequence is one emoji, two columns wide: after a joiner or a skin tone, with the selector on a character that
@@ -304,13 +439,11 @@ fn parse_line(source: &str) -> Line {
                     previous.layout.saturating_add(layout_width(character))
                 };
                 previous.width = cluster_width(&previous.text);
-                column += usize::from(previous.width.saturating_sub(before));
             }
 
             continue;
         }
 
-        column += usize::from(width);
         cells.push(Cell { text: character.to_string(), width, layout: layout_width(character), style: pen.style() });
     }
 
@@ -529,17 +662,51 @@ mod tests {
 
     #[test]
     fn nothing_but_plain_sgr_survives() {
+        // A C1 `CSI` takes the `f` after it as its final: the sequence is not an SGR and goes whole.
         let text =
             "a\u{1b}]0;title\u{7}b\u{1b}[?1049hc\u{1b}[2Jd\u{1b}Pq\u{1b}\\e\u{7}\u{8}\u{7f}\u{9b}f\u{1b}[38;2;1;2;3mg";
         let joined: String = rows(text, 80).concat();
 
-        assert_eq!(joined, "abcdefg");
+        assert_eq!(joined, "abcdeg");
         assert!(wrap(&parse(text), 80).iter().flatten().all(|cell| !cell.text.chars().any(char::is_control)));
     }
 
     #[test]
-    fn a_tab_goes_to_the_next_stop_of_eight() {
-        assert_eq!(rows("ab\tc", 80), ["ab      c"]);
+    fn a_tab_is_four_spaces_wherever_it_is() {
+        assert_eq!(rows("ab\tc", 80), ["ab    c"]);
+        assert_eq!(rows("1234567\tX", 80), ["1234567    X"]);
+    }
+
+    /// 78 texts with tabs, control characters, C1 controls, escape sequences (well-formed and not) and Unicode forms, at width 60, rendered
+    /// by Node's own `Text` (`corpus/output-sanitize.mjs.in`).
+    #[test]
+    fn the_text_layer_sanitizes_as_node_does() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            text: String,
+            width: usize,
+            rows: Vec<String>,
+        }
+
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../../../tests/fixtures/output_sanitize_corpus.json"))
+                .expect("the corpus");
+
+        assert_eq!(cases.len(), 78);
+
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|case| {
+                let rows: Vec<String> = wrap(&parse(&case.text), case.width)
+                    .iter()
+                    .map(|row| row.iter().map(|cell| cell.text.as_str()).collect::<String>().trim_end().to_owned())
+                    .collect();
+
+                (rows != case.rows).then(|| format!("{:?}\n  node {:?}\n  here {:?}", case.text, case.rows, rows))
+            })
+            .collect();
+
+        assert!(wrong.is_empty(), "{} of 78 differ:\n{}", wrong.len(), wrong.join("\n"));
     }
 
     /// 700 texts (colours, wide characters, marks, long words, runs of spaces) at widths 4 to 40, rendered by Node's own `Text`
