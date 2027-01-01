@@ -68,6 +68,11 @@ impl Step {
         Step(serde_json::json!({ "resize": [rows, columns] }))
     }
 
+    /// Creates the file (a gate that a task waits for), once the step's own waits have passed.
+    pub fn touch(path: &std::path::Path) -> Self {
+        Step(serde_json::json!({ "touch": path }))
+    }
+
     pub fn sleep(seconds: f64) -> Self {
         Step(serde_json::json!({ "sleep": seconds }))
     }

@@ -3180,9 +3180,12 @@ fn a_block_that_comes_late_makes_the_panel_overflow_and_it_is_shown_from_its_top
 fn a_panel_that_was_open_when_the_task_failed_takes_the_block_in_place_and_is_not_moved_to_its_top() {
     // Node swaps the content of the scroll view that is mounted, and the scroll view's own rule decides where the window goes. A panel
     // opened after the failure opens on the block, at its top (the tests above).
-    let script = "i=1; while [ $i -le 30 ]; do echo docs: line $i; i=$((i+1)); done; sleep 1.2; printf 'TypeError: boom\\n    at render (a.js:1:1)\\n' >&2; exit 1";
+    // The task prints nothing until the test has the panel open on it (a gate file), so that the panel is mounted before the output that
+    // overflows it and follows it to the bottom: a panel opened on output that already overflows is drawn at its top, and which of
+    // the two a run gets would be decided by how soon the key is read.
+    let script = "while [ ! -e \"$INIT_CWD/.probe/open\" ]; do sleep 0.02; done; i=1; while [ $i -le 30 ]; do echo docs: line $i; i=$((i+1)); done; sleep 1.2; printf 'TypeError: boom\\n    at render (a.js:1:1)\\n' >&2; exit 1";
     let Some(workspace) = live_workspace("block-watched", [script, "echo core: ok", "echo docs: ok"]) else { return };
-    let mut steps = vec![Step::wait("Running target"), Step::send("\\r").then_wait("docs: line 30")];
+    let mut steps = vec![Step::wait("Running target"), Step::send("\\r").then_wait("f FOLLOW"), Step::touch(&workspace.root.join(".probe/open")).then_wait("docs: line 30")];
 
     steps.extend([Step::wait("Completed"), Step::sleep(2.5), Step::snapshot("after")]);
     steps.extend(quit_steps());

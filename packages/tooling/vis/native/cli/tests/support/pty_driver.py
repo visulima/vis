@@ -10,7 +10,7 @@ Options (JSON, argv[1]): command, cwd, env, clean_env (the child gets `env` and 
 answer_queries, ignore_hup, tty (which of stdin, stdout, stderr are the terminal; the others are closed, or files).
 Steps: {wait: text on the current screen, wait_raw: text in the raw output after the last step, send: keys (escapes as
 \\xNN), send_split: keys written one part at a time, each once the child has read the one before, osc_reply: the colour replies a terminal sends, cut at `osc_cut` bytes, signal: name, resize: [rows, columns],
-sleep: seconds, close_master: true, snapshot: name, then_wait: text on the screen once the step's actions are done,
+sleep: seconds, touch: a path that is created (a gate a task waits for), close_master: true, snapshot: name, then_wait: text on the screen once the step's actions are done,
 timeout: seconds}.
 """
 
@@ -311,6 +311,8 @@ for step in options["steps"]:
         snapshots["__during_changed"] = during != before
     if "send" in step:
         os.write(master, unescape(step["send"]))
+    if "touch" in step:
+        open(step["touch"], "a").close()
     if "send_split" in step:
         # Separate writes with a gap that is well inside the wait a lone ESC gets before it is the Esc key.
         # The next part goes out as soon as the child has read the one before, not after a sleep: a sleep can last tens of
