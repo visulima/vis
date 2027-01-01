@@ -14,6 +14,9 @@
 //! tasks that hit.
 
 use std::collections::VecDeque;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use task_runner_core::concurrent::types::{ControlMessage, KillSignal};
@@ -38,6 +41,23 @@ const STOP_GRACE: Duration = Duration::from_secs(2);
 /// Past this the tail of a run of long-lived tasks stops waiting and ends the process groups itself: a server that survives
 /// SIGKILL's turn (a process in an uninterruptible wait) must not keep the person's shell from coming back.
 const STOP_LIMIT: Duration = Duration::from_secs(6);
+
+/// What the lookup of a task that starts after the first batch found.
+enum Found {
+    /// The task runs.
+    Run,
+    /// A hit to replay at once.
+    Hit(CacheEntry),
+    /// A hit whose outputs are restored first: the workspace root and the entry directory the restore takes.
+    Restore(CacheEntry, PathBuf, PathBuf),
+}
+
+/// The answer of the restore of an entry, for [`Message::Restored`]: `Ok` carries the reason a link above its outputs refused it, `Err`
+/// the reason it could not take its locks. A restore that panics after the view is gone (while it is up, the panic hook ends the process) replays the hit with the tree as it is, as one that failed.
+fn restore_result(root: &Path, entry: &Path) -> Result<Option<String>, String> {
+    catch_unwind(AssertUnwindSafe(|| miss::restore_entry(root, entry).map_err(|error| error.reason())))
+        .unwrap_or(Ok(None))
+}
 
 /// What a run of long-lived tasks (a persistent target) adds to the scheduler: they all start at once, none has a result
 /// by itself, a failure stops the others, and leaving stops them all.
@@ -68,6 +88,9 @@ pub(super) struct Sched {
     controls: Vec<Option<UnboundedSender<ControlMessage>>>,
     /// The task has a process (its `Started` message came) and no end yet.
     alive: Vec<bool>,
+    /// The entry of a task whose cached outputs are being restored on a thread of its own (it holds its slot until that is
+    /// over, and then it ends as a hit, or runs when the restore could not take its locks).
+    restoring: Vec<Option<CacheEntry>>,
     /// What each task printed (as the exit summary dumps it), by row.
     pub(super) outputs: Vec<String>,
     /// The rows in the order their tasks ended.
@@ -111,6 +134,7 @@ impl Sched {
             started: vec![(SystemTime::now(), Instant::now()); count],
             controls: (0..count).map(|_| None).collect(),
             alive: vec![false; count],
+            restoring: (0..count).map(|_| None).collect(),
             outputs: vec![String::new(); count],
             ended: Vec::with_capacity(count),
             aborted: false,
@@ -182,33 +206,22 @@ impl Sched {
                 self.running += 1;
 
                 // The first batch starts right after the plan keyed it, with nothing run in between.
-                let entry = if self.first_batch {
-                    self.plan.tasks[index].entry.take()
+                let found = if self.first_batch {
+                    self.plan.tasks[index].entry.take().map_or(Found::Run, Found::Hit)
                 } else if self.ran[index] {
                     // The executor of Node's run turned the cache off for this task when it ran it: no lookup, whatever is stored. The
                     // key is made again all the same (Node hashes a task as it starts it, and the summary records that hash).
                     self.key_again(index);
 
-                    None
+                    Found::Run
                 } else {
                     self.look_up_again(index)
                 };
 
-                match entry {
-                    Some(entry) => hits.push((index, entry)),
-                    None => {
-                        let planned = &mut self.plan.tasks[index];
-                        let config = exec::command_of(
-                            &planned.script,
-                            &planned.directory,
-                            planned.environment.clone(),
-                            &self.plan.answer.tasks[index].key.id,
-                            columns,
-                            rows,
-                        );
-
-                        self.controls[index] = Some(executor.start(index, config));
-                    }
+                match found {
+                    Found::Hit(entry) => hits.push((index, entry)),
+                    Found::Restore(entry, root, directory) => self.restore(index, entry, root, directory, executor),
+                    Found::Run => self.start_on_pty(index, executor, columns, rows),
                 }
             }
 
@@ -255,14 +268,18 @@ impl Sched {
     }
 
     /// Keys the task `index` again as it starts after the first batch and looks the key up, as Node keys a task when it
-    /// starts it: the tasks that ran before it may have changed its files. A key that cannot be reproduced, an entry Node
-    /// would replay in a way this view does not (a stored failure, one with outputs to restore) makes the task run.
-    fn look_up_again(&mut self, index: usize) -> Option<CacheEntry> {
-        let key = self.plan.keyer.key(index).ok()?;
-        let found = if self.plan.tasks[index].outputs.is_empty() {
-            lookup_entry(&self.plan.cache, &key.hash)
-        } else {
+    /// starts it: the tasks that ran before it may have changed its files. A key that cannot be reproduced, or an entry
+    /// Node would replay in a way this view does not (a stored failure, outputs for a task that declares none), makes the
+    /// task run. An entry that holds outputs is a hit whose outputs Node restores between the task's start and its end
+    /// (`#applyCachedResult`); the checks and the refusals are those of the run that prints lines (`miss.rs`): a manifest that
+    /// names a path the run may not write is not restored, the hit is replayed with the tree as it is.
+    fn look_up_again(&mut self, index: usize) -> Found {
+        let Ok(key) = self.plan.keyer.key(index) else { return Found::Run };
+        let declares_outputs = !self.plan.tasks[index].outputs.is_empty();
+        let found = if declares_outputs {
             lookup_entry_with_outputs(&self.plan.cache, &key.hash)
+        } else {
+            lookup_entry(&self.plan.cache, &key.hash)
         };
         let directory = self.plan.cache.join(&key.hash);
         let holds_outputs =
@@ -271,8 +288,112 @@ impl Sched {
         self.plan.answer.tasks[index].key = key;
 
         match found {
-            Ok(CacheLookup::Hit(entry)) if entry.code == 0 && !holds_outputs => Some(entry),
-            _ => None,
+            Ok(CacheLookup::Hit(entry)) if entry.code == 0 && !holds_outputs => Found::Hit(entry),
+            // An entry that holds outputs for a task that declares none is not Node's plain replay.
+            Ok(CacheLookup::Hit(entry)) if entry.code == 0 && declares_outputs => {
+                if let Some((root, directory)) = miss::late_restore(&self.plan, index) {
+                    return Found::Restore(entry, root, directory);
+                }
+
+                // No archive: Node's restore fails before it moves anything and the hit is replayed. A link above an output that leaves
+                // the workspace: refused, with a notice. Any other manifest this run may not write to (the cache, `.vis`, another
+                // project's tree) is a restore the binary cannot do as Node does, and nothing can hand the run over now: the task runs.
+                let refusal = miss::late_refusal(&self.plan, index);
+
+                if refusal.is_some() || !directory.join(OUTPUTS_ARCHIVE_FILE).exists() {
+                    self.plan.answer.tasks[index].restore_refused = refusal;
+
+                    Found::Hit(entry)
+                } else {
+                    Found::Run
+                }
+            }
+            _ => Found::Run,
+        }
+    }
+
+    /// Whether a restore of cached outputs is still going on a thread of its own.
+    pub(super) fn is_restoring(&self) -> bool {
+        self.restoring.iter().any(Option::is_some)
+    }
+
+    /// Starts the task `index` on a pty.
+    fn start_on_pty(&mut self, index: usize, executor: &Executor, columns: u16, rows: u16) {
+        let planned = &mut self.plan.tasks[index];
+        let config = exec::command_of(
+            &planned.script,
+            &planned.directory,
+            planned.environment.clone(),
+            &self.plan.answer.tasks[index].key.id,
+            columns,
+            rows,
+        );
+
+        self.controls[index] = Some(executor.start(index, config));
+    }
+
+    /// Restores the outputs of the entry task `index` hit on a thread of its own, beside the tasks that run (the restore waits for a
+    /// lock another restore holds, up to its limit, and the view does not wait for it). The task holds its slot until the
+    /// answer comes (`Message::Restored`).
+    fn restore(&mut self, index: usize, entry: CacheEntry, root: PathBuf, directory: PathBuf, executor: &Executor) {
+        self.restoring[index] = Some(entry);
+
+        let reporter = executor.reporter();
+        let slot = Arc::new(Mutex::new(Some((root, directory))));
+        let (worker_slot, worker_reporter) = (Arc::clone(&slot), reporter.clone());
+
+        // The thread that draws handles the signals: the thread of a restore must not take one.
+        let spawned = std::thread::Builder::new().name("vis-run-restore".to_owned()).spawn(move || {
+            exec::block_view_signals();
+
+            let job = worker_slot.lock().ok().and_then(|mut slot| slot.take());
+
+            if let Some((root, directory)) = job {
+                let _ = worker_reporter.send(Message::Restored { index, result: restore_result(&root, &directory) });
+                exec::wake();
+            }
+        });
+
+        if spawned.is_err() {
+            // No thread: the restore runs here, which only delays the view as the restore of a task always did.
+            let job = slot.lock().ok().and_then(|mut slot| slot.take());
+
+            if let Some((root, directory)) = job {
+                let _ = reporter.send(Message::Restored { index, result: restore_result(&root, &directory) });
+                exec::wake();
+            }
+        }
+    }
+
+    /// The restore of task `index` is over: a hit with the tree as it is now (and the reason, when a link above an output that
+    /// leaves the workspace refused it), or, when it could not take its locks, the task runs as Node's does instead of reporting
+    /// a hit whose outputs are missing.
+    fn restored(
+        &mut self,
+        state: &mut State,
+        executor: &Executor,
+        index: usize,
+        result: Result<Option<String>, String>,
+    ) {
+        let Some(entry) = self.restoring[index].take() else { return };
+
+        match result {
+            Ok(refused) => {
+                self.plan.answer.tasks[index].restore_refused = refused;
+                self.finish_hit(state, index, entry);
+            }
+            Err(reason) => {
+                self.plan.answer.tasks[index].restore_skipped = Some(reason);
+
+                // A signal has stopped the run: nothing starts any more, the task stays as it was.
+                if self.aborted {
+                    self.running -= 1;
+                } else {
+                    let (columns, rows) = exec::terminal_size();
+
+                    self.start_on_pty(index, executor, columns, rows);
+                }
+            }
         }
     }
 
@@ -294,9 +415,19 @@ impl Sched {
         task.started = started;
         task.ended = SystemTime::now();
         task.milliseconds = milliseconds;
-        self.outputs[index] = entry.terminal_output.clone();
-        state.set_output(index, entry.terminal_output.clone());
-        task.terminal_output = entry.terminal_output;
+
+        // A restore that was refused says so in the task's own text, after what it printed (the panel and the exit summary hold it).
+        let mut text = entry.terminal_output;
+
+        if let Some(reason) = &task.restore_refused {
+            text.push_str(&format!(
+                "\u{24d8} cache restore refused \u{2014} {reason}; the outputs were not restored\n"
+            ));
+        }
+
+        self.outputs[index] = text.clone();
+        state.set_output(index, text.clone());
+        task.terminal_output = text;
         self.running -= 1;
         self.ended.push(index);
         state.end_task(index, Phase::Hit, milliseconds);
@@ -321,6 +452,7 @@ impl Sched {
                         }
                     }
                 }
+                Message::Restored { index, result } => self.restored(state, executor, index, result),
                 Message::Ended { index, code, closed, output, printed } => {
                     state.writable[index] = false;
 
@@ -417,11 +549,19 @@ impl Sched {
         task.cacheable = false;
         self.ran[index] = true;
         task.terminal_output.clone_from(&text);
-        state.set_output(index, text.clone());
         task.started = started;
         task.ended = SystemTime::now();
         task.milliseconds = milliseconds;
-        self.outputs[index] = text;
+
+        // A restore that could not take its locks says so after what the task printed, in the panel and in the exit summary (`endTasks`
+        // adds it to the text of the view; the failure log keeps what the pty printed).
+        let shown = match &task.restore_skipped {
+            Some(reason) => format!("{text}\u{24d8} cache restore skipped \u{2014} {reason}; running the task\n"),
+            None => text,
+        };
+
+        state.set_output(index, shown.clone());
+        self.outputs[index] = shown;
         self.alive[index] = false;
         self.controls[index] = None;
         self.running -= 1;
@@ -602,5 +742,83 @@ impl Sched {
         if let (true, Some(control)) = (self.alive[row], &self.controls[row]) {
             let _ = control.send(exec::resize(columns, rows));
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let directory = std::env::temp_dir().join(format!("vis-sched-{name}-{}", std::process::id()));
+
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).expect("scratch directory");
+
+        directory
+    }
+
+    /// A workspace whose `packages/p/dist` was stored into an entry, and then overwritten.
+    fn stored(name: &str) -> (PathBuf, PathBuf) {
+        let root = scratch(name);
+        let entry = root.join("node_modules/.cache/vis/0123456789abcdef0123456789abcdef");
+
+        fs::create_dir_all(&entry).expect("entry");
+        fs::create_dir_all(root.join("packages/p/dist")).expect("dist");
+        fs::write(root.join("packages/p/dist/out.txt"), "built\n").expect("output");
+        task_runner_core::write_outputs(&root, &entry, &["packages/p/dist".to_owned()]).expect("stored");
+        fs::write(root.join("packages/p/dist/out.txt"), "stale\n").expect("overwritten");
+
+        (root, entry)
+    }
+
+    #[test]
+    fn a_restore_puts_the_stored_outputs_back() {
+        let (root, entry) = stored("restores");
+
+        assert_eq!(restore_result(&root, &entry), Ok(None));
+        assert_eq!(fs::read_to_string(root.join("packages/p/dist/out.txt")).expect("restored"), "built\n");
+    }
+
+    #[test]
+    fn a_restore_that_fails_replays_the_hit_and_leaves_the_outputs_as_they_were() {
+        let (root, entry) = stored("corrupt");
+
+        fs::write(entry.join(OUTPUTS_ARCHIVE_FILE), "not an archive").expect("corrupted");
+
+        assert_eq!(restore_result(&root, &entry), Ok(None));
+        assert_eq!(fs::read_to_string(root.join("packages/p/dist/out.txt")).expect("kept"), "stale\n");
+    }
+
+    #[test]
+    fn a_restore_that_cannot_take_its_locks_makes_the_task_run_and_leaves_the_outputs_as_they_were() {
+        let (root, entry) = stored("locks");
+
+        // The directory the lock files live in is a file: none can be made.
+        fs::write(root.join("node_modules/.cache/vis/.outputs-locks"), "in the way").expect("in the way");
+
+        let result = restore_result(&root, &entry);
+
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(fs::read_to_string(root.join("packages/p/dist/out.txt")).expect("kept"), "stale\n");
+    }
+
+    #[test]
+    fn a_restore_refused_for_a_link_out_of_the_workspace_says_why_and_touches_nothing() {
+        let (root, entry) = stored("refused");
+        let outside = scratch("refused-outside");
+
+        // `packages/p` now leads out of the workspace, with the files behind it as they were.
+        fs::create_dir_all(outside.join("p")).expect("outside");
+        fs::rename(root.join("packages/p/dist"), outside.join("p/dist")).expect("moved");
+        fs::remove_dir(root.join("packages/p")).expect("removed");
+        std::os::unix::fs::symlink(outside.join("p"), root.join("packages/p")).expect("link");
+
+        let result = restore_result(&root, &entry);
+
+        assert!(matches!(&result, Ok(Some(reason)) if reason.contains("outside")), "{result:?}");
+        assert_eq!(fs::read_to_string(outside.join("p/dist/out.txt")).expect("kept"), "stale\n");
     }
 }

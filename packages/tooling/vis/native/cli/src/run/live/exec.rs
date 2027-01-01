@@ -50,6 +50,10 @@ pub(super) enum Message {
     /// is once the terminal buffer has played it, in UTF-16 units, and whether it printed anything at all (a retry that prints
     /// nothing leaves the text of the attempt before it).
     Ended { index: usize, code: i32, closed: Closed, output: Vec<u16>, printed: bool },
+    /// The outputs of the entry a task that started after the first batch hit are restored (`sched.rs`): why they were refused
+    /// (a link above them leaves the workspace; the hit is replayed with the tree as it is), or the reason the restore could not take
+    /// its locks, which makes the task run.
+    Restored { index: usize, result: Result<Option<String>, String> },
 }
 
 /// What the runner's close event said about the process, as it said it (the run's result may rewrite it when the run is torn
@@ -104,6 +108,8 @@ pub(super) struct Executor {
     shared: Arc<Shared>,
     starter: mpsc::UnboundedSender<Start>,
     pub(super) messages: std_mpsc::Receiver<Message>,
+    /// For the threads of the scheduler that report as the runner thread does (a restore).
+    reporter: std_mpsc::Sender<Message>,
     thread: std::thread::JoinHandle<()>,
     wake_read: RawFd,
 }
@@ -130,6 +136,7 @@ impl Executor {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
         let (starter, mut starts) = mpsc::unbounded_channel::<Start>();
         let (sender, messages) = std_mpsc::channel();
+        let reporter = sender.clone();
         let shared = Arc::new(Shared { texts: (0..tasks).map(|_| Mutex::new(None)).collect() });
         let tasks_shared = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
@@ -155,7 +162,12 @@ impl Executor {
             })
             .ok()?;
 
-        Some(Executor { shared, starter, messages, thread, wake_read: ends[0] })
+        Some(Executor { shared, starter, messages, reporter, thread, wake_read: ends[0] })
+    }
+
+    /// A sender for the messages of a thread that is not the runner's: it wakes the view with [`wake`] after it sends.
+    pub(super) fn reporter(&self) -> std_mpsc::Sender<Message> {
+        self.reporter.clone()
     }
 
     /// The latest text task `row` handed over since the last call.

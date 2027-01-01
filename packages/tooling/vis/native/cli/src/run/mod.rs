@@ -627,7 +627,13 @@ fn attempt(args: &[String]) -> Option<Decision> {
     // Node: everything such a run needs is settled now, before anything is written (a workspace whose tasks the binary could
     // not start is Node's from the first key).
     #[cfg(unix)]
-    let rerun = if gates.terminal.is_some() { Some(miss::prepare(&gates, &keyer, None, false)?) } else { None };
+    let rerun = if gates.terminal.is_some() {
+        miss::settle_late_restores(keyer.tasks())?;
+
+        Some(miss::prepare(&gates, &keyer, None, false)?)
+    } else {
+        None
+    };
 
     let restores = Restores::plan(&gates, keyer.tasks(), &answer.tasks)?;
 
@@ -753,6 +759,8 @@ fn plan_live(
     if keyer.tasks().len() > 1 && !projects_are_independent(&gates.root) {
         return decline(reason::RUN_MISS_DEPENDENCIES);
     }
+
+    miss::settle_late_restores(keyer.tasks())?;
 
     let prepared = miss::prepare(gates, keyer, None, false)?;
     let tasks = classify_all(keyer, &gates.cache, false)?;

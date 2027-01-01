@@ -1329,6 +1329,104 @@ write(
 )
 
 
+# Slice 10, row 8: a hit that holds outputs and is found only when a task starts (every task of a rerun is looked up as it starts).
+# The view starts on hits whose entries hold no outputs (the tasks made none); while it is open a file of `core` changes and a plain
+# run makes `core` again with the gate `emit` open, so its new entry holds `dist`; a step overwrites the file, and `r` must restore it
+# (Node) instead of running `core` (which would wait for its gate).
+EMIT = {name: [{"emit": "dist/out.txt", "text": f"{name}: built\n", "when": "emit"}, *plan] for name, plan in GATED.items()}
+OUTPUTS_CONFIG = static_config(', tasks: { build: { outputs: ["{projectRoot}/dist"] } }')
+
+write(
+    "rerun-outputs-native",
+    "A rerun looks every task up as it starts, and a hit that holds outputs restores them between its start and its end (nothing runs): `core`'s key changes while the view is open, a plain run stores its entry with `dist`, a step overwrites the file and changes `docs`, and `r` puts the file back and replays `core` at once, with no gate needed, while `docs` runs behind its gate.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "arm", "write": [{"path": ".gates/emit", "text": ""}], "quiet": 0.3},
+        {"name": "touch-core", "write": [{"path": "packages/core/notes.txt", "text": "changed\n"}], "quiet": 0.3},
+        {"name": "fill-cache", "pre": [{"argv": ["run", "build"]}], "quiet": 0.5},
+        {"name": "overwrite", "write": [{"path": "packages/core/dist/out.txt", "text": "stale\n"}], "quiet": 0.3},
+        {"name": "touch-docs", "write": [{"path": "packages/docs/notes.txt", "text": "changed\n"}], "quiet": 0.3},
+        {"name": "rerun", "send": "r", "sleep": 1.0, "wait": "docs:build +…", "quiet": 0.3},
+        {"name": "release-docs", "release": ["docs"], "wait": "Completed"},
+        *QUIT,
+    ],
+    track_files=True,
+    track_paths=["packages/core/dist"],
+    sizes=["120x40", "80x24"],
+    **{**CACHED, "plans": EMIT, "static_config": OUTPUTS_CONFIG},
+)
+
+
+ROW8 = [
+    {"name": "cached", "wait": "Completed"},
+    {"name": "arm", "write": [{"path": ".gates/emit", "text": ""}], "quiet": 0.3},
+    {"name": "touch-core", "write": [{"path": "packages/core/notes.txt", "text": "changed\n"}], "quiet": 0.3},
+    {"name": "fill-cache", "pre": [{"argv": ["run", "build"]}], "quiet": 0.5},
+]
+
+write(
+    "rerun-outputs-corrupt-native",
+    "A restore that fails (the archive of the entry is not one) is no error: the tree stays as it was, `core` is a hit and is not run again, and nothing shows it but the files.",
+    [
+        *ROW8,
+        {"name": "corrupt", "corrupt_archives": True, "write": [{"path": "packages/core/dist/out.txt", "text": "stale\n"}], "quiet": 0.3},
+        {"name": "rerun", "send": "r", "sleep": 1.0, "wait": "Completed"},
+        *QUIT,
+    ],
+    track_files=True,
+    track_paths=["packages/core/dist"],
+    sizes=["120x40"],
+    **{**CACHED, "plans": EMIT, "static_config": OUTPUTS_CONFIG},
+)
+
+EMIT_NESTED = {name: [{"emit": "out/dist/out.txt", "text": f"{name}: built\n", "when": "emit"}, *plan] for name, plan in GATED.items()}
+
+write(
+    "rerun-outputs-refused-native",
+    "A restore that is refused (a directory above the outputs is a link that leaves the workspace) touches nothing: `core` is a hit, the files behind the link are as they were, and nothing is run.",
+    [
+        *ROW8,
+        {
+            "name": "link",
+            "symlinks": [{"path": "packages/core/out", "target": "../../../outside/out", "move": True}],
+            "write": [{"path": "../outside/out/dist/out.txt", "text": "stale\n"}],
+            "quiet": 0.3,
+        },
+        {"name": "rerun", "send": "r", "sleep": 1.0, "wait": "Completed"},
+        {"name": "open-core", "send": "<Down><Enter>", "wait": "core: done"},
+        {"name": "back", "send": "<Esc><Esc>", "quiet": 0.5},
+        *QUIT,
+    ],
+    track_files=True,
+    track_paths=["../outside"],
+    sizes=["120x40"],
+    **{**CACHED, "plans": EMIT_NESTED, "static_config": static_config(', tasks: { build: { outputs: ["{projectRoot}/out/dist"] } }')},
+)
+
+
+write(
+    "rerun-outputs-locked-native",
+    "A restore that cannot take its locks (the directory of the locks is a file) is no hit: Node runs the task instead of reporting one whose outputs are missing, so `core` waits for its gate, runs, and leaves its own files.",
+    [
+        *ROW8,
+        {"name": "block", "block_locks": True, "write": [{"path": "packages/core/dist/out.txt", "text": "stale\n"}], "quiet": 0.3},
+        {"name": "rerun", "send": "r", "sleep": 1.0, "wait": "core:build +…", "quiet": 0.3},
+        {"name": "open-core", "send": "<Down><Enter>", "wait": "core: compiling"},
+        {"name": "back", "send": "<Esc><Esc>", "quiet": 0.5},
+        {"name": "release-core", "release": ["core"], "wait": "Completed"},
+        {"name": "open-core-done", "send": "<Enter>", "wait": "cache restore skipped"},
+        {"name": "back-done", "send": "<Esc><Esc>", "quiet": 0.5},
+        *QUIT,
+    ],
+    track_files=True,
+    track_paths=["packages/core/dist"],
+    sizes=["120x40"],
+    **{**CACHED, "plans": EMIT, "static_config": OUTPUTS_CONFIG},
+)
+
+
+
+
 # Slice 7, part 1: the config keys on runs the earlier slices left to Node (a view of cache hits with `tui.autoExit` or
 # `run.quietOnSuccess`) and what they do beside `r`, `R` and a key; `--output-style` for a terminal run.
 CACHED_Q3 = {**CACHED, "static_config": static_config(", run: { quietOnSuccess: true }")}

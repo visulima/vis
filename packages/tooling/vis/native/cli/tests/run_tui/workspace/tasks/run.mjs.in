@@ -1,8 +1,9 @@
 // A fake task for the run-tui capture harness. `node run.mjs <project> <target>` plays the plan
 // listed for `<project>:<target>` in `plans.json`: no clock, no randomness. The only thing a plan
 // waits for is a gate file, which the harness creates when a scenario step says so. Ops: out, err, lines, wait,
-// sleep, stdin, raw, pid, fail_unless (exit non-zero unless the gate is open), listen, ignore_term, exit.
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+// sleep, stdin, raw, pid, emit (`when`: only once that gate file exists, whatever OPEN_ALL says), fail_unless (exit non-zero unless the gate is open), listen, ignore_term, exit.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const [project, target] = process.argv.slice(2);
@@ -76,6 +77,13 @@ for (const step of plan) {
 
         mkdirSync(directory, { recursive: true });
         appendFileSync(`${directory}/${project}-${target}`, `${process.pid}\n`);
+    } else if ("emit" in step) {
+        // An output file of the task, relative to its project directory, which a cache entry can hold and restore; only once the gate
+        // `when` is open (a run before it leaves an entry with no outputs).
+        if (!step.when || existsSync(here(`../.gates/${step.when}`))) {
+            mkdirSync(dirname(step.emit), { recursive: true });
+            writeFileSync(step.emit, step.text ?? `${project}:${target}\n`);
+        }
     } else if ("fail_unless" in step) {
         if (!gateOpen(step.fail_unless)) {
             process.exit(step.code ?? 1);

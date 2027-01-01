@@ -448,6 +448,28 @@ fn output_is_allowed(root: &Path, cache: &Path, project: Option<&str>, output: &
     })
 }
 
+/// The check of a terminal run that can restore the outputs of a hit found after its plan (a task that starts after the first batch, a
+/// rerun): nothing can hand the run to Node by then, so the projects must not lie inside each other, as `settle_outputs` requires of a
+/// run that stores outputs. `None` hands the run over, naming the reason.
+pub(super) fn settle_late_restores(tasks: &[RunTask]) -> Option<()> {
+    if outputs_nest(tasks) {
+        return decline(reason::RUN_OUTPUTS_FORM);
+    }
+
+    Some(())
+}
+
+/// Whether a run of several tasks, some of which declare outputs, has a project directory inside another (the root project has all
+/// of them inside it). A restore or a store of one task could then reach the files of another that is running, which
+/// Node's own order of starts decides; the run is Node's.
+fn outputs_nest(tasks: &[RunTask]) -> bool {
+    tasks.len() > 1
+        && tasks.iter().any(|task| !task.outputs.is_empty())
+        && tasks
+            .iter()
+            .any(|task| tasks.iter().any(|other| task.id != other.id && is_inside_project(&task.root, &other.root)))
+}
+
 /// Whether the outputs of the tasks of the run are ones the binary stores as Node does: the form of every declared
 /// output of every task, since any task can end up running (a hit that finds its entry gone when it starts runs it).
 /// `Some(true)` when one of them is a glob, which also needs a Node the binary follows (checked once Node's version
@@ -464,12 +486,7 @@ pub(super) fn settle_outputs(root: &Path, cache: &Path, tasks: &[RunTask]) -> Op
     let several = tasks.len() > 1;
     let mut has_glob = false;
 
-    if several
-        && tasks.iter().any(|task| !task.outputs.is_empty())
-        && tasks
-            .iter()
-            .any(|task| tasks.iter().any(|other| task.id != other.id && is_inside_project(&task.root, &other.root)))
-    {
+    if outputs_nest(tasks) {
         return decline(reason::RUN_OUTPUTS_FORM);
     }
 
@@ -1067,7 +1084,7 @@ fn look_up_again(plan: &mut Plan, index: usize, progress: &mut Progress) -> Opti
 /// anything starts and a hit that holds outputs there is Node's; a later one cannot be handed over, because earlier tasks
 /// have run. A manifest that is not plain paths this run may write (the cache, `.vis`, another project's tree) is not
 /// restored at all, which is the one place this differs from Node, whose restore would write there.
-fn late_restore(plan: &Plan, index: usize) -> Option<(PathBuf, PathBuf)> {
+pub(super) fn late_restore(plan: &Plan, index: usize) -> Option<(PathBuf, PathBuf)> {
     if plan.tasks[index].outputs.is_empty() {
         return None;
     }
@@ -1090,7 +1107,7 @@ fn late_restore(plan: &Plan, index: usize) -> Option<(PathBuf, PathBuf)> {
 /// nothing, which is the difference [`late_restore`] describes. The entry is not locked or extracted to know it, so an
 /// entry whose archive is unusable, or whose lock another restore holds, says the same as one that is only refused
 /// (Node's restore says nothing, or runs the task, for those).
-fn late_refusal(plan: &Plan, index: usize) -> Option<String> {
+pub(super) fn late_refusal(plan: &Plan, index: usize) -> Option<String> {
     if plan.tasks[index].outputs.is_empty() {
         return None;
     }
@@ -1102,7 +1119,7 @@ fn late_refusal(plan: &Plan, index: usize) -> Option<String> {
 /// leaves the tree and the cached output is replayed, as in Node, but for a failure to take a lock (another restore held
 /// one past the wait, or the lock files cannot be used): that is no hit, and the error is returned for the scheduler to
 /// run the task. A restore refused for a link that leaves the workspace is replayed with the reason, for the notice.
-fn restore_entry(root: &Path, entry: &Path) -> Result<Option<String>, task_runner_core::RestoreError> {
+pub(super) fn restore_entry(root: &Path, entry: &Path) -> Result<Option<String>, task_runner_core::RestoreError> {
     match restore_outputs(root, entry, RestoreOptions::default()) {
         Err(error) if error.stage() == task_runner_core::RestoreStage::Lock => Err(error),
         Err(error) if error.is_refused() => Ok(Some(error.reason())),
@@ -1521,6 +1538,22 @@ mod tests {
     use task_runner_core::{restore_outputs, RestoreOptions, OUTPUTS_ARCHIVE_FILE, OUTPUTS_MANIFEST_FILE};
 
     use super::*;
+
+    #[test]
+    fn projects_inside_each_other_that_declare_outputs_are_node_s_before_anything_is_touched() {
+        let outputs = ["packages/a/dist"];
+
+        // Side by side, or one task alone: nothing to interfere with.
+        assert!(!outputs_nest(&[run_task("a:build", "packages/a", &outputs), run_task("b:build", "packages/b", &[])]));
+        assert!(!outputs_nest(&[run_task("a:build", "packages/a", &outputs)]));
+
+        // One inside the other, or the root project that has all of them inside it.
+        assert!(outputs_nest(&[run_task("a:build", "packages/a", &outputs), run_task("b:build", "packages/a/b", &[])]));
+        assert!(outputs_nest(&[run_task("a:build", "packages/a", &outputs), run_task("r:build", ".", &[])]));
+
+        // No outputs declared anywhere: a restore never happens.
+        assert!(!outputs_nest(&[run_task("a:build", "packages/a", &[]), run_task("b:build", "packages/a/b", &[])]));
+    }
 
     #[test]
     fn a_signal_within_half_a_second_of_one_of_its_kind_is_a_copy() {

@@ -1,0 +1,175 @@
+{
+    "name": "rerun-outputs-native",
+    "description": "A rerun looks every task up as it starts, and a hit that holds outputs restores them between its start and its end (nothing runs): `core`'s key changes while the view is open, a plain run stores its entry with `dist`, a step overwrites the file and changes `docs`, and `r` puts the file back and replays `core` at once, with no gate needed, while `docs` runs behind its gate.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "track_files": true,
+    "track_paths": [
+        "packages/core/dist"
+    ],
+    "sizes": [
+        "120x40",
+        "80x24"
+    ],
+    "static_config": "export default { defaultBase: \"main\", tasks: { build: { outputs: [\"{projectRoot}/dist\"] } } };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "emit": "dist/out.txt",
+                "text": "core:build: built\n",
+                "when": "emit"
+            },
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "emit": "dist/out.txt",
+                "text": "utils:build: built\n",
+                "when": "emit"
+            },
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "emit": "dist/out.txt",
+                "text": "docs:build: built\n",
+                "when": "emit"
+            },
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "emit": "dist/out.txt",
+                "text": "app:build: built\n",
+                "when": "emit"
+            },
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "arm",
+            "write": [
+                {
+                    "path": ".gates/emit",
+                    "text": ""
+                }
+            ],
+            "quiet": 0.3
+        },
+        {
+            "name": "touch-core",
+            "write": [
+                {
+                    "path": "packages/core/notes.txt",
+                    "text": "changed\n"
+                }
+            ],
+            "quiet": 0.3
+        },
+        {
+            "name": "fill-cache",
+            "pre": [
+                {
+                    "argv": [
+                        "run",
+                        "build"
+                    ]
+                }
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "overwrite",
+            "write": [
+                {
+                    "path": "packages/core/dist/out.txt",
+                    "text": "stale\n"
+                }
+            ],
+            "quiet": 0.3
+        },
+        {
+            "name": "touch-docs",
+            "write": [
+                {
+                    "path": "packages/docs/notes.txt",
+                    "text": "changed\n"
+                }
+            ],
+            "quiet": 0.3
+        },
+        {
+            "name": "rerun",
+            "send": "r",
+            "sleep": 1.0,
+            "wait": "docs:build +…",
+            "quiet": 0.3
+        },
+        {
+            "name": "release-docs",
+            "release": [
+                "docs"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

@@ -67,6 +67,9 @@ const VITE_CLIENT: &str = "@voidzero-dev/vite-task-client";
 /// How often the running rows' times and the spinner move (the store's tick).
 const TICK: Duration = Duration::from_millis(100);
 
+/// How long a view that cannot be used any more (its terminal is gone) waits for a restore of cached outputs to finish before the process ends.
+const RESTORE_GRACE: Duration = Duration::from_secs(5);
+
 /// A run the view will draw: the first frame's model and the window title.
 pub(super) struct Plan {
     state: State,
@@ -696,6 +699,18 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
     if broken || abandoned {
         // The terminal cannot be used (a failed write, or it is gone): nothing is printed, nothing is left running.
         let _ = screen.leave();
+
+        // A restore of cached outputs that is swapping a tree is let finish, for a moment: the files are the person's, and a process that
+        // ends between two of its renames leaves `dist` missing. Nothing more starts.
+        sched.abort(false);
+
+        let end = Instant::now() + RESTORE_GRACE;
+
+        while sched.is_restoring() && Instant::now() < end {
+            executor.wait(Duration::from_millis(10));
+            executor.drain();
+            sched.receive(&mut state, &executor);
+        }
 
         children::terminate_all();
         std::process::exit(1);

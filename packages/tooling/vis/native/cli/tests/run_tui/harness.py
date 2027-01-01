@@ -596,8 +596,9 @@ class FileTracker:
     hashes, ids and times that differ between two runs; `rev` counts how often it was rewritten (a new run id, a new timestamp),
     so a step that rewrites a file is told from one that leaves it alone."""
 
-    def __init__(self, workspace: Path):
+    def __init__(self, workspace: Path, paths: list[str] | None = None):
         self.workspace = workspace
+        self.paths = paths or []
         self.revs: dict[str, list[str]] = {}
 
     def _rev(self, name: str, identity: str) -> int:
@@ -639,8 +640,18 @@ class FileTracker:
                     **{k: data.get(k) for k in ("command", "cwd", "status", "taskId", "exitCode")},
                     "terminalOutput": normalise_bytes(str(data.get("terminalOutput", "")).encode()).decode("utf8", "replace"),
                 }
+        # The files of the paths a scenario names (`track_paths`, relative to the workspace): their text, so that a step that restores
+        # or rewrites an output is told from one that leaves it alone.
+        for name in self.paths:
+            base = self.workspace / name
+            found = sorted(base.rglob("*")) if base.is_dir() else [base]
+            files[f"path:{name}"] = {
+                str(entry.relative_to(self.workspace)): entry.read_text(errors="replace")
+                for entry in found
+                if entry.is_file() and not entry.is_symlink()
+            }
         cache = self.workspace / "node_modules" / ".cache" / "vis"
-        files["cache_entries"] = len([entry for entry in cache.iterdir() if entry.is_dir()]) if cache.is_dir() else 0
+        files["cache_entries"] = len([entry for entry in cache.iterdir() if entry.is_dir() and not entry.name.startswith(".")]) if cache.is_dir() else 0
         return files
 
 
@@ -675,7 +686,7 @@ def run_pre(vis: list[str], workspace: Path, env: dict[str, str], pre: list[dict
 
 def run_scenario(scenario: dict, size: str, vis: list[str], pre_vis: list[str] | None = None) -> dict:
     cols, rows = parse_size(size)
-    with tempfile.TemporaryDirectory(prefix="run-tui-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="run-tui-", dir=os.environ.get("RUN_TUI_DIR")) as tmp:
         root = Path(tmp).resolve()
         home = root / "home"
         home.mkdir()
@@ -691,7 +702,7 @@ def run_scenario(scenario: dict, size: str, vis: list[str], pre_vis: list[str] |
         # A step can run `vis` outside the terminal (`pre`, as before the scenario: it fills the cache) while the view is open.
         pre_env = child_env(home, scenario.get("env", {}))
         session.pre_runner = lambda entries: run_pre(pre_vis or vis, workspace, pre_env, entries)
-        tracker = FileTracker(workspace) if scenario.get("track_files") else None
+        tracker = FileTracker(workspace, scenario.get("track_paths")) if scenario.get("track_files") else None
         steps = []
         left = None
         try:
@@ -732,8 +743,30 @@ def play_step(session: Session, workspace: Path, step: dict, index: int, root: P
         (workspace / ".gates" / gate).write_text("")
     for gate in step.get("close", []):  # a gate that was released is closed again (a task that waits for it blocks)
         (workspace / ".gates" / gate).unlink(missing_ok=True)
+    for link in step.get("symlinks", []):  # {"path", "target", "move"}: the path becomes a link to the target (made, or the old tree moved there)
+        where = workspace / link["path"]
+        target = where.parent / link["target"]
+        if link.get("move"):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(where), str(target))
+        else:
+            if where.is_symlink() or where.is_file():
+                where.unlink()
+            elif where.is_dir():
+                shutil.rmtree(where)
+            target.mkdir(parents=True, exist_ok=True)
+        where.symlink_to(link["target"])
     for change in step.get("write", []):  # a file of the workspace changes while the view is open: {"path": ..., "text": ...}
+        (workspace / change["path"]).parent.mkdir(parents=True, exist_ok=True)
         (workspace / change["path"]).write_text(change["text"])
+    if step.get("block_locks"):  # the directory of the restore locks is a file: no lock can be made, so no restore can run
+        locks = workspace / "node_modules" / ".cache" / "vis" / ".outputs-locks"
+        if locks.is_dir():
+            shutil.rmtree(locks)
+        locks.write_text("in the way")
+    if step.get("corrupt_archives"):  # every stored archive of the cache is replaced by bytes that are none
+        for archive in (workspace / "node_modules" / ".cache" / "vis").glob("*/outputs.tar.br"):
+            archive.write_bytes(b"not an archive")
     if "pre" in step:
         session.pre_runner(step["pre"])
     if "send" in step:
@@ -767,7 +800,7 @@ def play_step(session: Session, workspace: Path, step: dict, index: int, root: P
     record = {
         "step": index,
         "name": step.get("name", f"step-{index}"),
-        "input": {k: step[k] for k in ("send", "send_together", "resize", "resize_burst", "signal", "release", "close", "write", "pre", "wait", "wait_not", "sleep", "wait_exit") if k in step},
+        "input": {k: step[k] for k in ("send", "send_together", "resize", "resize_burst", "signal", "release", "close", "write", "symlinks", "corrupt_archives", "block_locks", "pre", "wait", "wait_not", "sleep", "wait_exit") if k in step},
         "reached": ok,
         "alive": session.alive,
         "screen": snap["screen"],
@@ -791,7 +824,7 @@ def play_step(session: Session, workspace: Path, step: dict, index: int, root: P
 # ------------------------------------------------------------------------------------------- storage
 
 
-def envelope(raw: list) -> dict:
+def envelope(raw: list, root: str = "") -> dict:
     """The deterministic parts of the byte stream: everything before the first frame's content (title, alternate screen, cursor,
     colour queries, the start of synchronised output), the end before leaving the alternate screen, and what follows."""
     data = b"".join(chunk for _, chunk in raw)
@@ -806,7 +839,7 @@ def envelope(raw: list) -> dict:
         "head": head.decode("latin1"),
         "leave_alt_screen_at_from_end": len(data) - leave if leave >= 0 else None,
         "tail_before_leave": tail.decode("latin1"),
-        "after_leave_sha256": hashlib.sha256(normalise_bytes(after)).hexdigest()[:16] if after else None,
+        "after_leave_sha256": hashlib.sha256(normalise_bytes(after.replace(root.encode(), b"<WORKSPACE_PARENT>") if root else after)).hexdigest()[:16] if after else None,
         "total_bytes": len(data),
     }
 
@@ -859,7 +892,7 @@ def write_capture(out: Path, scenario: dict, size: str, captured: dict) -> None:
     directory = out / scenario["name"]
     directory.mkdir(parents=True, exist_ok=True)
     result = captured["result"]
-    result["envelope"] = envelope(captured["raw"])
+    result["envelope"] = envelope(captured["raw"], captured["root"])
     result["steps"] = delta_encode(result["steps"])
     root = captured["root"]
     text = dump_json(result).replace(root, "<WORKSPACE_PARENT>")

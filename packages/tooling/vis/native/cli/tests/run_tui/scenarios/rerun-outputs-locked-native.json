@@ -1,0 +1,185 @@
+{
+    "name": "rerun-outputs-locked-native",
+    "description": "A restore that cannot take its locks (the directory of the locks is a file) is no hit: Node runs the task instead of reporting one whose outputs are missing, so `core` waits for its gate, runs, and leaves its own files.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "track_files": true,
+    "track_paths": [
+        "packages/core/dist"
+    ],
+    "sizes": [
+        "120x40"
+    ],
+    "static_config": "export default { defaultBase: \"main\", tasks: { build: { outputs: [\"{projectRoot}/dist\"] } } };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "emit": "dist/out.txt",
+                "text": "core:build: built\n",
+                "when": "emit"
+            },
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "emit": "dist/out.txt",
+                "text": "utils:build: built\n",
+                "when": "emit"
+            },
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "emit": "dist/out.txt",
+                "text": "docs:build: built\n",
+                "when": "emit"
+            },
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "emit": "dist/out.txt",
+                "text": "app:build: built\n",
+                "when": "emit"
+            },
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "arm",
+            "write": [
+                {
+                    "path": ".gates/emit",
+                    "text": ""
+                }
+            ],
+            "quiet": 0.3
+        },
+        {
+            "name": "touch-core",
+            "write": [
+                {
+                    "path": "packages/core/notes.txt",
+                    "text": "changed\n"
+                }
+            ],
+            "quiet": 0.3
+        },
+        {
+            "name": "fill-cache",
+            "pre": [
+                {
+                    "argv": [
+                        "run",
+                        "build"
+                    ]
+                }
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "block",
+            "block_locks": true,
+            "write": [
+                {
+                    "path": "packages/core/dist/out.txt",
+                    "text": "stale\n"
+                }
+            ],
+            "quiet": 0.3
+        },
+        {
+            "name": "rerun",
+            "send": "r",
+            "sleep": 1.0,
+            "wait": "core:build +…",
+            "quiet": 0.3
+        },
+        {
+            "name": "open-core",
+            "send": "<Down><Enter>",
+            "wait": "core: compiling"
+        },
+        {
+            "name": "back",
+            "send": "<Esc><Esc>",
+            "quiet": 0.5
+        },
+        {
+            "name": "release-core",
+            "release": [
+                "core"
+            ],
+            "wait": "Completed"
+        },
+        {
+            "name": "open-core-done",
+            "send": "<Enter>",
+            "wait": "cache restore skipped"
+        },
+        {
+            "name": "back-done",
+            "send": "<Esc><Esc>",
+            "quiet": 0.5
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

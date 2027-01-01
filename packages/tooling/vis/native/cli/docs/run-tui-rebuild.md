@@ -1364,7 +1364,7 @@ The one reason that is *not* decided before a side effect is a terminal that can
 | 5 | a resize into a layout the entry check declines draws a clipped frame; a popup scrolled to its end and enlarged is clamped | cosmetic, after unusual resizes | medium |
 | 6 | the scrollbar's glyph column below 100 columns has one to three glyph rows more than Node's stale layout (finding 39) | a different bar in the stacked layout, while scrolling | high (a persistent layout tree with the renderer's dirty rules) |
 | 7 | a resize to 13 rows or fewer with the help popup open (finding 21) | other top lines in the popup | low |
-| 8 | a hit that holds outputs and is found only when a later task starts is run, where Node restores the outputs | that task runs (slower) instead of replaying | medium (restore beside running tasks) |
+| 8 | **fixed in slice 10**: a hit that holds outputs and is found only when a later task starts (or at `r`) is restored, as Node does | the row replays after the restore; nothing runs | see "Slice 10" |
 | 9 | a group still alive 1.5 s after SIGTERM is killed; a forked child that outlives its leader is swept; SIGHUP/SIGQUIT in the tail kill the groups; a terminal that is gone stops the tasks and exits 1; Node's escalation is 2 s, native gives up at 6 s | native leaves no process behind, Node leaves some | none wanted: these are fixes |
 | 10 | tab expansion to a stop of eight and dropped control characters in a task's output; no NFC normalisation | output with raw tabs or controls looks tidier | low |
 | 11 | the input mode ends when the panel shows another task (finding 49); text above U+00FF is forwarded at once; two requests in one read: the second is dropped; a held-back `Esc` glued to a later key | typing cannot reach a task that was not chosen | none wanted for the first; low for the rest |
@@ -1380,6 +1380,31 @@ intrusive: it sends the run to Node), `CI` is set, a stream is no terminal, `TER
 (`bin/vis` not replaced by the executable: `bin/route.mjs` sends every terminal `run` to Node, which is unchanged and means launcher installs never get the native view).
 
 **Unpushed: the route flip** (commit `feat(vis): answer a terminal run without VIS_CLI_TEST in the native view`): `terminal_facts` no longer asks for the variable, `RUN_TERMINAL_NOTICES` is gone, `VIS_CLI_TEST` keeps its meaning for the notices and for piped runs.
+
+### Slice 10: the accepted differences of slice 8, measured and removed
+
+The owner ruled on 2027-01-01 that every row of the table above that is a defect of the native view is fixed before the view is switched on, the expensive scrollbar one
+included. Rows 1, 9, the first part of 11, 13 (where native is the better behaviour), 16 and 17 are not part of it. **Every row was measured in Node first**, on this machine
+(x86_64 Linux, glibc, Node 24.24.0, npm 11.x first on `PATH`, a `dist` built from the commit the native binary was built from), with a capture of the scenario that shows it, and a row is
+called fixed only when a twin of that scenario that failed before the change replays equal to Node's capture at `envelope`, `screen` and `style`. The captures added by this slice were made on
+Linux, not on macOS.
+
+**Row 8: the outputs of a hit found after the first batch are restored.** What Node does (capture `rerun-outputs-native`): the view starts on hits whose entries hold no outputs, a
+file of one project changes and a plain run stores that project's entry with its `dist` while the view is open, a step overwrites the file, and `r` puts it back: the row is a hit and
+replays at once, with no gate to open, beside another task that runs. The same machinery answers every task that starts after the first batch (the lookup of a task is made as it
+starts), so the fix is at that one place (`Sched::look_up_again`): an entry that holds outputs for a task that declares some is restored on a thread of its own, **the row keeps
+its slot and stays running until the restore answers** (`Message::Restored`, which wakes the loop: without a spinner ticking the loop waits with no timeout), and then it ends as a hit. It reuses
+the checks and the restore of the run that prints lines (`miss.rs`: `late_restore`, `late_refusal`, `restore_entry`), and so their refusals: a manifest that is no plain path list, or names a path the
+run may not write (the cache, `.vis`, another project's tree in a run of several tasks), is not restored and the hit replays with the tree as it is; a link above an output that leaves the workspace
+refuses the restore (the core's own check); a restore that fails (a corrupt archive, a swap step) leaves the tree and replays the hit. One that cannot take its locks makes the task
+run, as Node's does. Nothing can hand the run to Node at that point, so the conditions that made the restore unsafe are settled **before** anything is touched: a run of several tasks whose
+projects lie inside each other and that declares outputs is Node's at the plan (`outputs_nest`, applied by `miss::prepare`, so also to the view of hits that can rerun); the
+entry into the view still hands over a hit that holds outputs at the start (decided before `?1049h` and before any file is written, the 34 shapes of the hand-over test). **What Node shows that the
+static renderer does not**: the restore's notice is the task's own text, with no task id and on one line (the panel and the terminal wrap it): `ⓘ cache restore refused — <reason>; the outputs were not restored` after the
+cached output, in the panel and in the exit summary; `ⓘ cache restore skipped — <reason>; running the task` after the output of the task that ran, **in the exit summary only** (its panel shows what the pty printed).
+Captures: `rerun-outputs-native` (restore beside a task that runs, 120x40 and 80x24), `-corrupt-native` (a failed restore: files as they were, no run), `-refused-native` (a directory above the outputs is a link
+out of the workspace: the files behind it as they were, the notice in the panel and the summary), `-locked-native` (the lock directory is a file: the task runs, the notice in the summary). Unit tests in `sched.rs` hold the same four
+outcomes on the files. Not verified: a signal that ends the process while a restore swaps (the core does not recover a killed restore, in Node either: its `.old-` and `.restoring-` paths stay), and the wait of a lock another process holds (30 s, the core's).
 
 ### First slice that lands with a visible pty diff
 

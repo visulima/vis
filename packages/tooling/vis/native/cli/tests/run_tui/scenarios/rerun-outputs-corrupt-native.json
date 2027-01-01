@@ -1,0 +1,157 @@
+{
+    "name": "rerun-outputs-corrupt-native",
+    "description": "A restore that fails (the archive of the entry is not one) is no error: the tree stays as it was, `core` is a hit and is not run again, and nothing shows it but the files.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "track_files": true,
+    "track_paths": [
+        "packages/core/dist"
+    ],
+    "sizes": [
+        "120x40"
+    ],
+    "static_config": "export default { defaultBase: \"main\", tasks: { build: { outputs: [\"{projectRoot}/dist\"] } } };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "emit": "dist/out.txt",
+                "text": "core:build: built\n",
+                "when": "emit"
+            },
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "emit": "dist/out.txt",
+                "text": "utils:build: built\n",
+                "when": "emit"
+            },
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "emit": "dist/out.txt",
+                "text": "docs:build: built\n",
+                "when": "emit"
+            },
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "emit": "dist/out.txt",
+                "text": "app:build: built\n",
+                "when": "emit"
+            },
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "arm",
+            "write": [
+                {
+                    "path": ".gates/emit",
+                    "text": ""
+                }
+            ],
+            "quiet": 0.3
+        },
+        {
+            "name": "touch-core",
+            "write": [
+                {
+                    "path": "packages/core/notes.txt",
+                    "text": "changed\n"
+                }
+            ],
+            "quiet": 0.3
+        },
+        {
+            "name": "fill-cache",
+            "pre": [
+                {
+                    "argv": [
+                        "run",
+                        "build"
+                    ]
+                }
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "corrupt",
+            "corrupt_archives": true,
+            "write": [
+                {
+                    "path": "packages/core/dist/out.txt",
+                    "text": "stale\n"
+                }
+            ],
+            "quiet": 0.3
+        },
+        {
+            "name": "rerun",
+            "send": "r",
+            "sleep": 1.0,
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}
