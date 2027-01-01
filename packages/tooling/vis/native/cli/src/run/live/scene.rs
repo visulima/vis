@@ -23,9 +23,10 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
 use super::draw;
+use super::flex::Memory;
 use super::flex::{self, Align, Dim, Direction, Id, Justify, Mode, Tree, UNDEFINED};
 use super::outpanel;
-use super::pane::{Carried, Focus, Pane, View};
+use super::pane::{Focus, Pane, View};
 use super::rich;
 use super::state::{Phase, State};
 use crate::run::duration::format_ms;
@@ -43,9 +44,9 @@ enum Paint {
     Footer,
     /// The output panel, drawn by `outpanel::draw` in the node's rectangle (with the focus when set).
     Output(bool),
-    /// The help popup's frame: the background and the rounded border.
+    /// A dialog's frame: the background and the rounded border.
     Dialog,
-    /// The rows of a text on the popup's background.
+    /// The rows of a text on a dialog's background.
     RowsOnPopup(Rc<Wrapped>),
     /// The rows of a dialog's footer: a row after the first has the dim of the whole text and no bold of its own.
     FooterRows(Rc<Wrapped>),
@@ -63,8 +64,6 @@ struct Entry {
 struct Sv {
     window: Option<Id>,
     items: Vec<Id>,
-    /// The bar's glyph nodes and what they show.
-    bar: Vec<(Id, &'static str)>,
 }
 
 /// What the app shows in the output panel's place, which decides the panel's tree.
@@ -89,6 +88,8 @@ pub(super) struct Scene {
     popup: Option<Box<Scene>>,
     /// The quit dialog's (under the help popup). Its `list` is its scroll view.
     quit: Option<Box<Scene>>,
+    /// What the nodes of this tree remember after its layout, for the next one.
+    memory: Memory,
 }
 
 /// The text of the output panel as the tree measures it: wrapped rows by width.
@@ -96,18 +97,47 @@ pub(super) struct Wrapped {
     empty: bool,
     /// The text has a control character (the escape of a style code).
     escaped: bool,
+    /// A hash of the text: two texts that hash alike measure alike.
+    key: u64,
     parsed: Vec<rich::Line>,
     cache: RefCell<HashMap<usize, Rc<Vec<rich::Line>>>>,
+    measures: RefCell<HashMap<usize, Rc<Vec<rich::Line>>>>,
 }
 
 impl Wrapped {
     pub(super) fn new(text: &str) -> Wrapped {
+        let clean = rich::sanitize(text);
+
         Wrapped {
             empty: text.is_empty(),
-            escaped: rich::has_controls(text),
-            parsed: rich::parse(text),
+            escaped: rich::controls(&clean),
+            key: text_key(text),
+            parsed: rich::parse_clean(&clean),
             cache: RefCell::new(HashMap::new()),
+            measures: RefCell::new(HashMap::new()),
         }
+    }
+
+    /// The rows the layout measures the text as (which are not always the rows that are drawn: `rich::wrap_measured`).
+    pub(super) fn measure_rows(&self, width: usize) -> Rc<Vec<rich::Line>> {
+        if self.empty {
+            return Rc::new(Vec::new());
+        }
+
+        if let Some(rows) = self.measures.borrow().get(&width) {
+            return rows.clone();
+        }
+
+        let rows = Rc::new(rich::wrap_measured(&self.parsed, width));
+        let mut cache = self.measures.borrow_mut();
+
+        if cache.len() >= 3 {
+            cache.clear();
+        }
+
+        cache.insert(width, rows.clone());
+
+        rows
     }
 
     pub(super) fn rows(&self, width: usize) -> Rc<Vec<rich::Line>> {
@@ -132,6 +162,17 @@ impl Wrapped {
 
         rows
     }
+}
+
+/// A hash of a text, which a leaf that measures it is known by.
+fn text_key(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+
+    text.hash(&mut hasher);
+
+    hasher.finish()
 }
 
 fn flex_style(f: impl FnOnce(&mut flex::Style)) -> flex::Style {
@@ -172,8 +213,6 @@ fn measure_text(text: &str, width: f32, mode: Mode) -> (f32, f32) {
 struct Builder {
     tree: Tree,
     entries: HashMap<Id, Entry>,
-    /// Whether the bars' glyphs take what they took in the last layout call (the tree that is painted) and not what that call left.
-    last: bool,
 }
 
 impl Builder {
@@ -187,6 +226,8 @@ impl Builder {
         let id = self
             .tree
             .leaf(flex::Style::default(), Box::new(move |width, mode, _, _| measure_text(&measured, width, mode)));
+
+        self.tree.keyed(id, text_key(text));
 
         self.entries.entry(id).or_default().paints.push(Paint::Text(owned, style));
 
@@ -334,21 +375,11 @@ fn scroll_view(b: &mut Builder, outer: flex::Style, pane: &Pane, items: &[Id], b
     controlled_style.grow = 1.0;
 
     let controlled = b.node(controlled_style, &[window]);
-    let mut sv = Sv { window: Some(window), items: wrapped, bar: Vec::new() };
+    let sv = Sv { window: Some(window), items: wrapped };
 
     if pane.has_bar() {
         let glyphs = outpanel::bar(pane.drawn_viewport, pane.drawn_content, pane.drawn_offset);
-        let carried = if b.last { &pane.carried_last } else { &pane.carried_next };
         let leaves: Vec<Id> = glyphs.iter().map(|glyph| b.text(glyph, bar_style)).collect();
-
-        // A glyph that shows what it showed is the node React kept: it is not dirty and answers from its cache.
-        for (at, (&leaf, glyph)) in leaves.iter().zip(&glyphs).enumerate() {
-            if let Some((_, cache)) = carried.0.get(at).filter(|(before, _)| before == glyph) {
-                b.tree.carry(leaf, cache.clone());
-            }
-        }
-
-        sv.bar = leaves.iter().copied().zip(glyphs.iter().copied()).collect();
         let bar = b.node(
             flex_style(|s| {
                 s.direction = Direction::Column;
@@ -553,6 +584,7 @@ fn output_panel(b: &mut Builder, input: &Inputs) -> (Id, Sv, Option<Id>) {
         Kind::Text => {
             let wrapped = input.wrapped.clone().expect("a text to measure");
             let painted = wrapped.clone();
+            let key = wrapped.key;
             let text = b.tree.leaf(
                 flex_style(|_| {}),
                 Box::new(move |width, mode, _, _| {
@@ -561,7 +593,7 @@ fn output_panel(b: &mut Builder, input: &Inputs) -> (Id, Sv, Option<Id>) {
                     } else {
                         width.max(0.0).floor() as usize
                     };
-                    let rows = wrapped.rows(room);
+                    let rows = wrapped.measure_rows(room);
                     let widest = rows
                         .iter()
                         .map(|row| row.iter().map(|cell| usize::from(cell.width)).sum::<usize>())
@@ -571,6 +603,7 @@ fn output_panel(b: &mut Builder, input: &Inputs) -> (Id, Sv, Option<Id>) {
                     (widest as f32, rows.len() as f32)
                 }),
             );
+            b.tree.keyed(text, key);
             b.paint(text, Paint::Rows(painted));
 
             let (sv, handles) = scroll_view(
@@ -626,7 +659,7 @@ fn output_panel(b: &mut Builder, input: &Inputs) -> (Id, Sv, Option<Id>) {
 fn assemble(input: &Inputs) -> Scene {
     let state = input.state;
     let (columns, rows) = (input.columns, input.rows);
-    let mut b = Builder { tree: Tree::new(), entries: HashMap::new(), last: input.last };
+    let mut b = Builder { tree: Tree::new(), entries: HashMap::new() };
     let footer = b.node(
         flex_style(|s| {
             s.shrink = 0.0;
@@ -703,9 +736,12 @@ fn assemble(input: &Inputs) -> Scene {
     );
     let Builder { mut tree, entries, .. } = b;
 
+    tree.recall(root, input.state.layouts.app.memory(input.last));
     tree.calculate(root, UNDEFINED, UNDEFINED);
 
-    Scene { tree, entries, root, list, output, popup: None, quit: None }
+    let memory = tree.remember(root);
+
+    Scene { tree, entries, root, list, output, popup: None, quit: None, memory }
 }
 
 /// The kind of output panel the state has.
@@ -761,12 +797,17 @@ fn build_call(state: &State, columns: u16, rows: u16, last: bool, seconds: Optio
     if let Some(seconds) = seconds {
         let empty = Pane::default();
 
-        scene.quit =
-            Some(Box::new(quit_dialog(state.quit_view.as_ref().unwrap_or(&empty), seconds, columns, rows, last)));
+        scene.quit = Some(Box::new(quit_dialog(
+            state.quit_view.as_ref().unwrap_or(&empty),
+            seconds,
+            columns,
+            rows,
+            state.layouts.quit.memory(last),
+        )));
     }
 
     if let Some(pane) = &state.help {
-        scene.popup = Some(Box::new(help_dialog(pane, columns, rows, last)));
+        scene.popup = Some(Box::new(help_dialog(pane, columns, rows, state.layouts.help.memory(last))));
     }
 
     scene
@@ -857,8 +898,15 @@ struct DialogSpec {
 /// `Dialog` of the component library: a box centred on the screen with a border, a title, the scroll view of the content
 /// (`flexGrow 1`, `flexShrink 1`) and the footer. `cap` is its `maxHeight` (four fifths of the terminal), which the layout has no
 /// notion of: a dialog that came out taller is laid out again with that height.
-fn dialog_tree(pane: &Pane, columns: u16, rows: u16, cap: Option<f32>, last: bool, spec: &DialogSpec) -> (Scene, Id) {
-    let mut b = Builder { tree: Tree::new(), entries: HashMap::new(), last };
+fn dialog_tree(
+    pane: &Pane,
+    columns: u16,
+    rows: u16,
+    cap: Option<f32>,
+    memory: &Memory,
+    spec: &DialogSpec,
+) -> (Scene, Id) {
+    let mut b = Builder { tree: Tree::new(), entries: HashMap::new() };
     let title_text = b.text(&spec.title, spec.title_style);
     let title_gap = b.node(flex_style(|s| s.margin = [0.0, 0.0, 0.0, 1.0]), &[title_text]);
     let title = b.node(
@@ -882,8 +930,8 @@ fn dialog_tree(pane: &Pane, columns: u16, rows: u16, cap: Option<f32>, last: boo
     );
     let words = popup_text(&mut b, &spec.footer);
 
-    // The text between the keys is bold only on the row a key is on (the bold of the key is not turned off by the harness' terminal);
-    // a row it wraps onto starts with the dim of the whole text alone.
+    // The bold of a key is not turned off again before the text after it (the renderer writes `ESC[22m` and the dim goes on), so the
+    // text between the keys is bold on the row a key is on; a row it wraps onto starts with the dim of the whole text alone.
     if let Some(entry) = b.entries.get_mut(&words) {
         for paint in &mut entry.paints {
             if let Paint::RowsOnPopup(rows) = paint {
@@ -926,20 +974,35 @@ fn dialog_tree(pane: &Pane, columns: u16, rows: u16, cap: Option<f32>, last: boo
         }),
         &[dialog],
     );
-    let Builder { mut tree, entries, .. } = b;
+    let Builder { mut tree, entries } = b;
 
+    tree.recall(root, memory);
     tree.calculate(root, UNDEFINED, UNDEFINED);
 
-    (Scene { tree, entries, root, list: handles, output: Sv::default(), popup: None, quit: None }, dialog)
+    let remembered = tree.remember(root);
+
+    (
+        Scene {
+            tree,
+            entries,
+            root,
+            list: handles,
+            output: Sv::default(),
+            popup: None,
+            quit: None,
+            memory: remembered,
+        },
+        dialog,
+    )
 }
 
 /// A dialog's tree for a terminal of this size, its scroll view as `pane` has it.
-fn dialog(pane: &Pane, columns: u16, rows: u16, last: bool, spec: &DialogSpec) -> Scene {
-    let (scene, dialog) = dialog_tree(pane, columns, rows, None, last, spec);
+fn dialog(pane: &Pane, columns: u16, rows: u16, memory: &Memory, spec: &DialogSpec) -> Scene {
+    let (scene, dialog) = dialog_tree(pane, columns, rows, None, memory, spec);
     let limit = (f32::from(rows) * 0.8).floor();
 
     if scene.tree.layout(dialog).height > limit {
-        return dialog_tree(pane, columns, rows, Some(limit), last, spec).0;
+        return dialog_tree(pane, columns, rows, Some(limit), memory, spec).0;
     }
 
     scene
@@ -955,7 +1018,7 @@ fn footer_text(text: &str) -> String {
 }
 
 /// The help popup (`vis-task-runner-app.tsx`).
-fn help_dialog(pane: &Pane, columns: u16, rows: u16, last: bool) -> Scene {
+fn help_dialog(pane: &Pane, columns: u16, rows: u16, memory: &Memory) -> Scene {
     let base = Style::new().bg(POPUP_BACKGROUND);
     let spec = DialogSpec {
         title: "KEYBOARD SHORTCUTS".to_owned(),
@@ -979,11 +1042,11 @@ fn help_dialog(pane: &Pane, columns: u16, rows: u16, last: bool) -> Scene {
         scrollbar: base.fg(Color::Cyan),
     };
 
-    dialog(pane, columns, rows, last, &spec)
+    dialog(pane, columns, rows, memory, &spec)
 }
 
 /// The quit dialog (`quit-dialog.tsx`): `Exiting in N…`, a line of text and the hint to quit or stay.
-fn quit_dialog(pane: &Pane, seconds: u64, columns: u16, rows: u16, last: bool) -> Scene {
+fn quit_dialog(pane: &Pane, seconds: u64, columns: u16, rows: u16, memory: &Memory) -> Scene {
     let base = Style::new().bg(POPUP_BACKGROUND);
     let spec = DialogSpec {
         title: format!("Exiting in {seconds}\u{2026}"),
@@ -1000,7 +1063,7 @@ fn quit_dialog(pane: &Pane, seconds: u64, columns: u16, rows: u16, last: bool) -
         scrollbar: base.fg(Color::Cyan),
     };
 
-    dialog(pane, columns, rows, last, &spec)
+    dialog(pane, columns, rows, memory, &spec)
 }
 
 impl Scene {
@@ -1129,31 +1192,23 @@ fn remount_if_restructured(pane: &mut Pane) {
     pane.wrapped = Some(bar);
 }
 
-/// What the glyphs of a bar measured in the layout call that made `tree`.
-fn remember(tree: &Tree, sv: &Sv) -> Carried {
-    Carried(sv.bar.iter().map(|&(id, glyph)| (glyph, tree.cache_of(id))).collect())
-}
-
 /// The layout effects of a commit: every scroll view measures its window and its items in the tree just laid out. Whether any
 /// state changed.
 fn commit(state: &mut State, scene: &Scene) -> bool {
     let mut changed = false;
     let follow = state.auto_scroll;
 
-    if let Some(pane) = state.list.as_mut() {
-        pane.carry(remember(&scene.tree, &scene.list));
+    // What every tree remembers of this layout call is what the next one starts from.
+    state.layouts.app.carry(scene.memory.clone());
+
+    match scene.popup.as_deref() {
+        Some(popup) => state.layouts.help.carry(popup.memory.clone()),
+        None => state.layouts.help.forget(),
     }
 
-    if let Some(pane) = state.pane.as_mut() {
-        pane.carry(remember(&scene.tree, &scene.output));
-    }
-
-    if let (Some(pane), Some(popup)) = (state.help.as_mut(), scene.popup.as_deref()) {
-        pane.carry(remember(&popup.tree, &popup.list));
-    }
-
-    if let (Some(pane), Some(popup)) = (state.quit_view.as_mut(), scene.quit.as_deref()) {
-        pane.carry(remember(&popup.tree, &popup.list));
+    match scene.quit.as_deref() {
+        Some(popup) => state.layouts.quit.carry(popup.memory.clone()),
+        None => state.layouts.quit.forget(),
     }
 
     if let (Some(pane), Some(window)) = (state.list.as_mut(), scene.list.window) {
@@ -1397,7 +1452,7 @@ fn styled_text(b: &mut Builder, text: &str) -> Id {
     let id = b.tree.leaf(
         flex::Style::default(),
         Box::new(move |width, mode, _, _| {
-            let natural_rows = measured.rows(usize::MAX / 4);
+            let natural_rows = measured.measure_rows(usize::MAX / 4);
             let natural = natural_rows.iter().map(&row_width).fold(0.0_f32, f32::max);
             let lines = natural_rows.len() as f32;
 
@@ -1409,12 +1464,13 @@ fn styled_text(b: &mut Builder, text: &str) -> Id {
                 return (natural, lines);
             }
 
-            let rows = measured.rows(width.floor().max(1.0) as usize);
+            let rows = measured.measure_rows(width.floor().max(1.0) as usize);
 
             (rows.iter().map(&row_width).fold(0.0, f32::max), rows.len() as f32)
         }),
     );
 
+    b.tree.keyed(id, wrapped.key);
     b.entries.entry(id).or_default().paints.push(Paint::Rows(wrapped));
 
     id
@@ -1426,7 +1482,7 @@ fn styled_text(b: &mut Builder, text: &str) -> Id {
 ///
 /// `body` holds the texts (each with its own SGR sequences); a text with nothing in it is no row at all.
 pub(super) fn summary_block(width: u16, bullet: Color, title: &str, body: &[String]) -> String {
-    let mut b = Builder { tree: Tree::new(), entries: HashMap::new(), last: false };
+    let mut b = Builder { tree: Tree::new(), entries: HashMap::new() };
     let gap = |b: &mut Builder| {
         b.node(
             flex_style(|s| {
@@ -1588,7 +1644,7 @@ pub(super) fn paint(scene: &Scene, state: &State, buffer: &mut Buffer) {
     paint_node(scene, state, scene.root, (0, 0), (clip, false), buffer);
 }
 
-/// Paints the help popup over what is there (the quit dialog included).
+/// Paints the dialogs over what is there: the quit dialog, and the help popup over it.
 pub(super) fn paint_popups(scene: &Scene, state: &State, buffer: &mut Buffer) {
     // Node builds the quit dialog before the help popup and paints in that order, so when both are open the popup is on top.
     for popup in [&scene.quit, &scene.popup].into_iter().flatten() {

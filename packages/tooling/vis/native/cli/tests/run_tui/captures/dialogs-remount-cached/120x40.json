@@ -124,7 +124,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 36854,
+   "bytes": 36952,
    "rows": [
     "┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐",
     "│  VIS  Completed target build for 4 projects (<D>   )                                               Cache    Duration │",
@@ -719,7 +719,8 @@
    "name": "cross-to-side",
    "input": {
     "resize": "120x40",
-    "sleep": 0.5
+    "wait": "Exiting in 3",
+    "sleep": 0.1
    },
    "reached": true,
    "alive": true,
@@ -1006,6 +1007,6 @@
   "leave_alt_screen_at_from_end": 833,
   "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
   "after_leave_sha256": "fa92e6167372027a",
-  "total_bytes": 124307
+  "total_bytes": 124405
  }
 }

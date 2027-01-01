@@ -8,11 +8,11 @@
 //! inside the panel: a gray rule and `/ <text>` with a reversed cell for the cursor. The footer is a separator row
 //! (`38;5;8`) and one row of hints, a key in bold white and its label dim, with the status summary right aligned. The
 //! dialogs are drawn centred on the whole screen with the half rounded up, over the list, on `#1e1e1e`: the quit
-//! dialog is 50 wide and 9 tall, the help popup 52 wide and as tall as `floor(rows * 0.8)` allows, scrolled.
+//! dialog is 50 wide and nine rows tall, the help popup 52 wide and as tall as its text allows, both at most `floor(rows * 0.8)`.
 //!
 //! What the frame is made of: the panels and their layout are `scene.rs`'s (the tree of Node's app, laid out by `flex.rs`); this
-//! module has the footer, the dialogs and the notice, drawn over what the tree painted; the help popup is a tree of its own (a scroll
-//! view in a dialog), laid out and painted by `scene.rs`.
+//! module has the footer and the notice, drawn over what the tree painted; the dialogs are trees of their own (a scroll view in a
+//! box), laid out and painted by `scene.rs`.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -290,7 +290,7 @@ pub(super) fn paint_footer(state: &State, top: u16, buffer: &mut Buffer) {
 }
 
 /// The dialog's frame: `#1e1e1e` behind everything, and a cyan rounded border.
-pub(super) fn dialog_frame(buffer: &mut Buffer, left: u16, top: u16, width: u16, height: u16) -> Style {
+pub(super) fn dialog_frame(buffer: &mut Buffer, left: u16, top: u16, width: u16, height: u16) {
     let background = Color::Rgb(30, 30, 30);
     let base = Style::new().bg(background);
     let border = base.fg(Color::Cyan);
@@ -308,7 +308,7 @@ pub(super) fn dialog_frame(buffer: &mut Buffer, left: u16, top: u16, width: u16,
     }
 
     if width < 2 || height < 2 {
-        return base;
+        return;
     }
 
     let inner = usize::from(width) - 2;
@@ -320,8 +320,6 @@ pub(super) fn dialog_frame(buffer: &mut Buffer, left: u16, top: u16, width: u16,
         put(buffer, left, y, "\u{2502}", border);
         put(buffer, left + width - 1, y, "\u{2502}", border);
     }
-
-    base
 }
 
 // ------------------------------------------------------------------------------------------------------ the help

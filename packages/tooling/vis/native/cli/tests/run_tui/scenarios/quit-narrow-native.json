@@ -1,21 +1,18 @@
 {
-    "name": "quit-narrow-cached",
-    "description": "The quit dialog opened after the terminal was resized to 41, 40 and 44 columns (its footer wraps below 42, and the dialog has a scrollbar where it is cut by the height), cancelled each time.",
+    "name": "quit-narrow-native",
+    "description": "The quit dialog opened after the terminal was resized to 41 columns, with the tasks still running (no duration in the title): its footer wraps below 42 columns; cancelled each time.",
     "argv": [
         "run",
         "build"
     ],
-    "sizes": [
-        "80x24",
-        "120x40"
-    ],
-    "static_config": "export default { defaultBase: \"main\" };\n",
-    "installed": true,
-    "independent": true,
     "plans": {
         "core:build": [
             {
                 "out": "core: compiling 12 files"
+            },
+            {
+                "lines": 80,
+                "prefix": "core: line"
             },
             {
                 "wait": "core"
@@ -58,18 +55,22 @@
             }
         ]
     },
-    "pre": [
-        {
-            "argv": [
-                "run",
-                "build"
-            ]
-        }
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "sizes": [
+        "120x40",
+        "80x24"
     ],
+    "installed": true,
+    "independent": true,
     "steps": [
         {
-            "name": "cached",
-            "wait": "Completed"
+            "name": "ready",
+            "release": [
+                "utils",
+                "docs"
+            ],
+            "wait": "✓.*utils:build",
+            "sleep": 0.3
         },
         {
             "name": "cols-41",
@@ -83,36 +84,6 @@
         },
         {
             "name": "cancel-41",
-            "send": "x",
-            "sleep": 0.5
-        },
-        {
-            "name": "cols-40-short",
-            "resize": "40x13",
-            "sleep": 0.5
-        },
-        {
-            "name": "quit-40-short",
-            "send": "q",
-            "wait": "Exiting in"
-        },
-        {
-            "name": "cancel-40-short",
-            "send": "x",
-            "sleep": 0.5
-        },
-        {
-            "name": "cols-44",
-            "resize": "44x14",
-            "sleep": 0.5
-        },
-        {
-            "name": "quit-44",
-            "send": "q",
-            "wait": "Exiting in"
-        },
-        {
-            "name": "cancel-44",
             "send": "x",
             "sleep": 0.5
         },

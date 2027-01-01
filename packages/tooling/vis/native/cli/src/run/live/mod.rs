@@ -406,6 +406,8 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
 
         painter.note_seconds(seconds);
         prepare(&mut state, &screen);
+        // A resize across the layout switch mounts the dialog anew there: the countdown is at its start now.
+        painter.note_seconds(state.seconds_left(Instant::now()));
 
         if !painter.paint(&mut screen, &state) {
             broken = true;
@@ -638,6 +640,7 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
 
         d.painter.note_seconds(seconds);
         prepare(&mut d.state, &d.screen);
+        d.painter.note_seconds(d.state.seconds_left(Instant::now()));
 
         if !d.painter.paint(&mut d.screen, &d.state) {
             broken = true;

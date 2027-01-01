@@ -107,7 +107,8 @@
         {
             "name": "cross-to-side",
             "resize": "120x40",
-            "sleep": 0.5
+            "wait": "Exiting in 3",
+            "sleep": 0.1
         },
         {
             "name": "cancel",
