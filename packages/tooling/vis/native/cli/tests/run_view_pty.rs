@@ -124,6 +124,27 @@ fn fill(workspace: &Workspace) {
     );
 }
 
+/// Every notice recently shown and the upgrade cache naming the version in use: the binary prints nothing of its own after
+/// the run, so that a test sees only what it is about. Written with the workspace, before a test takes its snapshot of the home.
+fn seed_quiet_state(workspace: &Workspace) {
+    let state = workspace.home.join(".vis/state");
+    let now = now_ms();
+
+    for (name, text) in [
+        ("tips.json", format!("{{\"lastGlobal\":{now},\"perTip\":{{}}}}")),
+        ("sponsor.json", format!("{{\"lastShown\":{now}}}")),
+        ("mcp-promote.json", format!("{{\"lastShown\":{now}}}")),
+        (
+            "upgrade-check.json",
+            format!("{{\"lastNoticeAt\":{now},\"lastQueryAt\":{now},\"latestVersion\":\"0.0.0-test\"}}"),
+        ),
+    ] {
+        if !state.join(name).exists() {
+            write(&state.join(name), &text);
+        }
+    }
+}
+
 /// A pnpm workspace of three script projects with a literal config, a lockfile that matches its install, and (with
 /// `cached`) one cache entry per task, made by a plain run of the binary.
 fn workspace(tag: &str, cached: bool) -> Option<Workspace> {
@@ -163,6 +184,8 @@ fn workspace(tag: &str, cached: bool) -> Option<Workspace> {
         fill(&workspace);
     }
 
+    seed_quiet_state(&workspace);
+
     Some(workspace)
 }
 
@@ -187,23 +210,6 @@ fn view_environment(workspace: &Workspace) -> Vec<(String, String)> {
 }
 
 fn setup(workspace: &Workspace) -> Setup {
-    let state = workspace.home.join(".vis/state");
-    let now = now_ms();
-
-    for (name, text) in [
-        ("tips.json", format!("{{\"lastGlobal\":{now},\"perTip\":{{}}}}")),
-        ("sponsor.json", format!("{{\"lastShown\":{now}}}")),
-        ("mcp-promote.json", format!("{{\"lastShown\":{now}}}")),
-        (
-            "upgrade-check.json",
-            format!("{{\"lastNoticeAt\":{now},\"lastQueryAt\":{now},\"latestVersion\":\"0.0.0-test\"}}"),
-        ),
-    ] {
-        if !state.join(name).exists() {
-            write(&state.join(name), &text);
-        }
-    }
-
     Setup { clean_env: true, cwd: Some(workspace.root.clone()), env: view_environment(workspace), ..Setup::default() }
 }
 
