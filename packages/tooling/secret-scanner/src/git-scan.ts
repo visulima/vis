@@ -137,6 +137,13 @@ export interface GitScanOptions extends ScanOptions {
 export interface GitStagedScanOptions extends ScanOptions {
     /** Directory inside the repository. Defaults to `process.cwd()`. */
     cwd?: string;
+
+    /**
+     * Restrict the scan to these index paths (relative to the repository root, `/`-separated). Other staged blobs
+     * are not read, so a caller that drops their findings anyway (the files a merge brings in) does not pay for
+     * reading them. Unset scans every staged blob.
+     */
+    onlyPaths?: ReadonlySet<string>;
 }
 
 interface CommitRecord {
@@ -615,7 +622,10 @@ export const scanGitStaged = async (options?: GitStagedScanOptions): Promise<Git
     const diffStarted = performance.now();
     const diff = await runGit(["diff", "--cached", "-z", "--raw", "--no-renames", "--diff-filter=ACMT", ...DIFF_HARDENING_FLAGS], toplevel, environment);
     const diffMs = performance.now() - diffStarted;
-    const entries = parseRawDiff(diff).filter((entry) => entry.newMode !== GITLINK_MODE && !NULL_OID.test(entry.newOid));
+    const { onlyPaths } = options ?? {};
+    const entries = parseRawDiff(diff).filter(
+        (entry) => entry.newMode !== GITLINK_MODE && !NULL_OID.test(entry.newOid) && (onlyPaths === undefined || onlyPaths.has(entry.newPath)),
+    );
     const absolute = (path: string): string => resolve(toplevel, path);
     // Realpaths on both sides, as native `scanFiles` relativises: on macOS the
     // process cwd is `/private/var/…` while `toplevel` keeps the caller's spelling.

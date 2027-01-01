@@ -803,6 +803,7 @@ describe.skipIf(!binary || process.platform === "win32" || !existsSync(nodeEntry
             ["a glob outside the subset", ["--ignore", "**/a/**"]],
             ["a glob with a class", ["--ignore", "packages/[a]/package.json"]],
             ["a rooted glob", ["--ignore", "/packages/a/package.json"]],
+            ["the current-directory flag", ["--check", "--current-dir"]],
         ] as [string, string[]][])("%s", (_name, flags) => {
             expect.hasAssertions();
 

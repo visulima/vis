@@ -9,6 +9,7 @@ import type {
     RuleInfo,
     ScanProfile,
     SkippedFile,
+    SkippedRule,
     SuppressedFinding,
 } from "@visulima/secret-scanner";
 import { listRules } from "@visulima/secret-scanner";
@@ -182,8 +183,20 @@ export const emitReports = async (outcome: ScanOutcome, context: ReportingContex
     }
 };
 
-/** Set the exit code for the opt-in diagnostics gates. */
-export const applyDiagnosticGates = (outcome: ScanOutcome, flags: SecretsFlags): void => {
+/**
+ * Set the exit code for the opt-in diagnostics gates.
+ * @param outcome What the scan produced.
+ * @param flags The command's flags.
+ * @param skippedRules Rules that failed to compile, looked up only under `--strict`.
+ */
+export const applyDiagnosticGates = (outcome: ScanOutcome, flags: SecretsFlags, skippedRules: ReadonlyArray<SkippedRule> = []): void => {
+    if (flags.strict && skippedRules.length > 0) {
+        status.error(
+            `${String(skippedRules.length)} rule(s) failed to compile and were skipped, so the scan ran with fewer rules than configured (--strict):\n${skippedRules.map((rule) => `  - ${rule.ruleId}: ${rule.reason}`).join("\n")}`,
+        );
+        process.exitCode = 1;
+    }
+
     if (flags.failOnUnreadable) {
         // Oversized and binary entries were skipped on purpose; everything else couldn't be read.
         const unreadable = outcome.skipped.filter((entry) => entry.reason !== "too-large" && entry.reason !== "binary").length;

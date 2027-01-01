@@ -1499,6 +1499,7 @@ vis secrets [paths] [options]
 | `--fix` |  | `boolean` |  | Replace detected secret values in working-tree files with &lt;REDACTED&gt;. Prints only a masked summary; combine with --dry-run to preview. |
 | `--fail-on-unreadable` |  | `boolean` |  | Exit non-zero when a file or directory could not be read (permission denied, broken path, I/O error, or a blob missing from git). Files over --max-size don't count. |
 | `--fail-on-unused-ignores` |  | `boolean` |  | Exit non-zero when a .gitleaksignore entry matched no finding. Needs a full scan (no --staged/--since/--affected/paths/--history-range/--max-commits). |
+| `--strict` |  | `boolean` |  | Exit non-zero when a rule failed to compile and was skipped (invalid regex or unsatisfiable "required"), so the scan ran with fewer rules than configured. |
 | `--format` |  | `string` | `"text"` | Report format on stdout: text (default), json, sarif, csv, junit, gitlab-code-quality, github |
 | `--gitleaks-ignore` |  | `boolean` | `true` | Honour .gitleaksignore at the workspace root: fingerprints ([commit:]file:rule:line), secret:&lt;value&gt; entries and \* globs (use --no-gitleaks-ignore to disable) |
 | `--history` |  | `boolean` |  | Scan git history instead of the working tree. Surfaces secrets that were committed and later removed; each secret is reported once, at the commit that introduced it (merge commits included). Binary, oversized and missing blobs are skipped and counted; a git read failure exits non-zero. Cannot be combined with --staged/--since/--affected. |
@@ -2561,6 +2562,7 @@ vis sort-package-json [path] [options]
 | Option | Alias | Type | Default | Description |
 | ------ | ----- | ---- | ------- | ----------- |
 | `--check` | `-c` | `boolean` |  | Check if package.json files are sorted without writing (exits 1 if unsorted) |
+| `--current-dir` |  | `boolean` |  | Only process the workspace package.json files at or below the current directory, not the whole workspace. |
 | `--ignore` |  | `string[]` |  | Glob pattern of files to skip (basename match, or path-relative when the pattern contains `/`). Repeatable. |
 | `--indent` |  | `string` |  | Indent override: a number of spaces, the literal `tab`, or a literal whitespace string. When unset, the original file's indent is preserved. |
 | `--line-ending` |  | `string` | `"auto"` | Line ending to write: auto (per-file detection, default), lf, or crlf. |

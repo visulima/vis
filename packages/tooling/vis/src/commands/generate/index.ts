@@ -72,6 +72,7 @@ const generate = defineCommand({
         ["vis generate", "Pick a template interactively"],
         ["vis generate package", "Run the 'package' template"],
         ["vis generate component -- --name=Button --style=primary", "Pre-fill option values"],
+        ["vis generate component --name Button", "Same as --name=Button for a string option"],
         ["vis generate package --to=./packages/new --force", "Custom destination + overwrite"],
         ["vis generate package --dry-run", "Print planned writes without touching disk"],
         ["vis generate git://github.com/org/template#main", "Fetch and run a remote template"],

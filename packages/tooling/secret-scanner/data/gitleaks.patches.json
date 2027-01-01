@@ -176,6 +176,10 @@
         {
             "id": "kingfisher.s3uri.1",
             "defaultEnabled": false
+        },
+        {
+            "id": "kingfisher.azureopenai.host.1",
+            "defaultEnabled": false
         }
     ]
 }

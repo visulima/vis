@@ -242,6 +242,14 @@ describe(assertReportingFlags, () => {
         }).toThrow(/--profile only applies to a scan report and can't be combined with --init/);
     });
 
+    it("rejects --strict in modes that run no scan", () => {
+        expect.assertions(1);
+
+        expect(() => {
+            assertReportingFlags({ listRules: true, strict: true }, false);
+        }).toThrow(/--strict only applies to a scan report and can't be combined with --list-rules/);
+    });
+
     it("rejects scan targets in modes that don't scan them", () => {
         expect.assertions(3);
 
@@ -592,6 +600,35 @@ describe("vis secrets reporting (end-to-end)", () => {
         },
         60_000,
     );
+
+    it("--strict fails a scan that skipped a rule for an invalid regex; without it the skip is only printed", async () => {
+        expect.assertions(5);
+
+        const root = tempDir();
+        const rules = join(root, "rules.json");
+
+        writeFileSync(join(root, "clean.ts"), "const nothing = 1;\n");
+        writeFileSync(
+            rules,
+            JSON.stringify({ rules: [{ id: "bad.rule", keywords: ["tok"], regex: "(unclosed[" }, { id: "good.rule", keywords: ["tok_"], regex: "tok_[a-z0-9]{12}" }] }),
+        );
+
+        await runSecrets({ gitleaksIgnore: false, rulesConfig: rules }, root);
+
+        expect(process.exitCode).toBeUndefined();
+
+        await runSecrets({ gitleaksIgnore: false, rulesConfig: rules, strict: true }, root);
+
+        expect(process.exitCode).toBe(1);
+        expect(stderr.join("")).toContain("1 rule(s) failed to compile and were skipped");
+        expect(stderr.join("")).toContain("bad.rule");
+
+        process.exitCode = undefined;
+        await runSecrets({ gitleaksIgnore: false, strict: true }, root);
+
+        // The bundled ruleset compiles whole, so --strict alone stays green.
+        expect(process.exitCode).toBeUndefined();
+    }, 120_000);
 
     it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
         "--fail-on-unreadable fails a scan that couldn't read a file",

@@ -125,6 +125,10 @@ export interface ScanOptions {
          * HTTP request per finding (per-host concurrency capped at 4, global at
          * 8). Default `false` — scans stay offline-safe.
          *
+         * Rules a validator depends on (`dependsOnRule`) are compiled in even
+         * when they are opt-in, so the dependent can be verified. Their
+         * findings feed validation and are not reported.
+         *
          * WARNING: validators send the candidate secret to the provider. Some
          * providers page their security team on failed auth attempts. Only
          * enable on repos you own.

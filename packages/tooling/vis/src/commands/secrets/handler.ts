@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, resolve } from "@visulima/path";
 import type { Finding, RuleInfo, ScanOptions } from "@visulima/secret-scanner";
 import {
     DEFAULT_MAX_FILE_SIZE,
+    inspectRuleset,
     isPathExcluded,
     listRequiredValidators,
     listRules,
@@ -264,8 +265,12 @@ const runScan = async (
         ...scanOptions,
         baseline: typeof scanOptions.baseline === "string" ? rebaseBaseline(scanOptions.baseline, root, base) : scanOptions.baseline,
     };
-    const result = mode.kind === "staged" ? await scanGitStaged({ ...options, cwd: root }) : await scanFilesDetailed(mode.files, { ...options, ignoreRoot: root });
-    // During a merge, findings in files the merged branch brought in are not reported (see `getStagedMergeScope`).
+    // During a merge the blobs the merged branch brought in are not read: their findings are dropped below anyway.
+    const result
+        = mode.kind === "staged"
+            ? await scanGitStaged({ ...options, cwd: root, onlyPaths: mergeScope?.own })
+            : await scanFilesDetailed(mode.files, { ...options, ignoreRoot: root });
+    // Findings in files the merged branch brought in are not reported (see `getStagedMergeScope`).
     const inScope = (finding: { file: string }): boolean => mergeScope === null || isMergeOwnFile(mergeScope, finding.file, root);
 
     return {
@@ -472,7 +477,7 @@ const execute = async (toolbox: Toolbox<Console, SecretsOptions>): Promise<void>
         status.success(history ? "No secrets detected in git history." : "No secrets detected.");
     }
 
-    applyDiagnosticGates(outcome, flags);
+    applyDiagnosticGates(outcome, flags, flags.strict ? await inspectRuleset(scanTimeOptions) : []);
 };
 
 // fallow-ignore-next-line unused-export -- lazy-loaded command entry (cerebro loader/lazyNamed dynamic import)

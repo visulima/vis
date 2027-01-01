@@ -61,7 +61,7 @@ vis generate --list
 | `--no-interactive` | `false` | Skip interactive prompts (errors on missing required values)                    |
 | `--prefer-offline` | `false` | Prefer locally cached remote templates over re-downloading                      |
 
-Anything after `--` is forwarded as variable overrides (`--name=Button` → `options.name = "Button"`, `--no-flag` → `options.flag = false`).
+Anything after `--` is forwarded as variable overrides (`--name=Button` → `options.name = "Button"`, `--no-flag` → `options.flag = false`). An option the template declares with a type other than boolean takes its value as `--name=Button` or `--name Button`; a bare `--name` with no value fails instead of passing `"true"`, and a value that starts with `-` needs the `=` form. A bare flag means `true` only for a boolean option.
 
 ## Discovery
 

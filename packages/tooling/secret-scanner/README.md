@@ -211,13 +211,13 @@ await scan([process.cwd()], {
 
 ### Ruleset
 
-| Source                 | Rules     | License    | Default state                                                    |
-| ---------------------- | --------- | ---------- | ---------------------------------------------------------------- |
-| gitleaks               | 222       | MIT        | enabled                                                          |
-| MongoDB Kingfisher     | 1,095     | Apache-2.0 | enabled                                                          |
-| Visulima rules         | 22        | MIT        | enabled                                                          |
-| Visulima preset bundle | 48        | MIT        | **disabled** — enable with `rules.enable: ["tag:preset:<name>"]` |
-| **Total**              | **1,387** |            | 1,339 active by default                                          |
+| Source                 | Rules     | License    | Default state                                                                          |
+| ---------------------- | --------- | ---------- | -------------------------------------------------------------------------------------- |
+| gitleaks               | 222       | MIT        | enabled                                                                                |
+| MongoDB Kingfisher     | 1,095     | Apache-2.0 | enabled, except 2 opt-in rules (`kingfisher.s3uri.1`, `kingfisher.azureopenai.host.1`) |
+| Visulima rules         | 22        | MIT        | enabled                                                                                |
+| Visulima preset bundle | 48        | MIT        | **disabled** — enable with `rules.enable: ["tag:preset:<name>"]`                       |
+| **Total**              | **1,387** |            | 1,337 active by default                                                                |
 
 The Kingfisher import is regenerated from the pinned upstream commit in `scripts/kingfisher.ref` (v1.113.0, the last 1.x release) via `pnpm run build:rules`. Rules with `pattern_requirements.checksum:` are imported and checked at scan time by the CRC filter. Fixes from open gitleaks PRs are backported through `ruleOverrides` in `data/gitleaks.patches.json`, and the Visulima rules live in `scripts/visulima-rules.toml`. A weekly workflow (`secret-scanner-rules-sync.yml`) opens a pull request when either upstream ships a new release.
 

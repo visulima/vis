@@ -8,6 +8,11 @@ const sortPackageJsonOptionDefinitions = {
         description: "Check if package.json files are sorted without writing (exits 1 if unsorted)",
         type: Boolean,
     },
+    "current-dir": {
+        defaultValue: false,
+        description: "Only process the workspace package.json files at or below the current directory, not the whole workspace.",
+        type: Boolean,
+    },
     ignore: {
         description: "Glob pattern of files to skip (basename match, or path-relative when the pattern contains `/`). Repeatable.",
         multiple: true,
@@ -73,6 +78,7 @@ const sortPackageJson = defineCommand({
         ["vis sort-package-json", "Sort all package.json files in the workspace"],
         ["vis sort-package-json --check templates/app/package.json", "Check one manifest outside the workspace"],
         ["vis sort-package-json --check", "Check if files are already sorted (exit 1 if not)"],
+        ["vis sort-package-json --check --current-dir", "Check only the workspace manifests at or below the current directory"],
         ["vis sort-package-json --sort-scripts", "Also sort the scripts field alphabetically"],
         ["vis sort-package-json --indent 4", "Force 4-space indentation (overrides per-file detection)"],
         ["vis sort-package-json --indent tab", "Force tab indentation"],

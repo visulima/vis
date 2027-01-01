@@ -27,7 +27,8 @@ import type { Finding, RuleInfo, ScanOptions, ScanResult } from "./types";
 export const listRules = async (options?: ScanOptions): Promise<RuleInfo[]> => {
     const prepared = prepareScan(options);
 
-    return binding.listRules(prepared.nativeOptions) as RuleInfo[];
+    // A validating scan compiles in the opt-in rules its validators depend on; they are not active rules.
+    return (binding.listRules(prepared.nativeOptions) as RuleInfo[]).filter((rule) => !prepared.companionOnly.has(rule.id));
 };
 
 /**

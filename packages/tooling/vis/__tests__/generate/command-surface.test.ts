@@ -46,6 +46,10 @@ describe("vis generate — CLI surface", () => {
                 "Pre-fill option values",
               ],
               [
+                "vis generate component --name Button",
+                "Same as --name=Button for a string option",
+              ],
+              [
                 "vis generate package --to=./packages/new --force",
                 "Custom destination + overwrite",
               ],

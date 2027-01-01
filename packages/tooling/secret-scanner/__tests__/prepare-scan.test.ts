@@ -50,6 +50,39 @@ describe("prepareScan — memoization", () => {
     });
 });
 
+describe("prepareScan — companion rules of a validated rule", () => {
+    const HOST = "kingfisher.azureopenai.host.1";
+    const ids = (config: GitleaksConfig): string[] => (config.rules ?? []).map((rule) => rule.id);
+
+    it("leaves an opt-in host rule out of a scan that does not validate", () => {
+        expect.assertions(2);
+
+        const prepared = prepareScan(undefined);
+
+        expect(ids(prepared.config)).not.toContain(HOST);
+        expect(prepared.companionOnly.size).toBe(0);
+    });
+
+    it("compiles the opt-in host rule in as a companion once validation is on, so its dependents can resolve it", () => {
+        expect.assertions(3);
+
+        const prepared = prepareScan({ config: { validate: true } });
+
+        expect(ids(prepared.config)).toContain(HOST);
+        expect(prepared.companionOnly.has(HOST)).toBe(true);
+        expect(prepared.ruleMeta.get("kingfisher.azureopenai.1")?.dependsOnRule?.[0]?.ruleId).toBe(HOST);
+    });
+
+    it("does not treat a rule the user enabled as a companion", () => {
+        expect.assertions(2);
+
+        const prepared = prepareScan({ config: { validate: true }, rules: { enable: [HOST] } });
+
+        expect(ids(prepared.config)).toContain(HOST);
+        expect(prepared.companionOnly.has(HOST)).toBe(false);
+    });
+});
+
 describe(buildRuleMeta, () => {
     it("maps a well-formed rule's checksum, pattern, validation, and deps", () => {
         expect.assertions(4);

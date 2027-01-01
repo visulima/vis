@@ -8032,7 +8032,8 @@
         "api",
         "http",
         "com"
-      ]
+      ],
+      "defaultEnabled": false
     },
     {
       "description": "Azure OpenAI API Key (Extended Format)",

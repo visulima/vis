@@ -14,53 +14,7 @@
 
 import { describe, expect, it } from "vitest";
 
-// The parsePassthroughOverrides helper isn't exported — exercise it
-// transitively by reproducing its shape inline.
-const parsePassthroughOverrides = (
-    extraArguments: string[],
-    onWarning?: (message: string) => void,
-): { overrides: Record<string, string>; remaining: string[] } => {
-    const overrides: Record<string, string> = {};
-    const remaining: string[] = [];
-
-    for (let index = 0; index < extraArguments.length; index++) {
-        const argument = extraArguments[index]!;
-
-        if (!argument.startsWith("--")) {
-            remaining.push(argument);
-            continue;
-        }
-
-        const equalsIndex = argument.indexOf("=");
-
-        if (equalsIndex === -1) {
-            const key = argument.slice(2);
-
-            if (key.startsWith("no-")) {
-                overrides[key.slice(3)] = "false";
-            } else {
-                overrides[key] = "true";
-
-                const next = extraArguments[index + 1];
-
-                if (next !== undefined && !next.startsWith("-")) {
-                    onWarning?.(
-                        `\`--${key} ${next}\` was read as boolean \`--${key}=true\` and \`${next}\` was ignored. For a string value use \`--${key}=${next}\`.`,
-                    );
-                }
-            }
-
-            continue;
-        }
-
-        const key = argument.slice(2, equalsIndex);
-        const value = argument.slice(equalsIndex + 1);
-
-        overrides[key] = value;
-    }
-
-    return { overrides, remaining };
-};
+import { parsePassthroughOverrides } from "../../src/commands/generate/handler";
 
 describe("`--` passthrough parsing", () => {
     it("converts --key=value tokens to overrides", () => {
@@ -82,37 +36,29 @@ describe("`--` passthrough parsing", () => {
     });
 
     it("keeps positional tokens separate", () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
-        expect(parsePassthroughOverrides(["positional", "--flag", "another"])).toStrictEqual({
-            overrides: { flag: "true" },
-            remaining: ["positional", "another"],
-        });
+        const { overrides, remaining } = parsePassthroughOverrides(["positional", "--flag", "another"]);
+
+        expect(overrides).toStrictEqual({ flag: "true" });
+        expect(remaining).toStrictEqual(["positional", "another"]);
     });
 
-    it("warns on the `--name value` space form without changing the parse", () => {
+    it("keeps the token after a bare flag as a candidate value, for the template's declared type to settle", () => {
         expect.assertions(3);
 
-        const warnings: string[] = [];
-        const result = parsePassthroughOverrides(["--name", "listMessages"], (message) => warnings.push(message));
+        const result = parsePassthroughOverrides(["--name", "listMessages"]);
 
-        // Parse result is unchanged: bare flag stays `true`, the value
-        // token stays a (dropped) positional. The warning is what's new.
+        // The parse alone cannot tell a string option from a boolean one; `resolveBareFlags` decides once the template is loaded.
         expect(result.overrides).toStrictEqual({ name: "true" });
-        expect(result.remaining).toStrictEqual(["listMessages"]);
-        expect(warnings).toStrictEqual([
-            "`--name listMessages` was read as boolean `--name=true` and `listMessages` was ignored. For a string value use `--name=listMessages`.",
-        ]);
+        expect(result.bareFlags).toStrictEqual(["name"]);
+        expect(result.spacedValues).toStrictEqual({ name: "listMessages" });
     });
 
-    it("does not warn for `--no-flag` or flags followed by another flag", () => {
+    it("records no candidate value for `--no-flag` or a flag followed by another flag", () => {
         expect.assertions(1);
 
-        const warnings: string[] = [];
-
-        parsePassthroughOverrides(["--no-install", "--verbose", "--force"], (message) => warnings.push(message));
-
-        expect(warnings).toStrictEqual([]);
+        expect(parsePassthroughOverrides(["--no-install", "--verbose", "--force"]).spacedValues).toStrictEqual({});
     });
 
     it("handles values containing `=`", () => {
@@ -126,7 +72,7 @@ describe("`--` passthrough parsing", () => {
     it("emits an empty overrides object for empty input", () => {
         expect.assertions(1);
 
-        expect(parsePassthroughOverrides([])).toStrictEqual({ overrides: {}, remaining: [] });
+        expect(parsePassthroughOverrides([])).toStrictEqual({ bareFlags: [], overrides: {}, remaining: [], spacedValues: {} });
     });
 });
 

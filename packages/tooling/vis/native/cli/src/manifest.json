@@ -1679,6 +1679,10 @@
           "Check if files are already sorted (exit 1 if not)"
         ],
         [
+          "vis sort-package-json --check --current-dir",
+          "Check only the workspace manifests at or below the current directory"
+        ],
+        [
           "vis sort-package-json --sort-scripts",
           "Also sort the scripts field alphabetically"
         ],
@@ -1721,6 +1725,11 @@
           "alias": "c",
           "description": "Check if package.json files are sorted without writing (exits 1 if unsorted)",
           "name": "check",
+          "type": "boolean"
+        },
+        {
+          "description": "Only process the workspace package.json files at or below the current directory, not the whole workspace.",
+          "name": "current-dir",
           "type": "boolean"
         },
         {
@@ -3713,6 +3722,10 @@
           "Pre-fill option values"
         ],
         [
+          "vis generate component --name Button",
+          "Same as --name=Button for a string option"
+        ],
+        [
           "vis generate package --to=./packages/new --force",
           "Custom destination + overwrite"
         ],
@@ -4777,6 +4790,10 @@
         [
           "vis secrets --fail-on-unreadable --fail-on-unused-ignores",
           "CI: fail on unreadable files and stale .gitleaksignore entries"
+        ],
+        [
+          "vis secrets --strict",
+          "CI: fail when a rule failed to compile and was skipped"
         ]
       ],
       "group": "Security",
@@ -4865,6 +4882,17 @@
         {
           "description": "Exit non-zero when a .gitleaksignore entry matched no finding. Needs a full scan (no --staged/--since/--affected/paths/--history-range/--max-commits).",
           "name": "fail-on-unused-ignores",
+          "type": "boolean"
+        },
+        {
+          "description": "Disable --strict.",
+          "hidden": true,
+          "name": "no-strict",
+          "type": "boolean"
+        },
+        {
+          "description": "Exit non-zero when a rule failed to compile and was skipped (invalid regex or unsatisfiable \"required\"), so the scan ran with fewer rules than configured.",
+          "name": "strict",
           "type": "boolean"
         },
         {
