@@ -10,8 +10,11 @@ import { startUpgradeCheck } from "./util/upgrade-check";
 const EXIT_STATUS = /^(?:0|[1-9]\d{0,2})$/u;
 
 /**
- * The step after a `vis run` that the native binary ended on a terminal: it prints what Node prints after a command
- * (the upgrade notice, a tip, the sponsor line, the MCP promo) and nothing else.
+ * The step after a `vis run` that the native binary ended on a terminal, for the cases the binary does not print itself: it
+ * prints what Node prints after a command (the upgrade notice, a tip, the sponsor line, the MCP promo) and nothing else.
+ * The binary prints the four notices on its own (`native/cli/src/run/notices/`) and starts this entry only when something
+ * is not a shape it reproduces: a state file Node did not write, a version it does not compare, an AI CLI config it cannot
+ * read, a registry query that would go through a proxy.
  *
  * Started by the binary as `vis __post-command STATUS run ARGUMENTS...`, once the terminal is
  * given back and the summary is printed. It is no command of the CLI: it is not registered, so help, completions and

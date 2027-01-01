@@ -180,6 +180,13 @@ fn main() {
     // The raw argv is kept for delegation, so a non-UTF-8 argument reaches Node unchanged
     // instead of panicking; the `String` view is only for matching command names.
     let raw_args: Vec<OsString> = env::args_os().skip(1).collect();
+
+    // The process a terminal `run` starts to refresh the upgrade cache after its prompt is back (`run/notices/upgrade.rs`).
+    #[cfg(unix)]
+    if raw_args.len() == 1 && raw_args[0] == run::UPGRADE_REFRESH_COMMAND {
+        run::refresh_upgrade_cache();
+    }
+
     let args: Vec<String> = raw_args.iter().map(|argument| argument.to_string_lossy().into_owned()).collect();
 
     match route::route(&args) {

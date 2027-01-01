@@ -70,6 +70,8 @@ mod live;
 #[cfg(unix)]
 mod miss;
 #[cfg(unix)]
+mod notices;
+#[cfg(unix)]
 mod output;
 #[cfg(unix)]
 mod post_command;
@@ -498,6 +500,17 @@ enum Decision {
     /// Tasks that miss and the run is on a terminal: the live view runs them on ptys.
     #[cfg(unix)]
     Live(Box<live::Plan>),
+}
+
+/// The command the refresh of the upgrade cache runs as (`vis __upgrade-refresh`), which `main` hands to [`refresh_upgrade_cache`]
+/// before anything else. It is no command of the CLI: nothing lists it, and a person has no reason to run it.
+#[cfg(unix)]
+pub(crate) const UPGRADE_REFRESH_COMMAND: &str = notices::upgrade::REFRESH_COMMAND;
+
+/// Asks the registry for the latest version and writes the upgrade cache (see `notices/upgrade.rs`); ends the process.
+#[cfg(unix)]
+pub(crate) fn refresh_upgrade_cache() -> ! {
+    notices::upgrade::run_refresh()
 }
 
 /// Reads the workspace, keys every task, and looks every key up. `None` means "Node answers".

@@ -1372,7 +1372,7 @@ The one reason that is *not* decided before a side effect is a terminal that can
 | 13 | Node's `render() called again` warning at each rerun is not drawn (finding 50) | nothing (it is erased by the next frame) | low |
 | 14 | **measured in slice 10, not a defect**: native shows a line in the panel sooner than Node does | nothing | see "Slice 10" |
 | 15 | **fixed in slice 10**: a task gets `SHELL` of the user database when the environment has none | as in Node | see "Slice 10" |
-| 16 | **new in slice 8**: the notices after a run come 64 to 144 ms after the summary, an upgrade notice can be delayed by a query of up to 500 ms once a day, a failed query is not repeated for 24 h, and the block of a failed task appears 70 to 150 ms after the failure (raw output until then) | a short pause before the prompt; the block a moment late | the notices: printing them natively (the tip table as data, the state files, the query as a refresh process) removes the pause; the block: none (it needs Node) |
+| 16 | **slice 8, replaced by slice 9**: the notices after a run came 64 to 144 ms after the summary (Node started). Now the binary prints them (1 to 3 ms): what differs is that a new version found by the once-a-day refresh is announced by the next run (Node overlaps the query with the command), that a refresh runs in a detached process of the binary for up to 6 s, and that the block of a failed task still appears 70 to 150 ms after the failure (raw output until then) | the notices come at once; a new version one run later; the block a moment late | the block: none (it needs Node) |
 | 17 | **new in slice 8**: a run in a workspace with a `project.json`, a `dependsOn`, no config, a non-pnpm lockfile, or started below the root is Node's; so is any launcher install | the old view | out of scope of the live view (each is a slice of its own) |
 
 **Forcing the Node CLI.** No variable exists for it, and none was invented. A terminal run is Node's when any of these holds, all of which the binary reads before it does anything: a variable of `NODE_ONLY_VARIABLES` is set (`VIS_RUNTIME=node` changes nothing for Node and is the least
@@ -1380,6 +1380,46 @@ intrusive: it sends the run to Node), `CI` is set, a stream is no terminal, `TER
 (`bin/vis` not replaced by the executable: `bin/route.mjs` sends every terminal `run` to Node, which is unchanged and means launcher installs never get the native view).
 
 **Unpushed: the route flip** (commit `feat(vis): answer a terminal run without VIS_CLI_TEST in the native view`): `terminal_facts` no longer asks for the variable, `RUN_TERMINAL_NOTICES` is gone, `VIS_CLI_TEST` keeps its meaning for the notices and for piped runs.
+
+### Slice 9: the notices after a terminal run, printed by the binary
+
+Slice 8 started Node after a terminal run whenever it could not rule a notice out, which was after nearly every successful run (about 90 ms before the prompt). The binary now prints the
+notices itself (`src/run/notices/`, called from `post_command.rs`) and starts Node only for what it does not reproduce. The route is unchanged: a terminal run still needs `VIS_CLI_TEST` (the held-back flip lifts that).
+
+**The step is a plan, then its execution.** The plan reads the state files and the environment and decides the upgrade notice, the tip, the sponsor line and the promo, and every write, touching nothing. When any input is
+something the binary does not reproduce, the plan is "Node": the caller starts the entry exactly as slice 8 did, and nothing was printed natively before it (so nothing is printed twice or out of order). Otherwise the execution prints
+each notice (one write, Node's order, Node's bytes: the escape codes are `@visulima/colorize`'s at true colour, the tip's plain `ESC[2m ... ESC[0m`, the arrow `->` only for `TERM=linux`), writes that notice's state file, and last starts the
+refresh of the upgrade cache. A signal during the step stops it before the next notice and ends the process by that signal; a panic inside it is caught, prints nothing and leaves the status alone. The status is the run's own, as before.
+`VIS_CLI_TEST` now silences the step (nothing printed, written or started, as in Node). `VIS_PARITY_NOTICES=1` is a test switch for the parity tests, which reach a terminal run only through the route that needs `VIS_CLI_TEST`: it makes the step behave as if
+`VIS_CLI_TEST` were unset, for the entry too. `VIS_PARITY_RANDOM` (a comma-separated list, the last one repeated) replaces the tip draws, and `VIS_PARITY_UPGRADE_REGISTRY` the registry's base URL; a test gives Node's side the same values through a preload.
+
+**The state files** (`~/.vis/state/{tips,sponsor,mcp-promote,upgrade-check}.json`) are read and written as Node does: the parsed object keeps its keys and their order and is written back compact (`JSON.stringify`), a write goes to
+`<file>.<pid base 36>.<12 hex>.tmp` (created exclusively) and is renamed over the file, with nothing synced, like `@visulima/fs`. A missing file is Node's default. What the binary cannot write back byte for byte is not read: a number with a fraction, exponent or
+beyond 2^53, an array, a duplicate key, a key JavaScript would move (an index, `__proto__`), a BOM, `null`, a value of another type than the one the reader needs. Such a file sends the step to Node. A run that no tip can match (a failed one) does not read `tips.json` at all.
+
+**The tip table has one source**: `src/util/tips-table.ts` (rules as data: commands, excluded commands, outcome, arguments, four facts about the workspace). `src/util/tips.ts` evaluates it, `native/cli/src/tips.json` is its text and
+`__tests__/native/tips-table.test.ts` fails when they differ (regenerate with `VIS_UPDATE_TIP_TABLE=1`). The selection is Node's: the tips that match and are off their cooldown, in table order, one draw each against its probability until one passes. The draws
+come from the standard library's per-process random keys.
+
+**The upgrade notice** is printed from the cache (`showUpgradeNotice`: equal strings, `semver.gt` in loose mode, a notice at most once a day, `lastNoticeAt` written), stale or not. A cache that is a day old or missing is refreshed **after** the prompt: the run starts a copy of the binary
+(`vis __upgrade-refresh`, handled first in `main`, in a group of its own, standard streams on `/dev/null`) and does not wait. The copy asks `GET <registry>/@visulima/vis/latest` with a limit of 2.5 s for the connection, the request and the body together (Node's is 500 ms because its
+caller waits), an alarm ends it at 6 s whatever it is doing, and it writes `{lastNoticeAt, lastQueryAt, latestVersion}` (the file read again just before, so that a `lastNoticeAt` the run wrote is kept), or, when the query failed, the same with the version known so far: a failed query is not repeated on every run (Node's waiting entry
+does the same; its ordinary path does not). Node's query is a bare `fetch` of a fixed URL: it reads no registry, `.npmrc` or credential. The environment changes it only through the proxy and certificate variables, so the refresh runs natively only when none of `node_fetch::NETWORK_VARIABLES` is set; otherwise the whole step is Node's. The client is the crate's own (`ureq`, already linked).
+
+**The MCP promo** detects the six AI CLIs where Node looks (paths, `mcpServers` or `context_servers`, both shapes for Continue, the same substring test), in Node's order, stopping at the first one that is installed and has no vis-mcp entry. A config that is not strict JSON (comments, a BOM), or arguments that are not strings, send the step to Node:
+what Node's reader makes of them is not decided here. A person with no AI CLI gets no state file (Node writes none either), and the scan costs a few `stat` calls.
+
+**What still starts Node** after a terminal run: a state file or config of a shape above; a version string the comparison does not read; no `VIS_VERSION`; no or empty `HOME`; a stale upgrade cache with a proxy, a certificate or Node option variable set; the failed task's block (`__render-failure`, slice 8). Nothing starts it on the ordinary path.
+
+**Measured** (release binary, this machine at load 34 to 46, 14 runs each, the time from the last line of the exit summary to the end of the process, `tests/run_notices_timing.py`): nothing due **1.0 ms** median (max 3.2), a tip printed **1.5 ms** (max 3.8), the upgrade refresh started **2.4 ms** (max 3.5), the upgrade notice, sponsor line and promo printed **1.7 ms** (max 5.6). Slice 8: 3 ms and 87 ms.
+Binary size (`cargo build --release -p vis-cli`, Linux x86_64): 19,582,312 bytes before, 19,663,592 after (+81,280, +0.4%).
+
+**Proof.** `tests/run_notices_pty.rs` runs Node's own step (the entry, on a pty, with the same home, state and environment) beside the native run and compares the bytes at the end of the terminal and the state files afterwards (timestamps near now normalised): all three notices, a tip with a fixed draw and one drawn at
+random, each opt-out (`VIS_NO_SPONSOR`, `VIS_NO_MCP_PROMOTE`, `VIS_NO_UPDATE_CHECK`, `sponsor.enabled`, `mcpPromote.enabled`; `=true` opts nothing out), the test switch, a failed run, a state file handed to Node, the refresh (success, a 500, a registry that never answers: the process ends, leaves no orphan and records the failure; a second run asks nothing), and a proxy. A home is a scratch directory and the registry a stub on the loopback.
+Replays of `cached-view` with `--notices all` and `--notices quiet` against Node with the same mode: `same` at the envelope, screen and style levels at 80x24 and 120x40. Unit tests cover the state reader and writer, the tip table and selection, the upgrade decision, the promo detectors and the semver comparison.
+
+**Not verified / differences.** macOS (the code is unix-only but only Linux x86_64 ran), zsh, a machine with a real AI CLI config, a proxy that makes Node's own query work. Two runs that find the cache stale at once both refresh it (Node has the same race). A home the process cannot write makes each run start a refresh that cannot record its result (Node's waiting entry repeats its query then too).
+The refresh's limit (2.5 s, 6 s) and its URL seam are the binary's own. `Ctrl-C` during the step ends the process at once (a few milliseconds); Node's own process ends at that point too.
 
 ### Slice 10: the accepted differences of slice 8, measured and removed
 

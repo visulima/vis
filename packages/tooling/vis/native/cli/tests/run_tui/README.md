@@ -49,16 +49,21 @@ writes the entries the native run then hits); it defaults to `--vis`. `--verbose
 ## Notices after a run (`--notices`)
 
 Every capture was made with `VIS_CLI_TEST` set, which silences the four notices Node prints after a command (an upgrade notice, a tip,
-the sponsor line, an MCP promo; the native binary hands that step to Node's internal entry, `docs/run-tui-rebuild.md`, slice 8). A person does
-not have the variable, so `replay` and `capture` take `--notices`:
+the sponsor line, an MCP promo). The native binary prints them itself (`docs/run-tui-rebuild.md`, slice 9) and hands the step to Node's
+internal entry only for a state file or config it does not reproduce. A person does not have the variable, so `replay` and `capture` take `--notices`:
 
 - `off` (default): as before.
 - `quiet`: no `VIS_CLI_TEST`; `$HOME/.vis/state` is seeded so that nothing is due (tips in a cooldown that ends in the year 2096, the sponsor
-  line, the promo and the upgrade check shown a moment ago). The native binary then decides from those files that Node would print nothing and
-  starts no Node; Node prints nothing either. This is the replay that holds the gate lifted.
+  line, the promo and the upgrade check shown a moment ago). Neither binary prints anything after the summary, and the native one starts no process.
 - `all`: no `VIS_CLI_TEST`; the upgrade notice (a cache that names 99.0.0, queried a moment ago, so the network is never asked), the sponsor line
   and the MCP promo (a `~/.claude` that has no vis-mcp entry) are all due, the tip is still in its cooldown (it is random). Node prints three
-  notices after the summary and so must the binary: name `VIS_FALLBACK_ENTRY=<dist/bin.js>` in the `env` wrapper so that it can start the entry.
+  notices after the summary and so must the binary, byte for byte. Give the native command the version Node reports
+  (`VIS_VERSION=$(node -p "require('./package.json').version")` in the `env` wrapper, since the notice names it).
+
+The route that answers a terminal run natively still asks for `VIS_CLI_TEST`, which would silence the step: the native command therefore takes
+`VIS_CLI_TEST=1 VIS_PARITY_NOTICES=1` in its `env` wrapper (the second makes the step ignore the first), and a capture of Node with `--notices` set
+is the reference: `capture --notices all --out out/node-all`, then `replay --notices all --out out/native-all --vis env VIS_CLI_TEST=1
+VIS_PARITY_NOTICES=1 VIS_VERSION=... VIS_PARITY_DECLINE=1 /abs/path/vis`, then `compare out/native-all --reference out/node-all`.
 
 The runs that fill the cache before a scenario keep `VIS_CLI_TEST` in every mode (they are not on a terminal and print no notice).
 

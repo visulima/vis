@@ -175,6 +175,10 @@ fn view_environment(workspace: &Workspace) -> Vec<(String, String)> {
         ("TERM".to_owned(), "xterm-256color".to_owned()),
         ("COLORTERM".to_owned(), "truecolor".to_owned()),
         ("VIS_CLI_TEST".to_owned(), "1".to_owned()),
+        // The route still needs `VIS_CLI_TEST`, which silences the notices; the step after the run ignores it for these tests.
+        ("VIS_PARITY_NOTICES".to_owned(), "1".to_owned()),
+        // A port nobody listens on: the refresh of the upgrade cache that a run may start never reaches the real registry.
+        ("VIS_PARITY_UPGRADE_REGISTRY".to_owned(), "http://127.0.0.1:9".to_owned()),
         ("VIS_PARITY_DECLINE".to_owned(), "1".to_owned()),
         ("VIS_DECLINE_LOG".to_owned(), workspace.base.join("view-decline.log").to_string_lossy().into_owned()),
     ]);
@@ -183,6 +187,23 @@ fn view_environment(workspace: &Workspace) -> Vec<(String, String)> {
 }
 
 fn setup(workspace: &Workspace) -> Setup {
+    let state = workspace.home.join(".vis/state");
+    let now = now_ms();
+
+    for (name, text) in [
+        ("tips.json", format!("{{\"lastGlobal\":{now},\"perTip\":{{}}}}")),
+        ("sponsor.json", format!("{{\"lastShown\":{now}}}")),
+        ("mcp-promote.json", format!("{{\"lastShown\":{now}}}")),
+        (
+            "upgrade-check.json",
+            format!("{{\"lastNoticeAt\":{now},\"lastQueryAt\":{now},\"latestVersion\":\"0.0.0-test\"}}"),
+        ),
+    ] {
+        if !state.join(name).exists() {
+            write(&state.join(name), &text);
+        }
+    }
+
     Setup { clean_env: true, cwd: Some(workspace.root.clone()), env: view_environment(workspace), ..Setup::default() }
 }
 
@@ -2772,8 +2793,8 @@ if (mode === "hang" || mode === "deaf") {
 }
 "#;
 
-/// A run of the cached fixture whose terminal end starts the stub entry in `mode`, with the state the notices are
-/// rate-limited by empty (so Node would have something to say and the binary starts the entry).
+/// A run of the cached fixture whose terminal end starts the stub entry in `mode` when the binary hands the step to Node
+/// (see [`force_entry`]).
 fn with_stub(workspace: &Workspace, mode: &str) -> Setup {
     let entry = workspace.base.join("stub-entry.js");
 
@@ -2788,6 +2809,15 @@ fn with_stub(workspace: &Workspace, mode: &str) -> Setup {
     ]);
 
     setup
+}
+
+/// State files that the binary does not reproduce (a sponsor file and an upgrade cache that are not what Node writes): the
+/// binary hands the whole step to Node's entry, whatever the run's status.
+fn force_entry(workspace: &Workspace) {
+    let state = workspace.home.join(".vis/state");
+
+    write(&state.join("sponsor.json"), "null");
+    write(&state.join("upgrade-check.json"), "not json");
 }
 
 fn stub_log(workspace: &Workspace) -> PathBuf {
@@ -2827,6 +2857,8 @@ fn the_entry_is_started_once_the_view_is_closed_and_the_summary_printed_with_the
     let mut steps = vec![Step::wait("Completed")];
 
     steps.extend(quit_steps());
+
+    force_entry(&workspace);
 
     let Some(run) = view(&with_stub(&workspace, "print"), steps) else { return };
 
@@ -2870,6 +2902,8 @@ fn a_run_that_fails_hands_the_entry_its_status_and_keeps_it_whatever_the_entry_d
             Step::sleep(0.4),
             Step::send("q"),
         ];
+        force_entry(&workspace);
+
         let Some(run) = view(&with_stub(&workspace, mode), steps) else { return };
 
         assert_eq!(run.status, 1, "{mode}: the status is the run's: {:?}", run.terminal);
@@ -2893,6 +2927,8 @@ fn a_run_that_fails_hands_the_entry_its_status_and_keeps_it_whatever_the_entry_d
 #[test]
 fn a_run_with_no_entry_to_start_ends_as_it_did_before() {
     let Some(workspace) = workspace("post-noentry", true) else { return };
+    force_entry(&workspace);
+
     let mut setup = with_stub(&workspace, "print");
 
     setup.env.retain(|(key, _)| key != "VIS_FALLBACK_ENTRY");
@@ -2957,7 +2993,8 @@ fn nothing_is_started_when_every_notice_is_ruled_out_by_the_state_files_the_envi
     assert_eq!(run.status, 1, "{:?}", run.terminal);
     assert!(stub_starts(&workspace).is_empty(), "{:?}", stub_starts(&workspace));
 
-    // The same state a day and a half on: the upgrade check is due again, and only the entry can ask the registry.
+    // The same state a day and a half on: the upgrade check is due again. The binary refreshes the cache itself, in a process
+    // it does not wait for, and starts no Node for it; the registry here is a closed port, so the refresh records its failure.
     let Some(workspace) = live_workspace("post-quiet-day", ["exit 3", "echo core: ok", "echo docs: ok"]) else {
         return;
     };
@@ -2975,7 +3012,24 @@ fn nothing_is_started_when_every_notice_is_ruled_out_by_the_state_files_the_envi
     let Some(run) = view(&with_stub(&workspace, "print"), steps) else { return };
 
     assert_eq!(run.status, 1, "{:?}", run.terminal);
-    assert_eq!(stub_starts(&workspace).len(), 1);
+    assert!(stub_starts(&workspace).is_empty(), "{:?}", stub_starts(&workspace));
+
+    let cache = workspace.home.join(".vis/state/upgrade-check.json");
+    let refreshed = (0..200).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        std::fs::read_to_string(&cache).is_ok_and(|text| {
+            text.contains("\"latestVersion\":\"0.0.0-test\"")
+                && !text.contains(&format!("\"lastQueryAt\":{}", now_ms() - 36 * 3_600_000))
+                && {
+                    let queried: serde_json::Value = serde_json::from_str(&text).unwrap();
+
+                    now_ms() - queried["lastQueryAt"].as_u64().unwrap() < 600_000
+                }
+        })
+    });
+
+    assert!(refreshed, "the refresh noted the query in the cache: {:?}", std::fs::read_to_string(&cache));
 }
 
 #[test]
@@ -3002,6 +3056,8 @@ fn a_signal_while_the_entry_runs_stops_it_and_ends_the_process_by_that_signal_wi
 
         steps.extend(quit_steps());
         steps.extend([Step::wait_raw("STUB-HANGING"), Step::sleep(0.3), Step::signal(name)]);
+
+        force_entry(&workspace);
 
         let Some(run) = view(&with_stub(&workspace, "deaf"), steps) else { return };
 
