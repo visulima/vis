@@ -1,0 +1,146 @@
+{
+    "name": "help-short-cached",
+    "description": "The help popup open while the terminal is resized to 13 rows and fewer (its window is two rows or fewer there: which lines it shows) and back.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "80x24",
+        "120x40",
+        "100x30"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "help",
+            "send": "?",
+            "wait": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "rows-14",
+            "resize": "80x14",
+            "sleep": 0.4
+        },
+        {
+            "name": "rows-13",
+            "resize": "80x13",
+            "sleep": 0.4
+        },
+        {
+            "name": "rows-12",
+            "resize": "80x12",
+            "sleep": 0.4
+        },
+        {
+            "name": "rows-11",
+            "resize": "80x11",
+            "sleep": 0.4
+        },
+        {
+            "name": "rows-10",
+            "resize": "80x10",
+            "sleep": 0.4
+        },
+        {
+            "name": "scroll-at-10",
+            "send": "jjj",
+            "sleep": 0.3
+        },
+        {
+            "name": "rows-13-again",
+            "resize": "80x13",
+            "sleep": 0.4
+        },
+        {
+            "name": "scroll-at-13",
+            "send": "jjjj",
+            "sleep": 0.3
+        },
+        {
+            "name": "rows-16",
+            "resize": "80x16",
+            "sleep": 0.4
+        },
+        {
+            "name": "rows-24",
+            "resize": "80x24",
+            "sleep": 0.4
+        },
+        {
+            "name": "close",
+            "send": "?",
+            "wait_not": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

@@ -1550,6 +1550,55 @@ write(
 )
 
 
+# Slice 10, rows 5 and 7: resizes into short terminals with the help popup open, and a popup scrolled to its end and then enlarged. Node's
+# captures are RECORDS of differences that are not removed: the native popup does not replay them (see "Slice 10" in the design doc).
+write(
+    "help-short-cached",
+    "The help popup open while the terminal is resized to 13 rows and fewer (its window is two rows or fewer there: which lines it shows) and back.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "help", "send": "?", "wait": "KEYBOARD SHORTCUTS"},
+        {"name": "rows-14", "resize": "80x14", "sleep": 0.4},
+        {"name": "rows-13", "resize": "80x13", "sleep": 0.4},
+        {"name": "rows-12", "resize": "80x12", "sleep": 0.4},
+        {"name": "rows-11", "resize": "80x11", "sleep": 0.4},
+        {"name": "rows-10", "resize": "80x10", "sleep": 0.4},
+        {"name": "scroll-at-10", "send": "jjj", "sleep": 0.3},
+        {"name": "rows-13-again", "resize": "80x13", "sleep": 0.4},
+        {"name": "scroll-at-13", "send": "jjjj", "sleep": 0.3},
+        {"name": "rows-16", "resize": "80x16", "sleep": 0.4},
+        {"name": "rows-24", "resize": "80x24", "sleep": 0.4},
+        {"name": "close", "send": "?", "wait_not": "KEYBOARD SHORTCUTS"},
+        *QUIT,
+    ],
+    sizes=["80x24", "120x40", "100x30"],
+    **CACHED,
+)
+
+write(
+    "help-scroll-resize-cached",
+    "The help popup scrolled to its end in a short terminal and then enlarged (its scroll offset against the bigger window), shrunk again, and scrolled past the end.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "resize-short", "resize": "80x16", "sleep": 0.4},
+        {"name": "help", "send": "?", "wait": "KEYBOARD SHORTCUTS"},
+        {"name": "to-end", "send": "<End>", "sleep": 0.3},
+        {"name": "enlarge-80x24", "resize": "80x24", "sleep": 0.4},
+        {"name": "enlarge-80x30", "resize": "80x30", "sleep": 0.4},
+        {"name": "enlarge-120x50", "resize": "120x50", "sleep": 0.4},
+        {"name": "shrink-80x16", "resize": "80x16", "sleep": 0.4},
+        {"name": "page-down-at-end", "send": "<PgDn><PgDn>", "sleep": 0.3},
+        {"name": "home", "send": "<Home>", "sleep": 0.3},
+        {"name": "shrink-80x12", "resize": "80x12", "sleep": 0.4},
+        {"name": "end-at-12", "send": "<End>", "sleep": 0.3},
+        {"name": "enlarge-80x24-again", "resize": "80x24", "sleep": 0.4},
+        {"name": "close", "send": "?", "wait_not": "KEYBOARD SHORTCUTS"},
+        *QUIT,
+    ],
+    sizes=["120x40", "100x30"],
+    **CACHED,
+)
+
 # Slice 10, row 2: the exit summary of a view that was left at another size than it started at.
 write(
     "summary-narrow-cached",
