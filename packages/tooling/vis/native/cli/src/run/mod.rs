@@ -23,8 +23,8 @@
 //!   has a config (see below), where Node prints the same lines (with no config it prints a notice first); not on Windows;
 //! * fewer than 1000 project directories and fewer than 1000 tasks (a bigger one is Node's before its files are read);
 //! * a pnpm workspace of script-only JS projects (`targets::script_targets`), no `vis.config` or a literal one in the
-//!   root that sets only keys that cannot change such a run (`vis_config::INERT_RUN_KEYS`; not on Windows), no
-//!   `dependsOn`, default inputs, no `cache: false`, and no outputs except the plain strings a `tasks` block of that
+//!   root that sets only keys that cannot change such a run (`vis_config::INERT_RUN_KEYS`; not on Windows), a `tasks` block
+//!   whose `dependsOn` is in a form this module reads (`run_edges`: the tasks then wait for each other, `schedule.rs`), default inputs, no `cache: false`, and no outputs except the plain strings a `tasks` block of that
 //!   config declares (`vis_config::RunConfig::Outputs`): the outputs are part of the task key, a hit restores them
 //!   (`restore.rs`) and a task that runs stores the files they list (`miss.rs`, for the forms
 //!   `task_runner_core::outputs_form` accepts; a glob also needs a Node whose `fs.glob` the binary follows);
@@ -984,7 +984,7 @@ fn classify_all(keyer: &TaskKeyer, cache: &Path, no_cache: bool) -> Option<Vec<(
 
 /// The run of the tasks of `keyer` when they do not all hit, or when a flag asks for a run of several (`--no-cache`,
 /// `--parallel`): the ones that miss run, the others are replayed as they come. Tasks run side by side only where
-/// Node starts them in an order this module reproduces, which needs projects that depend on nothing.
+/// Node starts them in an order this module reproduces (`depth.rs`, `schedule.rs`), which needs a project graph without a cycle.
 #[cfg(unix)]
 fn plan_run(
     gates: &Gates,

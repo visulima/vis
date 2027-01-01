@@ -6,7 +6,8 @@
 //! Starting the first task is the point of no return: after that the run cannot go to Node, which would run it a
 //! second time. So [`plan`] settles everything first and names the reason for anything it cannot reproduce, and
 //! [`execute`] holds no hand-over once the header is printed. The tasks start in the order of Node's scheduler for
-//! tasks that depend on nothing (`id.localeCompare`, as many at once as `--parallel` grants); each line is printed when
+//! tasks that wait for nothing, and for the others once the tasks they wait for ended (`depth.rs`: the tasks the most others
+//! wait for first, then the deepest project, then `id.localeCompare`; as many at once as `--parallel` grants); each line is printed when
 //! its task starts or ends, so with more than one slot the order of the lines is the order the tasks happen to end in,
 //! in Node too. What happens after a task ends follows the Node run step by step:
 //!
@@ -1414,7 +1415,7 @@ fn block_dependents(
 
 /// Runs the tasks of `plan` and ends the process the way the Node run ends, printing each part where Node prints it.
 ///
-/// The tasks start the way Node's scheduler starts tasks that depend on nothing: a batch fills the free slots in the
+/// The tasks start the way Node's scheduler starts them: a task waits for the tasks it depends on, a batch fills the free slots in the
 /// start order, its `> <id>` lines are printed together, and the next batch starts once a task has ended. A hit is
 /// replayed as it starts (its lookup ends before any task that runs could); a task that runs is handed to the runtime
 /// thread. A failure stops nothing: the other tasks run to their end, as in Node, where each task has a runner of its

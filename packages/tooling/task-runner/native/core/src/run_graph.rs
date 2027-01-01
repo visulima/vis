@@ -1,6 +1,6 @@
 //! The task graph of one `run <target>` in the shape the native run covers: a JS
-//! workspace whose targets are `package.json` scripts, with no `dependsOn`
-//! configuration. Everything outside that shape is a [`NotReproducible`] answer,
+//! workspace whose targets are `package.json` scripts, with the `dependsOn` a static `tasks` config
+//! gives them. Everything outside that shape is a [`NotReproducible`] answer,
 //! never a guess, so a caller can hand the run to the Node implementation.
 
 use std::collections::HashSet;
