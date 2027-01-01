@@ -4,6 +4,7 @@ import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliDecompressSync } from "node:zlib";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -12,17 +13,14 @@ import { resolveNativeBinary } from "../../bin/resolve-binary.mjs";
 /**
  * `vis run &lt;target>` for a workspace whose tasks depend on each other: project edges (a package that depends on another),
  * `dependsOn` in a static `vis.config` (`"^t"`, `"t"`, `{ target, dependencies }`, a dependency of another target) and the
- * scheduler settings that sit beside them. This suite records what the Node CLI does with those shapes (the header, the
- * order tasks start in, what a skipped task writes, which keys a dependent gets, the warnings) and holds the native binary
- * to the one thing it must do today: hand every such shape over to Node before a task starts. A suite that only runs Node
- * passes vacuously, so every shape also runs the binary with a stub as its fallback, and asserts that the stub answered
- * with the arguments the binary was given (stdout is the marker and those arguments, status 99), that the workspace is
- * left byte for byte as it was (no task ran, nothing was written) and that the decline log names the reason. Those
- * assertions flip to "native equals Node" in the change that ships a shape.
- *
- * One shape is not handed over today and is pinned as it is: a run of hits in a workspace whose projects depend on each
- * other, with no `dependsOn` (see "answers a run of hits ..."). The binary answers it, in project order, where Node starts
- * the project that others depend on first.
+ * scheduler settings that sit beside them. The suite records what the Node CLI does with those shapes (the header, the order
+ * tasks start in, what a skipped task writes, which keys a dependent gets, the warnings). For the shapes the binary answers
+ * (project edges, and `^t` or `{ target, dependencies }` on the run target over script targets) each case runs a copy of the
+ * workspace through Node and another through the binary and compares what they printed, wrote and ended with
+ * (`expectNativeEqualsNode`). The other shapes run the binary with a stub as its fallback and assert that the stub answered
+ * with the arguments the binary was given (stdout is the marker and those arguments, status 99), that the workspace is left
+ * byte for byte as it was (no task ran, nothing was written) and that the decline log names the reason. Those assertions
+ * flip to "native equals Node" in the change that ships a shape.
  *
  * Node's order for tasks that become ready together is fixed; the order in which tasks that run side by side END is not
  * (it is the order their processes happen to finish). So the start order and the first batch are compared exactly where
@@ -279,7 +277,7 @@ const SPAWN_DEADLINE_MS = 60_000;
 /** The stub that stands in for the Node CLI: the marker, then the arguments it was started with. */
 const STUB = `console.log("${marker}");\nconsole.log(JSON.stringify(process.argv.slice(2)));\nprocess.exit(99);\n`;
 
-describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node does, and that the binary hands it over", { timeout: 120_000 }, () => {
+describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node does, what the binary answers and what it hands over", { timeout: 120_000 }, () => {
     const paths = { declineLog: "", scratch: "", stub: "" };
     let counter = 0;
     let captures = 0;
@@ -462,6 +460,16 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
         }
     };
 
+    /**
+     * Runs `vis run &lt;target>` plain and with each flag from the state `root` is in, through Node on a copy and through the
+     * binary on another, and checks that they printed, wrote and ended alike. `root` itself is not run.
+     */
+    const expectNativeWithFlags = (root: string, { exact = false, flags = FLAG_VARIANTS, target = "build" }: { exact?: boolean; flags?: string[][]; target?: string } = {}): void => {
+        for (const variant of flags) {
+            expectNativeEqualsNode(twins(root), ["run", target, ...variant], { exact: exact || variant[0] === "--parallel=1" });
+        }
+    };
+
     /** The `dep:` keys a task folded into its key, as the ids they name. */
     const foldedDependencies = (task: TaskSummary | undefined): string[] =>
         Object.keys(task?.hashDetails?.implicitDeps ?? {})
@@ -483,9 +491,26 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
         expectHandedOver(root, ["run", "build"], HIT_DEPENDENCIES_REASON);
     };
 
+    /** The names, modes and bytes of the files a `outputs.tar.br` holds, without the times in its headers (which are the seconds the files were written in). */
+    const archiveListing = (file: string): string => {
+        const tar = brotliDecompressSync(readFileSync(file));
+        const entries: string[] = [];
+
+        for (let offset = 0; offset + 512 <= tar.length && tar[offset] !== 0;) {
+            const name = tar.toString("utf8", offset, offset + 100).replace(/\0.*$/s, "");
+            const mode = tar.toString("utf8", offset + 100, offset + 107).replace(/\0.*$/s, "");
+            const size = Number.parseInt(tar.toString("utf8", offset + 124, offset + 135).replace(/\0.*$/s, "") || "0", 8);
+
+            entries.push(`${name} ${mode} ${tar.subarray(offset + 512, offset + 512 + size).toString("base64")}`);
+            offset += 512 + Math.ceil(size / 512) * 512;
+        }
+
+        return entries.join("\n");
+    };
+
     /**
-     * The cache entries of a workspace: each entry's name and each file's name and bytes. A replaced entry's trash is left out,
-     * and so is the directory of a restore's locks, whose file names are random.
+     * The cache entries of a workspace: each entry's name and each file's name and bytes (an archive by what it holds). A
+     * replaced entry's trash is left out, and so is the directory of a restore's locks, whose file names are random.
      */
     const cacheEntries = (root: string): { files: { content: string; name: string }[]; name: string }[] => {
         const directory = join(root, "node_modules", ".cache", "vis");
@@ -502,7 +527,9 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
                     files: readdirSync(join(directory, name))
                         .toSorted()
                         .map((file) => {
-                            return { content: readFileSync(join(directory, name, file)).toString("base64"), name: file };
+                            const path = join(directory, name, file);
+
+                            return { content: file === "outputs.tar.br" ? archiveListing(path) : readFileSync(path).toString("base64"), name: file };
                         }),
                     name,
                 };
@@ -567,6 +594,26 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
         }
 
         expect(normalisedSummary(pair.native)).toStrictEqual(normalisedSummary(pair.node));
+
+        // The binary's own schedule: a task starts after the end line of each task it waits for, no more tasks are in flight than
+        // slots, and a free slot is filled before the next end line, whatever Node did.
+        const limit = Number(/--parallel=(\d+)/.exec(args.join(" "))?.[1] ?? 3);
+        const { dependencies } = readSummary(pair.native).taskGraph;
+
+        expectSchedule(nativeEvents, dependencies, limit);
+        expectSlotsRefilled(nativeEvents, dependencies, limit);
+
+        // A task that was skipped is followed by the other skipped tasks and then by the failed task that caused it.
+        for (const [index, event] of nativeEvents.entries()) {
+            if (event.kind === "skip") {
+                expect(["skip", "fail"], `after the end of ${event.id}`).toContain(nativeEvents[index + 1]?.kind);
+            }
+        }
+
+        // The binary's own schedule: a task starts after the end line of each task it waits for, and no more tasks are in flight
+        // than slots, whatever Node did.
+        expectSchedule(nativeEvents, readSummary(pair.native).taskGraph.dependencies, Number(/--parallel=(\d+)/.exec(args.join(" "))?.[1] ?? 3));
+
         expect(cacheEntries(pair.native)).toStrictEqual(cacheEntries(pair.node));
         expect(runLog(pair.native).toSorted()).toStrictEqual(runLog(pair.node).toSorted());
 
@@ -757,7 +804,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             const root = workspace(CHAIN, BUILD_AFTER_DEPENDENCIES);
 
             // Before Node has run, and after it has stored every entry.
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
 
             const miss = runNode(root);
 
@@ -777,7 +824,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(miss.tasks["c:build"]?.hashDetails?.implicitDeps?.["dep:b:build"]).toBe(miss.tasks["b:build"]?.hash);
             expect(foldedDependencies(miss.tasks["c:build"])).toStrictEqual(["b:build"]);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
 
             const hit = runNode(root);
 
@@ -788,7 +835,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(hit.tasks["c:build"]?.hash).toBe(miss.tasks["c:build"]?.hash);
             expect(runLog(root)).toStrictEqual(["a", "b", "c"]);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
         });
 
         it("starts a dependent in the next tick after its dependency's end line, for a hit as for a miss", () => {
@@ -860,7 +907,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
 
             const root = workspace(DIAMOND, BUILD_AFTER_DEPENDENCIES);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
 
             for (const state of ["miss", "hit"] as const) {
                 const run = runNode(root);
@@ -879,7 +926,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
                 expect(run.tasks["d:build"]?.hashDetails?.implicitDeps?.["dep:b:build"]).toBe(run.tasks["b:build"]?.hash);
                 expect(run.tasks["d:build"]?.hashDetails?.implicitDeps?.["dep:c:build"]).toBe(run.tasks["c:build"]?.hash);
 
-                expectHandedOverWithFlags(root, CONFIG_REASON);
+                expectNativeWithFlags(root);
             }
 
             // With two slots the first batch is the same and b, c fill them; with one, the order is fixed.
@@ -893,7 +940,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
 
             const root = workspace(TWO_CHAINS, BUILD_AFTER_DEPENDENCIES);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
 
             for (const flags of [[], ["--parallel=1"], ["--parallel=2"]]) {
                 const run = runNode(root, ["run", "build", ...flags]);
@@ -905,6 +952,37 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
                 expect(endSet(events).filter((line) => line.startsWith("done"))).toHaveLength(4);
                 expect(run.summary?.taskGraph.roots.toSorted()).toStrictEqual(["b:build", "y:build"]);
             }
+        });
+
+        it("reads a cache entry the binary wrote as Node does, and the other way round, for every task of a chain", () => {
+            expect.hasAssertions();
+
+            const root = workspace(CHAIN, BUILD_AFTER_DEPENDENCIES);
+
+            // The binary runs and stores each task; Node then finds every key in the cache.
+            const native = runNative(root, ["run", "build"]);
+
+            expect(native.declines).toBe("");
+            expect(native.status).toBe(0);
+            expect(cacheEntries(root)).toHaveLength(3);
+
+            const fromNative = runNode(root);
+
+            expect(fromNative.summary?.tasks.map((task) => task.cacheStatus)).toStrictEqual(["HIT", "HIT", "HIT"]);
+            expect(runLog(root)).toStrictEqual(["a", "b", "c"]);
+
+            // Node runs and stores each task in another copy; the binary then answers every task from the cache.
+            const other = workspace(CHAIN, BUILD_AFTER_DEPENDENCIES);
+            const stored = runNode(other);
+
+            expect(stored.summary?.tasks.map((task) => task.cacheStatus)).toStrictEqual(["MISS", "MISS", "MISS"]);
+
+            const hit = runNative(other, ["run", "build"]);
+
+            expect(hit.declines).toBe("");
+            expect(hit.stdout).toContain("3 read from cache");
+            expect(runLog(other)).toStrictEqual(["a", "b", "c"]);
+            expect(normalisedSummary(other)).toStrictEqual(normalisedSummary(root));
         });
 
         it("counts a duplicated dependency twice in the dependency list", () => {
@@ -930,7 +1008,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             const caret = runNode(workspace(CHAIN, BUILD_AFTER_DEPENDENCIES));
             const object = workspace(CHAIN, config({ build: { dependsOn: [{ dependencies: true, target: "build" }] } }));
 
-            expectHandedOverWithFlags(object, CONFIG_REASON);
+            expectNativeWithFlags(object);
 
             const run = runNode(object);
 
@@ -938,7 +1016,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(run.tasks["c:build"]?.hash).toBe(caret.tasks["c:build"]?.hash);
             expect(run.stdout.split("\n").slice(0, 3)).toStrictEqual(caret.stdout.split("\n").slice(0, 3));
 
-            expectHandedOverWithFlags(object, CONFIG_REASON);
+            expectNativeWithFlags(object);
         });
     });
 
@@ -952,7 +1030,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
 
             const root = workspace(PROJECTS, BUILD_AFTER_DEPENDENCIES);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
 
             const run = runNode(root, ["run", "build", "--parallel=1"]);
 
@@ -975,7 +1053,15 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(run.footer).toStrictEqual([" VIS  •  Ran target build for 5 projects", "", "   1 task failed:", "      ✖  b:build", "       Took N", "", "  2 succeeded · 1 failed · Ns", ""]);
             expect(run.stderr.startsWith("Some tasks failed.\n  b:build (exit 3):\n")).toBe(true);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            // The binary starts nothing after the failed task that waits for it: no marker of `c` or `d`, the same lines, the same error.
+            const pair = twins(workspace(PROJECTS, BUILD_AFTER_DEPENDENCIES));
+            const { native } = expectNativeEqualsNode(pair, ["run", "build", "--parallel=1"], { exact: true });
+
+            expect(runLog(pair.native)).toStrictEqual(["a", "b", "x"]);
+            expect(native.status).toBe(1);
+            expect(native.stderr.startsWith("Some tasks failed.\n  b:build (exit 3):\n")).toBe(true);
+
+            expectNativeWithFlags(root);
         });
 
         it("writes a skipped task as SKIPPED with no key, no status text and no reason, and counts it in the total only", () => {
@@ -1036,11 +1122,26 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(run.summary?.stats).toStrictEqual({ cached: 2, failed: 1, skipped: 2, succeeded: 0, total: 5 });
             expect(run.tasks["b:build"]?.cacheStatus).toBe("MISS");
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
         });
     });
 
     describe("a dependency that hits while its dependent misses, and the reverse", () => {
+        it("ends each hit on its own and fills the slot it frees before the next end line, beside tasks that run", () => {
+            expect.hasAssertions();
+
+            // Two chains, `z` after `a` and `b` after `x`: `a` and `x` hit, `z` and `b` changed and run.
+            const root = workspace({ a: project("a"), b: project("b", ["x"]), x: project("x"), z: project("z", ["a"]) }, BUILD_AFTER_DEPENDENCIES);
+
+            runNode(root);
+            write(root, "packages/z/src/index.ts", "export const value = 2;\n");
+            write(root, "packages/b/src/index.ts", "export const value = 2;\n");
+
+            for (const args of [["run", "build"], ["run", "build", "--parallel=2"]]) {
+                expectNativeEqualsNode(twins(root), args);
+            }
+        });
+
         it("runs only the dependent when its own source changed", () => {
             expect.hasAssertions();
 
@@ -1048,7 +1149,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             const first = runNode(root);
 
             write(root, "packages/app/src/index.ts", "export const value = 2;\n");
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
 
             const run = runNode(root);
 
@@ -1061,7 +1162,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             // The timing line names the counts that are not zero: succeeded first, then cached.
             expect(run.footer.at(-2)).toBe("  1 succeeded · 1 cached · Ns");
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
         });
 
         it("hits the dependent while its dependency runs again, when only the dependency's entry is gone", () => {
@@ -1072,7 +1173,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             const libKey = first.tasks["lib:build"]?.hash ?? "";
 
             rmSync(join(root, "node_modules", ".cache", "vis", libKey), { force: true, recursive: true });
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
 
             const run = runNode(root);
 
@@ -1085,7 +1186,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(run.events.map((event) => `${event.kind}${event.cached ? "-cache" : ""} ${event.id}`)).toStrictEqual(["start lib:build", "done lib:build", "start app:build", "done-cache app:build"]);
             expect(run.footer.at(-2)).toBe("  1 succeeded · 1 cached · Ns");
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
         });
 
         it("misses both when the dependency's source changed", () => {
@@ -1112,7 +1213,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             // Appending a line changes the input's bytes on every run.
             const root = workspace(DEPENDENT("echo line >> src/index.ts"), BUILD_AFTER_DEPENDENCIES);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
 
             for (let attempt = 0; attempt < 3; attempt += 1) {
                 const run = runNode(root);
@@ -1133,7 +1234,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             // Nothing was stored for the dependency; the dependent's entries are keyed by keys that never come back.
             expect(runLog(root)).toStrictEqual(["lib", "app", "lib", "app", "lib", "app"]);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
         });
 
         it("settles once the dependency rewrites its input with the same content", () => {
@@ -1166,7 +1267,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(run.tasks["app:build"]?.hashDetails).toBeUndefined();
             expect(runLog(root)).toStrictEqual(["lib"]);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
         });
     });
 
@@ -1284,7 +1385,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             // The project without the target is skipped, not walked through, so `top` and `leaf` have no edge.
             const throughRoot = workspace({ leaf: project("leaf"), mid: { deps: ["leaf"], scripts: { other: "true" } }, top: project("top", ["mid"]) }, BUILD_AFTER_DEPENDENCIES);
 
-            expectHandedOverWithFlags(throughRoot, CONFIG_REASON);
+            expectNativeWithFlags(throughRoot);
 
             const through = runNode(throughRoot);
 
@@ -1356,7 +1457,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
 
             const root = workspace({ a: project("a", [], {}, ["b"]), b: project("b", [], {}, ["a"]) }, BUILD_AFTER_DEPENDENCIES);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectHandedOverWithFlags(root, MISS_DEPENDENCIES_REASON);
 
             const run = runNode(root);
 
@@ -1370,7 +1471,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(chain.stderr).toBe("");
             expect(chain.summary?.taskGraph.dependencies).toStrictEqual({ "a:build": ["b:build"], "b:build": [] });
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectHandedOverWithFlags(root, MISS_DEPENDENCIES_REASON);
         });
 
         it("stops a dependencies cycle with a deadlock error, no summary, and lists every task as skipped", () => {
@@ -1378,7 +1479,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
 
             const root = workspace({ a: project("a", ["b"]), b: project("b", ["a"]) }, BUILD_AFTER_DEPENDENCIES);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectHandedOverWithFlags(root, MISS_DEPENDENCIES_REASON);
 
             const run = runNode(root);
 
@@ -1397,7 +1498,7 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(runLog(root)).toStrictEqual([]);
 
             // Nothing was stored, so this is still the fresh state.
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectHandedOverWithFlags(root, MISS_DEPENDENCIES_REASON);
         });
 
         it("runs a project-edge cycle with no dependsOn and no warning", () => {
@@ -1477,32 +1578,39 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
 
     describe("declared outputs beside dependsOn", () => {
         const WRITES_DIST = (id: string, from = ""): string => `mkdir -p dist && ${from}echo ${id} >> dist/out.js && ${LOG(id)}`;
-        const OUTPUTS = config({ build: { dependsOn: ["^build"], outputs: ["{projectRoot}/dist/**"] } });
+        const OUTPUTS = config({ build: { dependsOn: ["^build"], outputs: ["{projectRoot}/dist"] } });
         // `b` reads the file `a` wrote, so a restore of `a` must precede it.
         const PROJECTS = { a: { scripts: { build: WRITES_DIST("a") } }, b: { deps: ["a"], scripts: { build: WRITES_DIST("b", "cat ../a/dist/out.js > dist/out.js && ") } } };
 
-        it("stores outputs of a chain, restores them on a hit, and hands every state over under the config reason", () => {
+        it("stores outputs of a chain, restores them on a hit, and answers each state as Node does", () => {
             expect.hasAssertions();
 
             const root = workspace(PROJECTS, OUTPUTS);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            expectNativeWithFlags(root);
 
             const runs = [runNode(root), runNode(root), runNode(root)];
 
             expect(runs.map((run) => run.summary?.tasks.map((task) => task.cacheStatus))).toStrictEqual([["MISS", "MISS"], ["HIT", "HIT"], ["HIT", "HIT"]]);
-            expect(runs[1]?.tasks["a:build"]?.outputs).toStrictEqual(["packages/a/dist/**"]);
+            expect(runs[1]?.tasks["a:build"]?.outputs).toStrictEqual(["packages/a/dist"]);
             expect(runs[1]?.tasks["b:build"]?.hash).toBe(runs[0]?.tasks["b:build"]?.hash);
             expect(runLog(root)).toStrictEqual(["a", "b"]);
             // The outputs are in the dependent's key only through the dependency's key: `dist` is not an input.
             expect(foldedDependencies(runs[0]?.tasks["b:build"])).toStrictEqual(["a:build"]);
 
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+            // A flag over hits that hold outputs is Node's: it restores them beside the tasks that run.
+            expectNativeWithFlags(root, { flags: [[], ["--no-cache"]] });
+            expectHandedOver(root, ["run", "build", "--parallel=2"], "a cache hit that restores outputs in a run that is not only hits, or that takes a flag");
 
             // A hit restores the files of both tasks.
             rmSync(join(root, "packages", "a", "dist"), { force: true, recursive: true });
             rmSync(join(root, "packages", "b", "dist"), { force: true, recursive: true });
-            expectHandedOverWithFlags(root, CONFIG_REASON);
+
+            const pair = twins(root);
+
+            expectNativeEqualsNode(pair, ["run", "build"], { fixedStarts: true });
+
+            expect(tree(pair.native, "packages")).toStrictEqual(tree(pair.node, "packages"));
 
             const restored = runNode(root);
 
@@ -1510,6 +1618,24 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
             expect(readFileSync(join(root, "packages", "a", "dist", "out.js"), "utf8")).toBe("a\n");
             expect(readFileSync(join(root, "packages", "b", "dist", "out.js"), "utf8")).toBe("a\nb\n");
             expect(runLog(root)).toStrictEqual(["a", "b"]);
+        });
+
+        // A glob lists different files on different Nodes: the binary follows the releases it was compared on (24.22 and later 24.x,
+        // 26.12 and later 26.x) and hands a run that would store a glob's files to Node on any other.
+        it("answers a glob output beside dependsOn as Node does on a Node it follows, and hands the run over on any other", () => {
+            expect.hasAssertions();
+
+            const followed = /^v(?:24\.(?:2[2-9]|[3-9]\d)|26\.(?:1[2-9]|[2-9]\d))\./.test(process.version);
+            const root = workspace(PROJECTS, config({ build: { dependsOn: ["^build"], outputs: ["{projectRoot}/dist/**"] } }));
+
+            if (followed) {
+                const pair = twins(root);
+
+                expectNativeEqualsNode(pair, ["run", "build"]);
+                expectNativeEqualsNode(pair, ["run", "build"]);
+            } else {
+                expectHandedOver(root, ["run", "build"], "a glob among the declared task outputs on a Node the binary does not follow");
+            }
         });
 
         it("answers project edges with plain outputs as Node does: it stores them, restores them on a hit, and starts b before a", () => {

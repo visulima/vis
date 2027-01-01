@@ -751,6 +751,8 @@ const NOT_ONLY_HITS: &str = "a run on a terminal that is not only cache hits";
 const NOT_DRAWN_LIKE_NODE: &str = "a run on a terminal that the native live view does not draw as Node does";
 /// What the binary says when no gate named a reason.
 const CONFIG_NOT_INERT: &str = "a vis.config with a setting that can change a cached run";
+/// What the binary says for a terminal run of tasks that wait for each other.
+const TERMINAL_DEPENDENCIES: &str = "a terminal run of tasks that depend on each other";
 const UNNAMED: &str = "a `run` the binary cannot answer from the cache";
 
 /// The hand-overs the run logged (`VIS_DECLINE_LOG`): `command<TAB>kind<TAB>reason` per line.
@@ -3481,6 +3483,14 @@ fn every_hand_over_of_a_terminal_run_is_decided_before_the_screen_or_a_file_is_t
             "dependsOn in the config",
             true,
             config("export default { tasks: { build: { dependsOn: [\"^build\"] } } };\n"),
+            build(),
+            vec![],
+            TERMINAL_DEPENDENCIES,
+        ),
+        case(
+            "a dependsOn on another target",
+            true,
+            config("export default { tasks: { build: { dependsOn: [\"codegen\"] } } };\n"),
             build(),
             vec![],
             CONFIG_NOT_INERT,

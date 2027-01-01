@@ -15,7 +15,7 @@ use crate::node_context::{cwd_is_pnpm_root, in_ci, quiet_streams_and_files, quie
 use crate::process::reason;
 use crate::term;
 use crate::toolchain::Pins;
-use crate::vis_config::{DeclaredOutputs, LiveSettings, Persistent, RunConfig};
+use crate::vis_config::{DeclaredDependsOn, DeclaredOutputs, LiveSettings, Persistent, RunConfig};
 
 use super::render::{Grouping, Look};
 
@@ -372,6 +372,8 @@ pub(super) struct Gates {
     /// The outputs the config's `tasks` block declares, by target; `None` for a config without one. A run with this
     /// set answers only when every task hits.
     pub(super) declared: Option<DeclaredOutputs>,
+    /// The `dependsOn` the config declares for each target, as the parser reads it.
+    pub(super) depends_on: DeclaredDependsOn,
     /// The keys of the config the live view reads; the defaults for a piped run.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(super) live: LiveSettings,
@@ -405,7 +407,7 @@ pub(super) fn gates(args: &[String]) -> Option<Gates> {
     // Windows is answered only without a config: what a config adds has not been compared with Node's there.
     let (config, live, persistent) = match crate::vis_config::read_run_config(&root, terminal.is_some()) {
         (RunConfig::Declined(reason), ..) => return decline(reason),
-        (RunConfig::Inert | RunConfig::Outputs(_), ..) if cfg!(windows) => {
+        (RunConfig::Inert | RunConfig::Outputs(_) | RunConfig::Edges(..), ..) if cfg!(windows) => {
             return decline(reason::RUN_CONFIG_NOT_INERT)
         }
         found => found,
@@ -449,9 +451,10 @@ pub(super) fn gates(args: &[String]) -> Option<Gates> {
     #[cfg(not(unix))]
     let services = None;
 
-    let declared = match config {
-        RunConfig::Outputs(declared) => Some(declared),
-        _ => None,
+    let (declared, depends_on) = match config {
+        RunConfig::Outputs(declared) => (Some(declared), DeclaredDependsOn::new()),
+        RunConfig::Edges(declared, depends_on) => (Some(declared), depends_on),
+        _ => (None, DeclaredDependsOn::new()),
     };
 
     Some(Gates {
@@ -465,6 +468,7 @@ pub(super) fn gates(args: &[String]) -> Option<Gates> {
         cache,
         services,
         declared,
+        depends_on,
         live,
         persistent,
     })
