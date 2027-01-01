@@ -985,8 +985,11 @@ So the choice was between drawing every layout exactly and drawing some inexactl
 tree of section 6.5, and `fits` / `fits_run` no longer ask about the title, the footer, the rows or the ids.** What a run still has to be, to start natively:
 
 - the terminal has **14 rows or more** (or is below the minimum and could be grown to a size that does). *Lifted in slice 10: the popup's window is laid out as Node lays it out, so a view starts at every size from 40x10 up;*
-- the exit summary's widest line fits the terminal (**67 columns** for the worst case of four tasks): Node wraps those lines at the width at the end of the view, which is
-  not reproduced. This is why every twin on a cached or running run at **60x20 still hands over** (`VIS_PARITY_DECLINE` exit 70), as they did before; the 60-column layouts
+- the exit summary's widest line fits the terminal (**67 columns** for the worst case of four tasks): Node wraps those lines at the width at the end of the view. The
+  summary is wrapped here as Node's renderer wraps it (`summary.rs`), but the start check stays, because no twin can show that it is equal: a replay of `help-cached`,
+  `navigation-cached` and `filter-cached` at 60x20 with the check lifted, four times each, is the same as Node's on every row but the title's second row and the scrollback
+  after the view (`after_leave_sha256`), and those two differ on every run. The harness masks the durations in both, but their width decides where the title and the
+  `Took` line wrap at 60 columns, and Node's run takes longer than the binary's, so its durations are wider. Until a duration can be held to one width on both sides, every twin on a cached or running run at **60x20 still hands over** (`VIS_PARITY_DECLINE` exit 70), as they did before; the 60-column layouts
   themselves are drawn and held by the resize scenarios, which start wider and shrink;
 - everything slices 1 to 4 asked about the run, the environment and the config.
 
