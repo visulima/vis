@@ -1,3 +1,14 @@
+## @visulima/vis [8.0.0-next.19](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.18...@visulima/vis@8.0.0-next.19) (2027-01-01)
+
+### Bug Fixes
+
+* **vis:** keep a C1 colour to its line, let a restore finish on the other abrupt exits, and make two twins independent of the title's duration ([9d870bc](https://github.com/visulima/vis/commit/9d870bc922fd817280be04db0dae806a6f387369))
+* **vis:** keep the timer's keys a turn of their own and the composition ahead of a timed-out Esc ([dfc58cd](https://github.com/visulima/vis/commit/dfc58cd79dff6a61b4ccd8f70ed44914e4d0f2d1))
+
+### Documentation
+
+* **vis:** record what was measured of the help popup, the scrollbar and narrow layouts, and what removing them needs ([a902ac8](https://github.com/visulima/vis/commit/a902ac879a7c39ef4a4e148429d46c4f3aa74e53))
+
 ## @visulima/vis [8.0.0-next.18](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.17...@visulima/vis@8.0.0-next.18) (2027-01-01)
 
 ### Features
