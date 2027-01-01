@@ -180,8 +180,21 @@ fn task_details(
         implicit_deps.push(vec!["__global__".to_owned(), global.clone()]);
     }
 
+    // Node folds into an object keyed by `dep:<id>`: an edge listed twice is one key, at the place of its first mention.
+    let mut folded: Vec<&str> = Vec::new();
+
     for dependency in &task.dependencies {
-        implicit_deps.push(vec![format!("dep:{dependency}"), hashes[dependency].clone()]);
+        if folded.contains(&dependency.as_str()) {
+            continue;
+        }
+
+        let hash = hashes.get(dependency).ok_or_else(|| NotReproducible::DependencyNotKeyed {
+            task: task.id.clone(),
+            dependency: dependency.clone(),
+        })?;
+
+        folded.push(dependency);
+        implicit_deps.push(vec![format!("dep:{dependency}"), hash.clone()]);
     }
 
     Ok(TaskHashDetails {
@@ -233,24 +246,41 @@ pub fn compute_task_keys(
     Ok(TaskKeys { graph: prepared.graph, keys })
 }
 
-/// The keys of a run whose tasks depend on nothing, one task at a time, so a caller that needs every key to be a
-/// cache hit can stop at the first one that is not. Each key is what [`compute_task_keys`] returns for the task:
-/// with no edge a key reads only its own project's files and the global inputs.
+/// The keys of a run, one task at a time, so a caller that needs every key to be a cache hit can stop at the first one
+/// that is not, and a caller that runs the tasks can key each one when it starts. A task's key folds the keys of the
+/// tasks it depends on (`hashes` of [`Self::key_with`]); a run whose tasks depend on nothing reads only its own project's
+/// files and the global inputs.
 ///
 /// `key` takes `&self` and the keyer is `Sync`, so tasks can be keyed from several threads.
 #[derive(Clone, Debug)]
 pub struct TaskKeyer {
     prepared: Prepared,
     target: String,
+    depends_on: DependsOn,
 }
 
 impl TaskKeyer {
     /// Checks the workspace root and builds the task graph, in the shape [`compute_task_keys`] does with
     /// [`DependsOn::Nothing`].
     pub fn new(workspace_root: &str, target: &str, projects: &[RunProject]) -> Result<Self, NotReproducible> {
-        let prepared = prepare(workspace_root, target, projects, DependsOn::Nothing)?;
+        Self::with_depends_on(workspace_root, target, projects, DependsOn::Nothing)
+    }
 
-        Ok(Self { prepared, target: target.to_owned() })
+    /// [`Self::new`] for a target whose `dependsOn` is `depends_on`.
+    pub fn with_depends_on(
+        workspace_root: &str,
+        target: &str,
+        projects: &[RunProject],
+        depends_on: DependsOn,
+    ) -> Result<Self, NotReproducible> {
+        let prepared = prepare(workspace_root, target, projects, depends_on)?;
+
+        Ok(Self { prepared, target: target.to_owned(), depends_on })
+    }
+
+    /// The `dependsOn` the tasks were built with.
+    pub fn depends_on(&self) -> DependsOn {
+        self.depends_on
     }
 
     /// The tasks in project order.
@@ -258,10 +288,63 @@ impl TaskKeyer {
         &self.prepared.graph.tasks
     }
 
-    /// The key of the task at `index` of [`Self::tasks`].
+    /// The task indexes in layers: every task of a layer depends only on tasks of the layers before it, so the tasks of
+    /// a layer can be keyed side by side once the layers before it have keys.
+    pub fn layers(&self) -> Vec<Vec<usize>> {
+        let tasks = self.tasks();
+        let position: HashMap<&str, usize> =
+            tasks.iter().enumerate().map(|(index, task)| (task.id.as_str(), index)).collect();
+        let mut level: Vec<Option<usize>> = vec![None; tasks.len()];
+        let mut layers: Vec<Vec<usize>> = Vec::new();
+
+        fn level_of(
+            index: usize,
+            tasks: &[RunTask],
+            position: &HashMap<&str, usize>,
+            level: &mut Vec<Option<usize>>,
+        ) -> usize {
+            if let Some(known) = level[index] {
+                return known;
+            }
+
+            // The graph is acyclic (`build_task_graph` checked), so this ends.
+            let deepest = tasks[index]
+                .dependencies
+                .iter()
+                .filter_map(|dependency| position.get(dependency.as_str()).copied())
+                .map(|dependency| level_of(dependency, tasks, position, level) + 1)
+                .max()
+                .unwrap_or(0);
+
+            level[index] = Some(deepest);
+
+            deepest
+        }
+
+        for index in 0..tasks.len() {
+            let at = level_of(index, tasks, &position, &mut level);
+
+            if layers.len() <= at {
+                layers.resize_with(at + 1, Vec::new);
+            }
+
+            layers[at].push(index);
+        }
+
+        layers
+    }
+
+    /// The key of the task at `index` of [`Self::tasks`], for a task that depends on nothing (a task with a dependency
+    /// has none here: see [`Self::key_with`]).
     pub fn key(&self, index: usize) -> Result<TaskKey, NotReproducible> {
+        self.key_with(index, &HashMap::new())
+    }
+
+    /// The key of the task at `index`, with `hashes` holding the key of each task it depends on, by task id: the keys
+    /// of this run, which is where a dependency that rewrote its dependent's files (or failed to store) shows.
+    pub fn key_with(&self, index: usize, hashes: &HashMap<String, String>) -> Result<TaskKey, NotReproducible> {
         let task = &self.prepared.graph.tasks[index];
-        let details = task_details(&self.prepared, &self.target, task, &HashMap::new())?;
+        let details = task_details(&self.prepared, &self.target, task, hashes)?;
 
         Ok(TaskKey {
             id: task.id.clone(),
@@ -443,6 +526,70 @@ mod tests {
             assert_eq!(key.details.nodes, expected.details.nodes);
             assert_eq!(key.details.implicit_deps, expected.details.implicit_deps);
         }
+    }
+
+    #[test]
+    fn a_keyer_with_edges_gives_each_task_the_key_compute_task_keys_gives_when_fed_the_keys_of_its_dependencies() {
+        let root = workspace("keyer-edges");
+
+        for name in ["a", "b", "c", "d"] {
+            write(&root, &format!("packages/{name}/package.json"), "{}");
+            write(&root, &format!("packages/{name}/src/index.ts"), name);
+        }
+
+        let root_str = root.to_str().unwrap();
+        let projects = [
+            project("a", "tsc", &[]),
+            project("b", "tsc", &["a"]),
+            project("c", "tsc", &["a"]),
+            project("d", "tsc", &["b", "c"]),
+        ];
+        let all = compute_task_keys(root_str, "build", &projects, DependsOn::DependenciesSameTarget).unwrap();
+        let keyer =
+            TaskKeyer::with_depends_on(root_str, "build", &projects, DependsOn::DependenciesSameTarget).unwrap();
+        let mut hashes: HashMap<String, String> = HashMap::new();
+
+        assert_eq!(keyer.layers(), vec![vec![0], vec![1, 2], vec![3]]);
+
+        for layer in keyer.layers() {
+            for index in layer {
+                let key = keyer.key_with(index, &hashes).unwrap();
+
+                assert_eq!(key.hash, all.keys[index].hash, "{}", key.id);
+                assert_eq!(key.details.implicit_deps, all.keys[index].details.implicit_deps);
+                hashes.insert(key.id, key.hash);
+            }
+        }
+
+        // A task with a dependency cannot be keyed from nothing, and a dependency with no key is not guessed.
+        assert_eq!(
+            keyer.key(3).unwrap_err(),
+            NotReproducible::DependencyNotKeyed { task: "d:build".into(), dependency: "b:build".into() }
+        );
+    }
+
+    #[test]
+    fn an_edge_listed_twice_is_folded_once_at_its_first_place() {
+        let root = workspace("keyer-dup");
+
+        for name in ["a", "b"] {
+            write(&root, &format!("packages/{name}/package.json"), "{}");
+            write(&root, &format!("packages/{name}/src/index.ts"), name);
+        }
+
+        let root_str = root.to_str().unwrap();
+        let projects = [project("a", "tsc", &[]), project("b", "tsc", &["a"])];
+        let mut keyer =
+            TaskKeyer::with_depends_on(root_str, "build", &projects, DependsOn::DependenciesSameTarget).unwrap();
+        let hashes: HashMap<String, String> = [("a:build".to_owned(), "h".repeat(32))].into();
+        let once = keyer.key_with(1, &hashes).unwrap();
+
+        keyer.prepared.graph.tasks[1].dependencies.push("a:build".to_owned());
+
+        let twice = keyer.key_with(1, &hashes).unwrap();
+
+        assert_eq!(twice.hash, once.hash);
+        assert_eq!(twice.details.implicit_deps, once.details.implicit_deps);
     }
 
     #[test]

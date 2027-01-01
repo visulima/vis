@@ -34,7 +34,7 @@ fn record(pairs: &[Vec<String>]) -> Json {
 impl Answer {
     /// The summary of the run, as the text Node writes. `None` when no run id can be made.
     pub(super) fn summary(&self) -> Option<String> {
-        // A skipped task has no result; the summary of a run that skipped one is not written anyway (a signal stopped it).
+        // A task a signal kept from starting has no result; the summary of a run that skipped one is not written anyway.
         let results: Vec<&Finished> = self.tasks.iter().filter(|task| task.status != Status::Skipped).collect();
         let count = |status: Status| results.iter().filter(|task| task.status == status).count() as u64;
         let id = format!("{}_{}", iso(self.started).replace([':', '.'], "-"), random_uuid()?);
@@ -45,13 +45,16 @@ impl Answer {
 
         by_start.sort_by_cached_key(|task| iso(task.started));
 
-        let graph_order = {
+        let graph_order: Vec<&Finished> = {
             let mut sorted = results.clone();
 
             sorted.sort_by_key(|task| task.graph_index);
-
-            sorted.into_iter().map(|task| task.key.id.clone()).collect::<Vec<_>>()
+            sorted
         };
+        let dependencies_of =
+            |task: &Finished| -> &[String] { self.dependencies.get(task.graph_index).map_or(&[], Vec::as_slice) };
+        let depended_on: std::collections::HashSet<&str> =
+            graph_order.iter().flat_map(|task| dependencies_of(task).iter().map(String::as_str)).collect();
 
         let summary = object(vec![
             ("duration", number(self.milliseconds)),
@@ -71,7 +74,7 @@ impl Answer {
                 object(vec![
                     ("cached", number(count(Status::Hit))),
                     ("failed", number(count(Status::Failure))),
-                    ("skipped", number(0)),
+                    ("skipped", number(count(Status::Blocked))),
                     ("succeeded", number(count(Status::Success))),
                     ("total", number(results.len() as u64)),
                 ]),
@@ -81,9 +84,28 @@ impl Answer {
                 object(vec![
                     (
                         "dependencies",
-                        Json::Object(graph_order.iter().map(|id| (id.clone(), Json::Array(Vec::new()))).collect()),
+                        Json::Object(
+                            graph_order
+                                .iter()
+                                .map(|task| {
+                                    (
+                                        task.key.id.clone(),
+                                        Json::Array(dependencies_of(task).iter().map(|id| text(id)).collect()),
+                                    )
+                                })
+                                .collect(),
+                        ),
                     ),
-                    ("roots", Json::Array(graph_order.iter().map(|id| Json::Str(id.clone())).collect())),
+                    (
+                        "roots",
+                        Json::Array(
+                            graph_order
+                                .iter()
+                                .filter(|task| !depended_on.contains(task.key.id.as_str()))
+                                .map(|task| Json::Str(task.key.id.clone()))
+                                .collect(),
+                        ),
+                    ),
                 ]),
             ),
             ("tasks", Json::Array(by_start.into_iter().map(|task| self.task(task)).collect())),
@@ -94,6 +116,27 @@ impl Answer {
 
     /// One entry of `tasks`.
     fn task(&self, hit: &Finished) -> Json {
+        let (project, _) = hit.key.id.rsplit_once(':').unwrap_or((&hit.key.id, ""));
+        let dependencies = Json::Array(
+            self.dependencies.get(hit.graph_index).map_or(&[][..], Vec::as_slice).iter().map(|id| text(id)).collect(),
+        );
+
+        // A task that never started has no key: Node writes it with what the graph says and no hash.
+        if hit.status == Status::Blocked {
+            return object(vec![
+                ("cacheable", Json::Bool(hit.cacheable)),
+                ("cacheStatus", text("SKIPPED")),
+                ("dependencies", dependencies),
+                ("duration", number(0)),
+                ("endTime", Json::Str(iso(hit.ended))),
+                ("exitCode", Json::Int(0)),
+                ("outputs", Json::Array(hit.key.outputs.iter().map(|output| text(output)).collect())),
+                ("startTime", Json::Str(iso(hit.started))),
+                ("target", object(vec![("project", text(project)), ("target", text(&self.target))])),
+                ("taskId", Json::Str(hit.key.id.clone())),
+            ]);
+        }
+
         let details = &hit.key.details;
         let mut hash_details = vec![("command", text(&details.command))];
 
@@ -104,8 +147,6 @@ impl Answer {
         hash_details.push(("layout", number(2)));
         hash_details.push(("nodes", record(&details.nodes)));
 
-        let (project, _) = hit.key.id.rsplit_once(':').unwrap_or((&hit.key.id, ""));
-
         let mut fields = vec![("cacheable", Json::Bool(hit.cacheable))];
 
         // `getCacheSkipReason`: the entry of a task that changed its own inputs was not written.
@@ -115,7 +156,7 @@ impl Answer {
 
         fields.extend([
             ("cacheStatus", text(if hit.status == Status::Hit { "HIT" } else { "MISS" })),
-            ("dependencies", Json::Array(Vec::new())),
+            ("dependencies", dependencies),
             ("duration", number(hit.milliseconds)),
             ("endTime", Json::Str(iso(hit.ended))),
             ("exitCode", Json::Int(hit.code)),

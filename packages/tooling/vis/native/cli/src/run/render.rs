@@ -120,12 +120,19 @@ impl Look {
         self.paint(&glyph.to_string(), &format!("\u{1b}[31m{glyph}\u{1b}[39m"))
     }
 
-    /// `getStatusIcon`: the cross for a failure, the tick otherwise.
+    /// The dash of a task that did not run, gray off a plain log.
+    fn dash(&self) -> String {
+        let glyph = if self.unicode { '\u{2014}' } else { '-' };
+
+        self.paint(&glyph.to_string(), &format!("\u{1b}[90m{glyph}\u{1b}[39m"))
+    }
+
+    /// `getStatusIcon`: the cross for a failure, the dash for a task that was skipped, the tick otherwise.
     fn icon(&self, status: Status) -> String {
-        if status == Status::Failure {
-            self.cross()
-        } else {
-            self.tick()
+        match status {
+            Status::Failure => self.cross(),
+            Status::Blocked | Status::Skipped => self.dash(),
+            _ => self.tick(),
         }
     }
 
@@ -388,17 +395,23 @@ impl Answer {
     pub(super) fn stdout(&self) -> String {
         let mut out = self.header();
 
-        // Three tasks start, then each one that ends is followed by the start of the next.
-        for task in self.tasks.iter().take(DEFAULT_PARALLEL) {
-            out.push_str(&self.look.start_line(&task.key.id));
-        }
-
-        for (index, task) in self.tasks.iter().enumerate() {
-            out.push_str(&self.finished(task));
-
-            if let Some(next) = self.tasks.get(index + DEFAULT_PARALLEL) {
-                out.push_str(&self.look.start_line(&next.key.id));
+        // Some tasks start, then each one that ends is followed by the start of the tasks that became ready (one, for tasks
+        // that depend on nothing).
+        let mut batches = self.batches.iter().copied();
+        let mut next = 0;
+        let mut start = |count: usize, out: &mut String| {
+            for task in self.tasks.iter().skip(next).take(count) {
+                out.push_str(&self.look.start_line(&task.key.id));
             }
+
+            next += count;
+        };
+
+        start(batches.next().unwrap_or(DEFAULT_PARALLEL), &mut out);
+
+        for task in &self.tasks {
+            out.push_str(&self.finished(task));
+            start(batches.next().unwrap_or(1), &mut out);
         }
 
         out.push_str(&self.footer());

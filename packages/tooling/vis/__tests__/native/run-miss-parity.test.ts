@@ -1458,7 +1458,7 @@ describe.skipIf(!runnable || (!readsNpmConfig && !inCi))("vis run, tasks that mi
         };
 
         it.each([
-            ["a project that depends on another", { "packages/p2/package.json": JSON.stringify({ dependencies: { p1: "workspace:*" }, name: "p2", scripts: { build: RAN }, version: "1.0.0" }) }, "a run of several tasks that misses the cache or takes a flag, in a workspace whose projects depend on each other"],
+            ["a cycle between two projects", { "packages/p1/package.json": JSON.stringify({ dependencies: { p2: "workspace:*" }, name: "p1", scripts: { build: RAN }, version: "1.0.0" }), "packages/p2/package.json": JSON.stringify({ dependencies: { p1: "workspace:*" }, name: "p2", scripts: { build: RAN }, version: "1.0.0" }) }, "a run of several tasks that misses the cache or takes a flag, in a workspace whose projects depend on each other"],
             ["a project whose config sets dependsOn", { "packages/p2/project.json": '{ "targets": { "build": { "dependsOn": ["^build"] } } }' }, undefined],
             ["a project whose config sets cache: false", { "packages/p2/project.json": '{ "targets": { "build": { "cache": false } } }' }, undefined],
         ])("hands a run of several tasks with %s to Node before any task starts", (_name, files, reason) => {

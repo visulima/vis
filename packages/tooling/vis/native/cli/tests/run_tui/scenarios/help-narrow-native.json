@@ -1,21 +1,18 @@
 {
-    "name": "help-narrow-cached",
-    "description": "The help popup open while the terminal is resized to widths below its own (56 columns and below): its two-column rows wrap as they do at the widths it has, and the popup shrinks with the terminal.",
+    "name": "help-narrow-native",
+    "description": "The help popup open while the terminal is resized to widths below its own (56 columns and below), with the tasks still running (no duration in the title): its two-column rows wrap as they do at the widths it has, and the popup shrinks with the terminal.",
     "argv": [
         "run",
         "build"
     ],
-    "sizes": [
-        "80x30",
-        "120x40"
-    ],
-    "static_config": "export default { defaultBase: \"main\" };\n",
-    "installed": true,
-    "independent": true,
     "plans": {
         "core:build": [
             {
                 "out": "core: compiling 12 files"
+            },
+            {
+                "lines": 80,
+                "prefix": "core: line"
             },
             {
                 "wait": "core"
@@ -58,18 +55,22 @@
             }
         ]
     },
-    "pre": [
-        {
-            "argv": [
-                "run",
-                "build"
-            ]
-        }
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "sizes": [
+        "120x40",
+        "80x24"
     ],
+    "installed": true,
+    "independent": true,
     "steps": [
         {
-            "name": "cached",
-            "wait": "Completed"
+            "name": "ready",
+            "release": [
+                "utils",
+                "docs"
+            ],
+            "wait": "✓.*utils:build",
+            "sleep": 0.3
         },
         {
             "name": "help",
@@ -79,17 +80,17 @@
         {
             "name": "cols-56",
             "resize": "56x30",
-            "sleep": 0.4
+            "sleep": 0.5
         },
         {
             "name": "cols-50",
             "resize": "50x30",
-            "sleep": 0.4
+            "sleep": 0.5
         },
         {
             "name": "cols-46",
             "resize": "46x30",
-            "sleep": 0.4
+            "sleep": 0.5
         },
         {
             "name": "end-46",
@@ -99,7 +100,7 @@
         {
             "name": "cols-42",
             "resize": "42x24",
-            "sleep": 0.4
+            "sleep": 0.5
         },
         {
             "name": "home-42",
@@ -109,17 +110,25 @@
         {
             "name": "cols-40",
             "resize": "40x16",
-            "sleep": 0.4
+            "sleep": 0.5
         },
         {
             "name": "cols-100",
             "resize": "100x30",
-            "sleep": 0.4
+            "sleep": 0.5
         },
         {
             "name": "close",
             "send": "?",
             "wait_not": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "finish",
+            "release": [
+                "core",
+                "app"
+            ],
+            "wait": "Completed"
         },
         {
             "name": "quit-dialog",

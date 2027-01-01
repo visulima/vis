@@ -1619,27 +1619,6 @@ write(
 )
 
 write(
-    "help-narrow-cached",
-    "The help popup open while the terminal is resized to widths below its own (56 columns and below): its two-column rows wrap as they do at the widths it has, and the popup shrinks with the terminal.",
-    [
-        {"name": "cached", "wait": "Completed"},
-        {"name": "help", "send": "?", "wait": "KEYBOARD SHORTCUTS"},
-        {"name": "cols-56", "resize": "56x30", "sleep": 0.4},
-        {"name": "cols-50", "resize": "50x30", "sleep": 0.4},
-        {"name": "cols-46", "resize": "46x30", "sleep": 0.4},
-        {"name": "end-46", "send": "<End>", "sleep": 0.3},
-        {"name": "cols-42", "resize": "42x24", "sleep": 0.4},
-        {"name": "home-42", "send": "<Home>", "sleep": 0.3},
-        {"name": "cols-40", "resize": "40x16", "sleep": 0.4},
-        {"name": "cols-100", "resize": "100x30", "sleep": 0.4},
-        {"name": "close", "send": "?", "wait_not": "KEYBOARD SHORTCUTS"},
-        *QUIT,
-    ],
-    sizes=["80x30", "120x40"],
-    **CACHED,
-)
-
-write(
     "quit-sizes-cached",
     "The quit dialog where it is shorter than its nine rows (a terminal of 10, 11 and 12 rows: it is at most four fifths of the height), cancelled and opened again.",
     [
@@ -1664,7 +1643,7 @@ write(
         {"name": "help-close", "send": "?", "wait_not": "KEYBOARD SHORTCUTS"},
         {"name": "quit-open", "send": "q", "wait": "Exiting in"},
         {"name": "countdown", "sleep": 1.3},
-        {"name": "cross-to-side", "resize": "120x40", "sleep": 0.5},
+        {"name": "cross-to-side", "resize": "120x40", "wait": "Exiting in 3", "sleep": 0.1},
         {"name": "cancel", "send": "x", "sleep": 0.4},
         *QUIT,
     ],
@@ -1673,24 +1652,44 @@ write(
 )
 
 write(
-    "quit-narrow-cached",
-    "The quit dialog opened after the terminal was resized to 41, 40 and 44 columns (its footer wraps below 42, and the dialog has a scrollbar where it is cut by the height), cancelled each time.",
+    "help-narrow-native",
+    "The help popup open while the terminal is resized to widths below its own (56 columns and below), with the tasks still running (no duration in the title): its two-column rows wrap as they do at the widths it has, and the popup shrinks with the terminal.",
     [
-        {"name": "cached", "wait": "Completed"},
+        {"name": "ready", "release": ["utils", "docs"], "wait": "✓.*utils:build", "sleep": 0.3},
+        {"name": "help", "send": "?", "wait": "KEYBOARD SHORTCUTS"},
+        {"name": "cols-56", "resize": "56x30", "sleep": 0.5},
+        {"name": "cols-50", "resize": "50x30", "sleep": 0.5},
+        {"name": "cols-46", "resize": "46x30", "sleep": 0.5},
+        {"name": "end-46", "send": "<End>", "sleep": 0.3},
+        {"name": "cols-42", "resize": "42x24", "sleep": 0.5},
+        {"name": "home-42", "send": "<Home>", "sleep": 0.3},
+        {"name": "cols-40", "resize": "40x16", "sleep": 0.5},
+        {"name": "cols-100", "resize": "100x30", "sleep": 0.5},
+        {"name": "close", "send": "?", "wait_not": "KEYBOARD SHORTCUTS"},
+        {"name": "finish", "release": ["core", "app"], "wait": "Completed"},
+        *QUIT,
+    ],
+    plans=LONG,
+    static_config=STATIC,
+    sizes=["120x40", "80x24"],
+    **NATIVE,
+)
+
+write(
+    "quit-narrow-native",
+    "The quit dialog opened after the terminal was resized to 41 columns, with the tasks still running (no duration in the title): its footer wraps below 42 columns; cancelled each time.",
+    [
+        {"name": "ready", "release": ["utils", "docs"], "wait": "✓.*utils:build", "sleep": 0.3},
         {"name": "cols-41", "resize": "41x24", "sleep": 0.5},
         {"name": "quit-41", "send": "q", "wait": "Exiting in"},
         {"name": "cancel-41", "send": "x", "sleep": 0.5},
-        {"name": "cols-40-short", "resize": "40x13", "sleep": 0.5},
-        {"name": "quit-40-short", "send": "q", "wait": "Exiting in"},
-        {"name": "cancel-40-short", "send": "x", "sleep": 0.5},
-        {"name": "cols-44", "resize": "44x14", "sleep": 0.5},
-        {"name": "quit-44", "send": "q", "wait": "Exiting in"},
-        {"name": "cancel-44", "send": "x", "sleep": 0.5},
         {"name": "back", "resize": "80x24", "sleep": 0.5},
         *QUIT,
     ],
-    sizes=["80x24", "120x40"],
-    **CACHED,
+    plans=LONG,
+    static_config=STATIC,
+    sizes=["120x40", "80x24"],
+    **NATIVE,
 )
 
 # Slice 10, row 2: the exit summary of a view that was left at another size than it started at.

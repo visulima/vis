@@ -377,12 +377,17 @@ pub(super) fn sanitize(text: &str) -> String {
 
 /// Parses the text of a task's output into its source lines of styled cells (one per `\n`).
 pub(super) fn parse(text: &str) -> Vec<Line> {
+    parse_clean(&sanitize(text))
+}
+
+/// The lines of text that has been through `sanitize`.
+pub(super) fn parse_clean(clean: &str) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
 
     // An open colour goes on at the next line (Node's `splitLinesKeepingSgr` opens it again there).
     let mut pen = Pen::default();
 
-    for source in sanitize(text).split('\n') {
+    for source in clean.split('\n') {
         lines.push(parse_line(source.strip_suffix('\r').unwrap_or(source), &mut pen));
     }
 
@@ -649,21 +654,37 @@ fn wrap_line(cells: &[Cell], width: usize) -> Vec<Line> {
 
 /// The rows the panel shows for `lines` at `width` cells (each source line wrapped on its own).
 pub(super) fn wrap(lines: &[Line], width: usize, escaped: bool) -> Vec<Line> {
+    wrap_with(lines, width, Some(escaped))
+}
+
+/// The rows the layout measures a text as: Node's `measureTextNode` wraps whatever is wider than the room as the layout counts it,
+/// with no cheap test first, so a text that is drawn on one row (below) can be laid out as two.
+pub(super) fn wrap_measured(lines: &[Line], width: usize) -> Vec<Line> {
+    wrap_with(lines, width, None)
+}
+
+/// `escaped` is whether the text has a control character (the escape of a style code), or `None` to measure.
+fn wrap_with(lines: &[Line], width: usize, escaped: Option<bool>) -> Vec<Line> {
     // Wrapping into no room keeps the text as it is (Node's `wrapText` does the same for a width of zero or less).
     if width == 0 {
         return lines.to_vec();
     }
 
-    // Node wraps only text that does not fit. A cheap test comes first: a plain text of no more code points than the room has fits, and
-    // an em dash is one code point and one cell. Text with a control character in it (the escape of a style code), or with a wide
-    // character, skips that test and is measured as the layout measures it, an em dash or an arrow as two; the wrap itself counts
-    // them so in both.
-    let styled = escaped || lines.iter().flatten().any(|cell| cell.width == 2 || cell.style != Style::default());
-    let natural = lines
-        .iter()
-        .map(|line| line.iter().map(|cell| usize::from(if styled { cell.layout } else { cell.width })).sum::<usize>())
-        .max()
-        .unwrap_or(0);
+    // Drawing wraps only text that might not fit (`mightExceedWidth`): a text with a control character in it (the escape of a style code)
+    // or a full-width character, or a line of more code points than the room has. What passes that is measured as the layout measures
+    // it, an em dash or an arrow as two; a plain text that does not pass is drawn as it is, whatever it measures.
+    if let Some(escaped) = escaped {
+        let code_points =
+            lines.iter().map(|line| line.iter().map(|cell| cell.text.chars().count()).sum::<usize>()).max();
+        let wide = lines.iter().flatten().any(|cell| cell.text.chars().any(|character| char_width(character) == 2));
+
+        if !(escaped || wide || code_points.unwrap_or(0) > width) {
+            return lines.to_vec();
+        }
+    }
+
+    let natural =
+        lines.iter().map(|line| line.iter().map(|cell| usize::from(cell.layout)).sum::<usize>()).max().unwrap_or(0);
 
     if natural <= width {
         return lines.to_vec();
@@ -679,10 +700,15 @@ pub(super) fn wrap(lines: &[Line], width: usize, escaped: bool) -> Vec<Line> {
     rows
 }
 
-/// Whether a text has a control character the renderer's cheap width test stops at: an escape, a C0 or a C1 control, not the
-/// line break and the tab (which the text layer has already made spaces of).
+/// Whether the text, as the text layer leaves it (`sanitize`: the style codes that survive are escapes), has a control character the
+/// renderer's cheap width test stops at: anything but the line break.
 pub(super) fn has_controls(text: &str) -> bool {
-    text.chars().any(|character| character.is_control() && !matches!(character, '\n' | '\t' | '\r'))
+    controls(&sanitize(text))
+}
+
+/// The same for text that has been through `sanitize` already.
+pub(super) fn controls(clean: &str) -> bool {
+    clean.chars().any(|character| character.is_control() && !matches!(character, '\n' | '\r'))
 }
 
 /// A plain text wrapped to `width` cells, as the rows' text (the header of the compact list measures and draws its two texts so).
@@ -710,6 +736,26 @@ mod tests {
         // renderer's code-point prefilter lets it through and the arrow counts two) and does not when it is plain.
         assert_eq!(rows("\u{1b}[2m \u{2193}/j Move down\u{1b}[22m", 14), [" \u{2193}/j Move ", "down"]);
         assert_eq!(rows(" \u{2193}/j Move down", 14), [" \u{2193}/j Move down"]);
+    }
+
+    #[test]
+    fn a_text_with_an_escape_or_a_wide_character_skips_the_cheap_width_test_even_when_nothing_is_styled() {
+        // The renderer's code-point test lets a plain text of no more code points than the room through, and stops at a control
+        // character (a reset is one) and at a wide character: there the text is measured as the layout measures it, an arrow as two.
+        assert_eq!(rows("\u{1b}[0m \u{2193}/j Move down", 14), [" \u{2193}/j Move ", "down"]);
+        assert_eq!(rows("a\u{2193}", 2), ["a\u{2193}"]);
+        assert_eq!(rows("\u{65e5}\u{2193}", 3).len(), 2);
+    }
+
+    #[test]
+    fn the_cheap_width_test_looks_at_the_text_the_text_layer_leaves_and_at_code_points() {
+        // Checked against Node's own renderer: a bell is dropped before the test, a pictograph with a variation selector is two cells
+        // and no full-width code point, and a plain text that fits by code points is drawn whole although the layout measures it
+        // as two rows (`wrap_measured`).
+        assert_eq!(rows("ab \u{2014} cd\u{7}e", 8), ["ab \u{2014} cde"]);
+        assert_eq!(rows("\u{26a0}\u{fe0f} old \u{2014} use", 12), ["\u{26a0}\u{fe0f} old \u{2014} use"]);
+        assert_eq!(rows("ab \u{2014} cde", 8), ["ab \u{2014} cde"]);
+        assert_eq!(wrap_measured(&parse("ab \u{2014} cde"), 8).len(), 2);
     }
 
     #[test]

@@ -45,6 +45,8 @@ pub enum NotReproducible {
     EntryIsTraced(String),
     /// A cache entry file is not valid UTF-8.
     EntryNotUtf8 { entry: String, file: &'static str },
+    /// A task's key needs the key of a dependency that has none.
+    DependencyNotKeyed { task: String, dependency: String },
 }
 
 impl fmt::Display for NotReproducible {
@@ -68,6 +70,9 @@ impl fmt::Display for NotReproducible {
             Self::EntryHasOutputs(hash) => write!(f, "cache entry {hash} holds outputs to restore"),
             Self::EntryIsTraced(hash) => write!(f, "cache entry {hash} was written by a traced run"),
             Self::EntryNotUtf8 { entry, file } => write!(f, "{file} of cache entry {entry} is not valid UTF-8"),
+            Self::DependencyNotKeyed { task, dependency } => {
+                write!(f, "task {task} depends on {dependency}, which has no key")
+            }
         }
     }
 }

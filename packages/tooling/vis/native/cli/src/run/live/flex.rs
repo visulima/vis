@@ -15,6 +15,7 @@
 //! available size, not what the siblings leave; the single flexible child of a container of fixed size has a basis of 0.
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 /// A length that is not known (the engine's undefined).
 pub(super) const UNDEFINED: f32 = f32::NAN;
@@ -116,6 +117,21 @@ pub(super) struct Layout {
     pub(super) height: f32,
 }
 
+/// What the nodes of a laid out tree remember, by their place in it (the indices of the children from the root down), with a hash
+/// of what is below and at them: a later tree takes the cache of a node that is at the same place and unchanged, as the renderer
+/// keeps a node that React did not change. A node whose own box, text or anything below it changed is a dirty one and forgets.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Memory(HashMap<Vec<u16>, Remembered>);
+
+/// A node's hash, cache and the box it was laid out as (a node that answers from its cache is not laid out again, and keeps it).
+#[derive(Clone, Debug)]
+struct Remembered {
+    hash: u64,
+    cache: Cache,
+    layout: Layout,
+    measured: (f32, f32),
+}
+
 /// One result the engine keeps of a layout call: the size it was given and the size it came to (`CachedMeasurement`).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Entry {
@@ -151,6 +167,8 @@ struct Node {
     dirty: bool,
     /// The layout call (`Tree::generation`) this node was last visited in.
     generation: u32,
+    /// What a node that measures itself measures (a hash of its text): two leaves with one key measure alike.
+    key: u64,
 }
 
 /// A tree of boxes and the engine that lays it out.
@@ -213,6 +231,7 @@ impl Tree {
             cache: Cache::default(),
             dirty: true,
             generation: 0,
+            key: 0,
         });
 
         id
@@ -223,6 +242,13 @@ impl Tree {
         let id = self.add(style, &[]);
 
         self.nodes[id].measure = Some(measure);
+
+        id
+    }
+
+    /// What the leaf measures, as a number: a tree that is laid out again takes the caches of the leaves that measure what they did.
+    pub(super) fn keyed(&mut self, id: Id, key: u64) -> Id {
+        self.nodes[id].key = key;
 
         id
     }
@@ -406,16 +432,108 @@ impl Tree {
         }
     }
 
-    /// What a node remembers of its layout calls, to carry to the node that stands for it in the next tree.
-    pub(super) fn cache_of(&self, id: Id) -> Cache {
-        self.nodes[id].cache.clone()
+    /// A hash of the box and the text of a node and of everything below it.
+    fn subtree_hash(&self, id: Id, hashes: &mut HashMap<Id, u64>) -> u64 {
+        let node = &self.nodes[id];
+        let style = &node.style;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let dim = |hasher: &mut std::collections::hash_map::DefaultHasher, dim: Dim| match dim {
+            Dim::Auto => 0_u8.hash(hasher),
+            Dim::Points(value) => (1_u8, value.to_bits()).hash(hasher),
+            Dim::Percent(value) => (2_u8, value.to_bits()).hash(hasher),
+        };
+
+        std::mem::discriminant(&style.direction).hash(&mut hasher);
+        (style.grow.to_bits(), style.shrink.to_bits(), style.scroll).hash(&mut hasher);
+        dim(&mut hasher, style.width);
+        dim(&mut hasher, style.height);
+
+        for edges in [&style.padding, &style.border, &style.margin] {
+            edges.map(f32::to_bits).hash(&mut hasher);
+        }
+
+        std::mem::discriminant(&style.justify).hash(&mut hasher);
+        std::mem::discriminant(&style.align).hash(&mut hasher);
+        (node.key, node.measure.is_some(), node.children.len()).hash(&mut hasher);
+
+        for &child in &node.children {
+            self.subtree_hash(child, hashes).hash(&mut hasher);
+        }
+
+        let hash = hasher.finish();
+
+        hashes.insert(id, hash);
+
+        hash
     }
 
-    /// The node is the same one as a node of an earlier tree, unchanged since it was laid out there: it answers from what that one
-    /// remembered, as a node that React kept does (a changed one is simply left dirty, which forgets).
-    pub(super) fn carry(&mut self, id: Id, cache: Cache) {
-        self.nodes[id].cache = cache;
-        self.nodes[id].dirty = false;
+    /// What every node of the tree, as it was laid out, remembers.
+    pub(super) fn remember(&self, root: Id) -> Memory {
+        fn walk(
+            tree: &Tree,
+            id: Id,
+            path: &mut Vec<u16>,
+            hashes: &HashMap<Id, u64>,
+            out: &mut HashMap<Vec<u16>, Remembered>,
+        ) {
+            let node = &tree.nodes[id];
+
+            out.insert(
+                path.clone(),
+                Remembered {
+                    hash: hashes[&id],
+                    cache: node.cache.clone(),
+                    layout: node.layout,
+                    measured: node.measured,
+                },
+            );
+
+            for (at, &child) in tree.nodes[id].children.iter().enumerate() {
+                path.push(at as u16);
+                walk(tree, child, path, hashes, out);
+                path.pop();
+            }
+        }
+
+        let mut hashes = HashMap::new();
+        let mut out = HashMap::new();
+
+        self.subtree_hash(root, &mut hashes);
+        walk(self, root, &mut Vec::new(), &hashes, &mut out);
+
+        Memory(out)
+    }
+
+    /// The nodes that stand at the same place as a node of the tree `memory` is from, and are unchanged with everything below them,
+    /// are the same nodes: they answer from what those remembered (a changed node is left dirty, which forgets).
+    pub(super) fn recall(&mut self, root: Id, memory: &Memory) {
+        fn walk(tree: &mut Tree, id: Id, path: &mut Vec<u16>, hashes: &HashMap<Id, u64>, memory: &Memory) {
+            if let Some(before) = memory.0.get(path.as_slice()) {
+                if before.hash == hashes[&id] {
+                    let node = &mut tree.nodes[id];
+
+                    node.cache = before.cache.clone();
+                    node.layout = before.layout;
+                    node.measured = before.measured;
+                    node.dirty = false;
+                }
+            }
+
+            for (at, child) in tree.nodes[id].children.clone().into_iter().enumerate() {
+                path.push(at as u16);
+                walk(tree, child, path, hashes, memory);
+                path.pop();
+            }
+        }
+
+        if memory.0.is_empty() {
+            return;
+        }
+
+        let mut hashes = HashMap::new();
+
+        self.subtree_hash(root, &mut hashes);
+        walk(self, root, &mut Vec::new(), &hashes, memory);
     }
 
     /// The layout cache of a node: the result of an earlier call that this one may take instead of measuring again. A node with a
@@ -1182,11 +1300,11 @@ mod tests {
     /// A column of `count` glyphs beside a window of `height` rows (`ScrollView`'s bar), the way the renderer builds it; the glyphs
     /// measure two wide, so one does not fit the bar's column and takes two rows. `carried` are the caches of the same glyphs in the
     /// tree of the layout before.
-    fn bar(count: usize, height: f32, carried: &[Cache]) -> (Tree, Vec<Id>) {
+    fn bar(count: usize, height: f32, carried: &Memory) -> (Tree, Vec<Id>, Memory) {
         let mut tree = Tree::new();
         let kids: Vec<Id> = (0..count)
             .map(|_| {
-                tree.leaf(
+                let kid = tree.leaf(
                     Style::default(),
                     Box::new(
                         |width, mode, _, _| {
@@ -1197,7 +1315,9 @@ mod tests {
                             }
                         },
                     ),
-                )
+                );
+
+                tree.keyed(kid, 1)
             })
             .collect();
         let bar = tree.add(
@@ -1216,13 +1336,12 @@ mod tests {
             &[wrapper],
         );
 
-        for (kid, cache) in kids.iter().zip(carried) {
-            tree.carry(*kid, cache.clone());
-        }
-
+        tree.recall(root, carried);
         tree.calculate(root, UNDEFINED, UNDEFINED);
 
-        (tree, kids)
+        let memory = tree.remember(root);
+
+        (tree, kids, memory)
     }
 
     fn rows(tree: &Tree, kids: &[Id]) -> Vec<(i32, i32)> {
@@ -1235,7 +1354,7 @@ mod tests {
         // size asked of them rounds to the one they were measured at (`canUseCachedMeasurement`), so they keep the rows of the
         // layout with twelve glyphs. A column built anew has one row each.
         let twelve = |height: f32| -> Vec<(i32, i32)> {
-            let (tree, kids) = bar(12, height, &[]);
+            let (tree, kids, _) = bar(12, height, &Memory::default());
             rows(&tree, &kids)
         };
         let expected: [(f32, [(i32, i32); 12]); 4] = [
@@ -1248,13 +1367,12 @@ mod tests {
         for (height, rows_of_twelve) in expected {
             assert_eq!(twelve(height), rows_of_twelve, "twelve glyphs in {height} rows");
 
-            let (tree, kids) = bar(12, height, &[]);
-            let caches: Vec<Cache> = kids.iter().map(|&kid| tree.cache_of(kid)).collect();
-            let (kept, kept_kids) = bar(8, height, &caches);
+            let (_, _, memory) = bar(12, height, &Memory::default());
+            let (kept, kept_kids, _) = bar(8, height, &memory);
 
             assert_eq!(rows(&kept, &kept_kids), rows_of_twelve[..8], "eight glyphs that stay, in {height} rows");
 
-            let (fresh, fresh_kids) = bar(8, height, &[]);
+            let (fresh, fresh_kids, _) = bar(8, height, &Memory::default());
 
             if height == 8.0 {
                 assert!(
@@ -1279,16 +1397,16 @@ mod tests {
             [(0, 2), (1, 3), (3, 2), (4, 3), (6, 2), (7, 3), (9, 3), (11, 2), (12, 3), (14, 2), (15, 3), (17, 2)],
             [(0, 2), (1, 3), (3, 3), (5, 3), (7, 3), (9, 3), (11, 3), (13, 3), (15, 3), (17, 3), (19, 3), (21, 2)],
         ];
-        let mut carried: Vec<Cache> = Vec::new();
+        let mut memory = Memory::default();
 
         for (height, want) in [10.0, 12.0, 14.0, 17.0, 19.0, 20.0, 23.0].into_iter().zip(expected) {
-            let (tree, kids) = bar(12, height, &carried);
+            let (tree, kids, next) = bar(12, height, &memory);
 
-            carried = kids.iter().map(|&kid| tree.cache_of(kid)).collect();
+            memory = next;
             assert_eq!(rows(&tree, &kids), want, "a window of {height} rows after the ones before it");
         }
 
-        assert!(carried.iter().all(|cache| cache.next <= MAX_CACHED));
+        assert!(memory.0.values().all(|remembered| remembered.cache.next <= MAX_CACHED));
     }
 
     fn number(value: &Value) -> f32 {

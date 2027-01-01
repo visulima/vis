@@ -30,7 +30,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use super::pane::{Focus, Pane, View};
+use super::pane::{Focus, Layouts, Pane, View};
 use super::scene::Wrapped;
 use crate::tty::{Key, Name};
 
@@ -204,6 +204,8 @@ pub(super) struct Settings {
 
 /// The state of the view.
 pub(super) struct State {
+    /// What the trees that were laid out remember, for the next layout call.
+    pub(super) layouts: Layouts,
     /// `target build for 4 projects`: what the title says the run is.
     pub(super) description: String,
     pub(super) rows: Vec<Row>,
@@ -294,6 +296,7 @@ impl State {
             filter_active: false,
             filter_text: String::new(),
             help: None,
+            layouts: Layouts::default(),
             quit_view: None,
             quit_shown: None,
             quit: None,

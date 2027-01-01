@@ -751,6 +751,8 @@ const NOT_ONLY_HITS: &str = "a run on a terminal that is not only cache hits";
 const NOT_DRAWN_LIKE_NODE: &str = "a run on a terminal that the native live view does not draw as Node does";
 /// What the binary says when no gate named a reason.
 const CONFIG_NOT_INERT: &str = "a vis.config with a setting that can change a cached run";
+/// What the binary says for a terminal run of tasks that wait for each other.
+const TERMINAL_DEPENDENCIES: &str = "a terminal run of tasks that depend on each other";
 const UNNAMED: &str = "a `run` the binary cannot answer from the cache";
 
 /// The hand-overs the run logged (`VIS_DECLINE_LOG`): `command<TAB>kind<TAB>reason` per line.
@@ -3183,9 +3185,13 @@ fn a_panel_that_was_open_when_the_task_failed_takes_the_block_in_place_and_is_no
     // The task prints nothing until the test has the panel open on it (a gate file), so that the panel is mounted before the output that
     // overflows it and follows it to the bottom: a panel opened on output that already overflows is drawn at its top, and which of
     // the two a run gets would be decided by how soon the key is read.
-    let script = "while [ ! -e \"$INIT_CWD/.probe/open\" ]; do sleep 0.02; done; i=1; while [ $i -le 30 ]; do echo docs: line $i; i=$((i+1)); done; sleep 1.2; printf 'TypeError: boom\\n    at render (a.js:1:1)\\n' >&2; exit 1";
+    let script = "echo $$ >> \"$INIT_CWD/.probe/pids\"; n=0; while [ ! -e \"$INIT_CWD/.probe/open\" ] && [ $n -lt 1500 ]; do sleep 0.02; n=$((n+1)); done; i=1; while [ $i -le 30 ]; do echo docs: line $i; i=$((i+1)); done; sleep 1.2; printf 'TypeError: boom\\n    at render (a.js:1:1)\\n' >&2; exit 1";
     let Some(workspace) = live_workspace("block-watched", [script, "echo core: ok", "echo docs: ok"]) else { return };
-    let mut steps = vec![Step::wait("Running target"), Step::send("\\r").then_wait("f FOLLOW"), Step::touch(&workspace.root.join(".probe/open")).then_wait("docs: line 30")];
+    let mut steps = vec![
+        Step::wait("Running target"),
+        Step::send("\\r").then_wait("f FOLLOW"),
+        Step::touch(&workspace.root.join(".probe/open")).then_wait("docs: line 30"),
+    ];
 
     steps.extend([Step::wait("Completed"), Step::sleep(2.5), Step::snapshot("after")]);
     steps.extend(quit_steps());
@@ -3225,8 +3231,9 @@ fn an_output_with_no_javascript_error_and_a_task_nobody_looks_at_never_start_the
     let Some(workspace) = live_workspace(
         "block-none",
         [
-            "echo app: broke >&2; exit 1",
-            "printf 'TypeError: boom\\n    at render (a.js:1:1)\\n' >&2; exit 1",
+            "echo app: broke >&2; : > \"$INIT_CWD/.probe/app-done\"; exit 1",
+            // The second failure comes after the first, whatever the load (which of them the selection goes to is decided by the order).
+            "n=0; while [ ! -e \"$INIT_CWD/.probe/app-done\" ] && [ $n -lt 1500 ]; do sleep 0.02; n=$((n+1)); done; sleep 0.3; printf 'TypeError: boom\\n    at render (a.js:1:1)\\n' >&2; exit 1",
             "echo docs: ok",
         ],
     ) else {
@@ -3476,6 +3483,14 @@ fn every_hand_over_of_a_terminal_run_is_decided_before_the_screen_or_a_file_is_t
             "dependsOn in the config",
             true,
             config("export default { tasks: { build: { dependsOn: [\"^build\"] } } };\n"),
+            build(),
+            vec![],
+            TERMINAL_DEPENDENCIES,
+        ),
+        case(
+            "a dependsOn on another target",
+            true,
+            config("export default { tasks: { build: { dependsOn: [\"codegen\"] } } };\n"),
             build(),
             vec![],
             CONFIG_NOT_INERT,
