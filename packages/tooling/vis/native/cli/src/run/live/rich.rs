@@ -654,11 +654,15 @@ pub(super) fn wrap(lines: &[Line], width: usize) -> Vec<Line> {
         return lines.to_vec();
     }
 
-    // Node wraps only text that does not fit: it measures the widest line with every character as wide as it is painted (an
-    // em dash is one cell), and when that is within the room the lines are drawn as they are, blank last row included. The wrap
-    // itself counts an em dash as two, so a line that is just as wide as the room can be one that the wrap would have cut.
-    let natural =
-        lines.iter().map(|line| line.iter().map(|cell| usize::from(cell.width)).sum::<usize>()).max().unwrap_or(0);
+    // Node wraps only text that does not fit. A cheap test comes first: a plain text of no more code points than the room has fits, and
+    // an em dash is one code point and one cell. Text with style codes in it (an escape is a control character) skips that test and
+    // is measured as the layout measures it, an em dash or an arrow as two; the wrap itself counts them so in both.
+    let styled = lines.iter().flatten().any(|cell| cell.style != Style::default());
+    let natural = lines
+        .iter()
+        .map(|line| line.iter().map(|cell| usize::from(if styled { cell.layout } else { cell.width })).sum::<usize>())
+        .max()
+        .unwrap_or(0);
 
     if natural <= width {
         return lines.to_vec();
@@ -685,6 +689,14 @@ mod tests {
 
     fn rows(text: &str, width: usize) -> Vec<String> {
         wrap(&parse(text), width).iter().map(|row| row.iter().map(|cell| cell.text.as_str()).collect()).collect()
+    }
+
+    #[test]
+    fn a_styled_text_is_measured_with_its_ambiguous_characters_as_two_wide_and_a_plain_one_is_not() {
+        // Captured against Node (`help-narrow-cached`): `\u{2193}/j Move down` in a box 14 wide wraps when it carries style codes (the
+        // renderer's code-point prefilter lets it through and the arrow counts two) and does not when it is plain.
+        assert_eq!(rows("\u{1b}[2m \u{2193}/j Move down\u{1b}[22m", 14), [" \u{2193}/j Move ", "down"]);
+        assert_eq!(rows(" \u{2193}/j Move down", 14), [" \u{2193}/j Move down"]);
     }
 
     #[test]

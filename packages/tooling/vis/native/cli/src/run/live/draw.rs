@@ -11,8 +11,8 @@
 //! dialog is 50 wide and 9 tall, the help popup 52 wide and as tall as `floor(rows * 0.8)` allows, scrolled.
 //!
 //! What the frame is made of: the panels and their layout are `scene.rs`'s (the tree of Node's app, laid out by `flex.rs`); this
-//! module has the footer, the dialogs, the help popup and the notice, drawn over what the tree painted. What it does not draw as Node
-//! does is listed in the doc (slice 5): the help popup of a terminal below 14 rows.
+//! module has the footer, the dialogs and the notice, drawn over what the tree painted; the help popup is a tree of its own (a scroll
+//! view in a dialog), laid out and painted by `scene.rs`.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -28,17 +28,9 @@ pub(super) const MIN_ROWS: u16 = 10;
 /// The split view's panels go side by side from this many columns (below it they are stacked).
 pub(super) const SPLIT_MIN_COLUMNS: u16 = 100;
 
-/// The fewest rows the view starts on: the help popup then has three rows of text (at two Node's scrolling shows other
-/// rows than the top ones, which is not reproduced), and the quit dialog its nine.
-const MIN_LIST_ROWS: u16 = 14;
 const DIALOG_WIDTH: u16 = 50;
 const DIALOG_HEIGHT: u16 = 9;
-const HELP_WIDTH: u16 = 52;
-/// What the help popup is made of around its scrolling text: a border and a blank row on each side, the title and the blank
-/// row after it, the blank row before the footer and the footer.
-const HELP_FRAME: u16 = 8;
-/// The room a line of the help has beside the scrollbar: the popup's width less its border, padding and the bar.
-const HELP_TEXT_WIDTH: usize = HELP_WIDTH as usize - 7;
+pub(super) const HELP_WIDTH: u16 = 52;
 /// `STATUS_ICON_WIDTH` and `DURATION_COLUMN_WIDTH` of the task list (the cache column is 8 wide, `Local` right aligned).
 pub(super) const ICON_BOX: u16 = 6;
 pub(super) const DURATION_BOX: u16 = 12;
@@ -201,17 +193,6 @@ pub(super) fn is_too_small(columns: u16, rows: u16) -> bool {
     columns < MIN_COLUMNS || rows < MIN_ROWS
 }
 
-/// Whether a terminal of `columns` x `rows` is one the view starts on. The layout is no part of the question: every size from
-/// 40x10 up is laid out by the tree of `scene.rs` as Node lays it out (the list alone, the list beside or over the panel, the list
-/// scrolling, the title and the footer wrapping), and a resize can reach every size, so the start cannot be a reason to hand over
-/// for one of them. What the start does ask is the one thing the layout cannot give: the help popup with a window of at least three
-/// rows (14 rows), because Node shows other lines than the top ones of a popup whose window is two rows or fewer (finding 21) and a
-/// view that starts there would have shown one. A terminal below the minimum fits: the notice does not depend on the run (the caller
-/// then asks the same of a usual size, which the terminal is expected to grow to).
-pub(super) fn fits(columns: u16, rows: u16) -> bool {
-    is_too_small(columns, rows) || rows >= MIN_LIST_ROWS
-}
-
 /// Draws `state` over the whole of `area` (a buffer as large as the terminal). `seconds` is what the quit dialog shows
 /// while it is open.
 pub(super) fn render(state: &State, seconds: Option<u64>, area: Rect, buffer: &mut Buffer) {
@@ -231,9 +212,7 @@ pub(super) fn render(state: &State, seconds: Option<u64>, area: Rect, buffer: &m
         quit_dialog(seconds, columns, rows, buffer);
     }
 
-    if let Some(offset) = state.help {
-        help(offset, columns, rows, buffer);
-    }
+    super::scene::paint_popup(&scene, state, buffer);
 }
 
 /// Writes `text` at a cell; what lies outside the buffer is clipped.
@@ -318,7 +297,7 @@ pub(super) fn paint_footer(state: &State, top: u16, buffer: &mut Buffer) {
 }
 
 /// The dialog's frame: `#1e1e1e` behind everything, and a cyan rounded border.
-fn dialog_frame(buffer: &mut Buffer, left: u16, top: u16, width: u16, height: u16) -> Style {
+pub(super) fn dialog_frame(buffer: &mut Buffer, left: u16, top: u16, width: u16, height: u16) -> Style {
     let background = Color::Rgb(30, 30, 30);
     let base = Style::new().bg(background);
     let border = base.fg(Color::Cyan);
@@ -409,301 +388,105 @@ fn quit_dialog(seconds: u64, columns: u16, rows: u16, buffer: &mut Buffer) {
 
 /// How a piece of the help text looks.
 #[derive(Clone, Copy)]
-enum Look {
-    Plain,
-    /// A key: bold white.
+pub(super) enum Look {
+    /// A key, a heading: bold white.
     Key,
     /// What a key does, and the rule before a heading: dim.
     Label,
-    /// A heading: bold white.
-    Heading,
 }
 
-type Line = Vec<(&'static str, Look)>;
+/// A piece of a line of the help: its text and how it looks.
+pub(super) type Piece = (&'static str, Look);
 
-/// A heading line and the blank one under it.
-fn heading(name: &'static str, note: Option<&'static str>) -> [Line; 2] {
-    let mut line = vec![("\u{2500}\u{2500} ", Look::Label), (name, Look::Heading)];
-
-    if let Some(note) = note {
-        line.push((note, Look::Label));
-    }
-
-    [line, Vec::new()]
+/// A line of the shortcuts.
+pub(super) enum HelpRow {
+    /// Two texts in a row: the first in a box 24 wide, the second after it. Both give way in proportion to their widths when the
+    /// two do not fit, and what is left of the second wraps at spaces.
+    Pair(Vec<Piece>, Vec<Piece>),
+    /// One text, as wide as the section.
+    Single(Vec<Piece>),
 }
 
-/// The width of the first cell of a line of shortcuts, and so where the second starts, when both fit.
-const CELL: usize = 24;
-
-/// A run of spaces as a plain piece.
-fn blank(count: usize) -> (&'static str, Look) {
-    const SPACES: &str = "                                                  ";
-
-    (&SPACES[..count.min(SPACES.len())], Look::Plain)
+/// A section of the help (`vis-task-runner-app.tsx`): the rule, its name and a note after it, then the lines.
+pub(super) struct HelpSection {
+    pub(super) name: &'static str,
+    pub(super) note: Option<&'static str>,
+    pub(super) rows: Vec<HelpRow>,
 }
 
-/// One line of the shortcuts: two (key, label) cells in a row of `width` columns. The first is a box 24 wide and the second
-/// is the text after it; a second that does not fit makes both give way in proportion to their widths (`flexShrink`), and
-/// what is left of the second wraps at spaces, under its own start.
-fn cells(first: &[(&'static str, Look)], second: &[(&'static str, Look)], width: usize) -> Vec<Line> {
-    let first_width: usize = first.iter().map(|(text, _)| text.chars().count()).sum();
-    let mut line: Line = first.to_vec();
+/// The width of the box of the first text of a pair.
+pub(super) const CELL: f32 = 24.0;
 
-    if second.is_empty() {
-        return vec![line];
-    }
-
-    let second_width: usize = second.iter().map(|(text, _)| text.chars().count()).sum();
-    let start = if CELL + second_width > width {
-        let overflow = (CELL + second_width - width) as f64;
-
-        (CELL as f64 - overflow * CELL as f64 / (CELL + second_width) as f64).floor() as usize
-    } else {
-        CELL
-    };
-
-    line.push(blank(start.saturating_sub(first_width)));
-
-    // The second cell by character, wrapped where a word would end past the room it has.
-    let room = width.saturating_sub(start);
-    let characters: Vec<(char, Look)> =
-        second.iter().flat_map(|(text, look)| text.chars().map(move |character| (character, *look))).collect();
-    let mut lines = Vec::new();
-    let mut from = 0;
-
-    while from < characters.len() {
-        let mut end = characters.len().min(from + room);
-
-        if end < characters.len() {
-            // Break after the last space that fits (and keep it on this line); a word longer than the room is cut.
-            if let Some(space) =
-                characters[from..end].iter().rposition(|(character, _)| *character == ' ').filter(|&at| at > 0)
-            {
-                end = from + space + 1;
-            }
-        }
-
-        let mut pieces: Line = if from == 0 { std::mem::take(&mut line) } else { vec![blank(start)] };
-
-        // Runs of one look, as `&'static str` slices of the cells' texts.
-        let mut position = 0;
-
-        for (text, look) in second {
-            let length = text.chars().count();
-            let (low, high) = (from.max(position), end.min(position + length));
-
-            if low < high {
-                let byte =
-                    |offset: usize| text.char_indices().nth(offset - position).map_or(text.len(), |(index, _)| index);
-
-                pieces.push((&text[byte(low)..byte(high)], *look));
-            }
-
-            position += length;
-        }
-
-        lines.push(pieces);
-        from = end;
-    }
-
-    lines
-}
-
-/// The text of the help popup, `vis-task-runner-app.tsx` line by line, for rows of `width` columns (30 lines at the
-/// widths the popup has).
-fn help_lines(width: usize) -> Vec<Line> {
+/// The five boxes the help popup's scroll view is made of.
+pub(super) fn help_model() -> Vec<HelpSection> {
+    use HelpRow::{Pair, Single};
     use Look::{Key, Label};
 
-    let mut lines: Vec<Line> = Vec::new();
+    let section = |name, note, rows| HelpSection { name, note, rows };
 
-    lines.extend(heading("NAVIGATION", None));
-    lines.extend(cells(
-        &[(" \u{2191}/k", Key), (" Move up", Label)],
-        &[(" \u{2193}/j", Key), (" Move down", Label)],
-        width,
-    ));
-    lines.extend(cells(&[(" Tab", Key), (" Switch panel (split)", Label)], &[], width));
-    lines.extend(cells(&[(" Esc", Key), (" Back / close", Label)], &[], width));
-    lines.extend(cells(&[(" Enter", Key), (" Show output / fullscreen", Label)], &[], width));
-    lines.push(Vec::new());
-
-    lines.extend(heading("VIEWS", None));
-    lines.extend(cells(&[(" Enter", Key), (" List \u{2192} Split \u{2192} Fullscreen", Label)], &[], width));
-    lines.extend(cells(&[(" Esc", Key), (" Fullscreen \u{2192} Split \u{2192} List", Label)], &[], width));
-    lines.push(Vec::new());
-
-    lines.extend(heading("ACTIONS", None));
-    lines.extend(cells(
-        &[(" /", Key), (" Filter by text", Label)],
-        &[(" F", Key), (" Filter by status", Label)],
-        width,
-    ));
-    lines.extend(cells(
-        &[(" 1", Key), ("/", Label), ("2", Key), (" Pin to output pane", Label)],
-        &[(" 0", Key), (" Clear pins", Label)],
-        width,
-    ));
-    lines.extend(cells(
-        &[(" r", Key), (" Rerun all (done)", Label)],
-        &[(" R", Key), (" Retry failed task", Label)],
-        width,
-    ));
-    lines.extend(cells(&[(" i", Key), (" Interactive input (running task)", Label)], &[], width));
-    lines.push(Vec::new());
-
-    lines.extend(heading("SCROLLING", Some(" (output panel)")));
-    lines.extend(cells(
-        &[(" \u{2191}/k", Key), (" Scroll up", Label)],
-        &[(" \u{2193}/j", Key), (" Scroll down", Label)],
-        width,
-    ));
-    lines.extend(cells(&[(" ^u", Key), (" Page up", Label)], &[(" ^d", Key), (" Page down", Label)], width));
-    lines.extend(cells(
-        &[(" Home", Key), (" Top", Label)],
-        &[(" End", Key), (" Bottom (resume follow)", Label)],
-        width,
-    ));
-    lines.extend(cells(&[(" f", Key), (" Toggle auto-scroll (tail mode)", Label)], &[], width));
-    lines.push(Vec::new());
-
-    lines.extend(heading("GENERAL", None));
-    lines.extend(cells(&[(" q", Key), (" Quit", Label)], &[(" ?", Key), (" Toggle help", Label)], width));
-
-    lines
+    vec![
+        section(
+            "NAVIGATION",
+            None,
+            vec![
+                Pair(
+                    vec![(" \u{2191}/k", Key), (" Move up", Label)],
+                    vec![(" \u{2193}/j", Key), (" Move down", Label)],
+                ),
+                Single(vec![(" Tab", Key), (" Switch panel (split)", Label)]),
+                Single(vec![(" Esc", Key), (" Back / close", Label)]),
+                Single(vec![(" Enter", Key), (" Show output / fullscreen", Label)]),
+            ],
+        ),
+        section(
+            "VIEWS",
+            None,
+            vec![
+                Single(vec![(" Enter", Key), (" List \u{2192} Split \u{2192} Fullscreen", Label)]),
+                Single(vec![(" Esc", Key), (" Fullscreen \u{2192} Split \u{2192} List", Label)]),
+            ],
+        ),
+        section(
+            "ACTIONS",
+            None,
+            vec![
+                Pair(vec![(" /", Key), (" Filter by text", Label)], vec![(" F", Key), (" Filter by status", Label)]),
+                Pair(
+                    vec![(" 1", Key), ("/", Label), ("2", Key), (" Pin to output pane", Label)],
+                    vec![(" 0", Key), (" Clear pins", Label)],
+                ),
+                Pair(vec![(" r", Key), (" Rerun all (done)", Label)], vec![(" R", Key), (" Retry failed task", Label)]),
+                Single(vec![(" i", Key), (" Interactive input (running task)", Label)]),
+            ],
+        ),
+        section(
+            "SCROLLING",
+            Some(" (output panel)"),
+            vec![
+                Pair(
+                    vec![(" \u{2191}/k", Key), (" Scroll up", Label)],
+                    vec![(" \u{2193}/j", Key), (" Scroll down", Label)],
+                ),
+                Pair(vec![(" ^u", Key), (" Page up", Label)], vec![(" ^d", Key), (" Page down", Label)]),
+                Pair(vec![(" Home", Key), (" Top", Label)], vec![(" End", Key), (" Bottom (resume follow)", Label)]),
+                Single(vec![(" f", Key), (" Toggle auto-scroll (tail mode)", Label)]),
+            ],
+        ),
+        section(
+            "GENERAL",
+            None,
+            vec![Pair(vec![(" q", Key), (" Quit", Label)], vec![(" ?", Key), (" Toggle help", Label)])],
+        ),
+    ]
 }
 
-/// Where the help popup is and how much of its text it shows.
-pub(super) struct HelpBox {
-    pub(super) left: u16,
-    pub(super) top: u16,
-    pub(super) width: u16,
-    pub(super) height: u16,
-    /// Rows of text the popup shows at once.
-    pub(super) viewport: usize,
-    /// Rows of text there are.
-    pub(super) content: usize,
-}
+/// The popup's footer in the pieces it is drawn in. Node measures the two arrows as four columns, so the text is placed as if
+/// it were 23 wide and drawn 21.
+pub(super) fn help_footer(base: Style) -> Vec<(&'static str, Style)> {
+    let key = base.fg(Color::Gray).add_modifier(Modifier::BOLD | Modifier::DIM);
+    let text = base.add_modifier(Modifier::BOLD | Modifier::DIM);
 
-impl HelpBox {
-    /// Whether the text is taller than the window, so there is a scrollbar.
-    fn scrolls(&self) -> bool {
-        self.viewport > 0 && self.content > self.viewport
-    }
-
-    /// How far the text scrolls (`getBottomOffset`).
-    pub(super) fn max_scroll(&self) -> usize {
-        self.content.saturating_sub(self.viewport)
-    }
-}
-
-/// The help popup of a terminal of this size: `min(52, columns - 4)` wide, as tall as its text and the frame make it and no
-/// taller than `floor(rows * 0.8)`, centred with the half rounded up.
-pub(super) fn help_box(columns: u16, rows: u16) -> HelpBox {
-    let content = help_lines(HELP_TEXT_WIDTH).len();
-    let width = HELP_WIDTH.min(columns.saturating_sub(4));
-    let natural = content as u16 + HELP_FRAME;
-    let height = natural.min((u32::from(rows) * 4 / 5) as u16);
-
-    HelpBox {
-        left: (columns - width).div_ceil(2),
-        top: (rows - height.min(rows)).div_ceil(2),
-        width,
-        height,
-        viewport: usize::from(height.saturating_sub(HELP_FRAME)),
-        content,
-    }
-}
-
-/// The scrollbar of a `ScrollView` of `viewport` rows over `content` rows, at `offset`: one cell per row, `█` for the
-/// thumb and `░` for the track. The thumb is measured in half rows (`ScrollBar` of the component library).
-fn scrollbar(viewport: usize, content: usize, offset: usize) -> Vec<&'static str> {
-    let content = content.max(viewport);
-    let halves = viewport * 2;
-    let size = (((halves as f64) * (viewport as f64 / content as f64).min(1.0)).round() as usize).max(2);
-    let range = content - viewport;
-    let ratio = if range > 0 { (offset as f64 / range as f64).clamp(0.0, 1.0) } else { 0.0 };
-    let start = (ratio * (halves.saturating_sub(size)) as f64).round() as usize;
-    let end = start + size;
-
-    (0..viewport)
-        .map(|row| {
-            let (top, bottom) = (row * 2, row * 2 + 1);
-            let covered = (top >= start && top < end) || (bottom >= start && bottom < end);
-
-            if covered {
-                "\u{2588}"
-            } else {
-                "\u{2591}"
-            }
-        })
-        .collect()
-}
-
-/// The help popup: `KEYBOARD SHORTCUTS`, the shortcuts (scrolled by `offset`) and how to scroll and close.
-fn help(offset: usize, columns: u16, rows: u16, buffer: &mut Buffer) {
-    let popup = help_box(columns, rows);
-    let base = dialog_frame(buffer, popup.left, popup.top, popup.width, popup.height);
-    let limit = popup.left + popup.width.saturating_sub(1);
-    let text_x = popup.left + 3;
-
-    put_until(
-        buffer,
-        text_x,
-        popup.top + 2,
-        "KEYBOARD SHORTCUTS",
-        base.fg(Color::Cyan).add_modifier(Modifier::BOLD),
-        limit,
-    );
-
-    let scrolls = popup.scrolls();
-    let text_limit = if scrolls { popup.left + popup.width - 2 } else { limit };
-    let offset = offset.min(popup.max_scroll());
-    let lines = help_lines(usize::from(popup.width) - if scrolls { 7 } else { 6 });
-
-    for row in 0..popup.viewport {
-        let Some(line) = lines.get(offset + row) else { break };
-        let y = popup.top + 4 + row as u16;
-        let mut x = text_x;
-
-        for (text, look) in line {
-            let style = match look {
-                Look::Plain => base,
-                Look::Key | Look::Heading => base.fg(Color::Gray).add_modifier(Modifier::BOLD),
-                Look::Label => base.add_modifier(Modifier::DIM),
-            };
-
-            put_until(buffer, x, y, text, style, text_limit);
-            x += text.chars().count() as u16;
-        }
-    }
-
-    if scrolls {
-        let style = base.fg(Color::Cyan);
-
-        for (row, glyph) in scrollbar(popup.viewport, popup.content, offset).into_iter().enumerate() {
-            put(buffer, popup.left + popup.width - 2, popup.top + 4 + row as u16, glyph, style);
-        }
-    }
-
-    // The footer, centred in the inner width less the padding. Node measures the two arrows as four columns, so the text
-    // is placed as if it were 23 wide and drawn 21.
-    let footer: [(&str, Style); 6] = [
-        ("\u{2191}\u{2193}", base.fg(Color::Gray).add_modifier(Modifier::BOLD | Modifier::DIM)),
-        (" scroll ", base.add_modifier(Modifier::BOLD | Modifier::DIM)),
-        ("?", base.fg(Color::Gray).add_modifier(Modifier::BOLD | Modifier::DIM)),
-        ("/", base.add_modifier(Modifier::BOLD | Modifier::DIM)),
-        ("Esc", base.fg(Color::Gray).add_modifier(Modifier::BOLD | Modifier::DIM)),
-        (" close", base.add_modifier(Modifier::BOLD | Modifier::DIM)),
-    ];
-    let measured = 23;
-    let content_width = usize::from(popup.width).saturating_sub(6);
-    let mut x = popup.left + 3 + (content_width.saturating_sub(measured) / 2) as u16;
-    let y = popup.top + popup.height.saturating_sub(3);
-
-    for (text, style) in footer {
-        put_until(buffer, x, y, text, style, limit);
-        x += text.chars().count() as u16;
-    }
+    vec![("\u{2191}\u{2193}", key), (" scroll ", text), ("?", key), ("/", text), ("Esc", key), (" close", text)]
 }
 
 /// The notice's lines: the text word wrapped at the width of the terminal, the space after a word staying with it (so a
@@ -1004,30 +787,52 @@ mod tests {
         assert_eq!(buffer[(79 - 8, 23)].fg, Color::Yellow);
     }
 
+    /// The frame as the panes settle it, with the popup open and scrolled to `offset` (clamped as the scroll view does).
+    fn help_frame(columns: u16, rows: u16, scroll: Option<super::super::state::Scroll>) -> Buffer {
+        let mut model = state("217 ms");
+
+        model.help = Some(Pane::default());
+        super::super::scene::settle(&mut model, columns, rows);
+
+        if let Some(scroll) = scroll {
+            model.scroll_help(scroll);
+            super::super::scene::settle(&mut model, columns, rows);
+        }
+
+        draw(&model, None, columns, rows)
+    }
+
     #[test]
     fn the_help_popup_is_the_height_of_its_text_or_four_fifths_of_the_screen() {
-        let tall = help_box(120, 60);
+        // 30 lines and the frame of 8 fit 60 rows: no scrollbar, and the popup is 38 tall, centred.
+        let tall = help_frame(120, 60, None);
 
-        assert_eq!((tall.height, tall.viewport, tall.max_scroll()), (38, 30, 0), "it fits: no scrollbar");
+        assert_eq!(tall[(34, 11)].symbol(), "\u{256d}", "the top of a popup 38 tall and 52 wide");
+        assert_eq!(tall[(34 + 51, 11 + 37)].symbol(), "\u{256f}");
+        assert!(
+            (11 + 4..11 + 34).all(|y| !["\u{2588}", "\u{2591}"].contains(&tall[(34 + 50, y)].symbol())),
+            "no scrollbar"
+        );
 
-        let popup = help_box(80, 24);
+        // At 80x24 it is four fifths of the height, and its window 11 rows.
+        let popup = help_frame(80, 24, None);
 
-        assert_eq!((popup.left, popup.top, popup.width, popup.height), (14, 3, 52, 19));
-        assert_eq!((popup.viewport, popup.max_scroll()), (11, 19));
-        assert_eq!(help_box(120, 40).viewport, 24);
-        assert_eq!(help_box(81, 25).left, 15, "the half rounds up");
+        assert_eq!((popup[(14, 3)].symbol(), popup[(65, 21)].symbol()), ("\u{256d}", "\u{256f}"));
+        assert_eq!(popup[(64, 7)].symbol(), "\u{2588}");
+        assert_eq!(help_frame(120, 40, None)[(64 + 20, 5 + 4)].symbol(), "\u{2588}", "a window of 24 rows");
+        assert_eq!(help_frame(81, 25, None)[(15, 3)].symbol(), "\u{256d}", "the half rounds up");
     }
 
     #[test]
     fn the_scrollbar_thumb_is_measured_in_half_rows() {
         // 11 rows over 30: a thumb of round(22 * 11/30) = 8 halves (four rows) at the top, and at the bottom.
-        let top = scrollbar(11, 30, 0);
+        let top = crate::run::live::outpanel::bar(11, 30, 0);
 
         assert_eq!(top.iter().filter(|glyph| **glyph == "\u{2588}").count(), 4);
         assert_eq!(top[0], "\u{2588}");
         assert_eq!(top[10], "\u{2591}");
 
-        let bottom = scrollbar(11, 30, 19);
+        let bottom = crate::run::live::outpanel::bar(11, 30, 19);
 
         assert_eq!(bottom[0], "\u{2591}");
         assert_eq!(bottom[10], "\u{2588}");
@@ -1035,11 +840,7 @@ mod tests {
 
     #[test]
     fn the_help_popup_shows_the_shortcuts_the_scrollbar_and_the_footer() {
-        let mut model = state("217 ms");
-
-        model.help = Some(0);
-
-        let buffer = draw(&model, None, 80, 24);
+        let buffer = help_frame(80, 24, None);
 
         assert_eq!(cells_of(&buffer, 5, 14, 66), format!("\u{2502}  KEYBOARD SHORTCUTS{}\u{2502}", " ".repeat(30)));
         assert_eq!(cells_of(&buffer, 3, 14, 66), format!("\u{256d}{}\u{256e}", "\u{2500}".repeat(50)));
@@ -1050,9 +851,7 @@ mod tests {
         assert!(row_text(&buffer, 19).contains("\u{2191}\u{2193} scroll ?/Esc close"));
         assert_eq!(cells_of(&buffer, 19, 28, 49), "\u{2191}\u{2193} scroll ?/Esc close");
 
-        model.help = Some(19);
-
-        let buffer = draw(&model, None, 80, 24);
+        let buffer = help_frame(80, 24, Some(super::super::state::Scroll::Bottom));
 
         assert!(row_text(&buffer, 17).contains("? Toggle help"), "{}", row_text(&buffer, 17));
         assert_eq!(buffer[(64, 7)].symbol(), "\u{2591}");
@@ -1060,21 +859,11 @@ mod tests {
     }
 
     #[test]
-    fn the_view_starts_on_every_size_but_one_whose_help_popup_has_no_room_for_its_top_lines() {
-        let at = |columns: u16, rows: u16| fits(columns, rows);
-
-        // The title, the footer and the rows are laid out whatever the size: only the height of the popup decides.
-        assert!(at(80, 14) && at(60, 20) && at(40, 14) && at(200, 60));
-        assert!(!at(80, 13) && !at(120, 10));
-        // Below the minimum Node shows a notice that does not depend on the run.
-        assert!(at(39, 24) && at(80, 9) && at(1, 1));
-    }
-
-    #[test]
     fn with_the_popup_and_the_quit_dialog_both_open_the_popup_is_on_top() {
         let mut model = state("217 ms");
 
-        model.help = Some(0);
+        model.help = Some(Pane::default());
+        super::super::scene::settle(&mut model, 80, 24);
 
         let buffer = draw(&model, Some(3), 80, 24);
 
@@ -1119,11 +908,11 @@ mod tests {
         // The caller declines such sizes before the view starts; a resize can still reach them.
         for (columns, rows) in [(40, 10), (41, 12), (45, 13), (200, 11), (40, 50), (100, 10), (10, 3), (1, 1), (0, 0)] {
             for (help, quit, filter) in
-                [(None, None, false), (Some(3), None, true), (None, Some(2), false), (Some(0), Some(1), true)]
+                [(false, None, false), (true, None, true), (false, Some(2), false), (true, Some(1), true)]
             {
                 let mut model = state("217 ms");
 
-                model.help = help;
+                model.help = help.then(Pane::default);
                 model.filter_active = filter;
                 model.filter_text = "a long text for the bar ".repeat(8);
 
@@ -1134,6 +923,7 @@ mod tests {
 
     // ------------------------------------------------------------------------------------------- tasks that run
 
+    use super::super::pane::Pane;
     use super::super::state::{Row, Settings};
 
     const SLOTS: Settings = Settings { slots: 3, auto_exit_seconds: 0 };
@@ -1332,12 +1122,6 @@ mod tests {
             "{}",
             rows[23]
         );
-    }
-
-    #[test]
-    fn a_run_starts_on_every_size_with_room_for_the_popup() {
-        assert!(fits(80, 24) && fits(60, 20) && fits(80, 14) && fits(30, 8));
-        assert!(!fits(80, 13), "the help popup would show other lines than its top ones");
     }
 
     #[test]

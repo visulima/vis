@@ -1550,8 +1550,9 @@ write(
 )
 
 
-# Slice 10, rows 5 and 7: resizes into short terminals with the help popup open, and a popup scrolled to its end and then enlarged. Node's
-# captures are RECORDS of differences that are not removed: the native popup does not replay them (see "Slice 10" in the design doc).
+# Slice 10, rows 5 and 7: resizes into short terminals with the help popup open, and a popup scrolled to its end and then enlarged
+# (the popup is a scroll view in the layout tree, as in Node), and views that start in a terminal so short that the popup's window is
+# two rows or fewer.
 write(
     "help-short-cached",
     "The help popup open while the terminal is resized to 13 rows and fewer (its window is two rows or fewer there: which lines it shows) and back.",
@@ -1596,6 +1597,45 @@ write(
         *QUIT,
     ],
     sizes=["120x40", "100x30"],
+    **CACHED,
+)
+
+write(
+    "help-short-start-cached",
+    "A view that starts in a terminal of 13, 12 and 10 rows and opens the help popup there: its window of two rows, one and none, scrolled and closed.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "help", "send": "?", "wait": "KEYBOARD SHORTCUTS"},
+        {"name": "down", "send": "jjj", "sleep": 0.3},
+        {"name": "end", "send": "<End>", "sleep": 0.3},
+        {"name": "up", "send": "k", "sleep": 0.3},
+        {"name": "home", "send": "<Home>", "sleep": 0.3},
+        {"name": "enlarge", "resize": "80x24", "sleep": 0.4},
+        {"name": "close", "send": "?", "wait_not": "KEYBOARD SHORTCUTS"},
+        *QUIT,
+    ],
+    sizes=["80x13", "80x12", "80x10", "100x13"],
+    **CACHED,
+)
+
+write(
+    "help-narrow-cached",
+    "The help popup open while the terminal is resized to widths below its own (56 columns and below): its two-column rows wrap as they do at the widths it has, and the popup shrinks with the terminal.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "help", "send": "?", "wait": "KEYBOARD SHORTCUTS"},
+        {"name": "cols-56", "resize": "56x30", "sleep": 0.4},
+        {"name": "cols-50", "resize": "50x30", "sleep": 0.4},
+        {"name": "cols-46", "resize": "46x30", "sleep": 0.4},
+        {"name": "end-46", "send": "<End>", "sleep": 0.3},
+        {"name": "cols-42", "resize": "42x24", "sleep": 0.4},
+        {"name": "home-42", "send": "<Home>", "sleep": 0.3},
+        {"name": "cols-40", "resize": "40x16", "sleep": 0.4},
+        {"name": "cols-100", "resize": "100x30", "sleep": 0.4},
+        {"name": "close", "send": "?", "wait_not": "KEYBOARD SHORTCUTS"},
+        *QUIT,
+    ],
+    sizes=["80x30", "120x40"],
     **CACHED,
 )
 

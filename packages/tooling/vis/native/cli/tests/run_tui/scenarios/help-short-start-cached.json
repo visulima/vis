@@ -1,0 +1,122 @@
+{
+    "name": "help-short-start-cached",
+    "description": "A view that starts in a terminal of 13, 12 and 10 rows and opens the help popup there: its window of two rows, one and none, scrolled and closed.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "80x13",
+        "80x12",
+        "80x10",
+        "100x13"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "help",
+            "send": "?",
+            "wait": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "down",
+            "send": "jjj",
+            "sleep": 0.3
+        },
+        {
+            "name": "end",
+            "send": "<End>",
+            "sleep": 0.3
+        },
+        {
+            "name": "up",
+            "send": "k",
+            "sleep": 0.3
+        },
+        {
+            "name": "home",
+            "send": "<Home>",
+            "sleep": 0.3
+        },
+        {
+            "name": "enlarge",
+            "resize": "80x24",
+            "sleep": 0.4
+        },
+        {
+            "name": "close",
+            "send": "?",
+            "wait_not": "KEYBOARD SHORTCUTS"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

@@ -223,8 +223,8 @@ pub(super) struct State {
     /// The text filter bar is open.
     pub(super) filter_active: bool,
     pub(super) filter_text: String,
-    /// The help popup is open, scrolled by this many lines.
-    pub(super) help: Option<usize>,
+    /// The help popup is open: its scroll view, which keeps the window it measured (`Pane`) as the kit's does.
+    pub(super) help: Option<Pane>,
     /// The quit dialog is open, since this moment (the moment it was mounted: see [`State::set_small`]).
     pub(super) quit: Option<Instant>,
     /// The terminal is below the minimum size: the notice is all there is, and the dialogs are not mounted.
@@ -471,22 +471,23 @@ impl State {
 
         if small {
             if self.help.is_some() {
-                self.help = Some(0);
+                self.help = Some(Pane::default());
             }
         } else if self.quit.is_some() {
             self.quit = Some(now);
         }
     }
 
-    /// The help popup moves, by the lines a key asks for, inside `0..=max` (a popup that is not mounted does not).
-    pub(super) fn scroll_help(&mut self, scroll: Scroll, max: usize) {
-        let Some(offset) = self.help.filter(|_| !self.small) else { return };
+    /// The help popup moves, by the lines a key asks for (a popup that is not mounted does not). The scroll view clamps to what it
+    /// measured, which a resize can leave behind.
+    pub(super) fn scroll_help(&mut self, scroll: Scroll) {
+        let Some(pane) = self.help.as_mut().filter(|_| !self.small) else { return };
 
-        self.help = Some(match scroll {
-            Scroll::By(lines) => (offset as i64 + lines).clamp(0, max as i64) as usize,
-            Scroll::Top => 0,
-            Scroll::Bottom => max,
-        });
+        match scroll {
+            Scroll::By(lines) => pane.scroll_by(lines),
+            Scroll::Top => pane.scroll_to_top(),
+            Scroll::Bottom => pane.scroll_to_bottom(),
+        }
     }
 
     /// The row whose output the panel shows: the task pinned to the first slot, else the selected one (`outputTaskId`).
@@ -591,7 +592,7 @@ impl State {
             pane.scroll_to(offset);
         }
 
-        for pane in [self.pane.as_mut(), self.list.as_mut()].into_iter().flatten() {
+        for pane in [self.pane.as_mut(), self.list.as_mut(), self.help.as_mut()].into_iter().flatten() {
             applied |= pane.flush();
         }
 
@@ -805,15 +806,28 @@ impl State {
         }
     }
 
-    /// The key presses of one read, one after the other, each against the state the read started from. `help_max` is
-    /// how far the help popup can scroll at the size of the terminal now.
-    pub(super) fn press_all(&mut self, keys: &[Key], now: Instant, help_max: usize) -> Flow {
+    /// The key presses of one read, one after the other, each against the state the read started from.
+    pub(super) fn press_all(&mut self, keys: &[Key], now: Instant) -> Flow {
         let seen = self.seen();
 
-        self.app_render = true;
+        // The app renders when a key changes its state. The help popup's scroll keys (and the keys it swallows) move the scroll view
+        // through its ref and change nothing of the app's own, so the popup's items are not measured again by them.
+        let quiet = |key: &Key| {
+            seen.help
+                && seen.interactive.is_none()
+                && seen.quit.is_none()
+                && !key.is_ctrl_c()
+                && key.name != Name::Escape
+                && key.input != "?"
+                && key.input != "q"
+        };
+
+        if !keys.iter().all(quiet) {
+            self.app_render = true;
+        }
 
         for key in keys {
-            if self.press(&seen, key, now, help_max) == Flow::Leave {
+            if self.press(&seen, key, now) == Flow::Leave {
                 return Flow::Leave;
             }
         }
@@ -822,7 +836,7 @@ impl State {
     }
 
     /// One key press.
-    fn press(&mut self, seen: &Seen, key: &Key, now: Instant, help_max: usize) -> Flow {
+    fn press(&mut self, seen: &Seen, key: &Key, now: Instant) -> Flow {
         // While the input mode is on the app's own handler is switched off and the one that forwards keys is the only one: even
         // `Ctrl-C` is the task's then (a byte for its terminal), and it works below the minimum size too.
         if let Some(row) = seen.interactive {
@@ -869,24 +883,24 @@ impl State {
                 self.help = None;
                 self.quit = Some(now);
             } else if name == Name::Down || input == "j" {
-                self.scroll_help(Scroll::By(1), help_max);
+                self.scroll_help(Scroll::By(1));
             } else if name == Name::Up || input == "k" {
-                self.scroll_help(Scroll::By(-1), help_max);
+                self.scroll_help(Scroll::By(-1));
             } else if name == Name::PageDown {
-                self.scroll_help(Scroll::By(5), help_max);
+                self.scroll_help(Scroll::By(5));
             } else if name == Name::PageUp {
-                self.scroll_help(Scroll::By(-5), help_max);
+                self.scroll_help(Scroll::By(-5));
             } else if name == Name::Home {
-                self.scroll_help(Scroll::Top, help_max);
+                self.scroll_help(Scroll::Top);
             } else if name == Name::End {
-                self.scroll_help(Scroll::Bottom, help_max);
+                self.scroll_help(Scroll::Bottom);
             }
 
             return Flow::Stay;
         }
 
         if input == "?" {
-            self.help = Some(0);
+            self.help = Some(Pane::default());
 
             return Flow::Stay;
         }
@@ -1119,7 +1133,20 @@ mod tests {
 
     /// One key in a read of its own.
     fn press(state: &mut State, key: &Key) -> Flow {
-        state.press_all(std::slice::from_ref(key), Instant::now(), 5)
+        state.press_all(std::slice::from_ref(key), Instant::now())
+    }
+
+    /// How far the help popup is scrolled (`None` when it is closed).
+    fn help_offset(state: &State) -> Option<usize> {
+        state.help.as_ref().map(|pane| pane.offset)
+    }
+
+    /// The popup as the scroll view has measured it: a window of six rows over eleven, which scrolls five.
+    fn measure_help(state: &mut State) {
+        let pane = state.help.as_mut().expect("the help is open");
+
+        pane.content = 11;
+        pane.viewport = 6;
     }
 
     fn type_text(state: &mut State, text: &str) {
@@ -1254,7 +1281,7 @@ mod tests {
         assert_eq!(state.filter_text, "jk12F0 rR", "while the run goes the bar takes them");
         assert_eq!(state.take_effects(), Vec::new());
         press(&mut state, &text("?"));
-        assert_eq!(state.help, Some(0), "? opens the help from the bar");
+        assert_eq!(help_offset(&state), Some(0), "? opens the help from the bar");
         press(&mut state, &Key::named(Name::Escape));
         assert!(state.filter_active, "the bar stays while the help closes");
         press(&mut state, &text("q"));
@@ -1295,21 +1322,22 @@ mod tests {
         let mut state = fresh();
 
         press(&mut state, &text("?"));
-        assert_eq!(state.help, Some(0));
+        measure_help(&mut state);
+        assert_eq!(help_offset(&state), Some(0));
 
         press(&mut state, &text("j"));
         press(&mut state, &Key::named(Name::Down));
-        assert_eq!(state.help, Some(2));
+        assert_eq!(help_offset(&state), Some(2));
         press(&mut state, &Key::named(Name::PageDown));
-        assert_eq!(state.help, Some(5), "the popup stops at its end (5 here)");
+        assert_eq!(help_offset(&state), Some(5), "the popup stops at its end (5 here)");
         press(&mut state, &Key::named(Name::PageUp));
-        assert_eq!(state.help, Some(0));
+        assert_eq!(help_offset(&state), Some(0));
         press(&mut state, &Key::named(Name::End));
-        assert_eq!(state.help, Some(5));
+        assert_eq!(help_offset(&state), Some(5));
         press(&mut state, &text("k"));
-        assert_eq!(state.help, Some(4));
+        assert_eq!(help_offset(&state), Some(4));
         press(&mut state, &Key::named(Name::Home));
-        assert_eq!(state.help, Some(0));
+        assert_eq!(help_offset(&state), Some(0));
 
         // What the popup swallows does not reach the list.
         for key in ["F", "/", "1", "x", "r"] {
@@ -1324,18 +1352,41 @@ mod tests {
         );
 
         press(&mut state, &text("?"));
-        assert_eq!(state.help, None);
+        assert_eq!(help_offset(&state), None);
         press(&mut state, &text("?"));
         press(&mut state, &Key::named(Name::Escape));
-        assert_eq!(state.help, None);
+        assert_eq!(help_offset(&state), None);
         press(&mut state, &text("?"));
         press(&mut state, &Key::named(Name::Down));
         press(&mut state, &text("?"));
         press(&mut state, &text("?"));
-        assert_eq!(state.help, Some(0), "it opens at the top again");
+        assert_eq!(help_offset(&state), Some(0), "it opens at the top again");
 
         press(&mut state, &text("q"));
-        assert_eq!((state.help, state.quit.is_some()), (None, true));
+        assert_eq!((state.help.is_some(), state.quit.is_some()), (false, true));
+    }
+
+    #[test]
+    fn the_help_popups_scroll_keys_do_not_render_the_app_but_the_keys_that_close_it_do() {
+        let mut state = fresh();
+
+        press(&mut state, &text("?"));
+        state.app_render = false;
+
+        for key in [text("j"), Key::named(Name::End), Key::named(Name::Home), text("x"), Key::named(Name::PageDown)] {
+            press(&mut state, &key);
+            assert!(
+                !state.app_render,
+                "{key:?} moves the scroll view through its ref and changes nothing of the app's"
+            );
+        }
+
+        for key in [Key::named(Name::Escape), text("?"), text("q")] {
+            state.help = Some(Pane::default());
+            state.app_render = false;
+            press(&mut state, &key);
+            assert!(state.app_render, "{key:?} changes the app's state");
+        }
     }
 
     #[test]
@@ -1343,27 +1394,23 @@ mod tests {
         let mut state = fresh();
         let opened = Instant::now();
 
-        assert_eq!(state.press_all(&[text("q")], opened, 5), Flow::Stay);
+        assert_eq!(state.press_all(&[text("q")], opened), Flow::Stay);
         assert_eq!(state.seconds_left(opened), Some(3));
         assert_eq!(
-            state.press_all(&[text("q")], opened + Duration::from_millis(199), 5),
+            state.press_all(&[text("q")], opened + Duration::from_millis(199)),
             Flow::Stay,
             "inside the debounce"
         );
         assert!(state.quit.is_some());
-        assert_eq!(state.press_all(&[text("x")], opened + Duration::from_millis(199), 5), Flow::Stay);
+        assert_eq!(state.press_all(&[text("x")], opened + Duration::from_millis(199)), Flow::Stay);
         assert!(state.quit.is_some(), "a key inside the debounce does not close the dialog either");
-        assert_eq!(state.press_all(&[Key::named(Name::Left)], opened + Duration::from_millis(201), 5), Flow::Stay);
+        assert_eq!(state.press_all(&[Key::named(Name::Left)], opened + Duration::from_millis(201)), Flow::Stay);
         assert!(state.quit.is_none(), "any key, named or not, cancels");
 
-        state.press_all(&[text("q")], opened, 5);
-        assert_eq!(
-            state.press_all(&[Key::ctrl('q')], opened + Duration::from_millis(250), 5),
-            Flow::Leave,
-            "Ctrl-Q is q"
-        );
+        state.press_all(&[text("q")], opened);
+        assert_eq!(state.press_all(&[Key::ctrl('q')], opened + Duration::from_millis(250)), Flow::Leave, "Ctrl-Q is q");
         state.quit = Some(opened);
-        assert_eq!(state.press_all(&[text("q")], opened + Duration::from_millis(250), 5), Flow::Leave);
+        assert_eq!(state.press_all(&[text("q")], opened + Duration::from_millis(250)), Flow::Leave);
         assert_eq!(state.seconds_left(opened + Duration::from_millis(2999)), Some(1));
         assert_eq!(state.seconds_left(opened + Duration::from_secs(3)), Some(0));
     }
@@ -1373,28 +1420,28 @@ mod tests {
         // `j` then Down in one write: both are "the row after the first".
         let mut state = fresh();
 
-        state.press_all(&[text("j"), Key::named(Name::Down)], Instant::now(), 5);
+        state.press_all(&[text("j"), Key::named(Name::Down)], Instant::now());
         assert_eq!(state.selected, 1);
 
         // Text typed into the bar before an arrow and after it: the last write wins and starts from the first text.
         press(&mut state, &text("/"));
         type_text(&mut state, "ab");
-        state.press_all(&[text("c"), Key::named(Name::Left), text("d")], Instant::now(), 5);
+        state.press_all(&[text("c"), Key::named(Name::Left), text("d")], Instant::now());
         assert_eq!(state.filter_text, "abd");
 
         // A `/` seen with the bar closed still finds it open, and does not reset what the first one did.
         let mut state = fresh();
 
-        state.press_all(&[text("/"), Key::named(Name::Down), text("/")], Instant::now(), 5);
+        state.press_all(&[text("/"), Key::named(Name::Down), text("/")], Instant::now());
         assert!(state.filter_active);
 
         // The popup was closed when the read began: `?` opens it and `q`, which still sees no popup, opens the dialog as well.
         let mut state = fresh();
 
-        state.press_all(&[text("?"), Key::named(Name::Left), text("q")], Instant::now(), 5);
+        state.press_all(&[text("?"), Key::named(Name::Left), text("q")], Instant::now());
         assert_eq!(
-            (state.help, state.quit.is_some()),
-            (Some(0), true),
+            (state.help.is_some(), state.quit.is_some()),
+            (true, true),
             "both are open (the popup is painted over the dialog)"
         );
 
@@ -1404,7 +1451,7 @@ mod tests {
 
         state.quit = Some(opened);
         assert_eq!(
-            state.press_all(&[Key::named(Name::Left), text("q")], opened + Duration::from_millis(300), 5),
+            state.press_all(&[Key::named(Name::Left), text("q")], opened + Duration::from_millis(300)),
             Flow::Leave
         );
     }
@@ -1416,41 +1463,43 @@ mod tests {
 
         // An open popup, scrolled, goes when the notice comes and returns at the top.
         press(&mut state, &text("?"));
+        measure_help(&mut state);
         press(&mut state, &text("j"));
-        assert_eq!(state.help, Some(1));
+        assert_eq!(help_offset(&state), Some(1));
         state.set_small(true, start);
-        assert_eq!(state.help, Some(0));
+        assert_eq!(help_offset(&state), Some(0));
         press(&mut state, &text("j"));
-        assert_eq!(state.help, Some(0), "there is no scroll view to move");
+        assert_eq!(help_offset(&state), Some(0), "there is no scroll view to move");
         press(&mut state, &Key::named(Name::Escape));
-        assert_eq!(state.help, None, "the app's own handler still closes it");
+        assert_eq!(help_offset(&state), None, "the app's own handler still closes it");
         press(&mut state, &text("?"));
         state.set_small(false, start);
+        measure_help(&mut state);
         press(&mut state, &text("j"));
-        assert_eq!(state.help, Some(1));
+        assert_eq!(help_offset(&state), Some(1));
         press(&mut state, &text("?"));
 
         // A dialog opened by `q` below the minimum has no countdown and no handler, and ignores every key but Ctrl-C.
         state.set_small(true, start);
-        state.press_all(&[text("q")], start, 5);
+        state.press_all(&[text("q")], start);
         assert!(state.quit.is_some());
         assert_eq!(state.seconds_left(start + Duration::from_secs(10)), None, "not counting");
         assert_eq!(
-            state.press_all(&[text("q")], start + Duration::from_secs(10), 5),
+            state.press_all(&[text("q")], start + Duration::from_secs(10)),
             Flow::Stay,
             "the app's handler returns for it"
         );
-        assert_eq!(state.press_all(&[text("x")], start + Duration::from_secs(10), 5), Flow::Stay);
+        assert_eq!(state.press_all(&[text("x")], start + Duration::from_secs(10)), Flow::Stay);
         assert!(state.quit.is_some(), "no key cancels it");
-        assert_eq!(state.press_all(&[Key::ctrl('c')], start, 5), Flow::Leave);
+        assert_eq!(state.press_all(&[Key::ctrl('c')], start), Flow::Leave);
 
         // Grown again, it is mounted at that moment: three seconds from then, and keys inside 200 ms ignored.
         let grown = start + Duration::from_secs(12);
 
         state.set_small(false, grown);
         assert_eq!(state.seconds_left(grown), Some(3));
-        assert_eq!(state.press_all(&[text("q")], grown + Duration::from_millis(100), 5), Flow::Stay);
-        assert_eq!(state.press_all(&[text("q")], grown + Duration::from_millis(300), 5), Flow::Leave);
+        assert_eq!(state.press_all(&[text("q")], grown + Duration::from_millis(100)), Flow::Stay);
+        assert_eq!(state.press_all(&[text("q")], grown + Duration::from_millis(300)), Flow::Leave);
     }
 
     #[test]
@@ -1459,13 +1508,13 @@ mod tests {
             let mut state = fresh();
 
             match setup {
-                1 => state.help = Some(0),
+                1 => state.help = Some(Pane::default()),
                 2 => state.quit = Some(Instant::now()),
                 3 => state.filter_active = true,
                 _ => {}
             }
 
-            assert_eq!(state.press_all(&[Key::ctrl('c')], Instant::now(), 5), Flow::Leave, "{setup}");
+            assert_eq!(state.press_all(&[Key::ctrl('c')], Instant::now()), Flow::Leave, "{setup}");
         }
 
         let mut state = fresh();
@@ -1475,7 +1524,7 @@ mod tests {
             assert_eq!(press(&mut state, &key), Flow::Stay);
         }
 
-        assert_eq!((state.selected, state.status, state.help, state.quit), (0, Status::All, None, None));
+        assert_eq!((state.selected, state.status, state.help.is_some(), state.quit), (0, Status::All, false, None));
         assert_eq!((state.take_effects(), state.interactive), (Vec::new(), None));
     }
 
@@ -1494,7 +1543,7 @@ mod tests {
         state.mark_done(begun);
         state.selected = 1;
 
-        assert_eq!(state.press_all(&[Key::text("R")], begun, 5), Flow::Stay);
+        assert_eq!(state.press_all(&[Key::text("R")], begun), Flow::Stay);
 
         // Node's retry finds the task in neither list it looks in: no effect for the scheduler, the row says running, and the run is
         // done again at once, with nothing counted as running or failed.
@@ -1504,7 +1553,7 @@ mod tests {
         assert_eq!(state.exit_code(), 0);
 
         // `r` starts everything again, ghost included; a regular task's retry is untouched.
-        assert_eq!(state.press_all(&[Key::text("r")], begun, 5), Flow::Stay);
+        assert_eq!(state.press_all(&[Key::text("r")], begun), Flow::Stay);
         assert_eq!(state.take_effects(), [Effect::Rerun]);
         assert!(state.rows.iter().all(|row| row.persistent && !row.ghost && row.phase == Phase::Pending));
     }
@@ -1532,7 +1581,7 @@ mod tests {
 
         // Ctrl-C typed as a key keeps the status of an interrupt, even from the quit dialog.
         state.quit = Some(Instant::now());
-        assert_eq!(state.press_all(&[Key::ctrl('c')], Instant::now(), 5), Flow::Leave);
+        assert_eq!(state.press_all(&[Key::ctrl('c')], Instant::now()), Flow::Leave);
         assert_eq!(state.exit_code(), 0);
     }
 
@@ -1636,7 +1685,7 @@ mod tests {
         failed.end_task(0, Phase::Failure, 1);
         failed.mark_done(begun);
         assert_eq!(failed.quit, None);
-        failed.press_all(&[Key::text("q")], begun, 5);
+        failed.press_all(&[Key::text("q")], begun);
         assert_eq!(failed.seconds_left(begun), Some(5));
 
         // No setting: nothing opens by itself, and the countdown is three seconds.
@@ -1646,7 +1695,7 @@ mod tests {
         plain.end_task(0, Phase::Success, 1);
         plain.mark_done(begun);
         assert_eq!(plain.quit, None);
-        plain.press_all(&[Key::text("q")], begun, 5);
+        plain.press_all(&[Key::text("q")], begun);
         assert_eq!(plain.seconds_left(begun), Some(3));
     }
 
@@ -1808,7 +1857,7 @@ mod tests {
         assert_eq!(offset(&state), Some(2));
         press(&mut state, &text("jj"));
         assert_eq!(offset(&state), Some(2), "`jj` in one read is one input");
-        state.press_all(&[text("j"), Key::named(Name::Down)], Instant::now(), 5);
+        state.press_all(&[text("j"), Key::named(Name::Down)], Instant::now());
         assert_eq!(offset(&state), Some(4), "a window moves live: both keys of the read scroll");
     }
 
@@ -1989,7 +2038,7 @@ mod tests {
 
         let mut state = running_in_the_panel();
 
-        state.help = Some(0);
+        state.help = Some(Pane::default());
         press(&mut state, &text("i"));
         assert_eq!(state.interactive, None);
     }
@@ -2021,8 +2070,15 @@ mod tests {
             [&b"q"[..], b"?", b"r", b"j", b"F", b"/", b"\t", b"\r", &[3], &[4]].map(<[u8]>::to_vec),
         );
         assert_eq!(
-            (state.view, state.help, state.quit.is_some(), state.filter_active, state.selected, state.interactive),
-            (View::Split, None, false, false, 1, Some(1)),
+            (
+                state.view,
+                state.help.is_some(),
+                state.quit.is_some(),
+                state.filter_active,
+                state.selected,
+                state.interactive
+            ),
+            (View::Split, false, false, false, 1, Some(1)),
             "the view is as it was"
         );
 
@@ -2051,13 +2107,13 @@ mod tests {
         let mut state = running_in_the_panel();
 
         press(&mut state, &text("i"));
-        state.press_all(&[Key::named(Name::Escape), text("x")], Instant::now(), 5);
+        state.press_all(&[Key::named(Name::Escape), text("x")], Instant::now());
         assert_eq!((state.interactive, written(&mut state)), (None, vec![b"x".to_vec()]));
 
         // `i` then `x` in one read: the app's handler has both, and `x` is nothing to it.
         let mut state = running_in_the_panel();
 
-        state.press_all(&[text("i"), text("x")], Instant::now(), 5);
+        state.press_all(&[text("i"), text("x")], Instant::now());
         assert_eq!((state.interactive, written(&mut state)), (Some(1), Vec::<Vec<u8>>::new()));
     }
 
@@ -2219,7 +2275,7 @@ mod tests {
         state.end_task(1, Phase::Success, 9);
         state.mark_done(Instant::now());
         state.selected = 2;
-        state.press_all(&[text("R"), Key::named(Name::Down), text("r")], Instant::now(), 5);
+        state.press_all(&[text("R"), Key::named(Name::Down), text("r")], Instant::now());
         assert_eq!(state.take_effects(), [Effect::Retry { row: 2 }]);
         assert_eq!(state.rows[2].phase, Phase::Running, "the retry is not undone by a rerun");
         assert_eq!(state.rows[0].phase, Phase::Success);
@@ -2227,14 +2283,14 @@ mod tests {
         // Two reruns in one read are one.
         let mut state = fresh();
 
-        state.press_all(&[text("r"), Key::named(Name::Left), text("r")], Instant::now(), 5);
+        state.press_all(&[text("r"), Key::named(Name::Left), text("r")], Instant::now());
         assert_eq!(state.take_effects(), [Effect::Rerun]);
 
         // And the dropped key is not typed into an open bar either.
         let mut state = fresh();
 
         state.filter_active = true;
-        state.press_all(&[text("r"), Key::named(Name::Left), text("R")], Instant::now(), 5);
+        state.press_all(&[text("r"), Key::named(Name::Left), text("R")], Instant::now());
         assert_eq!(state.take_effects(), vec![Effect::Rerun]);
         assert_eq!(state.filter_text, "");
     }

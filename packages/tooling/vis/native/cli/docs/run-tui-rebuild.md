@@ -60,6 +60,10 @@ others are noted.
 | `help-cached`            | `help` on a cached run: scroll keys, close by `?` and Esc, `q` inside it, `?` from the filter bar                                              | 80x24 120x40 60x20       |
 | `terminal-too-small-cached` | `terminal-too-small` on a cached run: 30x8, then resized to 80x24                                                                           | 30x8                     |
 | `help-cached-sizes`      | the help popup where its height, width and wrapped line change                                                                                 | 100x30 81x25 80x14 120x47 200x60 78x24 79x50 |
+| `help-short-cached` | the help popup open while the terminal is resized to 13 rows and fewer, and back | 80x24 120x40 100x30 |
+| `help-scroll-resize-cached` | the popup scrolled to its end in a short terminal, then enlarged, shrunk, scrolled past the end | 120x40 100x30 |
+| `help-short-start-cached` | a view that starts at 13, 12 and 10 rows and opens the popup there | 80x13 80x12 80x10 100x13 |
+| `help-narrow-cached` | the popup open while the terminal is resized to widths of 56 columns and below (rows 1 and 2, the title, differ by the width of a duration) | 80x30 120x40 |
 | `filter-cached-sizes`    | the widest status summary and the filter bar at the narrowest and shortest sizes the native view draws                                         | 78x24 80x14 100x30 120x14 |
 | `terminal-too-small-cached-sizes` | the notice one column or row short of the minimum, and how it wraps                                                                    | 39x24 100x9 40x9 39x9 20x5 28x24 |
 | `terminal-too-small-cached-dialogs` | the dialogs behind the notice: a quit dialog and a scrolled popup are not mounted below the minimum size                    | 30x8                     |
@@ -280,7 +284,7 @@ have a blank row that no text fills (slice 4 held a hand-written layout of it to
   offset stops at 0 and at `30 - window`, and the popup opens at the top each time. The footer `↑↓ scroll ?/Esc close` is bold and dim
   with the keys white, centred as if the arrows were four columns wide (they are drawn two). **With a window of two rows
   or fewer (80x13) Node shows other lines than the top ones** (the first two rows blank, and `End` stops at lines 24 and 25 of 30);
-  that is not explained, and the native view starts only from 14 rows. Quit: width 50, `Exiting in N…` (the `…` is U+2026), `Stay to explore the results interactively.`,
+  that was not explained then (slice 10 explained it: see there), and the native view started only from 14 rows. Quit: width 50, `Exiting in N…` (the `…` is U+2026), `Stay to explore the results interactively.`,
   `Press q to exit, any key to stay`. The quit dialog ignores keys for its first 200 ms. The countdown text is only
   deterministic right after the dialog opens (`Exiting in 3…`).
 - **Interactive mode.** (measured in slice 6) A yellow border where the panel shows text (the `Waiting for task output…` panel keeps its colour and has no banner), the
@@ -629,7 +633,7 @@ About 42 to 55 working days in total; slices 3 and 4 hold most of the risk. (Sli
 `--pre-vis`): 80x24 and 120x40 compare **exact** at `envelope`, `screen` and `style`; no accepted difference was needed.
 The layout rules below were also held against fresh Node captures at 79x24, 81x25, 99x24, 101x23, 119x39, 121x41, 200x50
 and 80x12 (the odd sizes decide how the dialog's half rounds): exact at all three levels. (Slice 2 stopped answering 80x12: the
-help popup and the filter bar need 14 rows; its capture was removed from `cached-view-sizes`.)
+help popup and the filter bar need 14 rows; its capture was removed from `cached-view-sizes`. Slice 10 lifted the limit.)
 
 **Which cached runs are native now.** A run of `vis run <target>` (no flag) on a terminal, where _every_ of these holds:
 
@@ -977,8 +981,7 @@ the stacked panel at any width, and the native view cannot hand over in the midd
 So the choice was between drawing every layout exactly and drawing some inexactly, and the first is what slice 5 does: **every size from 40x10 up is laid out by the
 tree of section 6.5, and `fits` / `fits_run` no longer ask about the title, the footer, the rows or the ids.** What a run still has to be, to start natively:
 
-- the terminal has **14 rows or more** (or is below the minimum and could be grown to a size that does): Node shows other lines than the top ones of a help popup whose window is
-  two rows or fewer (finding 21) and that is not reproduced; a start there would have been the first thing the person saw;
+- the terminal has **14 rows or more** (or is below the minimum and could be grown to a size that does). *Lifted in slice 10: the popup's window is laid out as Node lays it out, so a view starts at every size from 40x10 up;*
 - the exit summary's widest line fits the terminal (**67 columns** for the worst case of four tasks): Node wraps those lines at the width at the end of the view, which is
   not reproduced. This is why every twin on a cached or running run at **60x20 still hands over** (`VIS_PARITY_DECLINE` exit 70), as they did before; the 60-column layouts
   themselves are drawn and held by the resize scenarios, which start wider and shrink;
@@ -990,7 +993,7 @@ tree of section 6.5, and `fits` / `fits_run` no longer ask about the title, the 
    marked dirty when a child is removed: the bar of a window that has just changed height keeps the glyph layout of the old height, cut to the new count), so a frame
    has one to three glyph rows fewer than a fresh layout gives, mostly at the bottom (finding 39). Reproducing it needs a persistent layout tree with the renderer's dirty rules. The replays of every stacked step compare with `harness.py compare --mask-bar` (the glyphs, and the styles of the rows that hold one, are left out; all
    else is compared). Side by side the bar is exact (the slice 4 replays).
-2. A resize to **13 rows or fewer** with the help popup open draws its top lines where Node draws other ones (finding 21).
+2. *(removed in slice 10: a resize to 13 rows or fewer with the help popup open, finding 21)*
 3. The summary's wrap at the width at exit, when the terminal is narrower then than the summary's lines (a resize during the run).
 4. Everything slices 2 to 4 listed (the filter text wider than the panel, the failed task's source-mapped block, the keys of slice 6).
 
@@ -1016,7 +1019,7 @@ The unit tests hold the layout to Node's own app besides: `the_frames_equal_the_
 **What is native now.** Every layout at every size from 40x10: the list alone, side by side, stacked, fullscreen; a list that scrolls (its window, bar and
 `scrollToSelected`), a title that wraps, a footer that wraps, the filter bar and the slots' panel in any of them, the dialogs over all of them; `Enter` and `Tab` and the whole key
 table of slice 4 below 100 columns; a resize at any moment, with the panel, a dialog or the bar open; the pty of the viewed task takes `columns - 2` x `rows - 4` stacked, `columns - floor(columns * 0.4) - 2` side by side and
-`columns - 2` fullscreen, when the task, the selection or the terminal changes. What still hands over: 60x20 (summary), fewer than 14 rows, and slice 6 and later.
+`columns - 2` fullscreen, when the task, the selection or the terminal changes. What still hands over: 60x20 (summary), and slice 6 and later (fewer than 14 rows no longer: slice 10).
 
 **Node behaviour reproduced as it is** (section 12, findings 37 to 41): the list's window is no row while tasks run at 80x24 stacked; the list shrinks against the output panel by
 the offset the output is scrolled to; crossing the 100-column switch mounts both panels anew (a resize jumps the output to its bottom, the list to its top); a scroll view
@@ -1104,7 +1107,7 @@ is not a run (47); `Ctrl-C` and the app's letters in the mode are the task's, an
 6. Text goes to the view at most every 16 ms, and **at once when the task was quiet for that long** (new in this slice); three chunks within 16 ms are one hand-over where Node has three commits (they differ only where the window follows the text, finding 51).
 7. A held-back `Esc` that is more than 20 ms old when the view looks at the terminal again (a slow frame) and is followed by a key that arrived meanwhile is glued to it (`Alt` and that key); Node's timer would flush it first. The terminal is read before the timer is looked at,
    so that a key sequence cut in two reads by a slow frame is still one key. A reply to the colour queries that stalls for more than 300 ms in the middle has its tail typed (the decoder gives up on a string after 300 ms): the claim "a reply is never forwarded" holds for a reply that arrives whole or cut within that time.
-8. The accepted differences of slices 2 to 5 stand (the failed task's source-mapped block, the summary's wrap at a narrower terminal, rows of a help popup below 14, ...).
+8. The accepted differences of slices 2 to 5 stand (the failed task's source-mapped block, the summary's wrap at a narrower terminal, rows of a help popup below 14 (removed in slice 10), ...).
 
 **Restore and orphans, proved on a real pty** (`tests/run_view_pty.rs`, `tests/screen_pty.rs`): the bytes of the input mode go to the task shown and to no other (two other tasks read their terminals and got nothing), what the terminal answers (the colour replies, whole and
 cut) is never typed into a task, the bytes each key becomes are the ones the task reads in raw mode (15 bytes compared as a whole), `Esc` leaves the mode while the task prints a line every 10 ms and is not glued to the key after it (a defect of the reader found by the design review:
@@ -1361,9 +1364,9 @@ The one reason that is *not* decided before a side effect is a terminal that can
 | 2 | **fixed in slice 10**: the banner and the count of the exit summary are laid out for the width the terminal has when the view ends (task output and status lines are not wrapped, as in Node) | as in Node | see "Slice 10" |
 | 3 | **measured in slice 10: the bar already wraps as Node's does**; `Backspace` takes a whole character where Node takes half of a non-BMP one, which is kept (it would leave a broken character) | only an emoji in the filter | none wanted |
 | 4 | **fixed in slice 10** (kitty keyboard reports, bracketed paste, the 50 ms hold-back of text above U+00FF) | none seen | see "Slice 10" |
-| 5 | **partly fixed in slice 10**: the quit dialog at narrow widths is fixed; a popup enlarged after it was scrolled to its end, and the popup's window at 13 rows and fewer, are **not** (Node's popup is a scroll view whose window keeps what it measured; native draws the popup outside the layout tree) | after a resize with the help popup open | see "Slice 10" |
+| 5 | **fixed in slice 10**: the quit dialog at narrow widths, and the help popup after a resize (it is a scroll view in a layout tree of its own, so the window it keeps, the lines it wraps and the boxes the renderer leaves out are the tree's, not rules of the popup) | after a resize with the help popup open | see "Slice 10" |
 | 6 | **not removed in slice 10; measured**: see "Slice 10" (the glyph column is 1 row short in 17 of 265 steps of the stacked and resize twins, 2 in 2, 3 in 1, never longer) | a different bar in the stacked layout, while the window's height changes | high |
-| 7 | **not removed in slice 10; measured** (`help-short-cached`: the top lines of the popup are blank at 13 and 12 rows after a resize) | other top lines in the popup | see "Slice 10" |
+| 7 | **fixed in slice 10** (`help-short-cached`, `help-short-start-cached`: a popup whose window is two rows or one, after a resize and at the start; a view now starts at every size from 40x10 up) | as in Node | see "Slice 10" |
 | 8 | **fixed in slice 10**: a hit that holds outputs and is found only when a later task starts (or at `r`) is restored, as Node does | the row replays after the restore; nothing runs | see "Slice 10" |
 | 9 | a group still alive 1.5 s after SIGTERM is killed; a forked child that outlives its leader is swept; SIGHUP/SIGQUIT in the tail kill the groups; a terminal that is gone stops the tasks and exits 1; Node's escalation is 2 s, native gives up at 6 s | native leaves no process behind, Node leaves some | none wanted: these are fixes |
 | 10 | **fixed in slice 10** (tabs, C1 controls and control strings, format characters); the NFC claim was wrong: Node does not normalise | a tab is four spaces, as in Node | see "Slice 10" |
@@ -1500,14 +1503,16 @@ between the bullet and the title can be one cell instead of two, a dim run that 
 the middle. The native summary now builds the same tree with the layout engine of the view (`scene::summary_block`: the badge, the bullet and the title as text nodes with a gap node between them, the body as a column of styled texts with `marginTop 1` and `paddingLeft 3`, painted into a buffer and written as rows with Node's
 SGR transitions: what a row closes is closed in the order it was opened, what the next cell keeps stays open), and a unit test holds its bytes to the 27 captured blocks (every width from 40 to 80, a clean run of hits and a run with a failed task), which include the wide form the old fixed text had. `exit_summary` takes the width at the moment the view is left.
 Captures `summary-narrow-native` (a run that executes tasks, resized to 42 columns with a long output line, and left there: equal at the three levels, the envelope included) and `summary-narrow-cached` (the same for a view of hits, resized and left in one step, so that no frame of the view at 42 columns, whose title carries a duration that wraps, is compared).
-The twin that resizes a view narrow showed a second difference, fixed with it: **the quit dialog** is `min(50, columns - 4)` wide in Node and wraps its text inside two cells of padding (a row taller for each extra row of text); native drew it 50 wide, clipped. Not changed: the help popup (`Dialog` of width 52) below 56 columns (its two-column rows are not wrapped as Node wraps them).
+The twin that resizes a view narrow showed a second difference, fixed with it: **the quit dialog** is `min(50, columns - 4)` wide in Node and wraps its text inside two cells of padding (a row taller for each extra row of text); native drew it 50 wide, clipped. (The help popup below 56 columns was fixed with the popup's tree, see below.)
 
-**Rows 5, 6 and 7 are not removed. What was measured, and what each needs.** These three share a cause: a scroll view's **window and its scrollbar are state that the renderer updates one commit after it lays out**, and the native view models that for the task list and the output panel (`Pane`, `settle`), not for the help popup and not for the bar's glyph nodes.
+**Rows 5 and 7 (the help popup) are removed; row 6 is not. What was found.** A scroll view's **window and its scrollbar are state that the renderer updates one commit after it lays out**, and the layout engine squeezes boxes when a window is small. The native view modelled that for the task list and the output panel (`Pane`, `settle`); the help popup was drawn from a rectangle outside the tree, with a scroll offset only.
 
-- **Row 7 and the second part of row 5: the help popup.** Node's popup is `Dialog` of the component kit: a box of `maxHeight = floor(rows × 0.8)`, a title, a `ScrollView` (`flexGrow 1`, `flexShrink 1`) and a footer with `marginTop 1`. Captures `help-short-cached` and `help-scroll-resize-cached` (Node, replayed against native):
-  after the terminal is **resized to 13 or 12 rows with the popup open** (window of two or one rows) the popup's window shows blank rows where native shows the first lines of the text (`── NAVIGATION`), and after the popup was scrolled to its end in a 16-row terminal and the terminal is **enlarged**, Node's popup keeps the small window it had (`80x24`, `80x30`, `120x50`: a window of five to six rows, the thumb where it was) where native grows the window with the terminal. At a fresh start below 14 rows
-  neither view draws the popup (Node's own view is too small; native hands the run over), so only a resize reaches it. Native draws the popup from `draw::help_box`, outside the tree, with a scroll offset only; the behaviour is that of the kit's `ScrollView` (`ControlledScrollView`: measured viewport, virtualised items), so the fix is to build the popup as a scroll view in the tree and let `settle` run it
-  (a third `Pane` with the popup's items and the bar), then hold it to these two captures: about 300 lines in `scene.rs`, `draw.rs` and `state.rs`, not done here.
+- **The help popup** is now what Node builds: `Dialog` of the component kit is a box of `maxHeight = floor(rows × 0.8)` (the engine has no maximum: a dialog that comes out taller is laid out again with that height), a title, a scroll view (`flexGrow 1`, `flexShrink 1`, `paddingX 2`) and a footer with `marginTop 1`, centred in a tree of its own (`scene::popup`); its text is the five boxes of `vis-task-runner-app.tsx` (heading row, rows of a 24-wide box and a text, single texts), not a flat list of lines, so the engine wraps and squeezes them as it does everything else. `state.help` is the scroll view's `Pane`, and its keys scroll through it. What that reproduces with no rule of its own (`help-short-cached`, `help-scroll-resize-cached`, `help-short-start-cached`, `help-narrow-cached`, all equal at the three levels; before the change they differed at 3 to 6 steps each):
+  - a popup scrolled to its end and then enlarged keeps the small window: its content is moved up by the offset, so the box is as tall as what is left of it;
+  - at 13 and 12 rows the window is two rows and one, the first section is squeezed by one row (its heading box has no height), and **the renderer leaves out a node that lies entirely outside the clip of an `overflow: hidden` box, with everything inside it** (`render-node-to-output.ts`): the heading is not drawn, and the window shows blank rows (`paint_node` has that rule);
+  - the keys of the popup that change nothing of the app's own (`j`, `k`, paging, `Home`, `End`, the keys it swallows) do not render the app, so the items are not measured again and the content height stays the one of the first layout (`End` at 13 rows shows rows 24 and 25 of a content of 26, not the last two of thirty); `Esc`, `?` and `q` do render it;
+  - text with style codes in it skips the renderer's code-point prefilter and is measured with every ambiguous character (an arrow, an em dash) as two wide, so `↓/j Move down` wraps in a box 14 wide (`rich::wrap`); plain text keeps the prefilter.
+  The quit dialog and the help popup below 56 columns are now equal too (`help-narrow-cached`; its rows 1 and 2 are the title, which the width of a duration decides).
 - **Row 6: the bar's glyph column.** Counted over the stacked and resize twins (265 steps, `stacked-cached`, `stacked-navigation-native`, `stacked-streaming-native`, `resize-dialogs-native`, `resize-streaming-native` at their sizes): Node's glyph column is as long as native's in 245 steps, **one row shorter in 17, two in 2 and three in 1, never longer**; it is the output panel's bar in most, the
   list's in the others, always in a frame in which the panel or the window changed size (`open-core`, `split`, a resize, `resume-follow`) or in a frame after one (`home` and `tab-to-list` after `split` at 80x20 keep the short bar until something else resizes the window). The rule that fits every one of them is not known: a bar as long as the window of the first layout pass of the frame does not (the first pass of
   `open-core` at 80x24 gives 11, Node draws 10). What it needs: the probe of `corpus/follow-probe.tsx.in` set up for the stacked list (9 tasks, rows 24 to 12), with the tree dumped after every `calculateLayout` and the kit's `ScrollBar`/`ControlledScrollView` traced, to see which commit the bar's `viewportHeight` state is taken from and when Yoga's text cache keeps a glyph node's size; and then per-pane state for the bar's length in `Pane` (not a persistent tree) if the cause is the lag of that state. The twins

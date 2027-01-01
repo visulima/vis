@@ -43,6 +43,12 @@ enum Paint {
     Footer,
     /// The output panel, drawn by `outpanel::draw` in the node's rectangle (with the focus when set).
     Output(bool),
+    /// The help popup's frame: the background and the rounded border.
+    Dialog,
+    /// The rows of a text on the popup's background.
+    RowsOnPopup(Rc<Wrapped>),
+    /// A line of text in several styles, from the left of the node.
+    Pieces(Vec<(&'static str, Style)>),
 }
 
 #[derive(Default, Clone)]
@@ -77,6 +83,8 @@ pub(super) struct Scene {
     root: Id,
     list: Sv,
     output: Sv,
+    /// The help popup's own tree (over everything; the quit dialog is drawn under it). Its `list` is the popup's scroll view.
+    popup: Option<Box<Scene>>,
 }
 
 /// The text of the output panel as the tree measures it: wrapped rows by width.
@@ -280,7 +288,7 @@ fn task_row(b: &mut Builder, state: &State, index: usize, active: bool, compact:
 
 /// `ScrollView` of the component library around `content`: the window, the content moved up by the offset, and a bar when the
 /// content is taller than a window that has a height. `outer` is the style it was given.
-fn scroll_view(b: &mut Builder, outer: flex::Style, pane: &Pane, items: &[Id]) -> (Id, Sv) {
+fn scroll_view(b: &mut Builder, outer: flex::Style, pane: &Pane, items: &[Id], bar_style: Style) -> (Id, Sv) {
     let wrapped: Vec<Id> = items
         .iter()
         .map(|&item| {
@@ -316,7 +324,7 @@ fn scroll_view(b: &mut Builder, outer: flex::Style, pane: &Pane, items: &[Id]) -
 
     if pane.has_bar() {
         let glyphs = outpanel::bar(pane.drawn_viewport, pane.drawn_content, pane.drawn_offset);
-        let leaves: Vec<Id> = glyphs.into_iter().map(|glyph| b.text(glyph, Style::new().fg(GRAY))).collect();
+        let leaves: Vec<Id> = glyphs.into_iter().map(|glyph| b.text(glyph, bar_style)).collect();
         let bar = b.node(
             flex_style(|s| {
                 s.direction = Direction::Column;
@@ -401,6 +409,7 @@ fn list_panel(b: &mut Builder, input: &Inputs, compact: bool, focused: bool) -> 
         }),
         pane,
         &items,
+        Style::new().fg(GRAY),
     );
     let mut children = vec![header, sv];
 
@@ -548,6 +557,7 @@ fn output_panel(b: &mut Builder, input: &Inputs) -> (Id, Sv, Option<Id>) {
                 }),
                 pane,
                 &[text],
+                Style::new().fg(GRAY),
             );
             let wrap = b.node(
                 flex_style(|s| {
@@ -671,7 +681,7 @@ fn assemble(input: &Inputs) -> Scene {
 
     tree.calculate(root, UNDEFINED, UNDEFINED);
 
-    Scene { tree, entries, root, list, output }
+    Scene { tree, entries, root, list, output, popup: None }
 }
 
 /// The kind of output panel the state has.
@@ -716,7 +726,167 @@ pub(super) fn build(state: &State, columns: u16, rows: u16) -> Scene {
     let kind = kind_of(state);
     let wrapped = wrapped_of(state);
 
-    assemble(&Inputs { state, columns, rows, footer_lines: lines.len(), kind, wrapped })
+    let mut scene = assemble(&Inputs { state, columns, rows, footer_lines: lines.len(), kind, wrapped });
+
+    if let Some(pane) = &state.help {
+        scene.popup = Some(Box::new(popup(pane, columns, rows)));
+    }
+
+    scene
+}
+
+/// The background of the popups (`#1e1e1e`).
+const POPUP_BACKGROUND: Color = Color::Rgb(30, 30, 30);
+
+/// A text of the help as a leaf: the pieces are SGR-styled as Node's `Text` draws them (`bold` `white`, `dimColor`).
+fn help_text(b: &mut Builder, pieces: &[draw::Piece]) -> Id {
+    let text: String = pieces
+        .iter()
+        .map(|(text, look)| match look {
+            draw::Look::Key => format!("\u{1b}[1m\u{1b}[37m{text}\u{1b}[22m\u{1b}[39m"),
+            draw::Look::Label => format!("\u{1b}[2m{text}\u{1b}[22m"),
+        })
+        .collect();
+    let id = styled_text(b, &text);
+
+    // The same leaf, painted over the popup's background.
+    if let Some(entry) = b.entries.get_mut(&id) {
+        for paint in &mut entry.paints {
+            if let Paint::Rows(rows) = paint {
+                *paint = Paint::RowsOnPopup(Rc::clone(rows));
+            }
+        }
+    }
+
+    id
+}
+
+/// One section of the help (`<Box flexDirection="column" marginBottom={1}>`): the rule and the name in a row, then the lines.
+fn help_section(b: &mut Builder, section: &draw::HelpSection, last: bool) -> Id {
+    let rule = help_text(b, &[("\u{2500}\u{2500} ", draw::Look::Label)]);
+    let name = help_text(b, &[(section.name, draw::Look::Key)]);
+    let mut heading = vec![rule, name];
+
+    if let Some(note) = section.note {
+        heading.push(help_text(b, &[(note, draw::Look::Label)]));
+    }
+
+    let mut children = vec![b.node(flex_style(|s| s.margin = [0.0, 0.0, 0.0, 1.0]), &heading)];
+
+    for row in &section.rows {
+        children.push(match row {
+            draw::HelpRow::Pair(first, second) => {
+                let first = help_text(b, first);
+                let cell = b.node(flex_style(|s| s.width = Dim::Points(draw::CELL)), &[first]);
+                let second = help_text(b, second);
+
+                b.node(flex::Style::default(), &[cell, second])
+            }
+            draw::HelpRow::Single(pieces) => help_text(b, pieces),
+        });
+    }
+
+    b.node(
+        flex_style(|s| {
+            s.direction = Direction::Column;
+
+            if !last {
+                s.margin = [0.0, 0.0, 0.0, 1.0];
+            }
+        }),
+        &children,
+    )
+}
+
+/// `Dialog` of the component library around the help: a box centred on the screen with a border, a title, the scroll view of the
+/// text (`flexGrow 1`, `flexShrink 1`) and the footer. `cap` is its `maxHeight` (four fifths of the terminal), which the layout has no
+/// notion of: a dialog that came out taller is laid out again with that height.
+fn popup_tree(pane: &Pane, columns: u16, rows: u16, cap: Option<f32>) -> (Scene, Id) {
+    let mut b = Builder { tree: Tree::new(), entries: HashMap::new() };
+    let base = Style::new().bg(POPUP_BACKGROUND);
+    let title_text = b.text("KEYBOARD SHORTCUTS", base.fg(Color::Cyan).add_modifier(Modifier::BOLD));
+    let title_gap = b.node(flex_style(|s| s.margin = [0.0, 0.0, 0.0, 1.0]), &[title_text]);
+    let title = b.node(
+        flex_style(|s| {
+            s.shrink = 0.0;
+            s.padding = [2.0, 0.0, 2.0, 0.0];
+        }),
+        &[title_gap],
+    );
+    let model = draw::help_model();
+    let items: Vec<Id> =
+        model.iter().enumerate().map(|(at, section)| help_section(&mut b, section, at + 1 == model.len())).collect();
+    let (text, handles) = scroll_view(
+        &mut b,
+        flex_style(|s| {
+            s.grow = 1.0;
+            s.shrink = 1.0;
+            s.padding = [2.0, 0.0, 2.0, 0.0];
+        }),
+        pane,
+        &items,
+        base.fg(Color::Cyan),
+    );
+    let pieces = draw::help_footer(base);
+    let joined: String = pieces.iter().map(|(text, _)| *text).collect();
+    let measured = joined.clone();
+    let words =
+        b.tree.leaf(flex::Style::default(), Box::new(move |width, mode, _, _| measure_text(&measured, width, mode)));
+
+    b.paint(words, Paint::Pieces(pieces));
+
+    let footer = b.node(
+        flex_style(|s| {
+            s.direction = Direction::Column;
+            s.align = Align::Center;
+            s.shrink = 0.0;
+            s.margin = [0.0, 1.0, 0.0, 0.0];
+            s.padding = [2.0, 0.0, 2.0, 0.0];
+        }),
+        &[words],
+    );
+    let dialog = b.node(
+        flex_style(|s| {
+            s.direction = Direction::Column;
+            s.border = [1.0; 4];
+            s.padding = [0.0, 1.0, 0.0, 1.0];
+            s.width = Dim::Points(f32::from(draw::HELP_WIDTH.min(columns.saturating_sub(4))));
+
+            if let Some(height) = cap {
+                s.height = Dim::Points(height);
+            }
+        }),
+        &[title, text, footer],
+    );
+
+    b.paint(dialog, Paint::Dialog);
+
+    let root = b.node(
+        flex_style(|s| {
+            s.align = Align::Center;
+            s.justify = Justify::Center;
+            s.width = Dim::Points(f32::from(columns));
+            s.height = Dim::Points(f32::from(rows));
+        }),
+        &[dialog],
+    );
+    let Builder { mut tree, entries } = b;
+
+    tree.calculate(root, UNDEFINED, UNDEFINED);
+
+    (Scene { tree, entries, root, list: handles, output: Sv::default(), popup: None }, dialog)
+}
+
+/// The help popup's tree for a terminal of this size, its scroll view as `pane` has it.
+fn popup(pane: &Pane, columns: u16, rows: u16) -> Scene {
+    let (scene, dialog) = popup_tree(pane, columns, rows, None);
+    let limit = (f32::from(rows) * 0.8).floor();
+
+    if scene.tree.layout(dialog).height > limit {
+        return popup_tree(pane, columns, rows, Some(limit)).0;
+    }
+
+    scene
 }
 
 impl Scene {
@@ -781,6 +951,17 @@ fn prepare_panes(state: &mut State, columns: u16, app_rendered: bool) {
         pane.render(&keys);
     }
 
+    if let Some(pane) = state.help.as_mut() {
+        let fresh = pane.wrapped.is_none();
+
+        if app_rendered || fresh {
+            pane.app_rendered();
+        }
+
+        remount_if_restructured(pane);
+        pane.render(&(0..draw::help_model().len()).map(|item| item.to_string()).collect::<Vec<_>>());
+    }
+
     if state.view != View::List && kind_of(state) == Kind::Text {
         let fresh = state.pane.is_none();
         let pane = state.pane.get_or_insert_with(Pane::default);
@@ -824,6 +1005,14 @@ fn commit(state: &mut State, scene: &Scene) -> bool {
         let heights: Vec<usize> = scene.output.items.iter().map(|&item| scene.height(item)).collect();
 
         changed |= pane.commit(scene.size(window), &heights, follow);
+    }
+
+    if let (Some(pane), Some(popup)) = (state.help.as_mut(), scene.popup.as_deref()) {
+        if let Some(window) = popup.list.window {
+            let heights: Vec<usize> = popup.list.items.iter().map(|&item| popup.height(item)).collect();
+
+            changed |= pane.commit(popup.size(window), &heights, false);
+        }
     }
 
     changed
@@ -901,10 +1090,29 @@ fn write(buffer: &mut Buffer, clip: Rect, x: i32, y: i32, text: &str, style: Sty
     }
 }
 
-fn paint_node(scene: &Scene, state: &State, id: Id, origin: (i32, i32), clip: Rect, buffer: &mut Buffer) {
+/// `limited` says that a box with `overflow: hidden` is around: the renderer then leaves out a node that lies entirely outside the
+/// clip, with everything in it. A box without height at the top of the window is such a node, and what overflows it is not drawn.
+fn paint_node(
+    scene: &Scene,
+    state: &State,
+    id: Id,
+    origin: (i32, i32),
+    (clip, limited): (Rect, bool),
+    buffer: &mut Buffer,
+) {
     let layout = scene.tree.layout(id);
     let (x, y) = (origin.0 + layout.left as i32, origin.1 + layout.top as i32);
     let (width, height) = (layout.width as i32, layout.height as i32);
+
+    if limited
+        && (x + width <= i32::from(clip.x)
+            || x >= i32::from(clip.x) + i32::from(clip.width)
+            || y + height <= i32::from(clip.y)
+            || y >= i32::from(clip.y) + i32::from(clip.height))
+    {
+        return;
+    }
+
     let entry = scene.entries.get(&id).cloned().unwrap_or_default();
 
     for paint in &entry.paints {
@@ -954,7 +1162,8 @@ fn paint_node(scene: &Scene, state: &State, id: Id, origin: (i32, i32), clip: Re
                     write(buffer, clip, x, y + row as i32, line, *style);
                 }
             }
-            Paint::Rows(wrapped) => {
+            Paint::Rows(wrapped) | Paint::RowsOnPopup(wrapped) => {
+                let background = matches!(paint, Paint::RowsOnPopup(_)).then_some(POPUP_BACKGROUND);
                 let rows = wrapped.rows(layout.width.max(0.0) as usize);
                 // Only the rows inside the clip are made into runs: the text can be a quarter of a megabyte.
                 let first = (i32::from(clip.y) - y).max(0) as usize;
@@ -964,7 +1173,9 @@ fn paint_node(scene: &Scene, state: &State, id: Id, origin: (i32, i32), clip: Re
                     let mut column = x;
 
                     for run in super::pane::runs(line) {
-                        write(buffer, clip, column, y + row as i32, &run.text, run.style);
+                        let style = background.map_or(run.style, |color| run.style.bg(color));
+
+                        write(buffer, clip, column, y + row as i32, &run.text, style);
                         column += i32::from(run.width);
                     }
                 }
@@ -977,6 +1188,17 @@ fn paint_node(scene: &Scene, state: &State, id: Id, origin: (i32, i32), clip: Re
             Paint::Output(focused) => {
                 if let Some(rect) = scene.rect(id) {
                     outpanel::draw(state, rect, *focused, buffer);
+                }
+            }
+            Paint::Dialog => {
+                draw::dialog_frame(buffer, x.max(0) as u16, y.max(0) as u16, width.max(0) as u16, height.max(0) as u16);
+            }
+            Paint::Pieces(pieces) => {
+                let mut column = x;
+
+                for (text, style) in pieces {
+                    write(buffer, clip, column, y, text, *style);
+                    column += text.chars().count() as i32;
                 }
             }
         }
@@ -997,7 +1219,7 @@ fn paint_node(scene: &Scene, state: &State, id: Id, origin: (i32, i32), clip: Re
     }
 
     for &child in scene.tree.children(id) {
-        paint_node(scene, state, child, (x, y), inner, buffer);
+        paint_node(scene, state, child, (x, y), (inner, limited || entry.clip), buffer);
     }
 }
 
@@ -1200,7 +1422,14 @@ fn sgr_rows(buffer: &Buffer) -> String {
 pub(super) fn paint(scene: &Scene, state: &State, buffer: &mut Buffer) {
     let clip = buffer.area;
 
-    paint_node(scene, state, scene.root, (0, 0), clip, buffer);
+    paint_node(scene, state, scene.root, (0, 0), (clip, false), buffer);
+}
+
+/// Paints the help popup over what is there (the quit dialog included).
+pub(super) fn paint_popup(scene: &Scene, state: &State, buffer: &mut Buffer) {
+    if let Some(popup) = &scene.popup {
+        paint_node(popup, state, popup.root, (0, 0), (buffer.area, false), buffer);
+    }
 }
 
 #[cfg(test)]
@@ -1433,6 +1662,56 @@ mod layout_tests {
     use super::tests::{frame_text, running_state};
     use super::*;
 
+    #[test]
+    fn a_popup_shrunk_to_a_window_of_two_rows_squeezes_its_first_heading_out_of_it() {
+        // Captured against Node (`help-short-cached`): at 13 rows the window is two rows, the first section's heading box is laid out
+        // with no height, and the renderer leaves out a box outside the window's clip with what overflows it.
+        let mut state = running_state(&["app:build", "core:build", "docs:build", "utils:build"], &[]);
+
+        state.help = Some(Pane::default());
+
+        let at_14 = {
+            state.app_render = true;
+            frame_text(&mut state, 80, 14)
+        };
+
+        assert!(at_14[6].contains("NAVIGATION"), "{at_14:?}");
+
+        state.app_render = true;
+
+        let at_13 = frame_text(&mut state, 80, 13);
+
+        assert!(at_13.iter().all(|row| !row.contains("NAVIGATION")), "{at_13:?}");
+        assert!(
+            at_13[6].contains("\u{2588}\u{2502}") && at_13[7].contains("\u{2591}\u{2502}"),
+            "the bar has the window's two rows: {at_13:?}"
+        );
+    }
+
+    #[test]
+    fn a_popup_scrolled_to_its_end_keeps_the_small_window_it_has_when_the_terminal_grows() {
+        // Captured against Node (`help-scroll-resize-cached`): scrolled to the end at 16 rows, the content is moved up until the
+        // window shows the last four rows, and a layout that is as tall as what is left of the content keeps that window.
+        let mut state = running_state(&["app:build", "core:build", "docs:build", "utils:build"], &[]);
+
+        state.help = Some(Pane::default());
+        frame_text(&mut state, 80, 16);
+        state.scroll_help(crate::run::live::state::Scroll::Bottom);
+
+        let at_16 = frame_text(&mut state, 80, 16);
+
+        assert!(at_16[9].contains("? Toggle help"), "{at_16:?}");
+
+        state.app_render = true;
+
+        let at_24 = frame_text(&mut state, 80, 24);
+        assert!(at_24.iter().any(|row| row.contains("? Toggle help")), "{at_24:?}");
+        assert!(
+            at_24[6].contains('\u{256d}') && at_24[17].contains('\u{256f}'),
+            "the popup is twelve rows, as it was at 16: {at_24:?}"
+        );
+    }
+
     fn long_output(lines: usize) -> String {
         (0..lines).map(|n| format!("line {n}\n")).collect::<String>().trim_end().to_owned()
     }
@@ -1515,7 +1794,7 @@ mod layout_tests {
 
         let mut state = running_state(&["app:build", "core:build", "docs:build", "utils:build"], &[0, 1, 2]);
 
-        state.press_all(&[Key::named(Name::Return)], std::time::Instant::now(), 5);
+        state.press_all(&[Key::named(Name::Return)], std::time::Instant::now());
         frame_text(&mut state, 120, 40);
         assert!(state.pane.is_none(), "a task with no output shows a message");
 

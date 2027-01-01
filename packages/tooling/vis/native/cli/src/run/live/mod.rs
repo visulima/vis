@@ -54,7 +54,7 @@ use super::miss;
 use super::preflight::{decline, Terminal};
 use super::render::describe;
 use super::{print_order_matches_node, Answer, Status};
-use draw::{fits, help_box, is_too_small, render, SPLIT_MIN_COLUMNS};
+use draw::{is_too_small, render, SPLIT_MIN_COLUMNS};
 use exec::Executor;
 
 /// The width the exit summary is laid out for: the terminal's at this moment (`process.stdout.columns || 80`).
@@ -197,10 +197,6 @@ pub(super) fn plan(
         state.set_output(row, task.terminal_output.clone());
     }
 
-    if !fits(terminal.columns, terminal.rows) {
-        return decline(reason::RUN_TERMINAL_VIEW);
-    }
-
     // The summary's lines wrap at the width of the terminal when the view ends, which only a terminal that is on screen
     // at its size can promise: one below the minimum shows a notice and is waiting to be resized.
     if !is_too_small(terminal.columns, terminal.rows)
@@ -251,10 +247,6 @@ pub(super) fn check_run(
         Settings { slots, auto_exit_seconds: settings.auto_exit_seconds },
         Instant::now(),
     );
-
-    if !fits(terminal.columns, terminal.rows) {
-        return decline(reason::RUN_TERMINAL_VIEW);
-    }
 
     if !is_too_small(terminal.columns, terminal.rows)
         && summary::widest_line(&state.description, ids) > usize::from(terminal.columns)
@@ -438,10 +430,7 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
         if !keys.is_empty() {
             state.set_small(is_small(&screen), Instant::now());
 
-            // How far the help popup scrolls at the size of the terminal now.
-            let help_max = screen.size().map_or(0, |size| help_box(size.width, size.height).max_scroll());
-
-            leave |= state.press_all(&keys, Instant::now(), help_max) == Flow::Leave;
+            leave |= state.press_all(&keys, Instant::now()) == Flow::Leave;
             painter.redraw = true;
         }
 
@@ -681,9 +670,7 @@ fn drive(mut d: Drive, leave_first: bool) -> ! {
         if !keys.is_empty() {
             d.state.set_small(is_small(&d.screen), Instant::now());
 
-            let help_max = d.screen.size().map_or(0, |size| help_box(size.width, size.height).max_scroll());
-
-            leave = d.state.press_all(&keys, Instant::now(), help_max) == Flow::Leave;
+            leave = d.state.press_all(&keys, Instant::now()) == Flow::Leave;
             d.painter.redraw = true;
         }
 
