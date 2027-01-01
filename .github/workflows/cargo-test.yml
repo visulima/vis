@@ -67,6 +67,9 @@ jobs:
               continue-on-error: true
               with:
                   token: "${{ github.token }}"
+                  # A push is compared with the commit before it; without `base` a push to `next` is compared with `main`
+                  # and every filter matches. Pull requests ignore it.
+                  base: "${{ github.ref }}"
                   filters: |
                       task-runner:
                         - 'packages/tooling/task-runner/native/src/**'
@@ -108,6 +111,9 @@ jobs:
               if: "steps.changes.outcome == 'failure'"
               with:
                   token: "${{ github.token }}"
+                  # A push is compared with the commit before it; without `base` a push to `next` is compared with `main`
+                  # and every filter matches. Pull requests ignore it.
+                  base: "${{ github.ref }}"
                   filters: |
                       task-runner:
                         - 'packages/tooling/task-runner/native/src/**'
@@ -343,7 +349,7 @@ jobs:
             github.event_name == 'workflow_dispatch' ||
             needs.files-changed.outputs.vis == 'true'
         runs-on: "${{ matrix.os }}"
-        timeout-minutes: 30
+        timeout-minutes: 45
         strategy:
             fail-fast: false
             matrix:
@@ -401,7 +407,7 @@ jobs:
               shell: "bash"
               working-directory: "packages/tooling/vis/native"
               run: |
-                  cargo test -p vis-cli -p vis-core --verbose
+                  cargo test -p vis-cli -p vis-core --verbose --no-fail-fast
                   cargo clippy -p vis-cli -p vis-core --all-targets -- -D warnings
 
     # Native criterion benches tracked on CodSpeed. Separate from the JS

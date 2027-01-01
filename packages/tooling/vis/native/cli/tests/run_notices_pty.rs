@@ -95,12 +95,22 @@ impl Drop for Scene {
 }
 
 fn launcher_environment() -> Vec<(String, String)> {
-    vec![
+    let mut environment = vec![
         ("PATH".to_owned(), std::env::var("PATH").unwrap_or_default()),
         ("VIS_VERSION".to_owned(), package_version()),
         ("VIS_NODE_VERSION".to_owned(), "v22.1.0".to_owned()),
         ("LANG".to_owned(), "en_US.UTF-8".to_owned()),
-    ]
+    ];
+
+    if cfg!(target_os = "macos") {
+        // The native miss path declines a run whose environment lacks what the Node CLI leaves there on macOS.
+        // SAFETY: `getuid` cannot fail.
+        let uid = unsafe { libc::getuid() };
+
+        environment.push(("__CF_USER_TEXT_ENCODING".to_owned(), format!("0x{uid:X}:0:0")));
+    }
+
+    environment
 }
 
 /// A pnpm workspace of three script projects whose `vis.config.mjs` is `config`, with one cache entry per task, made by a
