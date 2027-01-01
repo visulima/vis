@@ -1,3 +1,25 @@
+## @visulima/vis [8.0.0-next.21](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.20...@visulima/vis@8.0.0-next.21) (2027-01-01)
+
+### Features
+
+* **vis:** answer a run whose config makes each task wait for the same target of its dependencies ([f53b825](https://github.com/visulima/vis/commit/f53b82534afcb4115d4a4578356718ad7f5c0d20))
+* **vis:** answer a run whose tasks wait for tasks of other targets ([d3a9019](https://github.com/visulima/vis/commit/d3a901910a2f2b650645a56b3e67a8881fa3aada))
+
+### Bug Fixes
+
+* finish the scanner and CLI points [#419](https://github.com/visulima/vis/issues/419) left open ([#407](https://github.com/visulima/vis/issues/407) [#402](https://github.com/visulima/vis/issues/402) [#406](https://github.com/visulima/vis/issues/406) [#412](https://github.com/visulima/vis/issues/412) [#404](https://github.com/visulima/vis/issues/404)) ([#480](https://github.com/visulima/vis/issues/480)) ([18470d5](https://github.com/visulima/vis/commit/18470d50dffacf8b76e9de9e4f101a31fb42d8e1))
+* **vis:** tag a merged release PR of private packages, read additionalPaths and the root package in generate, warn on unreleased dependencies ([#478](https://github.com/visulima/vis/issues/478)) ([a8bef86](https://github.com/visulima/vis/commit/a8bef86575cec3c9670dc776df8805ef15273a68)), closes [#475](https://github.com/visulima/vis/issues/475) [#418](https://github.com/visulima/vis/issues/418) [#418](https://github.com/visulima/vis/issues/418)
+
+### Tests
+
+* **vis:** expect what the run answers for a dependsOn beside outputs, not a hand-over ([e86fcef](https://github.com/visulima/vis/commit/e86fcefc2c0158f24592572087d6a0c90b3e4bc7))
+
+
+### Dependencies
+
+* **@visulima/secret-scanner:** upgraded to 3.1.0-next.3
+* **@visulima/task-runner:** upgraded to 4.0.0-next.10
+
 ## @visulima/vis [8.0.0-next.20](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.19...@visulima/vis@8.0.0-next.20) (2027-01-01)
 
 ### Features
