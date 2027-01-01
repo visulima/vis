@@ -10,14 +10,18 @@ Normalise every `package.json` in the workspace using the `sort-package-json` Ru
 ## Usage
 
 ```bash
-vis sort-package-json [options]
+vis sort-package-json [path...] [options]
 ```
+
+Without a path, the workspace's `package.json` files are processed, whatever the current directory is. A path (a file, or a directory that contributes every manifest beneath it) is taken relative to the current directory and replaces that set, so it also reaches a manifest outside the workspace. `--current-dir` keeps the workspace set but limits it to the manifests at or below the current directory.
 
 ## Examples
 
 ```bash
 vis sort-package-json
 vis sort-package-json --check                                  # CI: exit 1 if unsorted
+vis sort-package-json --check templates/app/package.json       # one manifest, even outside the workspace
+vis sort-package-json --check --current-dir                    # only the workspace manifests at or below the current directory
 vis sort-package-json --sort-scripts                           # also alphabetise the scripts field
 vis sort-package-json --indent 4                               # force 4-space indent
 vis sort-package-json --indent tab                             # force tab indent
@@ -51,6 +55,7 @@ When `editorconfig: true` (the default), the sorter discovers the nearest `.edit
 | Option                   | Alias | Default | Description                                                                                                             |
 | ------------------------ | ----- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `--check`                | `-c`  | `false` | Check if `package.json` files are sorted without writing (exits 1 if unsorted)                                          |
+| `--current-dir`          |       | `false` | Only process the workspace `package.json` files at or below the current directory. Not with a path or `--cwd`.          |
 | `--sort-scripts`         |       | `false` | Also sort the `scripts` field alphabetically                                                                            |
 | `--indent`               |       |         | Indent override: a number of spaces, `tab`, or a literal whitespace string. When unset, the file's indent is preserved. |
 | `--ignore`               |       |         | Glob pattern of files to skip (basename match, or path-relative when the pattern contains `/`). Repeatable.             |

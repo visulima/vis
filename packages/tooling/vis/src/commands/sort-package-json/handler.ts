@@ -20,6 +20,7 @@ import type { FormatPackageJsonOptions } from "../../util/format-package-json-fi
 import { formatPackageJsonFields } from "../../util/format-package-json-fields";
 import { buildGitignoreMatcher, extractWorkspaceExcludePatterns } from "../../util/gitignore-matcher";
 import { errorMessage } from "../../util/utils";
+import { isInsideDirectory } from "../../util/zig-manifest";
 import type { SortPackageJsonOptions } from "./index";
 
 type LineEnding = "auto" | "crlf" | "lf";
@@ -389,15 +390,17 @@ const findTargetPackageJsonFiles = (cwd: string, targets: string[]): string[] =>
  *
  * Positional `targets` replace the workspace set: the user named the files, so the workspace
  * exclusions do not apply to them. `--ignore` still does.
+ *
+ * `under` keeps only the workspace manifests at or below that directory (`--current-dir`).
  */
-const discoverPackageJsonFiles = (cwd: string, userIgnorePatterns: string[], targets: string[] = []): DiscoveryResult => {
+const discoverPackageJsonFiles = (cwd: string, userIgnorePatterns: string[], targets: string[] = [], under?: string): DiscoveryResult => {
     if (targets.length > 0) {
         const named = findTargetPackageJsonFiles(cwd, targets);
 
         return { afterGitignore: named, allFiles: named, files: filterByIgnore(named, userIgnorePatterns, cwd) };
     }
 
-    const allFiles = findPackageJsonFiles(cwd);
+    const allFiles = findPackageJsonFiles(cwd).filter((file) => under === undefined || isInsideDirectory(under, file));
     const workspacePatterns = readWorkspacePatterns(cwd);
     const gitignoreMatcher = buildGitignoreMatcher({
         cwd,
@@ -531,6 +534,15 @@ const printStaticError = (entry: SortFileEntry): void => {
 const execute = async ({ argument, fs, options, visConfig, workspaceRoot: wsRoot }: Toolbox<Console, SortPackageJsonOptions>): Promise<void> => {
     const cwd = wsRoot ?? process.cwd();
     const targets = (argument as string[] | undefined) ?? [];
+
+    if (options.currentDir && targets.length > 0) {
+        throw new VisUserError("--current-dir limits the workspace set to the current directory, and paths you give already name their own files. Use one or the other.");
+    }
+
+    if (options.currentDir && (options as Record<string, unknown>)["cwd"] !== undefined) {
+        throw new VisUserError("--current-dir is relative to the directory vis runs in, and --cwd moves the workspace root somewhere else. Use one or the other.");
+    }
+
     const config = (visConfig as Record<string, unknown> | undefined)?.["sortPackageJson"] as SortPackageJsonConfig | undefined;
     const checkMode = options.check || false;
 
@@ -550,12 +562,12 @@ const execute = async ({ argument, fs, options, visConfig, workspaceRoot: wsRoot
         unsorted: [...splitList(options.unsorted), ...(config?.unsorted ?? [])],
     };
 
-    const discovery = discoverPackageJsonFiles(cwd, normalized.ignore, targets);
+    const discovery = discoverPackageJsonFiles(cwd, normalized.ignore, targets, options.currentDir ? process.cwd() : undefined);
     const { afterGitignore, allFiles, files } = discovery;
 
     if (files.length === 0) {
         if (allFiles.length === 0) {
-            pail.info("No package.json files found.");
+            pail.info(options.currentDir ? "No workspace package.json found at or below the current directory." : "No package.json files found.");
         } else if (afterGitignore.length === 0) {
             pail.info("All package.json files were excluded by .gitignore or workspace exclusions.");
         } else {

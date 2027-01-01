@@ -73,3 +73,48 @@ describe("sort-package-json positional paths", () => {
         expect(discover).toThrow("No such file or directory");
     });
 });
+
+describe("sort-package-json --current-dir", () => {
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), "vis-sort-under-"));
+        writeJson("package.json", { name: "root" });
+        writeFileSync(join(root, "pnpm-workspace.yaml"), "packages:\n  - 'packages/*'\n");
+        writeJson("packages/foo/package.json", { name: "foo" });
+        writeJson("packages/foo-two/package.json", { name: "foo-two" });
+        writeJson("packages/bar/package.json", { name: "bar" });
+        writeJson("packages/foo/nested/package.json", { name: "nested" });
+        writeJson("templates/t1/package.json", { name: "t1" });
+    });
+
+    afterEach(() => {
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    const relativeFiles = (files: string[]): string[] => files.map((file) => file.replace(`${root}/`, ""));
+
+    it("keeps only the workspace manifests at or below the directory", () => {
+        expect.assertions(1);
+
+        const { files } = discoverPackageJsonFiles(root, [], [], join(root, "packages/foo"));
+
+        // `nested` is not a workspace member and `foo-two` only shares a name prefix: neither belongs to the subtree.
+        expect(relativeFiles(files)).toStrictEqual(["packages/foo/package.json"]);
+    });
+
+    it("keeps the whole workspace from the workspace root", () => {
+        expect.assertions(1);
+
+        const { files } = discoverPackageJsonFiles(root, [], [], root);
+
+        expect(relativeFiles(files).sort()).toStrictEqual(["package.json", "packages/bar/package.json", "packages/foo-two/package.json", "packages/foo/package.json"].sort());
+    });
+
+    it("finds nothing below a directory that holds no workspace manifest", () => {
+        expect.assertions(2);
+
+        const { allFiles, files } = discoverPackageJsonFiles(root, [], [], join(root, "templates"));
+
+        expect(files).toStrictEqual([]);
+        expect(allFiles).toStrictEqual([]);
+    });
+});

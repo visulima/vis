@@ -1679,6 +1679,10 @@
           "Check if files are already sorted (exit 1 if not)"
         ],
         [
+          "vis sort-package-json --check --current-dir",
+          "Check only the workspace manifests at or below the current directory"
+        ],
+        [
           "vis sort-package-json --sort-scripts",
           "Also sort the scripts field alphabetically"
         ],
@@ -1721,6 +1725,11 @@
           "alias": "c",
           "description": "Check if package.json files are sorted without writing (exits 1 if unsorted)",
           "name": "check",
+          "type": "boolean"
+        },
+        {
+          "description": "Only process the workspace package.json files at or below the current directory, not the whole workspace.",
+          "name": "current-dir",
           "type": "boolean"
         },
         {

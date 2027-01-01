@@ -2561,6 +2561,7 @@ vis sort-package-json [path] [options]
 | Option | Alias | Type | Default | Description |
 | ------ | ----- | ---- | ------- | ----------- |
 | `--check` | `-c` | `boolean` |  | Check if package.json files are sorted without writing (exits 1 if unsorted) |
+| `--current-dir` |  | `boolean` |  | Only process the workspace package.json files at or below the current directory, not the whole workspace. |
 | `--ignore` |  | `string[]` |  | Glob pattern of files to skip (basename match, or path-relative when the pattern contains `/`). Repeatable. |
 | `--indent` |  | `string` |  | Indent override: a number of spaces, the literal `tab`, or a literal whitespace string. When unset, the original file's indent is preserved. |
 | `--line-ending` |  | `string` | `"auto"` | Line ending to write: auto (per-file detection, default), lf, or crlf. |
