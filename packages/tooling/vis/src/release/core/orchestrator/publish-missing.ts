@@ -84,7 +84,7 @@ const versionBefore = async (runner: CommandRunner, cwd: string, commit: string,
     try {
         const { version } = JSON.parse(shown.stdout) as { version?: string };
 
-        return shown.exitCode === 0 && semver.valid(version) ? version! : "0.0.0";
+        return (shown.exitCode === 0 ? semver.valid(version) : null) ?? "0.0.0";
     } catch {
         return "0.0.0";
     }
