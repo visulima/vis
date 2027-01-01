@@ -1763,6 +1763,28 @@ write(
 )
 
 
+write(
+    "input-ime-cached",
+    "Text above U+00FF (an input method's composition) is held by Node for 50 ms and flushed before any other input: in the filter bar the text is the same, and against the quit dialog's 200 ms the key arrives 50 ms later.",
+    [
+        {"name": "cached", "wait": "Completed"},
+        {"name": "open", "send": "/", "wait": "/ "},
+        {"name": "two-chunks", "send_raw": ["\u65e5", 0.01, "\u672c"], "quiet": 0.5},
+        {"name": "then-bs", "send_raw": ["\u8a9e", 0.01, "\u007f"], "quiet": 0.5},
+        {"name": "then-key", "send_raw": ["\u30c6", 0.01, "x"], "quiet": 0.5},
+        {"name": "ime-then-ascii-together", "send_raw": ["\u30ad\u30b9x"], "quiet": 0.5},
+        {"name": "leave", "send": "<Esc>"},
+        {"name": "quit-and-ime-inside-200ms", "send_raw": ["q", 0.175, "\u65e5"], "quiet": 0.5},
+        {"name": "quit-dialog-after", "send": "x", "wait_not": "Exiting in", "quiet": 0.3},
+        {"name": "quit-and-ime-inside-200ms-again", "send_raw": ["q", 0.175, "\u65e5"], "quiet": 0.5},
+        {"name": "quit-dialog-after-2", "send": "x", "wait_not": "Exiting in", "quiet": 0.3},
+        *QUIT,
+    ],
+    sizes=["120x40"],
+    **CACHED,
+)
+
+
 # Slice 7, part 1: the config keys on runs the earlier slices left to Node (a view of cache hits with `tui.autoExit` or
 # `run.quietOnSuccess`) and what they do beside `r`, `R` and a key; `--output-style` for a terminal run.
 CACHED_Q3 = {**CACHED, "static_config": static_config(", run: { quietOnSuccess: true }")}

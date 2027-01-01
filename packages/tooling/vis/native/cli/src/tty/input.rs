@@ -83,12 +83,18 @@ impl Key {
     }
 }
 
+/// How much text a bracketed paste may hold before the decoder gives up on its end (a terminal that never sends it).
+const MAX_PASTE: usize = 1 << 20;
+
 /// What a string sequence may hold before the decoder gives up on it (a terminal that never ends one).
 const MAX_STRING: usize = 4096;
 
 /// How long a lone `ESC`, or the start of a control sequence, waits for the rest before it is a key of its own
 /// (`pendingInputFlushDelayMilliseconds` of the renderer).
 pub const ESCAPE_WAIT: Duration = Duration::from_millis(20);
+
+/// How long text that starts above U+00FF is held back, each piece restarting the wait (`imeTimeout` of Node's `useInput`).
+pub const IME_WAIT: Duration = Duration::from_millis(50);
 
 /// How long the rest of a string may take to arrive before the decoder gives up on it. Only an `Alt` key (`ESC` and a
 /// byte that opens a string) or a cut-off reply leaves one open, and until it closes every key would be swallowed,
@@ -656,15 +662,57 @@ fn keypress(event: &str) -> Option<Key> {
 #[derive(Default)]
 struct Parser {
     pending: String,
+    /// Text that starts above U+00FF, held back for [`IME_WAIT`] (Node's `IMECompositionBuffer`: an input method's composition comes in
+    /// pieces), and when the last piece came.
+    ime: String,
+    ime_since: Option<Instant>,
 }
 
 impl Parser {
     fn push(&mut self, text: &str, keys: &mut Vec<Key>) {
+        let mut text = text;
+
+        // A paste that has not ended is held back with no wait of its own, so `Ctrl-C` ends it (what follows it is input again), and
+        // one that grows past [`MAX_PASTE`] is given up on: a terminal that never closes one must not make every key dead. (Node keeps
+        // such a paste for ever: a deliberate difference.)
+        if self.pending.starts_with("\u{1b}[200~") {
+            if let Some(at) = text.find('\u{3}') {
+                self.pending.clear();
+                text = &text[at..];
+            } else if self.pending.len() + text.len() > MAX_PASTE {
+                self.pending.clear();
+
+                return;
+            }
+        }
+
         let input: Vec<char> = std::mem::take(&mut self.pending).chars().chain(text.chars()).collect();
         let (events, pending) = parse_events(&input);
 
         self.pending = pending;
-        keys.extend(events.iter().filter_map(|event| keypress(event)));
+
+        for event in &events {
+            // `isIMEInput`: the first character decides, and a first character above U+00FF makes the whole event composition.
+            if event.chars().next().is_some_and(|first| u32::from(first) > 0xff) {
+                self.ime.push_str(event);
+                self.ime_since = Some(Instant::now());
+
+                continue;
+            }
+
+            // Anything else flushes what was held back first, and is looked at with it in the same turn.
+            self.flush_ime(keys);
+            keys.extend(keypress(event));
+        }
+    }
+
+    /// What was held back as composition is typed, as one input with no key flags.
+    fn flush_ime(&mut self, keys: &mut Vec<Key>) {
+        self.ime_since = None;
+
+        if !self.ime.is_empty() {
+            keys.push(Key::text(&std::mem::take(&mut self.ime)));
+        }
     }
 
     fn has_pending(&self) -> bool {
@@ -814,6 +862,16 @@ impl Decoder {
         }
     }
 
+    /// When the text held back as composition is typed if nothing else comes first.
+    pub fn ime_deadline(&self) -> Option<Instant> {
+        self.parser.ime_since.map(|since| since + IME_WAIT)
+    }
+
+    /// The composition wait is over.
+    pub fn flush_ime(&mut self, keys: &mut Vec<Key>) {
+        self.parser.flush_ime(keys);
+    }
+
     /// How long the reader may wait for the rest of what it has read: `None` in the middle of nothing.
     pub fn pending_wait(&self) -> Option<Duration> {
         match self.filter {
@@ -821,6 +879,17 @@ impl Decoder {
             Filter::Escape => Some(ESCAPE_WAIT),
             Filter::Ground if self.parser.has_pending() => Some(ESCAPE_WAIT),
             Filter::Ground => None,
+        }
+    }
+
+    /// Bytes arrive after the wait of a held-back `ESC` ran out: Node's timer has run by then, so the `ESC` is a key of its own before these
+    /// bytes. Not for what this decoder swallows (the tail of a string that a terminal's reply left open stays swallowed, and an `ESC`
+    /// before a byte that opens a string stays, as such a reply's start may have been cut by a stalled loop).
+    pub fn expire_before(&mut self, next: &[u8], keys: &mut Vec<Key>) {
+        match self.filter {
+            Filter::Ground if self.parser.has_pending() => self.timed_out(keys),
+            Filter::Escape if !matches!(next.first(), Some(b']' | b'P' | b'_' | b'^' | b'X')) => self.timed_out(keys),
+            _ => {}
         }
     }
 
@@ -883,7 +952,12 @@ impl Reader {
         // A lone `ESC` is the `Esc` key unless the rest of its sequence arrives at once, and a sequence left open is dropped:
         // the decoder's own limit and the caller's are separate deadlines.
         let caller_deadline = timeout.map(|limit| Instant::now() + limit);
-        let decoder_deadline = self.decoder_deadline();
+        let escape_deadline = self.decoder_deadline();
+        let ime_deadline = self.decoder.ime_deadline();
+        let decoder_deadline = match (escape_deadline, ime_deadline) {
+            (Some(escape), Some(ime)) => Some(escape.min(ime)),
+            (escape, ime) => escape.or(ime),
+        };
         let deadline = match (caller_deadline, decoder_deadline) {
             (Some(caller), Some(decoder)) => Some(caller.min(decoder)),
             (caller, decoder) => caller.or(decoder),
@@ -922,13 +996,6 @@ impl Reader {
             // What the terminal sent is read before anything else is looked at: a task that prints all the time makes the
             // wake-up descriptors readable at every call, and keys that wait behind them (a `Ctrl-C` among them) would starve.
             if polls[0].revents != 0 {
-                // A held-back `ESC` whose wait is already over is a key of its own before these bytes are looked at: the timer of
-                // Node's loop runs before its reads, so an `ESC` and a key that arrives a moment after the wait are two keys, not an `Alt` key.
-                if decoder_deadline.is_some_and(|end| Instant::now() >= end) {
-                    self.decoder.timed_out(keys);
-                    self.note_pending();
-                }
-
                 let mut bytes = [0_u8; 65536];
 
                 // SAFETY: reads at most `bytes.len()` bytes into `bytes`.
@@ -946,6 +1013,16 @@ impl Reader {
                     return Wake::Closed;
                 }
 
+                // A held-back `ESC` whose wait is already over is a key of its own before these bytes: the timer of Node's loop runs
+                // before its reads, so an `ESC` and a key that arrives a moment after the wait are two keys, not an `Alt` key.
+                if ime_deadline.is_some_and(|end| Instant::now() >= end) {
+                    self.decoder.flush_ime(keys);
+                }
+
+                if escape_deadline.is_some_and(|end| Instant::now() >= end) {
+                    self.decoder.expire_before(&bytes[..read as usize], keys);
+                }
+
                 self.decoder.feed(&bytes[..read as usize], keys);
                 self.note_pending();
 
@@ -953,10 +1030,21 @@ impl Reader {
             }
 
             // The time a held-back `ESC` or an open sequence may wait is over, however often the wait was woken meanwhile.
-            if decoder_deadline.is_some_and(|end| Instant::now() >= end) {
+            let now = Instant::now();
+            let mut fired = false;
+
+            if ime_deadline.is_some_and(|end| now >= end) {
+                self.decoder.flush_ime(keys);
+                fired = true;
+            }
+
+            if escape_deadline.is_some_and(|end| now >= end) {
                 self.decoder.timed_out(keys);
                 self.note_pending();
+                fired = true;
+            }
 
+            if fired {
                 return Wake::Read;
             }
 
@@ -1079,6 +1167,154 @@ mod tests {
         // legacy table reads it as Ctrl-F3, as Node's does.
         assert_eq!(decode(&[b"\x1b[?0u"]), []);
         assert_eq!(decode(&[b"\x1b[1;5R"]), [Key { ctrl: true, ..named(Name::Other) }]);
+    }
+
+    #[test]
+    fn ctrl_c_ends_an_open_paste_and_a_paste_that_never_ends_is_given_up_on() {
+        let mut decoder = Decoder::default();
+        let mut keys = Vec::new();
+
+        decoder.feed(b"\x1b[200~abc", &mut keys);
+        decoder.feed(b"\x03", &mut keys);
+
+        assert_eq!(keys, [Key::ctrl('c')], "the paste is over and Ctrl-C is a key");
+
+        let mut keys = Vec::new();
+
+        decoder.feed(b"j", &mut keys);
+
+        assert_eq!(keys, [Key { input: "j".into(), name: Name::Text, ..Key::default() }], "input is input again");
+
+        let mut decoder = Decoder::default();
+        let mut keys = Vec::new();
+
+        decoder.feed(b"\x1b[200~", &mut keys);
+
+        // Sixteen reads of 64 KiB are the limit; what comes after them is input again.
+        for _ in 0..16 {
+            decoder.feed(&[b'x'; 65_536], &mut keys);
+        }
+
+        assert!(keys.is_empty(), "the paste is still open at the limit");
+
+        decoder.feed(&[b'x'; 65_536], &mut keys);
+        keys.clear();
+        decoder.feed(b"j", &mut keys);
+
+        assert_eq!(keys, [Key { input: "j".into(), name: Name::Text, ..Key::default() }]);
+    }
+
+    #[test]
+    fn text_above_latin_1_is_held_back_as_one_input_until_something_else_comes_or_the_wait_is_over() {
+        let mut decoder = Decoder::default();
+        let mut keys = Vec::new();
+
+        // Pieces of a composition are kept, with the wait running.
+        decoder.feed("日".as_bytes(), &mut keys);
+        decoder.feed("本".as_bytes(), &mut keys);
+
+        assert!(keys.is_empty());
+        assert!(decoder.ime_deadline().is_some());
+
+        // Another input flushes them first, as one input, and is read in the same turn: the order is the order typed.
+        decoder.feed(b"x", &mut keys);
+
+        assert_eq!(keys, [Key::text("日本"), Key { input: "x".into(), name: Name::Text, ..Key::default() }]);
+        assert!(decoder.ime_deadline().is_none());
+
+        // The event's first character decides: text that starts below is no composition, whatever follows.
+        let mut keys = Vec::new();
+
+        decoder.feed("x日".as_bytes(), &mut keys);
+
+        assert_eq!(keys, [Key::text("x日")]);
+
+        // A composition that starts high takes the ASCII behind it with it.
+        let mut keys = Vec::new();
+
+        decoder.feed("日x".as_bytes(), &mut keys);
+        decoder.flush_ime(&mut keys);
+
+        assert_eq!(keys, [Key::text("日x")]);
+        assert!(decoder.ime_deadline().is_none());
+
+        // Latin-1 (`Option` on a Mac) is no composition.
+        let mut keys = Vec::new();
+
+        decoder.feed("é".as_bytes(), &mut keys);
+
+        assert_eq!(keys, [Key::text("é")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_composition_is_typed_when_its_wait_is_over_and_before_a_key_that_comes_after_it() {
+        let mut fds = [0_i32; 2];
+
+        // SAFETY: `pipe` fills two descriptors on success.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+
+        let mut reader = Reader { fd: fds[0], decoder: Decoder::default(), pending_since: None };
+        let mut keys = Vec::new();
+        let write = |bytes: &[u8]| {
+            // SAFETY: writes bytes to the pipe this test owns.
+            unsafe { libc::write(fds[1], bytes.as_ptr().cast(), bytes.len()) };
+        };
+
+        write("日".as_bytes());
+        assert_eq!(reader.wait(Some(Duration::from_millis(500)), [None, None], &mut keys), Wake::Read);
+        assert!(keys.is_empty());
+
+        // Nothing else comes: the wait ends it.
+        assert_eq!(reader.wait(Some(Duration::from_millis(500)), [None, None], &mut keys), Wake::Read);
+        assert_eq!(keys, [Key::text("日")]);
+
+        // A key that comes after the wait finds the composition typed already, and is a key of its own.
+        keys.clear();
+        write("本".as_bytes());
+        assert_eq!(reader.wait(Some(Duration::from_millis(500)), [None, None], &mut keys), Wake::Read);
+        std::thread::sleep(IME_WAIT + Duration::from_millis(30));
+        write(b"x");
+        assert_eq!(reader.wait(Some(Duration::from_millis(500)), [None, None], &mut keys), Wake::Read);
+        assert_eq!(keys, [Key::text("本"), Key { input: "x".into(), name: Name::Text, ..Key::default() }]);
+
+        // SAFETY: closes the descriptors this test made.
+        unsafe {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_overdue_escape_that_a_string_reply_began_is_not_a_key() {
+        // The start of a colour reply (`ESC ] 11 ; ...`) cut across reads by a loop that stalled past the wait stays swallowed.
+        let mut decoder = Decoder::default();
+        let mut keys = Vec::new();
+
+        decoder.feed(b"\x1b", &mut keys);
+        decoder.expire_before(b"]11;rgb:0000/0000/0000\x07", &mut keys);
+        decoder.feed(b"]11;rgb:0000/0000/0000\x07", &mut keys);
+
+        assert!(keys.is_empty(), "{keys:?}");
+
+        // A string whose tail is still coming in stays swallowed too.
+        let mut decoder = Decoder::default();
+
+        decoder.feed(b"\x1b]11;rgb:0000", &mut keys);
+        decoder.expire_before(b"/0000/0000\x07", &mut keys);
+        decoder.feed(b"/0000/0000\x07", &mut keys);
+
+        assert!(keys.is_empty(), "{keys:?}");
+
+        // Any other byte after an overdue `ESC`: the `ESC` is `Esc`.
+        let mut decoder = Decoder::default();
+
+        decoder.feed(b"\x1b", &mut keys);
+        decoder.expire_before(b"j", &mut keys);
+        decoder.feed(b"j", &mut keys);
+
+        assert_eq!(keys, [named(Name::Escape), Key { input: "j".into(), name: Name::Text, ..Key::default() }]);
     }
 
     #[cfg(unix)]

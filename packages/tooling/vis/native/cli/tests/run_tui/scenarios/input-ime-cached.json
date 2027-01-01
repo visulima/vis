@@ -1,0 +1,157 @@
+{
+    "name": "input-ime-cached",
+    "description": "Text above U+00FF (an input method's composition) is held by Node for 50 ms and flushed before any other input: in the filter bar the text is the same, and against the quit dialog's 200 ms the key arrives 50 ms later.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "sizes": [
+        "120x40"
+    ],
+    "static_config": "export default { defaultBase: \"main\" };\n",
+    "installed": true,
+    "independent": true,
+    "plans": {
+        "core:build": [
+            {
+                "out": "core: compiling 12 files"
+            },
+            {
+                "wait": "core"
+            },
+            {
+                "out": "core: done"
+            }
+        ],
+        "utils:build": [
+            {
+                "out": "utils: compiling 4 files"
+            },
+            {
+                "wait": "utils"
+            },
+            {
+                "out": "utils: done"
+            }
+        ],
+        "docs:build": [
+            {
+                "out": "docs: rendering 3 pages"
+            },
+            {
+                "wait": "docs"
+            },
+            {
+                "out": "docs: done"
+            }
+        ],
+        "app:build": [
+            {
+                "out": "app: bundling"
+            },
+            {
+                "wait": "app"
+            },
+            {
+                "out": "app: done"
+            }
+        ]
+    },
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "open",
+            "send": "/",
+            "wait": "/ "
+        },
+        {
+            "name": "two-chunks",
+            "send_raw": [
+                "日",
+                0.01,
+                "本"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "then-bs",
+            "send_raw": [
+                "語",
+                0.01,
+                ""
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "then-key",
+            "send_raw": [
+                "テ",
+                0.01,
+                "x"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "ime-then-ascii-together",
+            "send_raw": [
+                "キスx"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "leave",
+            "send": "<Esc>"
+        },
+        {
+            "name": "quit-and-ime-inside-200ms",
+            "send_raw": [
+                "q",
+                0.175,
+                "日"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "quit-dialog-after",
+            "send": "x",
+            "wait_not": "Exiting in",
+            "quiet": 0.3
+        },
+        {
+            "name": "quit-and-ime-inside-200ms-again",
+            "send_raw": [
+                "q",
+                0.175,
+                "日"
+            ],
+            "quiet": 0.5
+        },
+        {
+            "name": "quit-dialog-after-2",
+            "send": "x",
+            "wait_not": "Exiting in",
+            "quiet": 0.3
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}
