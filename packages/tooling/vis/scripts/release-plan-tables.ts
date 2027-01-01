@@ -72,6 +72,7 @@ export const RELEASE_KEY_CLASSES: {
         "snapshot",
         "successWalk",
         "tagTarget",
+        "unreleasedDependencies",
         "verifyLockfile",
         "versionPr",
         "workspaceChangelog",

@@ -12,7 +12,7 @@
 //! visits entries added while it is being iterated, so the plan is an insertion-ordered vector walked by index; and the
 //! entries are objects mutated in place, so the level of an entry is read from the plan at each use, never copied once.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::change_file::{ChangeFile, Payload};
 use super::graph::{is_integer_key, Graph, Kind, Package, KINDS};
@@ -266,6 +266,13 @@ fn expand_globs(patterns: &[String], graph: &Graph) -> Result<Vec<String>, HandO
     Ok(out)
 }
 
+/// A version cached for the level an entry had is stale once the entry is raised; a `releaseAs` pin is the operator's version whatever the level.
+fn drop_stale_version(versions: &mut HashMap<String, String>, pins: &HashSet<String>, name: &str) {
+    if !pins.contains(name) {
+        versions.remove(name);
+    }
+}
+
 /// The mutable state of one assembly.
 struct Run<'a> {
     change_files: &'a [ChangeFile],
@@ -274,6 +281,8 @@ struct Run<'a> {
     entries: Entries,
     graph: &'a Graph,
     options: &'a Options,
+    /// The names whose version a `releaseAs` pin fixed: raising their level does not change it.
+    pins: HashSet<String>,
     versions: HashMap<String, String>,
     warnings: Vec<String>,
 }
@@ -470,6 +479,7 @@ impl Run<'_> {
 
                 if self.entries.upsert(name, level, Reason::FixedGroup, &flags, None) {
                     changed = true;
+                    drop_stale_version(&mut self.versions, &self.pins, name);
                 }
             }
         }
@@ -491,6 +501,7 @@ impl Run<'_> {
 
                 if self.entries.upsert(name, level, Reason::LinkedGroup, &flags, None) {
                     changed = true;
+                    drop_stale_version(&mut self.versions, &self.pins, name);
                 }
             }
         }
@@ -534,6 +545,7 @@ impl Run<'_> {
 
                     if self.entries.upsert(&target, *level, Reason::Cascade, &flags, Some(source)) {
                         changed = true;
+                        drop_stale_version(&mut self.versions, &self.pins, &target);
                     }
                 }
             }
@@ -572,6 +584,7 @@ impl Run<'_> {
 
                         if self.entries.upsert(&target, propagated, Reason::CascadeTo, &flags, Some(source)) {
                             changed = true;
+                            drop_stale_version(&mut self.versions, &self.pins, &target);
                         }
                     }
                 }
@@ -633,6 +646,7 @@ impl Run<'_> {
                     if self.entries.upsert(&dependent.name, propagated, Reason::DependencyBumped, &flags, Some(source))
                     {
                         changed = true;
+                        drop_stale_version(&mut self.versions, &self.pins, &dependent.name);
                     }
                 }
             }
@@ -736,6 +750,7 @@ pub(crate) fn assemble_unchecked(input: &Input) -> Result<Plan, HandOver> {
         entries: Entries::default(),
         graph: &graph,
         options: &input.options,
+        pins: HashSet::new(),
         versions: HashMap::new(),
         warnings: Vec::new(),
     };
@@ -796,6 +811,7 @@ pub(crate) fn assemble_unchecked(input: &Input) -> Result<Plan, HandOver> {
 
         if let Some(pin) = pins.first().filter(|pin| !pin.is_empty()) {
             release_as.insert(entry.name.clone(), (*pin).to_owned());
+            run.pins.insert(entry.name.clone());
             run.versions.insert(entry.name.clone(), (*pin).to_owned());
         }
     }
