@@ -1,3 +1,10 @@
+## @visulima/task-runner [4.0.0-next.10](https://github.com/visulima/vis/compare/@visulima/task-runner@4.0.0-next.9...@visulima/task-runner@4.0.0-next.10) (2027-01-01)
+
+### Features
+
+* **vis:** answer a run whose config makes each task wait for the same target of its dependencies ([f53b825](https://github.com/visulima/vis/commit/f53b82534afcb4115d4a4578356718ad7f5c0d20))
+* **vis:** answer a run whose tasks wait for tasks of other targets ([d3a9019](https://github.com/visulima/vis/commit/d3a901910a2f2b650645a56b3e67a8881fa3aada))
+
 ## @visulima/task-runner [4.0.0-next.9](https://github.com/visulima/vis/compare/@visulima/task-runner@4.0.0-next.8...@visulima/task-runner@4.0.0-next.9) (2026-12-26)
 
 ### Bug Fixes
