@@ -14,6 +14,7 @@ import { ensureDirSync, isAccessibleSync, readJsonSync, writeFileSync } from "@v
 import { join } from "@visulima/path";
 import isInCi from "is-in-ci";
 
+import { TIP_TABLE, tipMessageFor, tipRuleMatches } from "./tips-table";
 import { getVisStateDir } from "./vis-paths";
 
 interface TipContext {
@@ -76,134 +77,16 @@ const writeState = (state: TipState): void => {
     }
 };
 
-const tips: Tip[] = [
-    {
-        cooldownMs: 30 * 60 * 1000, // 30 minutes
-        id: "short-aliases",
-        matches: (context) => ["install", "link", "remove", "uninstall", "update"].includes(context.command),
-        message: (context) => {
-            const aliases: Record<string, string> = {
-                install: "i",
-                link: "ln",
-                remove: "rm",
-                uninstall: "rm",
-                update: "up",
-            };
-            const alias = aliases[context.command];
-
-            return alias ? `You can use 'vis ${alias}' as a shorthand for 'vis ${context.command}'` : "";
-        },
-        probability: 0.5,
-    },
-    {
-        id: "use-exec",
-        matches: (context) => context.command === "dlx" && context.success,
-        message: () => "Use 'vis exec' to run locally installed binaries without downloading.",
-    },
-    {
-        id: "security-check",
-        matches: (context) => (context.command === "check" || context.command === "update") && context.success && !context.args.includes("--security"),
-        message: () => "Add --security to check for known vulnerabilities via OSV.dev",
-        probability: 0.3,
-    },
-    {
-        cooldownMs: 60 * 60 * 1000, // 1 hour
-        id: "ai-analysis",
-        matches: (context) => (context.command === "check" || context.command === "update") && context.success && !context.args.includes("--ai"),
-        message: () => "Add --ai to run AI analysis on outdated packages before updating.",
-        probability: 0.2,
-    },
-    {
-        cooldownMs: 24 * 60 * 60 * 1000, // 24 hours
-        id: "socket-security",
-        matches: (context) => (context.command === "install" || context.command === "update" || context.command === "check") && context.success,
-        message: () => "Enable Socket.dev in vis.config.ts for security scores and supply chain alerts: security.socket.enabled = true",
-        probability: 0.15,
-    },
-    {
-        id: "dedupe-after-install",
-        matches: (context) => context.command === "install" && context.success,
-        message: () => "Run 'vis dedupe' periodically to remove duplicate dependencies.",
-        probability: 0.15,
-    },
-    {
-        cooldownMs: 12 * 60 * 60 * 1000,
-        id: "doctor-checkup",
-        matches: (context) => (context.command === "install" || context.command === "add" || context.command === "update") && context.success,
-        message: () => "Run 'vis doctor' for a full project health check — outdated, security, duplicates, and optimizations in one view.",
-        probability: 0.25,
-    },
-    {
-        cooldownMs: 7 * 24 * 60 * 60 * 1000,
-        id: "init-config",
-        matches: (context) => (context.command === "install" || context.command === "run") && context.success && !context.hasVisConfig,
-        message: () => "Run 'vis init' to create a vis.config.ts with secure defaults — supply chain protection enabled automatically.",
-        probability: 0.4,
-    },
-    {
-        id: "why-command",
-        matches: (context) => context.command === "outdated" && context.success,
-        message: () => "Use 'vis why <package>' to understand why a dependency is installed.",
-        probability: 0.3,
-    },
-    {
-        id: "graph-command",
-        matches: (context) => context.command === "run" && context.success,
-        message: () => "Use 'vis graph' to visualize your project dependency graph.",
-        probability: 0.1,
-    },
-    {
-        id: "affected-command",
-        matches: (context) => context.command === "run" && context.success && !context.args.includes("--projects"),
-        message: () => "Use 'vis affected <target>' to run tasks only on changed projects.",
-        probability: 0.2,
-    },
-    {
-        id: "pm-cache",
-        matches: (context) => context.command === "install" && context.success,
-        message: () => "Use 'vis pm cache dir' to find your package manager's cache location.",
-        probability: 0.1,
-    },
-    {
-        id: "create-editor",
-        matches: (context) => context.command === "create" && context.success,
-        message: () => "Add --editor vscode to generate VS Code configuration during project creation.",
-        probability: 0.5,
-    },
-    {
-        id: "env-pin",
-        matches: (context) => context.command === "env" && context.args.includes("install") && context.success,
-        message: () => "Use 'vis env pin <version>' to pin the Node.js version for your project.",
-        probability: 0.5,
-    },
-    {
-        cooldownMs: 12 * 60 * 60 * 1000, // 12 hours
-        id: "docker-lint",
-        matches: (context) => Boolean(context.hasDockerfile) && context.success && context.command !== "docker",
-        message: () => "Found a Dockerfile — run 'vis docker lint' to check it against hadolint best practices.",
-        probability: 0.3,
-    },
-    {
-        cooldownMs: 24 * 60 * 60 * 1000, // 24 hours
-        id: "docker-ignore",
-        matches: (context) => Boolean(context.hasDockerfile) && !context.hasDockerignore && context.success && context.command !== "ignore",
-        message: () => "No .dockerignore next to your Dockerfile — run 'vis ignore --write' to shrink the build context.",
-        probability: 0.4,
-    },
-    {
-        cooldownMs: 24 * 60 * 60 * 1000, // 24 hours
-        id: "vercel-ignore",
-        matches: (context) => Boolean(context.hasVercelConfig) && context.success && context.command !== "ignore",
-        message: () => "Deploying to Vercel? Run 'vis ignore --target=vercel --write' to generate a deduped .vercelignore.",
-        probability: 0.25,
-    },
-    {
-        id: "upgrade-check",
-        matches: (context) => context.command !== "self-update" && context.success,
-        message: () => "Run 'vis self-update --check' to see if a newer version of vis is available.",
-        probability: 0.05, // Very low probability - occasional reminder
-    },
-];
+/** The tips of `tips-table.ts`, the table the native binary reads too, as matchers and messages. */
+const tips: Tip[] = TIP_TABLE.map((definition) => {
+    return {
+        ...(definition.cooldownMs === undefined ? {} : { cooldownMs: definition.cooldownMs }),
+        id: definition.id,
+        matches: (context: TipContext) => tipRuleMatches(definition.when, context),
+        message: (context: TipContext) => tipMessageFor(definition.message, context.command),
+        ...(definition.probability === undefined ? {} : { probability: definition.probability }),
+    };
+});
 
 /**
  * Show a contextual tip if rate-limits allow and a tip matches.

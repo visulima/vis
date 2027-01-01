@@ -1,0 +1,242 @@
+[
+    {
+        "cooldownMs": 1800000,
+        "id": "short-aliases",
+        "message": {
+            "byCommand": {
+                "install": "You can use 'vis i' as a shorthand for 'vis install'",
+                "link": "You can use 'vis ln' as a shorthand for 'vis link'",
+                "remove": "You can use 'vis rm' as a shorthand for 'vis remove'",
+                "uninstall": "You can use 'vis rm' as a shorthand for 'vis uninstall'",
+                "update": "You can use 'vis up' as a shorthand for 'vis update'"
+            }
+        },
+        "probability": 0.5,
+        "when": {
+            "commands": [
+                "install",
+                "link",
+                "remove",
+                "uninstall",
+                "update"
+            ]
+        }
+    },
+    {
+        "id": "use-exec",
+        "message": "Use 'vis exec' to run locally installed binaries without downloading.",
+        "when": {
+            "commands": [
+                "dlx"
+            ],
+            "success": true
+        }
+    },
+    {
+        "id": "security-check",
+        "message": "Add --security to check for known vulnerabilities via OSV.dev",
+        "probability": 0.3,
+        "when": {
+            "argsExclude": [
+                "--security"
+            ],
+            "commands": [
+                "check",
+                "update"
+            ],
+            "success": true
+        }
+    },
+    {
+        "cooldownMs": 3600000,
+        "id": "ai-analysis",
+        "message": "Add --ai to run AI analysis on outdated packages before updating.",
+        "probability": 0.2,
+        "when": {
+            "argsExclude": [
+                "--ai"
+            ],
+            "commands": [
+                "check",
+                "update"
+            ],
+            "success": true
+        }
+    },
+    {
+        "cooldownMs": 86400000,
+        "id": "socket-security",
+        "message": "Enable Socket.dev in vis.config.ts for security scores and supply chain alerts: security.socket.enabled = true",
+        "probability": 0.15,
+        "when": {
+            "commands": [
+                "install",
+                "update",
+                "check"
+            ],
+            "success": true
+        }
+    },
+    {
+        "id": "dedupe-after-install",
+        "message": "Run 'vis dedupe' periodically to remove duplicate dependencies.",
+        "probability": 0.15,
+        "when": {
+            "commands": [
+                "install"
+            ],
+            "success": true
+        }
+    },
+    {
+        "cooldownMs": 43200000,
+        "id": "doctor-checkup",
+        "message": "Run 'vis doctor' for a full project health check — outdated, security, duplicates, and optimizations in one view.",
+        "probability": 0.25,
+        "when": {
+            "commands": [
+                "install",
+                "add",
+                "update"
+            ],
+            "success": true
+        }
+    },
+    {
+        "cooldownMs": 604800000,
+        "id": "init-config",
+        "message": "Run 'vis init' to create a vis.config.ts with secure defaults — supply chain protection enabled automatically.",
+        "probability": 0.4,
+        "when": {
+            "commands": [
+                "install",
+                "run"
+            ],
+            "hasVisConfig": false,
+            "success": true
+        }
+    },
+    {
+        "id": "why-command",
+        "message": "Use 'vis why <package>' to understand why a dependency is installed.",
+        "probability": 0.3,
+        "when": {
+            "commands": [
+                "outdated"
+            ],
+            "success": true
+        }
+    },
+    {
+        "id": "graph-command",
+        "message": "Use 'vis graph' to visualize your project dependency graph.",
+        "probability": 0.1,
+        "when": {
+            "commands": [
+                "run"
+            ],
+            "success": true
+        }
+    },
+    {
+        "id": "affected-command",
+        "message": "Use 'vis affected <target>' to run tasks only on changed projects.",
+        "probability": 0.2,
+        "when": {
+            "argsExclude": [
+                "--projects"
+            ],
+            "commands": [
+                "run"
+            ],
+            "success": true
+        }
+    },
+    {
+        "id": "pm-cache",
+        "message": "Use 'vis pm cache dir' to find your package manager's cache location.",
+        "probability": 0.1,
+        "when": {
+            "commands": [
+                "install"
+            ],
+            "success": true
+        }
+    },
+    {
+        "id": "create-editor",
+        "message": "Add --editor vscode to generate VS Code configuration during project creation.",
+        "probability": 0.5,
+        "when": {
+            "commands": [
+                "create"
+            ],
+            "success": true
+        }
+    },
+    {
+        "id": "env-pin",
+        "message": "Use 'vis env pin <version>' to pin the Node.js version for your project.",
+        "probability": 0.5,
+        "when": {
+            "argsInclude": [
+                "install"
+            ],
+            "commands": [
+                "env"
+            ],
+            "success": true
+        }
+    },
+    {
+        "cooldownMs": 43200000,
+        "id": "docker-lint",
+        "message": "Found a Dockerfile — run 'vis docker lint' to check it against hadolint best practices.",
+        "probability": 0.3,
+        "when": {
+            "hasDockerfile": true,
+            "notCommands": [
+                "docker"
+            ],
+            "success": true
+        }
+    },
+    {
+        "cooldownMs": 86400000,
+        "id": "docker-ignore",
+        "message": "No .dockerignore next to your Dockerfile — run 'vis ignore --write' to shrink the build context.",
+        "probability": 0.4,
+        "when": {
+            "hasDockerfile": true,
+            "hasDockerignore": false,
+            "notCommands": [
+                "ignore"
+            ],
+            "success": true
+        }
+    },
+    {
+        "cooldownMs": 86400000,
+        "id": "vercel-ignore",
+        "message": "Deploying to Vercel? Run 'vis ignore --target=vercel --write' to generate a deduped .vercelignore.",
+        "probability": 0.25,
+        "when": {
+            "hasVercelConfig": true,
+            "notCommands": [
+                "ignore"
+            ],
+            "success": true
+        }
+    },
+    {
+        "id": "upgrade-check",
+        "message": "Run 'vis self-update --check' to see if a newer version of vis is available.",
+        "probability": 0.05,
+        "when": {
+            "notCommands": [
+                "self-update"
+            ],
+            "success": true
+        }
+    }
+]
