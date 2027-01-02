@@ -205,20 +205,50 @@
             "quiet": 0.5
         },
         {
-            "name": "wave-1",
+            "name": "wave-1-fails",
             "release": [
-                "app-codegen",
-                "core-codegen",
-                "docs-codegen",
-                "utils-codegen"
+                "docs-codegen"
             ],
             "wait": "✗ 1"
         },
         {
-            "name": "wave-2",
+            "name": "wave-1-app:codegen",
             "release": [
-                "app-build",
-                "core-build",
+                "app-codegen"
+            ],
+            "sleep": 0.8
+        },
+        {
+            "name": "wave-1-core:codegen",
+            "release": [
+                "core-codegen"
+            ],
+            "sleep": 0.8
+        },
+        {
+            "name": "wave-1-utils:codegen",
+            "release": [
+                "utils-codegen"
+            ],
+            "sleep": 0.8
+        },
+        {
+            "name": "wave-2-app:build",
+            "release": [
+                "app-build"
+            ],
+            "wait": "✓.*app:build"
+        },
+        {
+            "name": "wave-2-core:build",
+            "release": [
+                "core-build"
+            ],
+            "wait": "✓.*core:build"
+        },
+        {
+            "name": "wave-2-utils:build",
+            "release": [
                 "utils-build"
             ],
             "wait": "✓.*utils:build"

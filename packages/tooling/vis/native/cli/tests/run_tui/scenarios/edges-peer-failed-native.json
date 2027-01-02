@@ -116,11 +116,29 @@
             "quiet": 0.5
         },
         {
-            "name": "wave-1",
+            "name": "wave-1-fails",
             "release": [
-                "app-build",
-                "core-build",
-                "docs-build",
+                "docs-build"
+            ],
+            "wait": "✖.*docs:build"
+        },
+        {
+            "name": "wave-1-app:build",
+            "release": [
+                "app-build"
+            ],
+            "wait": "✓.*app:build"
+        },
+        {
+            "name": "wave-1-core:build",
+            "release": [
+                "core-build"
+            ],
+            "wait": "✓.*core:build"
+        },
+        {
+            "name": "wave-1-utils:build",
+            "release": [
                 "utils-build"
             ],
             "wait": "✓.*utils:build"

@@ -240,7 +240,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 349416,
+   "bytes": 383903,
    "files": {
     "path:.marks": {
      ".marks/app:build.start": "started\n",
@@ -292,7 +292,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 36850,
+   "bytes": 25469,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -342,7 +342,80 @@
      ],
      "hash_len": [
       32
-     ]
+     ],
+     "fields": {
+      "core:lint": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "docs:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "app:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "core:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "utils:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ]
+     },
+     "after_dependencies": true
     },
     "path:.marks": {
      ".marks/app:build.done": "done\n",
@@ -366,7 +439,7 @@
     "cache_entries": 0
    },
    "rows_changed": {
-    "1": "│  VIS  Completed target build for 4 projects (<D>       )                                           Cache    Duration │",
+    "1": "│  VIS  Completed target build for 4 projects (<D>      )                                            Cache    Duration │",
     "3": "│ >  ✓   app:build                                                                                      —          <D> │",
     "4": "│    ✓   core:build                                                                                     —          <D> │",
     "5": "│    ✓   docs:build                                                                                     —          <D> │",
@@ -484,7 +557,80 @@
      ],
      "hash_len": [
       32
-     ]
+     ],
+     "fields": {
+      "core:lint": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "docs:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "app:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "core:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "utils:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ]
+     },
+     "after_dependencies": true
     },
     "path:.marks": {
      ".marks/app:build.done": "done\n",
@@ -582,7 +728,80 @@
      ],
      "hash_len": [
       32
-     ]
+     ],
+     "fields": {
+      "core:lint": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "app:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "core:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "docs:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "utils:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ]
+     },
+     "after_dependencies": true
     },
     "path:.marks": {},
     "keys_in_cache": {
@@ -663,7 +882,80 @@
      ],
      "hash_len": [
       32
-     ]
+     ],
+     "fields": {
+      "core:lint": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "app:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "core:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "docs:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "utils:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ]
+     },
+     "after_dependencies": true
     },
     "path:.marks": {},
     "keys_in_cache": {
@@ -765,7 +1057,80 @@
      ],
      "hash_len": [
       32
-     ]
+     ],
+     "fields": {
+      "core:lint": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "app:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "core:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "docs:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "utils:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ]
+     },
+     "after_dependencies": true
     },
     "path:.marks": {},
     "keys_in_cache": {
@@ -870,6 +1235,6 @@
   "leave_alt_screen_at_from_end": 721,
   "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
   "after_leave_sha256": "7b9ce938524ccbdf",
-  "total_bytes": 410248
+  "total_bytes": 433354
  }
 }

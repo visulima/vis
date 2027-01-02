@@ -129,7 +129,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 227495,
+   "bytes": 273017,
    "files": {
     "path:.marks": {
      ".marks/core:build.start": "started\n"
@@ -240,7 +240,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 285077,
+   "bytes": 280971,
    "files": {
     "path:.marks": {
      ".marks/core:build.done": "done\n",
@@ -280,7 +280,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 271742,
+   "bytes": 279286,
    "files": {
     "path:.marks": {
      ".marks/core:build.done": "done\n",
@@ -328,7 +328,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 246071,
+   "bytes": 260527,
    "files": {
     "path:.marks": {
      ".marks/app:build.start": "started\n",
@@ -376,7 +376,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 24785,
+   "bytes": 14444,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -419,7 +419,66 @@
      ],
      "hash_len": [
       32
-     ]
+     ],
+     "fields": {
+      "core:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "utils:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "docs:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "app:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ]
+     },
+     "after_dependencies": true
     },
     "path:.marks": {
      ".marks/app:build.done": "done\n",
@@ -544,7 +603,66 @@
      ],
      "hash_len": [
       32
-     ]
+     ],
+     "fields": {
+      "core:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "utils:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "docs:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "app:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ]
+     },
+     "after_dependencies": true
     },
     "path:.marks": {
      ".marks/app:build.done": "done\n",
@@ -632,7 +750,66 @@
      ],
      "hash_len": [
       32
-     ]
+     ],
+     "fields": {
+      "core:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "utils:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "docs:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "app:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ]
+     },
+     "after_dependencies": true
     },
     "path:.marks": {},
     "keys_in_cache": {
@@ -705,7 +882,66 @@
      ],
      "hash_len": [
       32
-     ]
+     ],
+     "fields": {
+      "core:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "utils:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "docs:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "app:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ]
+     },
+     "after_dependencies": true
     },
     "path:.marks": {},
     "keys_in_cache": {
@@ -799,7 +1035,66 @@
      ],
      "hash_len": [
       32
-     ]
+     ],
+     "fields": {
+      "core:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "utils:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "docs:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ],
+      "app:build": [
+       "cacheStatus",
+       "cacheable",
+       "dependencies",
+       "duration",
+       "endTime",
+       "exitCode",
+       "hash",
+       "hashDetails",
+       "outputs",
+       "startTime",
+       "target",
+       "taskId"
+      ]
+     },
+     "after_dependencies": true
     },
     "path:.marks": {},
     "keys_in_cache": {
@@ -903,6 +1198,6 @@
   "leave_alt_screen_at_from_end": 721,
   "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
   "after_leave_sha256": "9b6f80c58fdfdde4",
-  "total_bytes": 1064078
+  "total_bytes": 1117153
  }
 }

@@ -111,6 +111,7 @@
             ]
         }
     ],
+    "track_keys": true,
     "steps": [
         {
             "name": "cached",

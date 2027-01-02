@@ -138,7 +138,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 269525,
+   "bytes": 273017,
    "files": {
     "path:.marks": {
      ".marks/core:build.start": "started\n"
@@ -248,7 +248,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 246508,
+   "bytes": 273385,
    "files": {
     "path:.marks": {
      ".marks/core:build.done": "done\n",
@@ -501,7 +501,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 246012,
+   "bytes": 260492,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -629,7 +629,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 14462,
+   "bytes": 14454,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -761,7 +761,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 262252,
+   "bytes": 303671,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -896,7 +896,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 266345,
+   "bytes": 275404,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -990,7 +990,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 270802,
+   "bytes": 270360,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -1090,7 +1090,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 250216,
+   "bytes": 257394,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -1190,7 +1190,7 @@
     "col": 119,
     "hidden": true
    },
-   "bytes": 21660,
+   "bytes": 17565,
    "files": {
     "last-summary.json": {
      "rev": 1,
@@ -1604,6 +1604,6 @@
   "leave_alt_screen_at_from_end": 1428,
   "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
   "after_leave_sha256": "68af14e2f9e30655",
-  "total_bytes": 1879501
+  "total_bytes": 1977461
  }
 }

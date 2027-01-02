@@ -129,7 +129,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 116192,
+   "bytes": 119457,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -242,7 +242,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 111702,
+   "bytes": 108395,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -588,7 +588,7 @@
     "col": 0,
     "hidden": false
    },
-   "bytes": 961,
+   "bytes": 962,
    "scrollback": [
     "",
     "   ✓  vis run app:build",
@@ -598,7 +598,7 @@
     "",
     " VIS  •  Successfully ran target build for 4 projects",
     "",
-    "   ✓  4 tasks completed (2 read from cache)  ·  Took       <D>",
+    "   ✓  4 tasks completed (2 read from cache)  ·  Took        <D>",
     ""
    ],
    "files": {
@@ -703,9 +703,9 @@
  "envelope": {
   "enter_alt_screen_at": 20,
   "head": "\u001b]0;run-tui-fixture\u0007\u001b[?1049h\u001b[1;1H\u001b[?25l\u001b]10;?\u0007\u001b]11;?\u0007\u001b]12;?\u0007\u001b]4;0;?\u0007\u001b]4;1;?\u0007\u001b]4;2;?\u0007\u001b]4;3;?\u0007\u001b]4;4;?\u0007\u001b]4;5;?\u0007\u001b]4;6;?\u0007\u001b]4;7;?\u0007\u001b]4;8;?\u0007\u001b]4;9;?\u0007\u001b]4;10;?\u0007\u001b]4;11;?\u0007\u001b]4;12;?\u0007\u001b]4;13;?\u0007\u001b]4;14;?\u0007\u001b]4;15;?\u0007\u001b[?2026h",
-  "leave_alt_screen_at_from_end": 790,
+  "leave_alt_screen_at_from_end": 791,
   "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
   "after_leave_sha256": "09c32c7affce4c0b",
-  "total_bytes": 235665
+  "total_bytes": 235624
  }
 }

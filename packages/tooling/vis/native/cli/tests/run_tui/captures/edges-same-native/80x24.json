@@ -212,7 +212,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 183845,
+   "bytes": 223446,
    "files": {
     "path:.marks": {
      ".marks/app:build.done": "done\n",
@@ -269,7 +269,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 34522,
+   "bytes": 10668,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -363,7 +363,7 @@
     "cache_entries": 0
    },
    "rows_changed": {
-    "1": "│  VIS  Completed target test for 4 projects (<D>       )    Cache    Duration │",
+    "1": "│  VIS  Completed target test for 4 projects (<D>      )     Cache    Duration │",
     "3": "│ >  ✓   app:test                                               —          <D> │",
     "4": "│    ✓   core:test                                              —          <D> │",
     "5": "│    ✓   docs:test                                              —          <D> │",
@@ -821,6 +821,6 @@
   "leave_alt_screen_at_from_end": 704,
   "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
   "after_leave_sha256": "342f720fcb617e10",
-  "total_bytes": 231180
+  "total_bytes": 246927
  }
 }

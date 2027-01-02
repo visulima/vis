@@ -655,6 +655,15 @@ class FileTracker:
                     ),
                     "hash_len": sorted({len(task.get("hash", "")) for task in data.get("tasks", [])}),
                 }
+                if self.keys:  # which fields each task's entry has, and the order the tasks are listed in (`track_keys`)
+                    files["last-summary.json"]["fields"] = {task["taskId"]: sorted(task) for task in data.get("tasks", [])}
+                    # Each task is listed after the tasks it waits for (tasks that start in the same millisecond are listed in an order that differs
+                    # from one run to the next, in Node as well, so the whole order is not compared).
+                    listed = [task["taskId"] for task in data.get("tasks", [])]
+                    files["last-summary.json"]["after_dependencies"] = all(
+                        all(listed.index(dependency) < listed.index(task["taskId"]) for dependency in task.get("dependencies", []) if dependency in listed)
+                        for task in data.get("tasks", [])
+                    )
             except ValueError:
                 files["last-summary.json"] = "unreadable"
         failures = self.workspace / ".vis" / "last-failures"

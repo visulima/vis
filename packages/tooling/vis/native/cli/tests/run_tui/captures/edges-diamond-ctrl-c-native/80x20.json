@@ -94,7 +94,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 115203,
+   "bytes": 115195,
    "files": {
     "path:.marks": {
      ".marks/core:build.start": "started\n"
@@ -162,7 +162,7 @@
     "col": 0,
     "hidden": false
    },
-   "bytes": 596,
+   "bytes": 604,
    "scrollback": [],
    "files": {
     "last-summary.json": {

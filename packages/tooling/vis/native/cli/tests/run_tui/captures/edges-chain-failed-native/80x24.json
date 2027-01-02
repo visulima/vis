@@ -135,7 +135,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 127839,
+   "bytes": 134518,
    "files": {
     "path:.marks": {
      ".marks/core:build.start": "started\n"
@@ -213,7 +213,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 137586,
+   "bytes": 134750,
    "files": {
     "path:.marks": {
      ".marks/core:build.done": "done\n",
@@ -552,7 +552,7 @@
     "col": 0,
     "hidden": false
    },
-   "bytes": 1027,
+   "bytes": 1025,
    "scrollback": [
     "",
     "   —  vis run app:build   [skipped]",
@@ -627,7 +627,7 @@
     "",
     "   1 task failed:",
     "      ✖  utils:build",
-    "       Took        <D>",
+    "       Took      <D>",
     "",
     "  —  vis run app:build",
     "",
@@ -653,7 +653,7 @@
     "",
     "3:1:8",
     "6:1:8",
-    "3:19:2",
+    "3:17:2",
     "",
     "0:22:3",
     "",
@@ -680,9 +680,9 @@
  "envelope": {
   "enter_alt_screen_at": 20,
   "head": "\u001b]0;run-tui-fixture\u0007\u001b[?1049h\u001b[1;1H\u001b[?25l\u001b]10;?\u0007\u001b]11;?\u0007\u001b]12;?\u0007\u001b]4;0;?\u0007\u001b]4;1;?\u0007\u001b]4;2;?\u0007\u001b]4;3;?\u0007\u001b]4;4;?\u0007\u001b]4;5;?\u0007\u001b]4;6;?\u0007\u001b]4;7;?\u0007\u001b]4;8;?\u0007\u001b]4;9;?\u0007\u001b]4;10;?\u0007\u001b]4;11;?\u0007\u001b]4;12;?\u0007\u001b]4;13;?\u0007\u001b]4;14;?\u0007\u001b]4;15;?\u0007\u001b[?2026h",
-  "leave_alt_screen_at_from_end": 824,
+  "leave_alt_screen_at_from_end": 822,
   "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
   "after_leave_sha256": "08f7b458b5877b18",
-  "total_bytes": 277554
+  "total_bytes": 281395
  }
 }

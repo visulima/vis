@@ -1,0 +1,272 @@
+{
+    "name": "edges-combined-failed-native",
+    "description": "`combined` with `docs:build` failing: what waits for it never starts (its row, the counts, the exit summary and the exit status say so), what does not wait for it runs to its end.",
+    "argv": [
+        "run",
+        "test"
+    ],
+    "static_config": "export default { defaultBase: \"main\", tasks: { build: { dependsOn: [\"^build\"] }, test: { dependsOn: [\"build\"] } } };\n",
+    "installed": true,
+    "deps": {
+        "app": [
+            "docs",
+            "utils"
+        ],
+        "docs": [
+            "core"
+        ],
+        "utils": [
+            "core"
+        ]
+    },
+    "plans": {
+        "app:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "docs:build",
+                    "utils:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "app:build: start"
+            },
+            {
+                "wait": "app-build"
+            },
+            {
+                "out": "app:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "core:build": [
+            {
+                "mark": 1,
+                "requires": []
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "core:build: start"
+            },
+            {
+                "wait": "core-build"
+            },
+            {
+                "out": "core:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "docs:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "core:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "docs:build: start"
+            },
+            {
+                "wait": "docs-build"
+            },
+            {
+                "err": "docs:build: error: broken"
+            },
+            {
+                "exit": 1
+            }
+        ],
+        "utils:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "core:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "utils:build: start"
+            },
+            {
+                "wait": "utils-build"
+            },
+            {
+                "out": "utils:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "app:test": [
+            {
+                "mark": 1,
+                "requires": [
+                    "app:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "app:test: start"
+            },
+            {
+                "wait": "app-test"
+            },
+            {
+                "out": "app:test: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "core:test": [
+            {
+                "mark": 1,
+                "requires": [
+                    "core:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "core:test: start"
+            },
+            {
+                "wait": "core-test"
+            },
+            {
+                "out": "core:test: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "docs:test": [
+            {
+                "mark": 1,
+                "requires": [
+                    "docs:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "docs:test: start"
+            },
+            {
+                "wait": "docs-test"
+            },
+            {
+                "out": "docs:test: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "utils:test": [
+            {
+                "mark": 1,
+                "requires": [
+                    "utils:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "utils:test: start"
+            },
+            {
+                "wait": "utils-test"
+            },
+            {
+                "out": "utils:test: done"
+            },
+            {
+                "done": 1
+            }
+        ]
+    },
+    "track_files": true,
+    "track_paths": [
+        ".marks"
+    ],
+    "sizes": [
+        "80x24",
+        "120x40",
+        "80x20"
+    ],
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target",
+            "quiet": 0.5
+        },
+        {
+            "name": "wave-1",
+            "release": [
+                "core-build"
+            ],
+            "sleep": 0.8
+        },
+        {
+            "name": "wave-2-fails",
+            "release": [
+                "docs-build"
+            ],
+            "wait": "✗ 1"
+        },
+        {
+            "name": "wave-2-utils:build",
+            "release": [
+                "utils-build"
+            ],
+            "sleep": 0.8
+        },
+        {
+            "name": "wave-2-core:test",
+            "release": [
+                "core-test"
+            ],
+            "wait": "✓.*core:test"
+        },
+        {
+            "name": "wave-3",
+            "release": [
+                "utils-test"
+            ],
+            "wait": "✓.*utils:test"
+        },
+        {
+            "name": "done",
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

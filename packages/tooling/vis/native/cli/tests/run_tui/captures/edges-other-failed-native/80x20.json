@@ -69,13 +69,13 @@
    "fg": "cyan"
   },
   {
-   "fg": "green",
+   "fg": "red",
    "attrs": [
     "bold"
    ]
   },
   {
-   "fg": "red",
+   "fg": "green",
    "attrs": [
     "bold"
    ]
@@ -191,13 +191,10 @@
   },
   {
    "step": 1,
-   "name": "wave-1",
+   "name": "wave-1-fails",
    "input": {
     "release": [
-     "app-codegen",
-     "core-codegen",
-     "docs-codegen",
-     "utils-codegen"
+     "docs-codegen"
     ],
     "wait": "✗ 1"
    },
@@ -210,7 +207,154 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 109156,
+   "bytes": 3413,
+   "files": {
+    "last-failures/docs%3Acodegen.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs codegen",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:codegen",
+     "exitCode": null,
+     "terminalOutput": "docs:codegen: start\ndocs:codegen: error: broken\n"
+    },
+    "path:.marks": {
+     ".marks/app:codegen.start": "started\n",
+     ".marks/core:codegen.start": "started\n",
+     ".marks/docs:codegen.start": "started\n",
+     ".marks/utils:codegen.start": "started\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "5": "│    —   docs:build                                             —          <D> │",
+    "19": " q QUIT  ? HELP  ↑↓   NAV  / FILTER  F STATUS  ⏎ OUTPUT         ✗ 1 ◷ 2 8 total"
+   },
+   "styles_changed": {
+    "5": "0:1:0 3:5:3 64:1:2 79:1:0",
+    "19": "1:1:5 3:4:2 9:1:5 11:4:2 17:2:5 22:3:2 27:1:5 29:6:2 37:1:5 39:6:2 47:1:5 49:6:2 64:3:7 68:3:6 72:7:2"
+   }
+  },
+  {
+   "step": 2,
+   "name": "wave-1-app:codegen",
+   "input": {
+    "release": [
+     "app-codegen"
+    ],
+    "sleep": 0.8
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x20",
+   "cursor": {
+    "row": 19,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 182161,
+   "files": {
+    "last-failures/docs%3Acodegen.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs codegen",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:codegen",
+     "exitCode": null,
+     "terminalOutput": "docs:codegen: start\ndocs:codegen: error: broken\n"
+    },
+    "path:.marks": {
+     ".marks/app:build.start": "started\n",
+     ".marks/app:codegen.done": "done\n",
+     ".marks/app:codegen.start": "started\n",
+     ".marks/core:codegen.start": "started\n",
+     ".marks/docs:codegen.start": "started\n",
+     ".marks/utils:codegen.start": "started\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "3": "│ >  ⠷   app:build                                               …         <D> │",
+    "13": "│ >  ⠷   app:build                                               …         <D> │",
+    "19": " q QUIT  ? HELP  ↑↓   NAV  / FILTER  F STATUS  ⏎ OUTPUT     ✓ 1 ✗ 1 ◷ 2 8 total"
+   },
+   "styles_changed": {
+    "3": "0:1:0 3:5:5 9:9:1 65:1:2 79:1:0",
+    "13": "0:1:0 3:5:5 9:9:1 65:1:2 79:1:0",
+    "19": "1:1:5 3:4:2 9:1:5 11:4:2 17:2:5 22:3:2 27:1:5 29:6:2 37:1:5 39:6:2 47:1:5 49:6:2 60:3:8 64:3:7 68:3:6 72:7:2"
+   }
+  },
+  {
+   "step": 3,
+   "name": "wave-1-core:codegen",
+   "input": {
+    "release": [
+     "core-codegen"
+    ],
+    "sleep": 0.8
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x20",
+   "cursor": {
+    "row": 19,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 183326,
+   "files": {
+    "last-failures/docs%3Acodegen.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs codegen",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:codegen",
+     "exitCode": null,
+     "terminalOutput": "docs:codegen: start\ndocs:codegen: error: broken\n"
+    },
+    "path:.marks": {
+     ".marks/app:build.start": "started\n",
+     ".marks/app:codegen.done": "done\n",
+     ".marks/app:codegen.start": "started\n",
+     ".marks/core:build.start": "started\n",
+     ".marks/core:codegen.done": "done\n",
+     ".marks/core:codegen.start": "started\n",
+     ".marks/docs:codegen.start": "started\n",
+     ".marks/utils:codegen.start": "started\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "4": "│    ⠷   core:build                                              …         <D> │",
+    "14": "│    ⠷   core:build                                              …         <D> │",
+    "19": " q QUIT  ? HELP  ↑↓   NAV  / FILTER  F STATUS  ⏎ OUTPUT     ✓ 2 ✗ 1 ◷ 2 8 total"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:5 65:1:2 79:1:0",
+    "14": "0:1:0 3:5:5 65:1:2 79:1:0"
+   }
+  },
+  {
+   "step": 4,
+   "name": "wave-1-utils:codegen",
+   "input": {
+    "release": [
+     "utils-codegen"
+    ],
+    "sleep": 0.8
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x20",
+   "cursor": {
+    "row": 19,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 198143,
    "files": {
     "last-failures/docs%3Acodegen.json": {
      "rev": 0,
@@ -236,33 +380,138 @@
     "cache_entries": 0
    },
    "rows_changed": {
-    "3": "│ >  ⠷   app:build                                               …         <D> │",
-    "4": "│    ⠷   core:build                                              …         <D> │",
-    "5": "│    —   docs:build                                             —          <D> │",
     "6": "│    ⠷   utils:build                                             …         <D> │",
-    "13": "│ >  ⠷   app:build                                               …         <D> │",
-    "14": "│    ⠷   core:build                                              …         <D> │",
     "15": "│    ⠷   utils:build                                             …         <D> │",
     "19": " q QUIT  ? HELP  ↑↓   NAV  / FILTER  F STATUS  ⏎ OUTPUT     ✓ 3 ✗ 1 ◷ 2 8 total"
    },
    "styles_changed": {
-    "3": "0:1:0 3:5:5 9:9:1 65:1:2 79:1:0",
-    "4": "0:1:0 3:5:5 65:1:2 79:1:0",
-    "5": "0:1:0 3:5:3 64:1:2 79:1:0",
     "6": "0:1:0 3:5:5 65:1:2 79:1:0",
-    "13": "0:1:0 3:5:5 9:9:1 65:1:2 79:1:0",
-    "14": "0:1:0 3:5:5 65:1:2 79:1:0",
-    "15": "0:1:0 3:5:5 65:1:2 79:1:0",
-    "19": "1:1:5 3:4:2 9:1:5 11:4:2 17:2:5 22:3:2 27:1:5 29:6:2 37:1:5 39:6:2 47:1:5 49:6:2 60:3:7 64:3:8 68:3:6 72:7:2"
+    "15": "0:1:0 3:5:5 65:1:2 79:1:0"
    }
   },
   {
-   "step": 2,
-   "name": "wave-2",
+   "step": 5,
+   "name": "wave-2-app:build",
    "input": {
     "release": [
-     "app-build",
-     "core-build",
+     "app-build"
+    ],
+    "wait": "✓.*app:build"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x20",
+   "cursor": {
+    "row": 19,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 131863,
+   "files": {
+    "last-failures/docs%3Acodegen.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs codegen",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:codegen",
+     "exitCode": null,
+     "terminalOutput": "docs:codegen: start\ndocs:codegen: error: broken\n"
+    },
+    "path:.marks": {
+     ".marks/app:build.done": "done\n",
+     ".marks/app:build.start": "started\n",
+     ".marks/app:codegen.done": "done\n",
+     ".marks/app:codegen.start": "started\n",
+     ".marks/core:build.start": "started\n",
+     ".marks/core:codegen.done": "done\n",
+     ".marks/core:codegen.start": "started\n",
+     ".marks/docs:codegen.start": "started\n",
+     ".marks/utils:build.start": "started\n",
+     ".marks/utils:codegen.done": "done\n",
+     ".marks/utils:codegen.start": "started\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "3": "│ >  ✓   app:build                                              —          <D> │",
+    "11": "│                                                                              │",
+    "12": "│──────────────────────────────────────────────────────────────────────────────│",
+    "13": "│                                                                              │",
+    "19": " q QUIT  ? HELP  ↑↓   NAV  / FILTER  F STATUS  ⏎ OUTPUT     ✓ 4 ✗ 1 ◷ 1 8 total"
+   },
+   "styles_changed": {
+    "3": "0:1:0 3:5:8 9:9:1 64:1:2 79:1:0",
+    "11": "0:1:0 79:1:0",
+    "12": "0:1:0 1:78:4 79:1:0",
+    "13": "0:1:0 79:1:0"
+   }
+  },
+  {
+   "step": 6,
+   "name": "wave-2-core:build",
+   "input": {
+    "release": [
+     "core-build"
+    ],
+    "wait": "✓.*core:build"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x20",
+   "cursor": {
+    "row": 19,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 108203,
+   "files": {
+    "last-failures/docs%3Acodegen.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs codegen",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:codegen",
+     "exitCode": null,
+     "terminalOutput": "docs:codegen: start\ndocs:codegen: error: broken\n"
+    },
+    "path:.marks": {
+     ".marks/app:build.done": "done\n",
+     ".marks/app:build.start": "started\n",
+     ".marks/app:codegen.done": "done\n",
+     ".marks/app:codegen.start": "started\n",
+     ".marks/core:build.done": "done\n",
+     ".marks/core:build.start": "started\n",
+     ".marks/core:codegen.done": "done\n",
+     ".marks/core:codegen.start": "started\n",
+     ".marks/docs:codegen.start": "started\n",
+     ".marks/utils:build.start": "started\n",
+     ".marks/utils:codegen.done": "done\n",
+     ".marks/utils:codegen.start": "started\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "4": "│    ✓   core:build                                             —          <D> │",
+    "12": "│                                                                              │",
+    "14": "│                                                                              │",
+    "15": "│                                                                              │",
+    "19": " q QUIT  ? HELP  ↑↓   NAV  / FILTER  F STATUS  ⏎ OUTPUT         ✓ 5 ✗ 1 8 total"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:8 64:1:2 79:1:0",
+    "12": "0:1:0 79:1:0",
+    "14": "0:1:0 79:1:0",
+    "15": "0:1:0 79:1:0",
+    "19": "1:1:5 3:4:2 9:1:5 11:4:2 17:2:5 22:3:2 27:1:5 29:6:2 37:1:5 39:6:2 47:1:5 49:6:2 64:3:8 68:3:7 72:7:2"
+   }
+  },
+  {
+   "step": 7,
+   "name": "wave-2-utils:build",
+   "input": {
+    "release": [
      "utils-build"
     ],
     "wait": "✓.*utils:build"
@@ -276,7 +525,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 13278,
+   "bytes": 4153,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -377,25 +626,23 @@
     "cache_entries": 0
    },
    "rows_changed": {
-    "1": "│  VIS  Completed target build for 4 projects (<D>       )   Cache    Duration │",
-    "3": "│ >  ✓   app:build                                              —          <D> │",
-    "4": "│    ✓   core:build                                             —          <D> │",
-    "6": "│    ✓   utils:build                                            —          <D> │",
-    "11": "│                                                                              │",
-    "13": "│                                                                              │",
-    "14": "│                                                                              │",
-    "15": "│                                                                              │",
+    "1": "│  VIS Completed target build for 4 projects (<D>        )  Cache    Duration  │",
+    "3": "│                                                                              │",
+    "4": "│ >  ✓   app:build                                              —          <D> │",
+    "5": "│    ✓   core:build                                             —          <D> │",
+    "6": "│    —   docs:build                                             —          <D> │",
+    "7": "│    ✓   utils:build                                            —          <D> │",
     "19": " q QUIT  r RERUN  ? HELP  ↑↓   NAV  F FILTER  ⏎ OUTPUT          ✓ 6 ✗ 1 8 total"
    },
    "styles_changed": {
     "0": "0:80:9",
-    "1": "0:1:9 2:5:1 61:5:2 70:8:2 79:1:9",
+    "1": "0:1:9 2:4:1 60:5:2 69:8:2 79:1:9",
     "2": "0:1:9 79:1:9",
-    "3": "0:1:9 3:5:7 9:9:1 64:1:2 79:1:9",
-    "4": "0:1:9 3:5:7 64:1:2 79:1:9",
-    "5": "0:1:9 3:5:3 64:1:2 79:1:9",
-    "6": "0:1:9 3:5:7 64:1:2 79:1:9",
-    "7": "0:1:9 79:1:9",
+    "3": "0:1:9 79:1:9",
+    "4": "0:1:9 3:5:8 9:9:1 64:1:2 79:1:9",
+    "5": "0:1:9 3:5:8 64:1:2 79:1:9",
+    "6": "0:1:9 3:5:3 64:1:2 79:1:9",
+    "7": "0:1:9 3:5:8 64:1:2 79:1:9",
     "8": "0:1:9 79:1:9",
     "9": "0:1:9 79:1:9",
     "10": "0:1:9 79:1:9",
@@ -406,11 +653,11 @@
     "15": "0:1:9 79:1:9",
     "16": "0:1:9 79:1:9",
     "17": "0:80:9",
-    "19": "1:1:5 3:4:2 9:1:5 11:5:2 18:1:5 20:4:2 26:2:5 31:3:2 36:1:5 38:6:2 46:1:5 48:6:2 64:3:7 68:3:8 72:7:2"
+    "19": "1:1:5 3:4:2 9:1:5 11:5:2 18:1:5 20:4:2 26:2:5 31:3:2 36:1:5 38:6:2 46:1:5 48:6:2 64:3:8 68:3:7 72:7:2"
    }
   },
   {
-   "step": 3,
+   "step": 8,
    "name": "done",
    "input": {
     "wait": "Completed"
@@ -528,7 +775,7 @@
    "styles_changed": {}
   },
   {
-   "step": 4,
+   "step": 9,
    "name": "quit-dialog",
    "input": {
     "send": "q",
@@ -543,7 +790,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 3750,
+   "bytes": 3739,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -644,8 +891,8 @@
     "cache_entries": 0
    },
    "rows_changed": {
-    "6": "│    ✓   utils:╭────────────────────────────────────────────────╮          <D> │",
-    "7": "│              │                                                │              │",
+    "6": "│    —   docs:b╭────────────────────────────────────────────────╮          <D> │",
+    "7": "│    ✓   utils:│                                                │          <D> │",
     "8": "│              │  Exiting in 3…                                 │              │",
     "9": "│              │                                                │              │",
     "10": "│              │  Stay to explore the results interactively.    │              │",
@@ -655,8 +902,8 @@
     "14": "│              ╰────────────────────────────────────────────────╯              │"
    },
    "styles_changed": {
-    "6": "0:1:9 3:5:7 15:50:10 79:1:9",
-    "7": "0:1:9 15:1:10 16:48:11 64:1:10 79:1:9",
+    "6": "0:1:9 3:5:3 15:50:10 79:1:9",
+    "7": "0:1:9 3:5:8 15:1:10 16:48:11 64:1:10 79:1:9",
     "8": "0:1:9 15:1:10 16:2:11 18:13:12 31:33:11 64:1:10 79:1:9",
     "9": "0:1:9 15:1:10 16:48:11 64:1:10 79:1:9",
     "10": "0:1:9 15:1:10 16:2:11 18:42:13 60:4:11 64:1:10 79:1:9",
@@ -667,7 +914,7 @@
    }
   },
   {
-   "step": 5,
+   "step": 10,
    "name": "confirm-quit",
    "input": {
     "send": "q",
@@ -818,12 +1065,12 @@
    ],
    "styles": [
     "",
-    "0:22:7",
+    "0:22:8",
     "",
     "",
     "",
     "",
-    "0:23:7",
+    "0:23:8",
     "",
     "",
     "",
@@ -832,7 +1079,7 @@
     "",
     "",
     "",
-    "0:24:7",
+    "0:24:8",
     "",
     "",
     "",
@@ -847,6 +1094,6 @@
   "leave_alt_screen_at_from_end": 742,
   "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
   "after_leave_sha256": "b2193aa8c621fd41",
-  "total_bytes": 133931
+  "total_bytes": 822748
  }
 }

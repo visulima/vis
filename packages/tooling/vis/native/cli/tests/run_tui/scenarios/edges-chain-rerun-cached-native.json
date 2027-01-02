@@ -1,0 +1,225 @@
+{
+    "name": "edges-chain-rerun-cached-native",
+    "description": "`chain` with every task in the cache: `utils` changes while the view is open and `r` runs everything again: what the cache holds is found as each task starts, `utils` and what waits for it run (app:build, docs:build, utils:build), and `r` once more.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "static_config": "export default { defaultBase: \"main\", tasks: { build: { dependsOn: [\"^build\"] } } };\n",
+    "installed": true,
+    "deps": {
+        "app": [
+            "docs"
+        ],
+        "docs": [
+            "utils"
+        ],
+        "utils": [
+            "core"
+        ]
+    },
+    "plans": {
+        "app:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "docs:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "app:build: start"
+            },
+            {
+                "wait": "app-build"
+            },
+            {
+                "out": "app:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "core:build": [
+            {
+                "mark": 1,
+                "requires": []
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "core:build: start"
+            },
+            {
+                "wait": "core-build"
+            },
+            {
+                "out": "core:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "docs:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "utils:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "docs:build: start"
+            },
+            {
+                "wait": "docs-build"
+            },
+            {
+                "out": "docs:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "utils:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "core:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "utils:build: start"
+            },
+            {
+                "wait": "utils-build"
+            },
+            {
+                "out": "utils:build: done"
+            },
+            {
+                "done": 1
+            }
+        ]
+    },
+    "track_files": true,
+    "track_paths": [
+        ".marks"
+    ],
+    "sizes": [
+        "80x24",
+        "120x40",
+        "80x20"
+    ],
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "changed",
+            "write": [
+                {
+                    "path": "packages/utils/changed.txt",
+                    "text": "utils changed\n"
+                }
+            ],
+            "close": [
+                "app-build",
+                "docs-build",
+                "utils-build"
+            ],
+            "send": "r",
+            "wait": "Running target",
+            "quiet": 0.6
+        },
+        {
+            "name": "again-wave-1",
+            "release": [
+                "utils-build"
+            ],
+            "wait": "✓.*utils:build"
+        },
+        {
+            "name": "again-wave-2",
+            "release": [
+                "docs-build"
+            ],
+            "wait": "✓.*docs:build"
+        },
+        {
+            "name": "again-wave-3",
+            "release": [
+                "app-build"
+            ],
+            "wait": "✓.*app:build"
+        },
+        {
+            "name": "done",
+            "wait": "Completed"
+        },
+        {
+            "name": "rerun-all",
+            "close": [
+                "app-build",
+                "core-build",
+                "docs-build",
+                "utils-build"
+            ],
+            "send": "r",
+            "wait": "Running target",
+            "quiet": 0.6
+        },
+        {
+            "name": "last-wave-1",
+            "release": [
+                "utils-build"
+            ],
+            "wait": "✓.*utils:build"
+        },
+        {
+            "name": "last-wave-2",
+            "release": [
+                "docs-build"
+            ],
+            "wait": "✓.*docs:build"
+        },
+        {
+            "name": "last-wave-3",
+            "release": [
+                "app-build"
+            ],
+            "wait": "✓.*app:build"
+        },
+        {
+            "name": "last-done",
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

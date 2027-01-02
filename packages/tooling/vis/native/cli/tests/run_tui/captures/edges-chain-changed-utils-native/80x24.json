@@ -129,7 +129,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 130216,
+   "bytes": 137871,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -250,7 +250,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 133131,
+   "bytes": 129313,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -339,7 +339,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 124979,
+   "bytes": 124971,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -820,6 +820,6 @@
   "leave_alt_screen_at_from_end": 766,
   "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
   "after_leave_sha256": "a15b8e4e27ad3cb7",
-  "total_bytes": 400603
+  "total_bytes": 404432
  }
 }

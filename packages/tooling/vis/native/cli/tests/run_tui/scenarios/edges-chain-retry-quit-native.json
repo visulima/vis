@@ -1,0 +1,178 @@
+{
+    "name": "edges-chain-retry-quit-native",
+    "description": "The chain with `utils:build` failing until it is fixed: `R` passes it, `docs:build` and `app:build` stay skipped, and the view is left: the exit status, the exit summary and the summary file of a run that was retried.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "static_config": "export default { defaultBase: \"main\", tasks: { build: { dependsOn: [\"^build\"] } } };\n",
+    "installed": true,
+    "deps": {
+        "app": [
+            "docs"
+        ],
+        "docs": [
+            "utils"
+        ],
+        "utils": [
+            "core"
+        ]
+    },
+    "plans": {
+        "app:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "docs:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "app:build: start"
+            },
+            {
+                "wait": "app-build"
+            },
+            {
+                "out": "app:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "core:build": [
+            {
+                "mark": 1,
+                "requires": []
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "core:build: start"
+            },
+            {
+                "wait": "core-build"
+            },
+            {
+                "out": "core:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "docs:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "utils:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "docs:build: start"
+            },
+            {
+                "wait": "docs-build"
+            },
+            {
+                "out": "docs:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "utils:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "core:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "utils:build: start"
+            },
+            {
+                "wait": "utils-build"
+            },
+            {
+                "fail_unless": "fix"
+            },
+            {
+                "out": "utils:build: done"
+            },
+            {
+                "done": 1
+            }
+        ]
+    },
+    "track_files": true,
+    "track_paths": [
+        ".marks"
+    ],
+    "sizes": [
+        "80x24",
+        "120x40",
+        "80x20"
+    ],
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target",
+            "quiet": 0.5
+        },
+        {
+            "name": "wave-1",
+            "release": [
+                "core-build"
+            ],
+            "wait": "✓.*core:build"
+        },
+        {
+            "name": "wave-2",
+            "release": [
+                "utils-build"
+            ],
+            "wait": "✖.*utils:build"
+        },
+        {
+            "name": "done",
+            "wait": "Completed"
+        },
+        {
+            "name": "retry-held",
+            "close": [
+                "utils-build"
+            ],
+            "send": "R",
+            "wait": "Running target",
+            "quiet": 0.6
+        },
+        {
+            "name": "retry-passes",
+            "release": [
+                "fix",
+                "utils-build"
+            ],
+            "wait": "Completed",
+            "quiet": 0.8
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

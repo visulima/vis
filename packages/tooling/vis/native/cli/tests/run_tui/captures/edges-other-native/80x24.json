@@ -212,7 +212,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 200451,
+   "bytes": 200331,
    "files": {
     "path:.marks": {
      ".marks/app:build.start": "started\n",
@@ -269,7 +269,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 14774,
+   "bytes": 10904,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -821,6 +821,6 @@
   "leave_alt_screen_at_from_end": 721,
   "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
   "after_leave_sha256": "7412c9385e105c42",
-  "total_bytes": 228055
+  "total_bytes": 224065
  }
 }

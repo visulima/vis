@@ -129,7 +129,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 43625,
+   "bytes": 13297,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -270,7 +270,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 141956,
+   "bytes": 157386,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -377,7 +377,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 6148,
+   "bytes": 3074,
    "files": {
     "last-summary.json": {
      "rev": 1,
@@ -459,7 +459,7 @@
     "cache_entries": 8
    },
    "rows_changed": {
-    "1": "│  VIS  Completed target test for 4 projects (<D>       )    Cache    Duration │",
+    "1": "│  VIS  Completed target test for 4 projects (<D>      )     Cache    Duration │",
     "3": "│ >  ✓   app:test                                               —          <D> │",
     "19": " q QUIT  r RERUN  ? HELP  ↑↓   NAV  F FILTER  ⏎ OUTPUT          ✓ 2 ✓ 6 8 total"
    },
@@ -866,6 +866,6 @@
   "leave_alt_screen_at_from_end": 799,
   "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
   "after_leave_sha256": "4feabdf567d634ba",
-  "total_bytes": 196413
+  "total_bytes": 178441
  }
 }

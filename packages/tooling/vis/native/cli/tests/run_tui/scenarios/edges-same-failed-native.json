@@ -202,20 +202,50 @@
             "quiet": 0.5
         },
         {
-            "name": "wave-1",
+            "name": "wave-1-fails",
             "release": [
-                "app-build",
-                "core-build",
-                "docs-build",
-                "utils-build"
+                "app-build"
             ],
             "wait": "✗ 1"
         },
         {
-            "name": "wave-2",
+            "name": "wave-1-core:build",
             "release": [
-                "core-test",
-                "docs-test",
+                "core-build"
+            ],
+            "sleep": 0.8
+        },
+        {
+            "name": "wave-1-docs:build",
+            "release": [
+                "docs-build"
+            ],
+            "sleep": 0.8
+        },
+        {
+            "name": "wave-1-utils:build",
+            "release": [
+                "utils-build"
+            ],
+            "sleep": 0.8
+        },
+        {
+            "name": "wave-2-core:test",
+            "release": [
+                "core-test"
+            ],
+            "wait": "✓.*core:test"
+        },
+        {
+            "name": "wave-2-docs:test",
+            "release": [
+                "docs-test"
+            ],
+            "wait": "✓.*docs:test"
+        },
+        {
+            "name": "wave-2-utils:test",
+            "release": [
                 "utils-test"
             ],
             "wait": "✓.*utils:test"

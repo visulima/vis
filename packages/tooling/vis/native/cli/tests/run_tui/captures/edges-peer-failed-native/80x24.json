@@ -69,7 +69,10 @@
    "fg": "cyan"
   },
   {
-   "fg": "red"
+   "fg": "red",
+   "attrs": [
+    "bold"
+   ]
   },
   {
    "fg": "green",
@@ -78,10 +81,7 @@
    ]
   },
   {
-   "fg": "red",
-   "attrs": [
-    "bold"
-   ]
+   "fg": "red"
   },
   {
    "fg": "cyan",
@@ -135,7 +135,7 @@
     "col": 79,
     "hidden": true
    },
-   "bytes": 111715,
+   "bytes": 126456,
    "files": {
     "path:.marks": {
      ".marks/app:build.start": "started\n",
@@ -199,12 +199,168 @@
   },
   {
    "step": 1,
-   "name": "wave-1",
+   "name": "wave-1-fails",
    "input": {
     "release": [
-     "app-build",
-     "core-build",
-     "docs-build",
+     "docs-build"
+    ],
+    "wait": "✖.*docs:build"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 147790,
+   "files": {
+    "last-failures/docs%3Abuild.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs build",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:build",
+     "exitCode": null,
+     "terminalOutput": "docs:build: start\ndocs:build: error: broken\n"
+    },
+    "path:.marks": {
+     ".marks/app:build.start": "started\n",
+     ".marks/core:build.start": "started\n",
+     ".marks/docs:build.start": "started\n",
+     ".marks/utils:build.start": "started\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "3": "│    ⠷   app:build                                               …         <D> │",
+    "5": "│ >  ✖   docs:build                                             —          <D> │",
+    "6": "│    ⠷   utils:build                                             …         <D> │",
+    "17": "│    ⠷   app:build                                               …         <D> │",
+    "19": "│    ⠷   utils:build                                             …         <D> │",
+    "23": " q QUIT  ? HELP  ↑↓   NAV  / FILTER  F STATUS  ⏎ OUTPUT         ✗ 1 ◷ 3 4 total"
+   },
+   "styles_changed": {
+    "3": "0:1:0 3:5:3 65:1:2 79:1:0",
+    "5": "0:1:0 3:5:7 9:10:1 64:1:2 79:1:0",
+    "6": "0:1:0 3:5:3 65:1:2 79:1:0",
+    "17": "0:1:0 3:5:3 65:1:2 79:1:0",
+    "23": "1:1:3 3:4:2 9:1:3 11:4:2 17:2:3 22:3:2 27:1:3 29:6:2 37:1:3 39:6:2 47:1:3 49:6:2 64:3:7 68:3:6 72:7:2"
+   }
+  },
+  {
+   "step": 2,
+   "name": "wave-1-app:build",
+   "input": {
+    "release": [
+     "app-build"
+    ],
+    "wait": "✓.*app:build"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 153561,
+   "files": {
+    "last-failures/docs%3Abuild.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs build",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:build",
+     "exitCode": null,
+     "terminalOutput": "docs:build: start\ndocs:build: error: broken\n"
+    },
+    "path:.marks": {
+     ".marks/app:build.done": "done\n",
+     ".marks/app:build.start": "started\n",
+     ".marks/core:build.start": "started\n",
+     ".marks/docs:build.start": "started\n",
+     ".marks/utils:build.start": "started\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "3": "│    ✓   app:build                                              —          <D> │",
+    "15": "│                                                                              │",
+    "16": "│──────────────────────────────────────────────────────────────────────────────│",
+    "17": "│                                                                              │",
+    "23": " q QUIT  ? HELP  ↑↓   NAV  / FILTER  F STATUS  ⏎ OUTPUT     ✓ 1 ✗ 1 ◷ 2 4 total"
+   },
+   "styles_changed": {
+    "3": "0:1:0 3:5:8 64:1:2 79:1:0",
+    "15": "0:1:0 79:1:0",
+    "16": "0:1:0 1:78:5 79:1:0",
+    "17": "0:1:0 79:1:0",
+    "23": "1:1:3 3:4:2 9:1:3 11:4:2 17:2:3 22:3:2 27:1:3 29:6:2 37:1:3 39:6:2 47:1:3 49:6:2 60:3:8 64:3:7 68:3:6 72:7:2"
+   }
+  },
+  {
+   "step": 3,
+   "name": "wave-1-core:build",
+   "input": {
+    "release": [
+     "core-build"
+    ],
+    "wait": "✓.*core:build"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "80x24",
+   "cursor": {
+    "row": 23,
+    "col": 79,
+    "hidden": true
+   },
+   "bytes": 126142,
+   "files": {
+    "last-failures/docs%3Abuild.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs docs build",
+     "cwd": "packages/docs",
+     "status": "failure",
+     "taskId": "docs:build",
+     "exitCode": null,
+     "terminalOutput": "docs:build: start\ndocs:build: error: broken\n"
+    },
+    "path:.marks": {
+     ".marks/app:build.done": "done\n",
+     ".marks/app:build.start": "started\n",
+     ".marks/core:build.done": "done\n",
+     ".marks/core:build.start": "started\n",
+     ".marks/docs:build.start": "started\n",
+     ".marks/utils:build.start": "started\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "4": "│    ✓   core:build                                             —          <D> │",
+    "16": "│                                                                              │",
+    "18": "│                                                                              │",
+    "19": "│                                                                              │",
+    "23": " q QUIT  ? HELP  ↑↓   NAV  / FILTER  F STATUS  ⏎ OUTPUT     ✓ 2 ✗ 1 ◷ 1 4 total"
+   },
+   "styles_changed": {
+    "4": "0:1:0 3:5:8 64:1:2 79:1:0",
+    "16": "0:1:0 79:1:0",
+    "18": "0:1:0 79:1:0",
+    "19": "0:1:0 79:1:0"
+   }
+  },
+  {
+   "step": 4,
+   "name": "wave-1-utils:build",
+   "input": {
+    "release": [
      "utils-build"
     ],
     "wait": "✓.*utils:build"
@@ -218,7 +374,7 @@
     "col": 9,
     "hidden": true
    },
-   "bytes": 17767,
+   "bytes": 6432,
    "files": {
     "last-summary.json": {
      "rev": 0,
@@ -285,12 +441,7 @@
    },
    "rows_changed": {
     "1": "│  VIS  Completed target build for 4 projects (<D>       )   Cache    Duration │",
-    "3": "│    ✓   app:build                                              —          <D> │",
-    "4": "│    ✓   core:build                                             —          <D> │",
-    "5": "│ >  ✖   docs:build                                             —          <D> │",
     "6": "│    ✓   utils:build                                            —          <D> │",
-    "15": "│                                                                              │",
-    "17": "│                                                                              │",
     "18": "└──────────────────────────────────────────────────────────────────────────────┘",
     "19": "────────────────────────────────────────────────────────────────────────────────",
     "20": " q QUIT  r RERUN  R RETRY  ? HELP  ↑↓   NAV  F FILTER           ✓ 3 ✗ 1 4 total",
@@ -299,34 +450,34 @@
     "23": " ⏎ OUTPUT"
    },
    "styles_changed": {
-    "0": "0:80:7",
-    "1": "0:1:7 2:5:1 61:5:2 70:8:2 79:1:7",
-    "2": "0:1:7 79:1:7",
-    "3": "0:1:7 3:5:8 64:1:2 79:1:7",
-    "4": "0:1:7 3:5:8 64:1:2 79:1:7",
-    "5": "0:1:7 3:5:9 9:10:1 64:1:2 79:1:7",
-    "6": "0:1:7 3:5:8 64:1:2 79:1:7",
-    "7": "0:1:7 79:1:7",
-    "8": "0:1:7 79:1:7",
-    "9": "0:1:7 79:1:7",
-    "10": "0:1:7 79:1:7",
-    "11": "0:1:7 79:1:7",
-    "12": "0:1:7 79:1:7",
-    "13": "0:1:7 79:1:7",
-    "14": "0:1:7 79:1:7",
-    "15": "0:1:7 79:1:7",
-    "16": "0:1:7 79:1:7",
-    "17": "0:1:7 79:1:7",
-    "18": "0:80:7",
+    "0": "0:80:9",
+    "1": "0:1:9 2:5:1 61:5:2 70:8:2 79:1:9",
+    "2": "0:1:9 79:1:9",
+    "3": "0:1:9 3:5:8 64:1:2 79:1:9",
+    "4": "0:1:9 3:5:8 64:1:2 79:1:9",
+    "5": "0:1:9 3:5:7 9:10:1 64:1:2 79:1:9",
+    "6": "0:1:9 3:5:8 64:1:2 79:1:9",
+    "7": "0:1:9 79:1:9",
+    "8": "0:1:9 79:1:9",
+    "9": "0:1:9 79:1:9",
+    "10": "0:1:9 79:1:9",
+    "11": "0:1:9 79:1:9",
+    "12": "0:1:9 79:1:9",
+    "13": "0:1:9 79:1:9",
+    "14": "0:1:9 79:1:9",
+    "15": "0:1:9 79:1:9",
+    "16": "0:1:9 79:1:9",
+    "17": "0:1:9 79:1:9",
+    "18": "0:80:9",
     "19": "0:80:5",
-    "20": "1:1:3 3:4:2 9:1:3 11:5:2 18:1:3 20:5:2 27:1:3 29:4:2 35:2:3 40:3:2 45:1:3 47:6:2 64:3:8 68:3:9 72:7:2",
+    "20": "1:1:3 3:4:2 9:1:3 11:5:2 18:1:3 20:5:2 27:1:3 29:4:2 35:2:3 40:3:2 45:1:3 47:6:2 64:3:8 68:3:7 72:7:2",
     "21": "",
     "22": "",
     "23": "1:1:3 3:6:2"
    }
   },
   {
-   "step": 2,
+   "step": 5,
    "name": "done",
    "input": {
     "wait": "Completed"
@@ -409,7 +560,7 @@
    "styles_changed": {}
   },
   {
-   "step": 3,
+   "step": 6,
    "name": "quit-dialog",
    "input": {
     "send": "q",
@@ -501,19 +652,19 @@
     "16": "│              ╰────────────────────────────────────────────────╯              │"
    },
    "styles_changed": {
-    "8": "0:1:7 15:50:10 79:1:7",
-    "9": "0:1:7 15:1:10 16:48:11 64:1:10 79:1:7",
-    "10": "0:1:7 15:1:10 16:2:11 18:13:12 31:33:11 64:1:10 79:1:7",
-    "11": "0:1:7 15:1:10 16:48:11 64:1:10 79:1:7",
-    "12": "0:1:7 15:1:10 16:2:11 18:42:13 60:4:11 64:1:10 79:1:7",
-    "13": "0:1:7 15:1:10 16:48:11 64:1:10 79:1:7",
-    "14": "0:1:7 15:1:10 16:8:11 24:6:13 30:1:14 31:10:15 41:7:14 48:8:15 56:8:11 64:1:10 79:1:7",
-    "15": "0:1:7 15:1:10 16:48:11 64:1:10 79:1:7",
-    "16": "0:1:7 15:50:10 79:1:7"
+    "8": "0:1:9 15:50:10 79:1:9",
+    "9": "0:1:9 15:1:10 16:48:11 64:1:10 79:1:9",
+    "10": "0:1:9 15:1:10 16:2:11 18:13:12 31:33:11 64:1:10 79:1:9",
+    "11": "0:1:9 15:1:10 16:48:11 64:1:10 79:1:9",
+    "12": "0:1:9 15:1:10 16:2:11 18:42:13 60:4:11 64:1:10 79:1:9",
+    "13": "0:1:9 15:1:10 16:48:11 64:1:10 79:1:9",
+    "14": "0:1:9 15:1:10 16:8:11 24:6:13 30:1:14 31:10:15 41:7:14 48:8:15 56:8:11 64:1:10 79:1:9",
+    "15": "0:1:9 15:1:10 16:48:11 64:1:10 79:1:9",
+    "16": "0:1:9 15:50:10 79:1:9"
    }
   },
   {
-   "step": 4,
+   "step": 7,
    "name": "confirm-quit",
    "input": {
     "send": "q",
@@ -630,8 +781,8 @@
     ""
    ],
    "styles": [
-    "3:1:7",
-    "6:1:7",
+    "3:1:9",
+    "6:1:9",
     "3:19:2",
     "",
     "0:22:8",
@@ -649,7 +800,7 @@
     "",
     "",
     "",
-    "0:23:9",
+    "0:23:7",
     "",
     "",
     "",
@@ -664,6 +815,6 @@
   "leave_alt_screen_at_from_end": 745,
   "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
   "after_leave_sha256": "5e7c9ae1764d57d4",
-  "total_bytes": 134368
+  "total_bytes": 565267
  }
 }
