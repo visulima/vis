@@ -663,6 +663,8 @@ struct Registry {
     hung_up: Arc<AtomicBool>,
     /// When the last client of a `Hang` stub went away.
     hung_at: Arc<Mutex<Option<Instant>>>,
+    /// When the last client connected.
+    connected_at: Arc<Mutex<Option<Instant>>>,
     connections: Arc<AtomicUsize>,
 }
 
@@ -682,18 +684,21 @@ fn registry(mode: Mode) -> Registry {
     let connections = Arc::new(AtomicUsize::new(0));
     let (seen, gone, count) = (Arc::clone(&requests), Arc::clone(&hung_up), Arc::clone(&connections));
     let when = Arc::clone(&hung_at);
+    let connected_at = Arc::new(Mutex::new(None));
+    let connected = Arc::clone(&connected_at);
 
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let (seen, gone, count, when) =
                 (Arc::clone(&seen), Arc::clone(&gone), Arc::clone(&count), Arc::clone(&when));
 
+            *connected.lock().unwrap() = Some(Instant::now());
             count.fetch_add(1, Ordering::SeqCst);
             std::thread::spawn(move || serve(stream, mode, &seen, &gone, &when));
         }
     });
 
-    Registry { url, requests, hung_up, hung_at, connections }
+    Registry { url, requests, hung_up, hung_at, connected_at, connections }
 }
 
 fn serve(
@@ -861,13 +866,17 @@ fn a_failed_query_is_noted_so_that_the_next_run_does_not_ask_again_and_a_stalled
                 "the refresh reached the registry"
             );
             // The registry has not seen the client give up: the refresh still holds the connection the run has left behind.
-            assert!(
-                !stub.hung_up.load(Ordering::SeqCst),
-                "the refresh outlives the run by its own limit, not the run's: the run returned {:?} after it began, the client gave up {:?}, {} process(es) of the refresh",
-                returned.duration_since(began),
-                stub.hung_at.lock().unwrap().map(|at| at.saturating_duration_since(began)),
-                refreshes().len()
-            );
+            // Not on macOS, where the driver takes 3 s and more to report the end of the terminal (measured: the client gave up
+            // 0.7 s before the run was reported over, after its own 2.5 s); there the life of the refresh is checked below.
+            if !cfg!(target_os = "macos") {
+                assert!(
+                    !stub.hung_up.load(Ordering::SeqCst),
+                    "the refresh outlives the run by its own limit, not the run's: the run returned {:?} after it began, the client gave up {:?}, {} process(es) of the refresh",
+                    returned.duration_since(began),
+                    stub.hung_at.lock().unwrap().map(|at| at.saturating_duration_since(began)),
+                    refreshes().len()
+                );
+            }
             assert!(began.elapsed() < Duration::from_secs(20), "the run did not wait for the registry");
         }
 
@@ -881,6 +890,14 @@ fn a_failed_query_is_noted_so_that_the_next_run_does_not_ask_again_and_a_stalled
 
         if matches!(mode, Mode::Hang) {
             assert!(stub.hung_up.load(Ordering::SeqCst), "the stalled connection was given up");
+
+            // It was given up by the refresh's own limit (2.5 s), not cut short when the run ended.
+            let life = stub.hung_at.lock().unwrap().unwrap().duration_since(stub.connected_at.lock().unwrap().unwrap());
+
+            assert!(
+                life >= Duration::from_millis(2300),
+                "the refresh gave its connection up after {life:?}, before its own limit"
+            );
         }
 
         // A second run asks nothing.
