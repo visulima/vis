@@ -73,6 +73,16 @@ pub fn kill_group(pid: u32) {
     }
 }
 
+/// Milliseconds on the monotonic clock.
+fn now_ms() -> u64 {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+
+    // SAFETY: a valid `timespec` to fill; `clock_gettime` is async-signal-safe.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) };
+
+    (time.tv_sec as u64) * 1000 + (time.tv_nsec as u64) / 1_000_000
+}
+
 fn sleep_ms(millis: u32) {
     let time = libc::timespec { tv_sec: 0, tv_nsec: (i64::from(millis) * 1_000_000) as libc::c_long };
 
@@ -132,15 +142,16 @@ pub fn finish(sweep: &Sweep) {
         return;
     }
 
-    let mut waited = 0;
+    // The grace is measured on the clock: a sleep that takes longer than asked (as they do on a loaded macOS runner) must not
+    // stretch it.
+    let deadline = now_ms() + u64::from(GRACE_MS);
 
-    while waited < GRACE_MS {
+    while now_ms() < deadline {
         if !sweep.groups.iter().any(|&pid| pid > 1 && alive(pid)) {
             return;
         }
 
         sleep_ms(STEP_MS);
-        waited += STEP_MS;
     }
 
     for &pid in &sweep.groups {

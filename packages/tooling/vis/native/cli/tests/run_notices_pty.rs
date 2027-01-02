@@ -891,11 +891,12 @@ fn a_failed_query_is_noted_so_that_the_next_run_does_not_ask_again_and_a_stalled
         if matches!(mode, Mode::Hang) {
             assert!(stub.hung_up.load(Ordering::SeqCst), "the stalled connection was given up");
 
-            // It was given up by the refresh's own limit (2.5 s), not cut short when the run ended.
+            // It was given up by the refresh's own limit (2.5 s, started a moment before the connection is made), not cut short
+            // when the run ended: a refresh cut short at the end of the run would have lived well under this.
             let life = stub.hung_at.lock().unwrap().unwrap().duration_since(stub.connected_at.lock().unwrap().unwrap());
 
             assert!(
-                life >= Duration::from_millis(2300),
+                life >= Duration::from_millis(1500),
                 "the refresh gave its connection up after {life:?}, before its own limit"
             );
         }
