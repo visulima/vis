@@ -1,0 +1,442 @@
+{
+ "format": 1,
+ "scenario": "edges-chain-quit-native",
+ "size": "120x40",
+ "argv": [
+  "vis",
+  "run",
+  "build"
+ ],
+ "exit": {
+  "status": 1,
+  "signal": null
+ },
+ "alt_screen_entered": 1,
+ "terminal_queries": [
+  "OSC 10 ?",
+  "OSC 11 ?",
+  "OSC 12 ?",
+  "OSC 4;0 ?",
+  "OSC 4;1 ?",
+  "OSC 4;10 ?",
+  "OSC 4;11 ?",
+  "OSC 4;12 ?",
+  "OSC 4;13 ?",
+  "OSC 4;14 ?",
+  "OSC 4;15 ?",
+  "OSC 4;2 ?",
+  "OSC 4;3 ?",
+  "OSC 4;4 ?",
+  "OSC 4;5 ?",
+  "OSC 4;6 ?",
+  "OSC 4;7 ?",
+  "OSC 4;8 ?",
+  "OSC 4;9 ?"
+ ],
+ "title": "run-tui-fixture",
+ "title_writes": 1,
+ "palette": [
+  {
+   "fg": "white"
+  },
+  {
+   "attrs": [
+    "bold",
+    "inverse"
+   ]
+  },
+  {
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "brightblack",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "white",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "brightblack"
+  },
+  {
+   "fg": "cyan"
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e"
+  },
+  {
+   "bg": "1e1e1e"
+  },
+  {
+   "fg": "cyan",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "dim"
+   ]
+  },
+  {
+   "fg": "white",
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  },
+  {
+   "bg": "1e1e1e",
+   "attrs": [
+    "bold",
+    "dim"
+   ]
+  },
+  {
+   "fg": "green",
+   "attrs": [
+    "bold"
+   ]
+  },
+  {
+   "fg": "green"
+  }
+ ],
+ "steps": [
+  {
+   "step": 0,
+   "name": "running",
+   "input": {
+    "wait": "Running target"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "120x40",
+   "cursor": {
+    "row": 39,
+    "col": 119,
+    "hidden": true
+   },
+   "bytes": 261938,
+   "files": {
+    "path:.marks": {
+     ".marks/core:build.start": "started\n"
+    },
+    "cache_entries": 0
+   },
+   "rows": [
+    "┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐",
+    "│  VIS  Running target build for 4 projects...                                                       Cache    Duration │",
+    "│                                                                                                                      │",
+    "│ >  ·   app:build                                                                                       …           … │",
+    "│    ⠷   core:build                                                                                      …         <D> │",
+    "│    ·   docs:build                                                                                      …           … │",
+    "│    ·   utils:build                                                                                     …           … │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│",
+    "│                                                                                                                      │",
+    "│    ⠷   core:build                                                                                      …         <D> │",
+    "│    ·   Waiting for task...                                                                                           │",
+    "│    ·   Waiting for task...                                                                                           │",
+    "│                                                                                                                      │",
+    "└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    " q QUIT  ? HELP  ↑↓   NAV  / FILTER  F STATUS  ⏎ OUTPUT                                                     ◷ 1 4 total"
+   ],
+   "styles": [
+    "0:120:0",
+    "0:1:0 2:5:1 101:5:2 110:8:2 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 3:5:3 9:9:1 105:1:2 117:1:2 119:1:0",
+    "0:1:0 3:5:4 105:1:2 119:1:0",
+    "0:1:0 3:5:3 105:1:2 117:1:2 119:1:0",
+    "0:1:0 3:5:3 105:1:2 117:1:2 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 1:118:5 119:1:0",
+    "0:1:0 119:1:0",
+    "0:1:0 3:5:4 105:1:2 119:1:0",
+    "0:1:0 3:5:3 9:19:2 119:1:0",
+    "0:1:0 3:5:3 9:19:2 119:1:0",
+    "0:1:0 119:1:0",
+    "0:120:0",
+    "0:120:5",
+    "1:1:4 3:4:2 9:1:4 11:4:2 17:2:4 22:3:2 27:1:4 29:6:2 37:1:4 39:6:2 47:1:4 49:6:2 108:3:6 112:7:2"
+   ]
+  },
+  {
+   "step": 1,
+   "name": "quit-dialog",
+   "input": {
+    "send": "q",
+    "wait": "Exiting in"
+   },
+   "reached": true,
+   "alive": true,
+   "screen": "alt",
+   "size": "120x40",
+   "cursor": {
+    "row": 39,
+    "col": 119,
+    "hidden": true
+   },
+   "bytes": 332572,
+   "files": {
+    "path:.marks": {
+     ".marks/core:build.start": "started\n"
+    },
+    "cache_entries": 0
+   },
+   "rows_changed": {
+    "16": "│                                  ╭────────────────────────────────────────────────╮                                  │",
+    "17": "│                                  │                                                │                                  │",
+    "18": "│                                  │  Exiting in 2…                                 │                                  │",
+    "19": "│                                  │                                                │                                  │",
+    "20": "│                                  │  Stay to explore the results interactively.    │                                  │",
+    "21": "│                                  │                                                │                                  │",
+    "22": "│                                  │        Press q to exit, any key to stay        │                                  │",
+    "23": "│                                  │                                                │                                  │",
+    "24": "│                                  ╰────────────────────────────────────────────────╯                                  │"
+   },
+   "styles_changed": {
+    "16": "0:1:0 35:50:7 119:1:0",
+    "17": "0:1:0 35:1:7 36:48:8 84:1:7 119:1:0",
+    "18": "0:1:0 35:1:7 36:2:8 38:13:9 51:33:8 84:1:7 119:1:0",
+    "19": "0:1:0 35:1:7 36:48:8 84:1:7 119:1:0",
+    "20": "0:1:0 35:1:7 36:2:8 38:42:10 80:4:8 84:1:7 119:1:0",
+    "21": "0:1:0 35:1:7 36:48:8 84:1:7 119:1:0",
+    "22": "0:1:0 35:1:7 36:8:8 44:6:10 50:1:11 51:10:12 61:7:11 68:8:12 76:8:8 84:1:7 119:1:0",
+    "23": "0:1:0 35:1:7 36:48:8 84:1:7 119:1:0",
+    "24": "0:1:0 35:50:7 119:1:0"
+   }
+  },
+  {
+   "step": 2,
+   "name": "confirm-quit",
+   "input": {
+    "send": "q",
+    "wait_exit": true
+   },
+   "reached": true,
+   "alive": false,
+   "screen": "main",
+   "size": "120x40",
+   "cursor": {
+    "row": 9,
+    "col": 0,
+    "hidden": false
+   },
+   "bytes": 8671,
+   "scrollback": [],
+   "files": {
+    "last-summary.json": {
+     "rev": 0,
+     "stats": {
+      "cached": 0,
+      "failed": 1,
+      "skipped": 3,
+      "succeeded": 0,
+      "total": 4
+     },
+     "tasks": [
+      {
+       "taskId": "app:build",
+       "cacheStatus": "SKIPPED",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "core:build",
+       "cacheStatus": "MISS",
+       "cacheable": false,
+       "exitCode": 143,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "docs:build",
+       "cacheStatus": "SKIPPED",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      },
+      {
+       "taskId": "utils:build",
+       "cacheStatus": "SKIPPED",
+       "cacheable": true,
+       "exitCode": 0,
+       "cacheSkipReason": null
+      }
+     ],
+     "hash_len": [
+      0,
+      32
+     ]
+    },
+    "last-failures/core%3Abuild.json": {
+     "rev": 0,
+     "command": "node ../../tasks/run.mjs core build",
+     "cwd": "packages/core",
+     "status": "failure",
+     "taskId": "core:build",
+     "exitCode": null,
+     "terminalOutput": "core:build: start\n"
+    },
+    "path:.marks": {
+     ".marks/core:build.start": "started\n"
+    },
+    "cache_entries": 0
+   },
+   "rows": [
+    "",
+    "   ?  vis run app:build   [skipped]",
+    "   ?  vis run core:build   [skipped]",
+    "   ?  vis run docs:build   [skipped]",
+    "   ?  vis run utils:build   [skipped]",
+    "",
+    " VIS  •  Successfully ran target build for 4 projects",
+    "",
+    "   ✓  0 tasks completed  ·  Took        <D>",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    ""
+   ],
+   "styles": [
+    "",
+    "3:1:5 23:12:2",
+    "3:1:5 24:12:2",
+    "3:1:5 24:12:2",
+    "3:1:5 25:12:2",
+    "",
+    "0:5:1 6:1:13",
+    "",
+    "3:1:14 23:20:2",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    ""
+   ]
+  }
+ ],
+ "survivors": [],
+ "envelope": {
+  "enter_alt_screen_at": 20,
+  "head": "\u001b]0;run-tui-fixture\u0007\u001b[?1049h\u001b[1;1H\u001b[?25l\u001b]10;?\u0007\u001b]11;?\u0007\u001b]12;?\u0007\u001b]4;0;?\u0007\u001b]4;1;?\u0007\u001b]4;2;?\u0007\u001b]4;3;?\u0007\u001b]4;4;?\u0007\u001b]4;5;?\u0007\u001b]4;6;?\u0007\u001b]4;7;?\u0007\u001b]4;8;?\u0007\u001b]4;9;?\u0007\u001b]4;10;?\u0007\u001b]4;11;?\u0007\u001b]4;12;?\u0007\u001b]4;13;?\u0007\u001b]4;14;?\u0007\u001b]4;15;?\u0007\u001b[?2026h",
+  "leave_alt_screen_at_from_end": 425,
+  "tail_before_leave": "[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[?25h\u001b[?1049l",
+  "after_leave_sha256": "4966afd860b94bc9",
+  "total_bytes": 603181
+ }
+}
