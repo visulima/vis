@@ -62,7 +62,10 @@ jobs:
                   # Workflows that also run on pushes to main but must not gate the release:
                   # Coverage baseline reports to Codecov and runs the full suite past this
                   # deadline, and CodSpeed starts its benches only after CI has finished.
-                  IGNORE_WORKFLOWS: '["Coverage baseline","CodSpeed"]'
+                  # Cargo Test and Install smoke also run on pushes to `next`, so that the Rust tests run where native work
+                  # lands. A release from `next` does not wait for them (yet): main's does, as before.
+                  IGNORE_WORKFLOWS: |-
+                      ${{ github.ref == 'refs/heads/next' && '["Coverage baseline","CodSpeed","Cargo Test","Install smoke"]' || '["Coverage baseline","CodSpeed"]' }}
                   # Checks that must exist and succeed on this commit before a release. A push to `next`
                   # would otherwise publish while CI and lint never ran for it.
                   REQUIRED_CHECKS: '["Test","Lint (eslint, types, attw, package.json)"]'

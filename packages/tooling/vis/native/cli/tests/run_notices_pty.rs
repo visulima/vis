@@ -95,12 +95,22 @@ impl Drop for Scene {
 }
 
 fn launcher_environment() -> Vec<(String, String)> {
-    vec![
+    let mut environment = vec![
         ("PATH".to_owned(), std::env::var("PATH").unwrap_or_default()),
         ("VIS_VERSION".to_owned(), package_version()),
         ("VIS_NODE_VERSION".to_owned(), "v22.1.0".to_owned()),
         ("LANG".to_owned(), "en_US.UTF-8".to_owned()),
-    ]
+    ];
+
+    if cfg!(target_os = "macos") {
+        // The native miss path declines a run whose environment lacks what the Node CLI leaves there on macOS.
+        // SAFETY: `getuid` cannot fail.
+        let uid = unsafe { libc::getuid() };
+
+        environment.push(("__CF_USER_TEXT_ENCODING".to_owned(), format!("0x{uid:X}:0:0")));
+    }
+
+    environment
 }
 
 /// A pnpm workspace of three script projects whose `vis.config.mjs` is `config`, with one cache entry per task, made by a
@@ -651,6 +661,10 @@ struct Registry {
     requests: Arc<Mutex<Vec<String>>>,
     /// A client of a `Hang` stub went away.
     hung_up: Arc<AtomicBool>,
+    /// When the last client of a `Hang` stub went away.
+    hung_at: Arc<Mutex<Option<Instant>>>,
+    /// When the last client connected.
+    connected_at: Arc<Mutex<Option<Instant>>>,
     connections: Arc<AtomicUsize>,
 }
 
@@ -666,22 +680,34 @@ fn registry(mode: Mode) -> Registry {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let requests = Arc::new(Mutex::new(Vec::new()));
     let hung_up = Arc::new(AtomicBool::new(false));
+    let hung_at = Arc::new(Mutex::new(None));
     let connections = Arc::new(AtomicUsize::new(0));
     let (seen, gone, count) = (Arc::clone(&requests), Arc::clone(&hung_up), Arc::clone(&connections));
+    let when = Arc::clone(&hung_at);
+    let connected_at = Arc::new(Mutex::new(None));
+    let connected = Arc::clone(&connected_at);
 
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let (seen, gone, count) = (Arc::clone(&seen), Arc::clone(&gone), Arc::clone(&count));
+            let (seen, gone, count, when) =
+                (Arc::clone(&seen), Arc::clone(&gone), Arc::clone(&count), Arc::clone(&when));
 
+            *connected.lock().unwrap() = Some(Instant::now());
             count.fetch_add(1, Ordering::SeqCst);
-            std::thread::spawn(move || serve(stream, mode, &seen, &gone));
+            std::thread::spawn(move || serve(stream, mode, &seen, &gone, &when));
         }
     });
 
-    Registry { url, requests, hung_up, connections }
+    Registry { url, requests, hung_up, hung_at, connected_at, connections }
 }
 
-fn serve(mut stream: TcpStream, mode: Mode, seen: &Mutex<Vec<String>>, gone: &AtomicBool) {
+fn serve(
+    mut stream: TcpStream,
+    mode: Mode,
+    seen: &Mutex<Vec<String>>,
+    gone: &AtomicBool,
+    when: &Mutex<Option<Instant>>,
+) {
     let mut head = Vec::new();
     let mut buffer = [0u8; 1024];
 
@@ -703,6 +729,7 @@ fn serve(mut stream: TcpStream, mode: Mode, seen: &Mutex<Vec<String>>, gone: &At
             // Never answers: waits for the client to give up.
             while matches!(stream.read(&mut buffer), Ok(read) if read > 0) {}
 
+            *when.lock().unwrap() = Some(Instant::now());
             gone.store(true, Ordering::SeqCst);
 
             return;
@@ -818,8 +845,16 @@ fn a_failed_query_is_noted_so_that_the_next_run_does_not_ask_again_and_a_stalled
 
         let node = run_node(&scene, &entry, 0, &environment);
         let asked_by_node = stub.connections.load(Ordering::SeqCst);
+
+        // Node's own query gives up on its own limit: what is recorded from here on is the binary's.
+        if matches!(mode, Mode::Hang) {
+            assert!(within(5, || stub.hung_up.load(Ordering::SeqCst)), "Node's query was given up");
+            stub.hung_up.store(false, Ordering::SeqCst);
+        }
+
         let began = Instant::now();
         let native = run_native(&scene, &environment, None, false);
+        let returned = Instant::now();
 
         assert!(!has_notice(&native.terminal), "{tag}: {:?}", native.terminal);
         assert!(!has_notice(&node.terminal), "{tag}");
@@ -830,7 +865,18 @@ fn a_failed_query_is_noted_so_that_the_next_run_does_not_ask_again_and_a_stalled
                 within(5, || stub.connections.load(Ordering::SeqCst) > asked_by_node),
                 "the refresh reached the registry"
             );
-            assert!(!refreshes().is_empty(), "the refresh outlives the run by its own limit, not the run's");
+            // The registry has not seen the client give up: the refresh still holds the connection the run has left behind.
+            // Not on macOS, where the driver takes 3 s and more to report the end of the terminal (measured: the client gave up
+            // 0.7 s before the run was reported over, after its own 2.5 s); there the life of the refresh is checked below.
+            if !cfg!(target_os = "macos") {
+                assert!(
+                    !stub.hung_up.load(Ordering::SeqCst),
+                    "the refresh outlives the run by its own limit, not the run's: the run returned {:?} after it began, the client gave up {:?}, {} process(es) of the refresh",
+                    returned.duration_since(began),
+                    stub.hung_at.lock().unwrap().map(|at| at.saturating_duration_since(began)),
+                    refreshes().len()
+                );
+            }
             assert!(began.elapsed() < Duration::from_secs(20), "the run did not wait for the registry");
         }
 
@@ -844,6 +890,15 @@ fn a_failed_query_is_noted_so_that_the_next_run_does_not_ask_again_and_a_stalled
 
         if matches!(mode, Mode::Hang) {
             assert!(stub.hung_up.load(Ordering::SeqCst), "the stalled connection was given up");
+
+            // It was given up by the refresh's own limit (2.5 s, started a moment before the connection is made), not cut short
+            // when the run ended: a refresh cut short at the end of the run would have lived well under this.
+            let life = stub.hung_at.lock().unwrap().unwrap().duration_since(stub.connected_at.lock().unwrap().unwrap());
+
+            assert!(
+                life >= Duration::from_millis(1500),
+                "the refresh gave its connection up after {life:?}, before its own limit"
+            );
         }
 
         // A second run asks nothing.

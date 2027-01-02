@@ -719,7 +719,8 @@ mod tests {
         assert_eq!(ignored_config_notice(&dir), Some(Some(notice_for(&dir.join("vis.config.ts")))));
     }
 
-    #[cfg(unix)]
+    // macOS file systems refuse a name that is not valid UTF-8 (EILSEQ), so the directory cannot exist there.
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn a_working_directory_that_is_not_utf8_text_is_left_to_node() {
         use std::os::unix::ffi::OsStrExt;

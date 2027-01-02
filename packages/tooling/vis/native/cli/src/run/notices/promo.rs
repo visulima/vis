@@ -425,13 +425,21 @@ mod tests {
         assert!(matches!(promo(&home), Decision::Quiet));
     }
 
+    /// Where Zed keeps its settings for the OS the test runs on: Node looks under `Library/Application Support` on macOS
+    /// and under `.config` everywhere else, and so does the detector.
+    const ZED_SETTINGS: &str = if cfg!(target_os = "macos") {
+        "Library/Application Support/Zed/settings.json"
+    } else {
+        ".config/zed/settings.json"
+    };
+
     #[test]
     fn each_cli_is_detected_where_node_looks_for_it_with_its_own_command() {
         for (files, name, command) in [
             (vec![(".cursor/x", "")], "Cursor", "Add to ~/.cursor/mcp.json: \"vis\": { \"command\": \"npx\", \"args\": [\"-y\", \"@visulima/vis-mcp@latest\"] }"),
             (vec![(".codeium/windsurf/x", "")], "Windsurf", "Add to ~/.codeium/windsurf/mcp_config.json: \"vis\": { \"command\": \"npx\", \"args\": [\"-y\", \"@visulima/vis-mcp@latest\"] }"),
             (vec![(".continue/x", "")], "Continue", "Add to ~/.continue/config.json mcpServers: { \"name\": \"vis\", \"command\": \"npx\", \"args\": [\"-y\", \"@visulima/vis-mcp@latest\"] }"),
-            (vec![(".config/zed/settings.json", "{}")], "Zed", "Add to Zed settings.json under context_servers: \"vis\": { \"command\": \"npx\", \"args\": [\"-y\", \"@visulima/vis-mcp@latest\"] }"),
+            (vec![(ZED_SETTINGS, "{}")], "Zed", "Add to Zed settings.json under context_servers: \"vis\": { \"command\": \"npx\", \"args\": [\"-y\", \"@visulima/vis-mcp@latest\"] }"),
             (vec![(".config/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json", "{}")], "Cline", "In VS Code: open Cline > MCP Servers, add \"vis\" with command \"npx\" and args [\"-y\", \"@visulima/vis-mcp@latest\"]"),
         ] {
             let home = home_with(&format!("mcp-{name}"), &files);
@@ -447,10 +455,8 @@ mod tests {
 
         assert!(matches!(promo(&home), Decision::Quiet));
 
-        let home = home_with(
-            "mcp-zed-wired",
-            &[(".config/zed/settings.json", r#"{"context_servers":{"vis":{"command":"vis-mcp"}}}"#)],
-        );
+        let home =
+            home_with("mcp-zed-wired", &[(ZED_SETTINGS, r#"{"context_servers":{"vis":{"command":"vis-mcp"}}}"#)]);
 
         assert!(matches!(promo(&home), Decision::Quiet));
 
