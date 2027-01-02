@@ -1,3 +1,18 @@
+## @visulima/vis [8.0.0-next.23](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.22...@visulima/vis@8.0.0-next.23) (2027-01-02)
+
+### Features
+
+* **vis:** answer the project selectors of a dependsOn ([b5e36ee](https://github.com/visulima/vis/commit/b5e36eed453dcd1442538c94411b9ad70b494b0d))
+
+### Documentation
+
+* **vis:** describe the shapes the run answers in its module docs ([9bb7ee9](https://github.com/visulima/vis/commit/9bb7ee9f808c908bc03b301f50adce3d8cfab4ed))
+* **vis:** say why the summary-width start check of the view stays ([fcfe628](https://github.com/visulima/vis/commit/fcfe6281069db218d7362aa9199465f98dd26cc9))
+
+### Tests
+
+* **vis:** build the restore-key unit test on unix only ([a893632](https://github.com/visulima/vis/commit/a893632140243510f5d32a7936ac06f457aef27a))
+
 ## @visulima/vis [8.0.0-next.22](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.21...@visulima/vis@8.0.0-next.22) (2027-01-02)
 
 ### Bug Fixes
