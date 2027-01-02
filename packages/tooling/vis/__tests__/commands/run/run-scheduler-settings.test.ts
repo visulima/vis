@@ -205,8 +205,6 @@ describe("vis run: scheduler settings of a requested target", () => {
             await run({ ...(taskRunner === undefined ? {} : { taskRunner }), tasks: { build: setting } }, false, target);
         };
 
-        const builds = PROJECTS;
-
         // What the scheduler makes of each value: a run that finishes, with every task started, and the most `build`
         // tasks together. Fractions are rounded down, and a weight above the slots runs the task alone.
         it.each([
@@ -218,7 +216,7 @@ describe("vis run: scheduler settings of a requested target", () => {
 
             await runWith(setting, taskRunner);
 
-            expect(maxOverlap(logFile, builds)).toBe(1);
+            expect(maxOverlap(logFile, PROJECTS)).toBe(1);
             expect(startCount(logFile)).toBe(started);
         });
 
