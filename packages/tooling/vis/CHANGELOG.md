@@ -1,3 +1,20 @@
+## @visulima/vis [8.0.0-next.22](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.21...@visulima/vis@8.0.0-next.22) (2027-01-02)
+
+### Bug Fixes
+
+* **release:** publish native bindings pinned to the version released with them ([#481](https://github.com/visulima/vis/issues/481)) ([b6c22e0](https://github.com/visulima/vis/commit/b6c22e08d70e0dd04c83868b70f48316670ce946))
+
+### Continuous Integration
+
+* **native:** run the Rust tests and the install smoke on pushes to next, and make them pass ([#482](https://github.com/visulima/vis/issues/482)) ([efd88ee](https://github.com/visulima/vis/commit/efd88eeeec34333d22b154780c33af081a92cd1a))
+
+
+### Dependencies
+
+* **@visulima/secret-scanner:** upgraded to 3.1.0-next.4
+* **@visulima/task-runner:** upgraded to 4.0.0-next.11
+* **@visulima/tui:** upgraded to 5.1.0-next.4
+
 ## @visulima/vis [8.0.0-next.21](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.20...@visulima/vis@8.0.0-next.21) (2027-01-01)
 
 ### Features

@@ -1,6 +1,6 @@
 {
     "name": "@visulima/vis",
-    "version": "8.0.0-next.21",
+    "version": "8.0.0-next.22",
     "description": "A monorepo dev toolkit — task runner, remote caching, security scanning, git hooks, and AI agent integrations — powered by @visulima/task-runner",
     "keywords": [
         "build",
@@ -155,11 +155,11 @@
         "@floating-ui/core": "1.8.0",
         "@floating-ui/dom": "1.8.0",
         "@visulima/error": "6.1.0",
-        "@visulima/secret-scanner": "3.1.0-next.3",
+        "@visulima/secret-scanner": "3.1.0-next.4",
         "@visulima/source-map": "3.0.1",
         "@visulima/tabular": "4.1.0",
-        "@visulima/task-runner": "4.0.0-next.10",
-        "@visulima/tui": "5.1.0-next.3",
+        "@visulima/task-runner": "4.0.0-next.11",
+        "@visulima/tui": "5.1.0-next.4",
         "@visulima/tui-kit": "1.0.34",
         "graphology": "0.26.0",
         "module-replacements": "^3.5.0",
