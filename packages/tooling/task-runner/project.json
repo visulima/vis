@@ -7,7 +7,17 @@
     "implicitDependencies": [],
     "targets": {
         "test": {
-            "inputs": ["default", "^production", "{workspaceRoot}/scripts/semantic-release-native-addons.mjs"]
+            "inputs": [
+                "default",
+                "^production",
+                "{workspaceRoot}/scripts/semantic-release-native-addons.mjs",
+                "{workspaceRoot}/packages/terminal/tui/package.json",
+                "{workspaceRoot}/packages/terminal/tui/npm/*/package.json",
+                "{workspaceRoot}/packages/tooling/secret-scanner/package.json",
+                "{workspaceRoot}/packages/tooling/secret-scanner/npm/*/package.json",
+                "{workspaceRoot}/packages/tooling/vis/package.json",
+                "{workspaceRoot}/packages/tooling/vis/npm/*/package.json"
+            ]
         }
     }
 }
