@@ -211,6 +211,26 @@ Targets in `project.json` support vis-specific options:
 
 These keys live under `options`. A few related settings are properties of the target itself, written next to `command`, not inside `options`: `cache`, `inputs`, `outputs`, `dependsOn`, `hashMode`, `fingerprintEnv`, `untrackedEnv`, `parallelism` and `splitCompound`. `vis run` warns when one of them is written under `options`, because it is ignored there. `splitCompound: true` splits a top-level `&&` command into chained tasks (`target#1`, `target#2`, …), each cached on its own; see [Splitting a command chain](../guides/caching#splitting-a-command-chain-splitcompound).
 
+### Limiting how many tasks run at once
+
+Three target properties (written next to `command`, not inside `options`) hold tasks back beyond `--parallel`:
+
+- `maxConcurrent` — the most tasks of this target that run at the same time, across all projects. `1` runs them one after another.
+- `concurrencyWeight` — how many of the `--parallel` slots one task takes (default `1`). With `--parallel 3`, a task of weight `2` runs alone or beside one task of weight `1`.
+- `concurrencyGroup` — a name shared by targets that use the same resource. The cap comes from `taskRunner.concurrencyGroups` in `vis.config.ts` (`{ "db": 2 }`); a group with no declared cap does not limit anything.
+
+```json
+{
+    "targets": {
+        "test": { "command": "vitest run", "maxConcurrent": 2, "concurrencyWeight": 2 }
+    }
+}
+```
+
+When projects set different values for the same target, the smallest `maxConcurrent` applies to that target in every project.
+
+They apply to the tasks you ask for (`vis run test`) and to the tasks those depend on. A config that sets them runs fewer tasks at the same time than it did while the requested tasks ignored them; to keep the old speed, raise the cap or remove the setting.
+
 ### Task metadata
 
 Targets support optional metadata fields rendered by `vis list`:

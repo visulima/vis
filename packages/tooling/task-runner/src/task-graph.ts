@@ -198,23 +198,27 @@ const projectHasTarget = (
 };
 
 /**
- * The task for `targetName` on `projectName`, its settings taken from the target or else the `tasks` default.
+ * The fields of a {@link Task} that are not read from a target's configuration: what identifies the task, what the
+ * caller supplies for it, what the run fills in, and `priority`, which no target setting carries yet.
  */
-const buildTask = (
-    projectName: string,
-    targetName: string,
-    overrides: Record<string, unknown>,
-    workspace: WorkspaceConfiguration,
-    targetDefaults?: Record<string, Partial<TargetConfiguration>>,
-): Task => {
-    const project = workspace.projects[projectName];
-    const config = project?.targets?.[targetName];
-    const defaults = targetDefaults?.[targetName];
-    const target: TaskTarget = {
-        project: projectName,
-        target: targetName,
-    };
+type TaskFieldsNotFromTarget = "hash" | "hashDetails" | "id" | "outputs" | "overrides" | "priority" | "projectRoot" | "satisfied" | "segment" | "target";
 
+/**
+ * Every {@link Task} field a target configures, each present (its value `undefined` when unset). The mapped type makes a
+ * field added to `Task` a compile error in {@link taskSettingsOf} until it is either mapped there or listed in
+ * {@link TaskFieldsNotFromTarget}, so it cannot reach dependency tasks and not requested ones (or the reverse).
+ */
+type TaskSettings = { [Key in Exclude<keyof Task, TaskFieldsNotFromTarget>]-?: Task[Key] | undefined };
+
+/**
+ * The settings of a task that come from its target `config`, or else from the `tasks` default for that target.
+ *
+ * Dependency tasks (`buildTask`) and the tasks a command was asked for (`vis run build`) both take their settings
+ * from here; what each sets beside them (`id`, `target`, `overrides`, `outputs`, `projectRoot`, and for a requested task
+ * the `--hash-mode` override) stays with the caller. A caller that is not ready to carry a setting (the requested task
+ * of `vis run` holds back a few) unsets it by name, so the others still follow this mapping.
+ */
+const taskSettingsOf = (config: Omit<Partial<TargetConfiguration>, "options"> | undefined, defaults?: Partial<TargetConfiguration>): TaskSettings => {
     return {
         always: config?.always ?? defaults?.always,
         cache: config?.cache ?? defaults?.cache,
@@ -225,18 +229,39 @@ const buildTask = (
         declaresInputs: (config?.inputs ?? defaults?.inputs) !== undefined,
         fingerprintEnv: config?.fingerprintEnv ?? defaults?.fingerprintEnv,
         hashMode: config?.hashMode ?? defaults?.hashMode,
-        id: getTaskId(target),
         maxConcurrent: config?.maxConcurrent ?? defaults?.maxConcurrent,
-        outputs: getTaskOutputs(projectName, targetName, workspace, targetDefaults),
-        overrides,
         parallelism: config?.parallelism ?? defaults?.parallelism,
-        projectRoot: project?.root,
         pty: config?.pty ?? defaults?.pty,
         splitCompound: config?.splitCompound ?? defaults?.splitCompound,
-        target,
         untrackedEnv: config?.untrackedEnv ?? defaults?.untrackedEnv,
         warningPattern: normalizeWarningPattern(config?.warningPattern ?? defaults?.warningPattern),
         when: config?.when ?? defaults?.when,
+    };
+};
+
+/**
+ * The task for `targetName` on `projectName`, its settings taken from the target or else the `tasks` default.
+ */
+const buildTask = (
+    projectName: string,
+    targetName: string,
+    overrides: Record<string, unknown>,
+    workspace: WorkspaceConfiguration,
+    targetDefaults?: Record<string, Partial<TargetConfiguration>>,
+): Task => {
+    const project = workspace.projects[projectName];
+    const target: TaskTarget = {
+        project: projectName,
+        target: targetName,
+    };
+
+    return {
+        ...taskSettingsOf(project?.targets?.[targetName], targetDefaults?.[targetName]),
+        id: getTaskId(target),
+        outputs: getTaskOutputs(projectName, targetName, workspace, targetDefaults),
+        overrides,
+        projectRoot: project?.root,
+        target,
     };
 };
 
@@ -404,4 +429,4 @@ const createTaskGraph = (initialTasks: Task[], options: CreateTaskGraphOptions):
     return { dependencies, roots: resolved.roots, tasks };
 };
 
-export { createTaskGraph, getTaskId, parseTaskId };
+export { createTaskGraph, getTaskId, parseTaskId, taskSettingsOf };

@@ -488,6 +488,11 @@ export interface TargetConfiguration {
      * uncapped — a typo shouldn't deadlock the graph. Caps don't apply
      * to tasks marked `always: true`; those run in a separate
      * finalisation phase outside the scheduler.
+     *
+     * Applies to the tasks a command was asked for (`vis run build`) as
+     * well as to the tasks they depend on. A config that sets it now runs
+     * fewer tasks at the same time than it did when the requested tasks
+     * ignored it.
      */
     concurrencyGroup?: string;
 
@@ -503,6 +508,11 @@ export interface TargetConfiguration {
      * exceeds the remaining budget; otherwise a heavy task on a
      * `parallel: 1` pool would deadlock. Values `&lt;= 0`, non-finite, or
      * non-integer are ignored (treated as `1`).
+     *
+     * Applies to the tasks a command was asked for (`vis run build`) as
+     * well as to the tasks they depend on. A config that sets it now runs
+     * fewer tasks at the same time than it did when the requested tasks
+     * ignored it.
      */
     concurrencyWeight?: number;
 
@@ -569,6 +579,11 @@ export interface TargetConfiguration {
      * target name, the runner uses the smallest declared cap. Caps
      * don't apply to tasks marked `always: true`; those run in a
      * separate finalisation phase outside the scheduler.
+     *
+     * Applies to the tasks a command was asked for (`vis run build`) as
+     * well as to the tasks they depend on. A config that sets it now runs
+     * fewer tasks at the same time than it did when the requested tasks
+     * ignored it.
      */
     maxConcurrent?: number;
 

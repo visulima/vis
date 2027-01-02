@@ -115,7 +115,7 @@ export type { SplitCompoundOptions } from "./split-compound-tasks";
 export { splitCompoundTasks } from "./split-compound-tasks";
 
 // Task graph
-export { createTaskGraph, getTaskId, parseTaskId } from "./task-graph";
+export { createTaskGraph, getTaskId, parseTaskId, taskSettingsOf } from "./task-graph";
 
 // Task graph utilities
 export {

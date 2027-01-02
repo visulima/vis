@@ -77,6 +77,8 @@ export default defineConfig({
 | `preset`         | `"server" \| "utility"`      | Preset bundle of options                                                                                                                               |
 | `options`        | `object`                     | See [target options](/commands/run#target-options)                                                                                                     |
 
+`maxConcurrent`, `concurrencyWeight` and `concurrencyGroup` limit how many tasks run at once; see [Limiting how many tasks run at once](/commands/run#limiting-how-many-tasks-run-at-once). They also hold the tasks you run directly, so a config that sets them runs fewer tasks at a time than before.
+
 ### File Groups
 
 Named glob collections reusable from target `inputs` via `@filegroup:<name>`:
