@@ -229,6 +229,8 @@ Three target properties (written next to `command`, not inside `options`) hold t
 
 When projects set different values for the same target, the smallest `maxConcurrent` applies to that target in every project.
 
+Odd values never stop a run. A cap (`maxConcurrent`, or a group's cap) is rounded down, and one below `1`, or not a finite number, is ignored, so the target is uncapped. A `concurrencyWeight` that is not a whole number above `0` counts as `1`, and one larger than `--parallel` lets the task run alone.
+
 They apply to the tasks you ask for (`vis run test`) and to the tasks those depend on. A config that sets them runs fewer tasks at the same time than it did while the requested tasks ignored them; to keep the old speed, raise the cap or remove the setting.
 
 ### Task metadata

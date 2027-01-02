@@ -36,8 +36,8 @@ export type TaskPriority = "high" | "low" | "normal";
  * number of in-flight tasks across every target that opts into the
  * group via {@link TargetConfiguration.concurrencyGroup}. Independent
  * of `--parallel`: the global cap still bounds total in-flight tasks,
- * and group caps further bound the named subset. Values `&lt;= 0` are
- * ignored.
+ * and group caps further bound the named subset. A fractional cap is
+ * rounded down; a value below `1` or not finite is ignored.
  */
 export type ConcurrencyGroups = Record<string, number>;
 
@@ -573,7 +573,9 @@ export interface TargetConfiguration {
      * and `maxConcurrent` further bounds the per-target subset.
      *
      * Use for tests/deploys that share an external resource (DB, port,
-     * mock server). Set to `1` to serialize. Values `&lt;= 0` are ignored.
+     * mock server). Set to `1` to serialize. A fractional value is rounded
+     * down; a value below `1` (`0`, a negative, `0.5`) or not finite is
+     * ignored, so the target is uncapped.
      *
      * If multiple projects declare different values for the same
      * target name, the runner uses the smallest declared cap. Caps
@@ -985,7 +987,8 @@ export interface TaskRunnerOptions {
      *   ```
      *
      * Targets opt in via {@link TargetConfiguration.concurrencyGroup}.
-     * Values `&lt;= 0` are ignored.
+     * A fractional cap is rounded down; a value below `1` or not finite is
+     * ignored.
      */
     concurrencyGroups?: ConcurrencyGroups;
 

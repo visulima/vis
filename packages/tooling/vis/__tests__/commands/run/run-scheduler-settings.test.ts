@@ -29,12 +29,16 @@ await new Promise((resolve) => setTimeout(resolve, 600));
 appendFileSync(log, "end " + id + "\n");
 `;
 
-/** The most tasks that were running at the same moment, read from the start and end lines of the probe. */
-const maxOverlap = (logFile: string): number => {
+/** The most tasks that were running at the same moment, read from the start and end lines of the probe (of `ids` when given). */
+const maxOverlap = (logFile: string, ids?: string[]): number => {
     let running = 0;
     let peak = 0;
 
     for (const line of readFileSync(logFile, "utf8").split("\n").filter(Boolean)) {
+        if (ids !== undefined && !ids.includes(line.split(" ")[1] as string)) {
+            continue;
+        }
+
         running += line.startsWith("start ") ? 1 : -1;
         peak = Math.max(peak, running);
     }
@@ -49,11 +53,13 @@ describe("vis run: scheduler settings of a requested target", () => {
     let workspaceRoot: string;
     let logFile: string;
 
-    /** Three projects whose `build` runs the probe, each with `setting` on the target. */
+    /** Three projects whose `build` runs the probe, each with `setting` on the target, and a `test` that runs after its `build`. */
     const seed = (setting: Record<string, unknown>): void => {
         writeFileSync(join(workspaceRoot, "pnpm-workspace.yaml"), "packages:\n  - 'packages/*'\n");
         writeFileSync(join(workspaceRoot, "package.json"), JSON.stringify({ name: "root" }));
         writeFileSync(join(workspaceRoot, "probe.mjs"), PROBE);
+
+        const probe = (id: string): string => `node "${join(workspaceRoot, "probe.mjs")}" "${logFile}" ${id}`;
 
         for (const id of PROJECTS) {
             const directory = join(workspaceRoot, "packages", id);
@@ -62,14 +68,19 @@ describe("vis run: scheduler settings of a requested target", () => {
             writeFileSync(join(directory, "package.json"), JSON.stringify({ name: id }));
             writeFileSync(
                 join(directory, "project.json"),
-                JSON.stringify({ targets: { build: { cache: false, command: `node "${join(workspaceRoot, "probe.mjs")}" "${logFile}" ${id}`, outputs: [], ...setting } } }),
+                JSON.stringify({
+                    targets: {
+                        build: { cache: false, command: probe(id), outputs: [], ...setting },
+                        test: { cache: false, command: probe(`t${id}`), dependsOn: ["build"], outputs: [] },
+                    },
+                }),
             );
         }
     };
 
-    const run = async (visConfig?: Record<string, unknown>, cache = false): Promise<void> => {
+    const run = async (visConfig?: Record<string, unknown>, cache = false, target = "build"): Promise<void> => {
         await runExecute({
-            argument: ["build"],
+            argument: [target],
             logger,
             options: { cache, parallel: 3, skipToolchain: true },
             runtime: {} as never,
@@ -182,5 +193,53 @@ describe("vis run: scheduler settings of a requested target", () => {
         expect(before.map((task) => task.cacheStatus)).toStrictEqual(["MISS", "MISS", "MISS", "MISS"]);
         expect(after.map((task) => task.cacheStatus)).toStrictEqual(["HIT", "HIT", "HIT", "HIT"]);
         expect(after.map((task) => task.hash)).toStrictEqual(before.map((task) => task.hash));
+    });
+
+    describe.each([
+        ["a requested target", "build", 3],
+        ["a dependency", "test", 6],
+    ])("the values of the settings on %s", (_name, target, started) => {
+        /** The settings come from the `tasks` default, so a value JSON cannot carry (NaN) can be tried too. */
+        const runWith = async (setting: Record<string, unknown>, taskRunner?: Record<string, unknown>): Promise<void> => {
+            seed({});
+            await run({ ...(taskRunner === undefined ? {} : { taskRunner }), tasks: { build: setting } }, false, target);
+        };
+
+        const builds = PROJECTS;
+
+        // What the scheduler makes of each value: a run that finishes, with every task started, and the most `build`
+        // tasks together. Fractions are rounded down, and a weight above the slots runs the task alone.
+        it.each([
+            ["maxConcurrent 1.5 (rounded down to 1)", { maxConcurrent: 1.5 }, undefined],
+            ["a concurrencyWeight above the slots", { concurrencyWeight: 5 }, undefined],
+            ["a group cap of 1.5 (rounded down to 1)", { concurrencyGroup: "db" }, { concurrencyGroups: { db: 1.5 } }],
+        ])("holds the builds to one at a time for %s", async (_setting, setting, taskRunner) => {
+            expect.assertions(2);
+
+            await runWith(setting, taskRunner);
+
+            expect(maxOverlap(logFile, builds)).toBe(1);
+            expect(startCount(logFile)).toBe(started);
+        });
+
+        // Ignored values leave the target uncapped: the run must finish, not wait for a slot that never opens.
+        it.each([
+            ["maxConcurrent 0.5", { maxConcurrent: 0.5 }, undefined],
+            ["maxConcurrent 0", { maxConcurrent: 0 }, undefined],
+            ["a negative maxConcurrent", { maxConcurrent: -2 }, undefined],
+            ["maxConcurrent NaN", { maxConcurrent: Number.NaN }, undefined],
+            ["a concurrencyWeight of 0.5", { concurrencyWeight: 0.5 }, undefined],
+            ["a concurrencyWeight of 0", { concurrencyWeight: 0 }, undefined],
+            ["a negative concurrencyWeight", { concurrencyWeight: -2 }, undefined],
+            ["a concurrencyWeight of NaN", { concurrencyWeight: Number.NaN }, undefined],
+            ["a group cap of 0.5", { concurrencyGroup: "db" }, { concurrencyGroups: { db: 0.5 } }],
+            ["a group cap of 0", { concurrencyGroup: "db" }, { concurrencyGroups: { db: 0 } }],
+        ])("runs every task for %s", async (_setting, setting, taskRunner) => {
+            expect.assertions(1);
+
+            await runWith(setting, taskRunner);
+
+            expect(startCount(logFile)).toBe(started);
+        });
     });
 });

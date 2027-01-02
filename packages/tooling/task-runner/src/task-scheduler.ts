@@ -103,20 +103,35 @@ const calculateProjectDepths = (projectGraph: ProjectGraph): Map<string, number>
 };
 
 /**
+ * A cap as the scheduler applies it: a fractional value is rounded down, and a value that is not a finite number or
+ * leaves less than one slot (`0`, a negative, `0.5`) is no cap. A cap below one would admit no task at all, and a
+ * run waiting for one would deadlock.
+ */
+const resolveCap = (raw: unknown): number | undefined => {
+    if (typeof raw !== "number" || !Number.isFinite(raw)) {
+        return undefined;
+    }
+
+    const cap = Math.floor(raw);
+
+    return cap >= 1 ? cap : undefined;
+};
+
+/**
  * Builds a Map of target-name → cap by walking the task graph and
  * taking the smallest declared `maxConcurrent` for each target name.
- * Values `&lt;= 0` are ignored (treated as "no cap"). Multiple projects
- * declaring different caps for the same target name reduce to the min,
- * so a single project pinning `test:e2e` to 1 takes effect even if
- * other projects don't declare a cap.
+ * Values {@link resolveCap} rejects are ignored (treated as "no cap").
+ * Multiple projects declaring different caps for the same target name
+ * reduce to the min, so a single project pinning `test:e2e` to 1 takes
+ * effect even if other projects don't declare a cap.
  */
 const buildTargetCaps = (taskGraph: TaskGraph): Map<string, number> => {
     const caps = new Map<string, number>();
 
     for (const task of Object.values(taskGraph.tasks)) {
-        const cap = task.maxConcurrent;
+        const cap = resolveCap(task.maxConcurrent);
 
-        if (typeof cap !== "number" || cap <= 0 || !Number.isFinite(cap)) {
+        if (cap === undefined) {
             continue;
         }
 
@@ -154,8 +169,10 @@ const buildGroupCaps = (raw: ConcurrencyGroups | undefined): Map<string, number>
         return caps;
     }
 
-    for (const [name, cap] of Object.entries(raw)) {
-        if (typeof cap === "number" && cap > 0 && Number.isFinite(cap)) {
+    for (const [name, value] of Object.entries(raw)) {
+        const cap = resolveCap(value);
+
+        if (cap !== undefined) {
             caps.set(name, cap);
         }
     }
