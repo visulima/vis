@@ -1,3 +1,9 @@
+## @visulima/secret-scanner [3.1.0-next.4](https://github.com/visulima/vis/compare/@visulima/secret-scanner@3.1.0-next.3...@visulima/secret-scanner@3.1.0-next.4) (2027-01-02)
+
+### Bug Fixes
+
+* **release:** publish native bindings pinned to the version released with them ([#481](https://github.com/visulima/vis/issues/481)) ([b6c22e0](https://github.com/visulima/vis/commit/b6c22e08d70e0dd04c83868b70f48316670ce946))
+
 ## @visulima/secret-scanner [3.1.0-next.3](https://github.com/visulima/vis/compare/@visulima/secret-scanner@3.1.0-next.2...@visulima/secret-scanner@3.1.0-next.3) (2027-01-01)
 
 ### Bug Fixes
