@@ -3298,13 +3298,12 @@ fn leaving_the_view_while_the_entry_works_stops_it_and_the_view_does_not_wait_fo
         let began = std::time::Instant::now();
         let Some(run) = view(&rendering(&workspace, "hang"), steps) else { return };
 
-        assert_restored(&run);
-        // The runner of macOS takes four times as long over this whole run (10.7 s were measured); an entry waited for would
-        // take its own limit of 10 s on top of that.
-        let budget = if cfg!(target_os = "macos") { 14 } else { 9 };
+        // Printed for a failing run, which shows it for both cases: how long each took.
+        eprintln!("{label}: the run took {:?}", began.elapsed());
 
+        assert_restored(&run);
         assert!(
-            began.elapsed() < std::time::Duration::from_secs(budget),
+            began.elapsed() < std::time::Duration::from_secs(9),
             "{label}: nothing waited for the entry, and the run took {:?}: {:?}",
             began.elapsed(),
             run.terminal

@@ -661,6 +661,8 @@ struct Registry {
     requests: Arc<Mutex<Vec<String>>>,
     /// A client of a `Hang` stub went away.
     hung_up: Arc<AtomicBool>,
+    /// When the last client of a `Hang` stub went away.
+    hung_at: Arc<Mutex<Option<Instant>>>,
     connections: Arc<AtomicUsize>,
 }
 
@@ -676,22 +678,31 @@ fn registry(mode: Mode) -> Registry {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let requests = Arc::new(Mutex::new(Vec::new()));
     let hung_up = Arc::new(AtomicBool::new(false));
+    let hung_at = Arc::new(Mutex::new(None));
     let connections = Arc::new(AtomicUsize::new(0));
     let (seen, gone, count) = (Arc::clone(&requests), Arc::clone(&hung_up), Arc::clone(&connections));
+    let when = Arc::clone(&hung_at);
 
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let (seen, gone, count) = (Arc::clone(&seen), Arc::clone(&gone), Arc::clone(&count));
+            let (seen, gone, count, when) =
+                (Arc::clone(&seen), Arc::clone(&gone), Arc::clone(&count), Arc::clone(&when));
 
             count.fetch_add(1, Ordering::SeqCst);
-            std::thread::spawn(move || serve(stream, mode, &seen, &gone));
+            std::thread::spawn(move || serve(stream, mode, &seen, &gone, &when));
         }
     });
 
-    Registry { url, requests, hung_up, connections }
+    Registry { url, requests, hung_up, hung_at, connections }
 }
 
-fn serve(mut stream: TcpStream, mode: Mode, seen: &Mutex<Vec<String>>, gone: &AtomicBool) {
+fn serve(
+    mut stream: TcpStream,
+    mode: Mode,
+    seen: &Mutex<Vec<String>>,
+    gone: &AtomicBool,
+    when: &Mutex<Option<Instant>>,
+) {
     let mut head = Vec::new();
     let mut buffer = [0u8; 1024];
 
@@ -713,6 +724,7 @@ fn serve(mut stream: TcpStream, mode: Mode, seen: &Mutex<Vec<String>>, gone: &At
             // Never answers: waits for the client to give up.
             while matches!(stream.read(&mut buffer), Ok(read) if read > 0) {}
 
+            *when.lock().unwrap() = Some(Instant::now());
             gone.store(true, Ordering::SeqCst);
 
             return;
@@ -829,11 +841,15 @@ fn a_failed_query_is_noted_so_that_the_next_run_does_not_ask_again_and_a_stalled
         let node = run_node(&scene, &entry, 0, &environment);
         let asked_by_node = stub.connections.load(Ordering::SeqCst);
 
-        // Node's own query has given up by now; what is recorded from here on is the binary's.
-        stub.hung_up.store(false, Ordering::SeqCst);
+        // Node's own query gives up on its own limit: what is recorded from here on is the binary's.
+        if matches!(mode, Mode::Hang) {
+            assert!(within(5, || stub.hung_up.load(Ordering::SeqCst)), "Node's query was given up");
+            stub.hung_up.store(false, Ordering::SeqCst);
+        }
 
         let began = Instant::now();
         let native = run_native(&scene, &environment, None, false);
+        let returned = Instant::now();
 
         assert!(!has_notice(&native.terminal), "{tag}: {:?}", native.terminal);
         assert!(!has_notice(&node.terminal), "{tag}");
@@ -845,14 +861,13 @@ fn a_failed_query_is_noted_so_that_the_next_run_does_not_ask_again_and_a_stalled
                 "the refresh reached the registry"
             );
             // The registry has not seen the client give up: the refresh still holds the connection the run has left behind.
-            // Not on macOS: the runner takes longer over the end of the terminal than the refresh's own limit of 2.5 s, so
-            // which of the two ends first cannot be told there (no notice in the terminal and the time of the run below are).
-            if !cfg!(target_os = "macos") {
-                assert!(
-                    !stub.hung_up.load(Ordering::SeqCst),
-                    "the refresh outlives the run by its own limit, not the run's"
-                );
-            }
+            assert!(
+                !stub.hung_up.load(Ordering::SeqCst),
+                "the refresh outlives the run by its own limit, not the run's: the run returned {:?} after it began, the client gave up {:?}, {} process(es) of the refresh",
+                returned.duration_since(began),
+                stub.hung_at.lock().unwrap().map(|at| at.saturating_duration_since(began)),
+                refreshes().len()
+            );
             assert!(began.elapsed() < Duration::from_secs(20), "the run did not wait for the registry");
         }
 
