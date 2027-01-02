@@ -1,3 +1,23 @@
+## @visulima/vis [8.0.0-next.24](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.23...@visulima/vis@8.0.0-next.24) (2027-01-02)
+
+### Features
+
+* **vis:** answer a terminal run whose tasks wait for each other in the native view ([61bfa66](https://github.com/visulima/vis/commit/61bfa66d7b6037e14b44adb7bc8e37c5424667a3))
+
+### Bug Fixes
+
+* **vis:** order a run of hits by start, keep a skipped task's key, hand over a long-lived dependency ([eb602ec](https://github.com/visulima/vis/commit/eb602ecb67aae0e5105749abf75812ec6bdb2a8a))
+
+### Documentation
+
+* **vis:** describe how the native view runs tasks that wait for each other ([bde0bf1](https://github.com/visulima/vis/commit/bde0bf1baca6fa570b2cb1938a316d94d8bcc936))
+
+### Tests
+
+* **vis:** Node's captures of runs whose tasks wait for each other ([0587819](https://github.com/visulima/vis/commit/05878196cb9206382b800ae7a88a3a13f1c0004d))
+* **vis:** replay harness scenarios for runs whose tasks wait for each other ([6e72772](https://github.com/visulima/vis/commit/6e72772d40d3b299c6198a77fa422b4f0a557de8))
+* **vis:** replay scenarios for a combined graph, a rerun of hits, a break after a pass ([21f9e15](https://github.com/visulima/vis/commit/21f9e155de0cb3b86a67f51861b69e6c2a9ae0c3))
+
 ## @visulima/vis [8.0.0-next.23](https://github.com/visulima/vis/compare/@visulima/vis@8.0.0-next.22...@visulima/vis@8.0.0-next.23) (2027-01-02)
 
 ### Features
