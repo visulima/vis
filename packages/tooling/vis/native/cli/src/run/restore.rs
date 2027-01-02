@@ -504,6 +504,7 @@ mod tests {
                 restore_skipped: None,
                 restore_refused: None,
                 cacheable: true,
+                kept: false,
                 started: now,
                 ended: now,
                 milliseconds: 0,

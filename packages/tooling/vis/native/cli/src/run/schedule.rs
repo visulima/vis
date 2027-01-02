@@ -183,7 +183,12 @@ mod tests {
 
     #[test]
     fn the_rows_are_the_tasks_of_the_run_s_target_and_then_the_ones_a_dependency_pulled_in() {
-        let mut tasks = vec![task("a:build", &[]), task("a:test", &["a:build"]), task("b:build", &[]), task("b:test", &["b:build"])];
+        let mut tasks = vec![
+            task("a:build", &[]),
+            task("a:test", &["a:build"]),
+            task("b:build", &[]),
+            task("b:test", &["b:build"]),
+        ];
 
         for (index, target) in ["build", "test", "build", "test"].into_iter().enumerate() {
             tasks[index].target = target.to_owned();

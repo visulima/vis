@@ -122,8 +122,9 @@ impl Answer {
             self.dependencies.get(hit.graph_index).map_or(&[][..], Vec::as_slice).iter().map(|id| text(id)).collect(),
         );
 
-        // A task that never started has no key: Node writes it with what the graph says and no hash.
-        if hit.status == Status::Blocked {
+        // A task that never started has no key: Node writes it with what the graph says and no hash. One that started in an earlier pass
+        // over the run keeps the key it had then.
+        if hit.status == Status::Blocked && !hit.kept {
             return object(vec![
                 ("cacheable", Json::Bool(hit.cacheable)),
                 ("cacheStatus", text("SKIPPED")),
@@ -155,8 +156,14 @@ impl Answer {
             fields.push(("cacheSkipReason", text("self-modified")));
         }
 
+        let status = match hit.status {
+            Status::Hit => "HIT",
+            Status::Blocked => "SKIPPED",
+            _ => "MISS",
+        };
+
         fields.extend([
-            ("cacheStatus", text(if hit.status == Status::Hit { "HIT" } else { "MISS" })),
+            ("cacheStatus", text(status)),
             ("dependencies", dependencies),
             ("duration", number(hit.milliseconds)),
             ("endTime", Json::Str(iso(hit.ended))),

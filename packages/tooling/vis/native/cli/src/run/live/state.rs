@@ -401,7 +401,7 @@ impl State {
 
     /// The rows the store's tick updates (every running row, one with no process behind it too).
     pub(super) fn ticking(&self) -> usize {
-        self.count(Phase::Running)
+        self.rows.iter().filter(|row| row.phase == Phase::Running && !row.hidden).count()
     }
 
     /// Every task of the run, the ones the table does not list included (`totalTasks`).
@@ -469,7 +469,8 @@ impl State {
     pub(super) fn tick(&mut self, now: Instant) -> bool {
         let mut changed = false;
 
-        for row in &mut self.rows {
+        // The store times the rows of the table; a task it does not list has no clock to tick.
+        for row in self.rows.iter_mut().filter(|row| !row.hidden) {
             if let (Phase::Running, Some(started)) = (row.phase, row.started) {
                 row.elapsed_ms = now.saturating_duration_since(started).as_millis() as u64;
                 changed = true;

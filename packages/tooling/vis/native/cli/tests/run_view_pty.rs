@@ -751,7 +751,6 @@ const NOT_ONLY_HITS: &str = "a run on a terminal that is not only cache hits";
 const NOT_DRAWN_LIKE_NODE: &str = "a run on a terminal that the native live view does not draw as Node does";
 /// What the binary says when no gate named a reason.
 const CONFIG_NOT_INERT: &str = "a vis.config with a setting that can change a cached run";
-/// What the binary says for a terminal run of tasks that wait for each other.
 const UNNAMED: &str = "a `run` the binary cannot answer from the cache";
 
 /// The hand-overs the run logged (`VIS_DECLINE_LOG`): `command<TAB>kind<TAB>reason` per line.
@@ -2707,6 +2706,32 @@ fn a_long_lived_target_is_handed_over_when_it_is_not_exactly_persistent_true() {
 }
 
 #[test]
+fn a_task_that_waits_for_a_long_lived_one_is_handed_over_before_anything_is_written() {
+    // `build` waits for `dev`, which the config marks persistent: Node starts such a task apart from the graph, so the run is its.
+    let scripts = servers();
+    let Some(workspace) = persistent_workspace("p-waits", [&scripts[0], &scripts[1], &scripts[2]]) else { return };
+
+    for name in ["app", "core", "docs"] {
+        write(
+            &workspace.root.join(format!("packages/{name}/package.json")),
+            &format!(
+                "{{ \"name\": \"{name}\", \"version\": \"1.0.0\", \"scripts\": {{ \"dev\": \"sleep 300\", \"build\": \"true\" }} }}\n"
+            ),
+        );
+    }
+
+    write(
+        &workspace.root.join("vis.config.mjs"),
+        "export default { defaultBase: \"main\", tasks: { dev: { options: { persistent: true } }, build: { dependsOn: [\"dev\"] } } };\n",
+    );
+
+    let before = effects(&workspace);
+    let Some(run) = view(&setup(&workspace), vec![Step::sleep(0.3)]) else { return };
+
+    assert_handed_over("a task that waits for a long-lived one", &workspace, &before, &run, TERMINAL_DEPENDENCIES);
+}
+
+#[test]
 fn a_service_with_a_task_that_depends_on_it_is_handed_over_before_anything_is_written() {
     // The service dock is drawn only for a service some task depends on; the native `run` reads neither a `project.json` nor a
     // `dependsOn`, so such a run is Node's with nothing written (slice 7, part 3: the dock is captured, not drawn natively).
@@ -3340,6 +3365,8 @@ const OUTSIDE_CI_NO_CONFIG: &str = "a piped run outside CI with no vis.config: N
 const MISS_DEPENDENCIES: &str =
     "a run of several tasks that misses the cache or takes a flag, in a workspace whose projects depend on each other";
 const TASK_GRAPH: &str = "a task graph of the config that the binary does not answer";
+/// What the binary says for a terminal run of tasks that wait for a long-lived one.
+const TERMINAL_DEPENDENCIES: &str = "a terminal run of tasks that depend on each other";
 const SCRIPT_SHELL: &str = "an npm script-shell setting the binary cannot rule out";
 const CONFIG_EVALUATED: &str = "a vis.config that Node must evaluate, or prints about";
 

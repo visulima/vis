@@ -109,6 +109,9 @@ pub(super) struct Sched {
     /// The task has a key of this run that its dependents can fold: not when it could not be made as the task started, or when one of
     /// the keys it folds could not.
     keyed: Vec<bool>,
+    /// The key each task had when it last started, in this pass or an earlier one: what the summary entry of a task that is skipped
+    /// keeps when it did start before (Node keeps the task objects from one pass to the next).
+    last_key: Vec<Option<TaskKey>>,
     /// The row of each task (the table lists the tasks of the run's target first), and the task of each row.
     row_of: Vec<usize>,
     task_of: Vec<usize>,
@@ -134,8 +137,15 @@ impl Sched {
     /// The scheduler of the run that a view of cache hits becomes at its first `r`: the plan it kept, made again like any rerun's.
     pub(super) fn after_hits(kit: Plan) -> Sched {
         let count = kit.tasks.len();
+        let keys: Vec<Option<TaskKey>> = (0..count)
+            .map(|index| kit.answer.tasks.iter().find(|task| task.graph_index == index).map(|task| task.key.clone()))
+            .collect();
+        let mut sched = Sched::with(kit.fresh(), false, vec![false; count]);
 
-        Sched::with(kit.fresh(), false, vec![false; count])
+        // Every task of the view of hits was a hit: each started, with the key it has.
+        sched.last_key = keys;
+
+        sched
     }
 
     fn with(plan: Plan, first_batch: bool, ran: Vec<bool>) -> Sched {
@@ -152,6 +162,7 @@ impl Sched {
             plan,
             done: vec![false; count],
             keyed: vec![true; count],
+            last_key: vec![None; count],
             row_of,
             task_of,
             running: 0,
@@ -252,6 +263,8 @@ impl Sched {
                 } else {
                     self.look_up_again(index)
                 };
+
+                self.last_key[index] = Some(self.plan.answer.tasks[index].key.clone());
 
                 match found {
                     Found::Hit(entry) => hits.push((index, entry)),
@@ -667,6 +680,14 @@ impl Sched {
             let task = &mut self.plan.answer.tasks[index];
 
             task.status = Status::Blocked;
+            task.cacheable = !self.ran[index];
+
+            // A task that started in an earlier pass keeps the key it had (its entry of the summary has the hash and what it was made of).
+            if let Some(key) = &self.last_key[index] {
+                task.key = key.clone();
+                task.kept = true;
+            }
+
             task.code = 0;
             task.started = now;
             task.ended = now;
@@ -761,7 +782,11 @@ impl Sched {
             return next;
         }
 
-        Sched::with(self.plan.fresh(), false, self.ran.clone())
+        let mut next = Sched::with(self.plan.fresh(), false, self.ran.clone());
+
+        next.last_key.clone_from(&self.last_key);
+
+        next
     }
 
     /// Types `bytes` into the terminal of the task `row`, if it has a process.

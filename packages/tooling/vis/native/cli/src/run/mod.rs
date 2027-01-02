@@ -241,6 +241,9 @@ struct Finished {
     /// Whether the task could have been cached (`task.cache !== false`). A task the terminal run executes is not: the
     /// executor turns the cache off for a task on a pty after the lookup, so its entry is never written.
     cacheable: bool,
+    /// The task started in an earlier pass over the run (`r`): Node keeps its task object, so the entry of the summary keeps the key it had
+    /// then even when the task is skipped now.
+    kept: bool,
     started: SystemTime,
     ended: SystemTime,
     milliseconds: u64,
@@ -383,6 +386,7 @@ fn look_up_all(keyer: &TaskKeyer, cache: &Path) -> Option<Vec<Finished>> {
                     restore_skipped: None,
                     restore_refused: None,
                     cacheable: true,
+                    kept: false,
                     started: lookup_started,
                     ended: SystemTime::now(),
                     milliseconds: lookup_clock.elapsed().as_millis() as u64,
@@ -409,19 +413,6 @@ fn graph_ids(tasks: &[RunTask]) -> Vec<Vec<String>> {
 
 /// Gives the tasks, in project order, the lookup times in the order the lookups began: the lookups ran side by side,
 /// and the summary lists tasks by start time.
-/// Gives the tasks, in project order, the lookup times of the order the lookups ran in: `rank[graph_index]` is where each task
-/// comes in it. The rows of the view stay in project order; the summary file lists the tasks by these times.
-fn give_times_by_rank(hits: &mut [Finished], rank: &[usize]) {
-    let mut times: Vec<(SystemTime, SystemTime, u64)> =
-        hits.iter().map(|hit| (hit.started, hit.ended, hit.milliseconds)).collect();
-
-    times.sort_by_key(|time| time.0);
-
-    for hit in hits.iter_mut() {
-        (hit.started, hit.ended, hit.milliseconds) = times[rank[hit.graph_index]];
-    }
-}
-
 fn sort_times(hits: &mut [Finished]) {
     let mut times: Vec<(SystemTime, SystemTime, u64)> =
         hits.iter().map(|hit| (hit.started, hit.ended, hit.milliseconds)).collect();
@@ -770,6 +761,15 @@ fn attempt(args: &[String]) -> Option<Decision> {
     let ids: Vec<&str> = keyer.tasks().iter().map(|task| task.id.as_str()).collect();
     let run_tasks: Vec<&RunTask> = keyer.tasks().iter().filter(|task| task.target == target).collect();
 
+    // A long-lived target that something waits for is Node's: the view runs it as any task, and Node starts such a task apart from the
+    // graph and stops it when the run is left.
+    #[cfg(unix)]
+    if gates.terminal.is_some()
+        && keyer.tasks().iter().any(|task| task.target != target && gates.persistent.contains(&task.target))
+    {
+        return decline(reason::RUN_TERMINAL_DEPENDENCIES);
+    }
+
     // What the answer could not print is known before a file is read.
     if !ids.iter().all(|id| is_target_word(id)) || !layout_fits(&target, &ids, run_tasks.len(), &run_tasks[0].project) {
         return None;
@@ -831,13 +831,10 @@ fn attempt(args: &[String]) -> Option<Decision> {
         return decline(reason::RUN_OUTPUTS_RESTORE);
     }
 
-    // Node starts the tasks of a deeper project first, then by id, and prints the run in that order. The view draws the
-    // order of tasks that depend on nothing only, in project order. Nothing has been printed or written yet; on Windows
-    // the workspaces whose projects depend on each other were handed over above.
+    // Node starts the tasks of a deeper project first, then by id, after the tasks they wait for, and lists the run in that order (the
+    // summary file; the view lists its rows by task). Nothing has been printed or written yet; on Windows the workspaces whose
+    // projects depend on each other were handed over above.
     let mut batches = Vec::new();
-
-    // The view lists its rows in task order; the order of the lookups is the order of the summary file, which goes by start time.
-    let mut ranked = false;
 
     if hits.len() > 1 {
         let Some(depths) = depths.as_ref() else { return decline(reason::RUN_HIT_DEPENDENCIES) };
@@ -862,13 +859,8 @@ fn attempt(args: &[String]) -> Option<Decision> {
                     batches = listed;
                 }
 
-                if gates.terminal.is_none() {
-                    hits.sort_by_key(|hit| position[hit.graph_index]);
-                } else {
-                    give_times_by_rank(&mut hits, &position);
-
-                    ranked = true;
-                }
+                // The view lists its rows by task (`live::rows_of`), whatever order the hits are in.
+                hits.sort_by_key(|hit| position[hit.graph_index]);
             }
             // Where the collation is not the root one, or two ids compare equal, a run of hits has always been listed in
             // project order (which is Node's order for tasks that depend on nothing, compared as a set); deeper
@@ -878,9 +870,7 @@ fn attempt(args: &[String]) -> Option<Decision> {
         }
     }
 
-    if !ranked {
-        sort_times(&mut hits);
-    }
+    sort_times(&mut hits);
 
     if !nothing_to_sweep(&gates.cache) {
         return None;
@@ -1066,8 +1056,8 @@ fn project_directories(root: &Path, projects: &[RunProject]) -> Option<Vec<Strin
 
 /// The run of the tasks of `keyer` on a terminal when they do not all hit: the live view runs the ones that miss on ptys
 /// and replays the others. Every reason to hand the run to Node is settled before the service registry or the terminal is
-/// touched: the shapes `plan_run` answers (tasks that depend on nothing), a layout the view draws as Node does, and a
-/// config whose `tui` and `run` keys are the two it reads.
+/// touched: the shapes `plan_run` answers (tasks that wait for each other included, in the order Node starts them), a layout the
+/// view draws as Node does, and a config whose `tui` and `run` keys are the two it reads.
 #[cfg(unix)]
 fn plan_live(
     gates: &Gates,

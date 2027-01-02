@@ -115,9 +115,12 @@ pub(super) enum Outcome {
 /// The tasks of a run of hits in the order the table lists them: the ones of the run's target first, then the ones a `dependsOn` pulled
 /// in, each group in task order.
 fn rows_of(answer: &Answer) -> Vec<&Finished> {
-    let shown = |task: &&Finished| task.key.target == answer.target;
+    let mut tasks: Vec<&Finished> = answer.tasks.iter().collect();
 
-    answer.tasks.iter().filter(shown).chain(answer.tasks.iter().filter(|task| !shown(task))).collect()
+    // The hits are listed in the order they started (the summary file's); the table lists them in task order.
+    tasks.sort_by_key(|task| (task.key.target != answer.target, task.graph_index));
+
+    tasks
 }
 
 /// What `package.json` of the root says the window title is: its `name` when that is a non-empty string, nothing when
