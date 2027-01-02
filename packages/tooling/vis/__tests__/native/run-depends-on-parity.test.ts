@@ -1741,19 +1741,19 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
         };
 
         /**
-         * Node admits all three tasks in the first batch under each of these (the `>` lines before the first end line: what
-         * the scheduler decided, not how fast the processes started). For a priority (every task here has the same one) and an
-         * undeclared group (documented as uncapped) that shows nothing. A weight of 2 with three slots, a cap of 1 on the
-         * target and a declared group cap of 1 would each serialise the tasks if they reached the scheduler, so they do
-         * not reach it: probably a defect in Node, recorded as seen and not a behaviour to copy.
+         * What Node admits in the first batch under each of these (the `>` lines before the first end line: what the
+         * scheduler decided, not how fast the processes started). A priority (every task here has the same one) and an
+         * undeclared group (documented as uncapped) leave all three tasks in it. A weight of 2 with three slots, a cap of 1
+         * on the target and a declared group cap of 1 each allow one, and the requested tasks are held to them the way
+         * dependency tasks are.
          */
         it.each([
-            ["a priority", { priority: "high" }, undefined],
-            ["an undeclared concurrency group", { concurrencyGroup: "db" }, undefined],
-            ["a weight", { concurrencyWeight: 2 }, undefined],
-            ["a cap on a target", { maxConcurrent: 1 }, undefined],
-            ["a declared concurrency group with a cap of 1", { concurrencyGroup: "db" }, { concurrencyGroups: { db: 1 } }],
-        ])("hands %s over to Node, with and without dependsOn", (_name, setting, taskRunner) => {
+            ["a priority", { priority: "high" }, undefined, ["a:build", "b:build", "c:build"]],
+            ["an undeclared concurrency group", { concurrencyGroup: "db" }, undefined, ["a:build", "b:build", "c:build"]],
+            ["a weight", { concurrencyWeight: 2 }, undefined, ["a:build"]],
+            ["a cap on a target", { maxConcurrent: 1 }, undefined, ["a:build"]],
+            ["a declared concurrency group with a cap of 1", { concurrencyGroup: "db" }, { concurrencyGroups: { db: 1 } }, ["a:build"]],
+        ])("hands %s over to Node, with and without dependsOn", (_name, setting, taskRunner, admitted) => {
             expect.hasAssertions();
 
             for (const dependsOn of [["^build"], undefined]) {
@@ -1765,10 +1765,37 @@ describe.skipIf(!runnable)("vis run with dependsOn and project edges: what Node 
 
                 expect(run.status).toBe(0);
                 expect(run.stderr).toBe("");
-                expect(firstBatch(run.events)).toStrictEqual(["a:build", "b:build", "c:build"]);
+                expect(firstBatch(run.events)).toStrictEqual(admitted);
 
                 expectHandedOverWithFlags(root, CONFIG_REASON);
             }
+        });
+
+        /**
+         * The same settings written on a `project.json` target instead of in the config. The binary does not read a
+         * `project.json`, so it hands the run over; Node holds the requested tasks to the setting of one project's target
+         * for that target in every project (the smallest `maxConcurrent` applies to the target name).
+         */
+        it.each([
+            ["a cap on a target", { maxConcurrent: 1 }],
+            ["a weight", { concurrencyWeight: 2 }],
+            ["a concurrency group", { concurrencyGroup: "db" }],
+        ])("hands %s of a project.json target over to Node", (_name, setting) => {
+            expect.hasAssertions();
+
+            const root = workspace(THREE, { "packages/a/project.json": JSON.stringify({ name: "a", targets: { build: setting } }) });
+
+            expectHandedOverWithFlags(root, "a `run` the binary cannot answer from the cache");
+        });
+
+        it("holds every project's target to a cap that one project's project.json target sets", () => {
+            expect.hasAssertions();
+
+            const root = workspace(THREE, { "packages/a/project.json": JSON.stringify({ name: "a", targets: { build: { maxConcurrent: 1 } } }) });
+            const run = runNode(root);
+
+            expect(run.status).toBe(0);
+            expect(firstBatch(run.events)).toStrictEqual(["a:build"]);
         });
 
         it("hands `parallelism: false` over to Node, which then runs one task at a time", () => {

@@ -952,3 +952,107 @@ describe("taskScheduler concurrencyWeight", () => {
         expect(scheduler.getNextBatch()).toHaveLength(1);
     });
 });
+
+describe("taskScheduler values of maxConcurrent, concurrencyGroups and concurrencyWeight", () => {
+    /**
+     * Runs the graph the way a run does: ask for a batch, start it, finish one running task, ask again. Stops when
+     * nothing is released and nothing is running, which is what a run reports as a deadlock.
+     */
+    const drain = (scheduler: TaskScheduler, total: number): { finished: number; peak: number } => {
+        const running: string[] = [];
+        let finished = 0;
+        let peak = 0;
+
+        while (finished < total) {
+            for (const task of scheduler.getNextBatch()) {
+                scheduler.startTask(task.id);
+                running.push(task.id);
+            }
+
+            peak = Math.max(peak, running.length);
+
+            const next = running.shift();
+
+            if (next === undefined) {
+                break;
+            }
+
+            scheduler.completeTask(next);
+            finished += 1;
+        }
+
+        return { finished, peak };
+    };
+
+    // The value, and the most tasks of four that run together with 8 slots.
+    it.each([
+        ["0.5", 0.5, 4],
+        ["0.0001", 0.0001, 4],
+        ["0", 0, 4],
+        ["a negative", -3, 4],
+        ["NaN", Number.NaN, 4],
+        ["Infinity", Number.POSITIVE_INFINITY, 4],
+        ["a string", "2" as unknown as number, 4],
+        ["1", 1, 1],
+        ["1.5, rounded down to 1", 1.5, 1],
+        ["2.9, rounded down to 2", 2.9, 2],
+    ])("runs every task when maxConcurrent is %s", (_name, cap, peak) => {
+        expect.assertions(1);
+
+        const { projectGraph, taskGraph } = buildSiblingGraph("test", ["a", "b", "c", "d"], () => {
+            return { maxConcurrent: cap };
+        });
+
+        expect(drain(new TaskScheduler(taskGraph, projectGraph, 8), 4)).toStrictEqual({ finished: 4, peak });
+    });
+
+    it("lets the cap of another project decide when one project's cap is below 1", () => {
+        expect.assertions(1);
+
+        const caps: Record<string, number> = { a: 0.5, b: 2, c: 3, d: 0 };
+        const { projectGraph, taskGraph } = buildSiblingGraph("test", ["a", "b", "c", "d"], (project) => {
+            return { maxConcurrent: caps[project] };
+        });
+
+        expect(drain(new TaskScheduler(taskGraph, projectGraph, 8), 4)).toStrictEqual({ finished: 4, peak: 2 });
+    });
+
+    it.each([
+        ["0.5", 0.5, 4],
+        ["0", 0, 4],
+        ["a negative", -1, 4],
+        ["NaN", Number.NaN, 4],
+        ["Infinity", Number.POSITIVE_INFINITY, 4],
+        ["1", 1, 1],
+        ["1.5, rounded down to 1", 1.5, 1],
+    ])("runs every task when the cap of a concurrency group is %s", (_name, cap, peak) => {
+        expect.assertions(1);
+
+        const { projectGraph, taskGraph } = buildSiblingGraph("test", ["a", "b", "c", "d"], () => {
+            return { concurrencyGroup: "db" };
+        });
+
+        expect(drain(new TaskScheduler(taskGraph, projectGraph, 8, { db: cap }), 4)).toStrictEqual({ finished: 4, peak });
+    });
+
+    // Three slots, three tasks: the most that run together.
+    it.each([
+        ["0.5", 0.5, 3],
+        ["0", 0, 3],
+        ["a negative", -2, 3],
+        ["NaN", Number.NaN, 3],
+        ["Infinity", Number.POSITIVE_INFINITY, 3],
+        ["a string", "2" as unknown as number, 3],
+        ["2, so two tasks need four of three slots", 2, 1],
+        ["3, all the slots", 3, 1],
+        ["5, more than the slots", 5, 1],
+    ])("runs every task when concurrencyWeight is %s", (_name, weight, peak) => {
+        expect.assertions(1);
+
+        const { projectGraph, taskGraph } = buildSiblingGraph("test", ["a", "b", "c"], () => {
+            return { concurrencyWeight: weight };
+        });
+
+        expect(drain(new TaskScheduler(taskGraph, projectGraph, 3), 3)).toStrictEqual({ finished: 3, peak });
+    });
+});

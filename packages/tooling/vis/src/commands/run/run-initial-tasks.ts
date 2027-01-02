@@ -1,5 +1,5 @@
 import type { OutputSpec, Task, TaskTarget } from "@visulima/task-runner";
-import { expandTokensInString, parsePartition, TaskScheduler } from "@visulima/task-runner";
+import { expandTokensInString, parsePartition, TaskScheduler, taskSettingsOf } from "@visulima/task-runner";
 
 import { describeMisplacedTargetKeys, findMisplacedTargetKeys } from "../../task/misplaced-options";
 import type { VisTargetConfiguration, VisTargetOptions } from "../../task/target-options";
@@ -8,6 +8,23 @@ import { parseHashMode } from "./parse";
 import type { DiscoveredWorkspace, RunLogger } from "./run-context";
 import { FORWARDED_ARGS_KEY } from "./shell";
 import { getTaskOptions, TASK_ARG_ENV_KEY } from "./task-env";
+
+/**
+ * Settings a dependency task takes from its target that a requested task does not carry yet. Each changes more than
+ * scheduling, so carrying it is a change of its own:
+ * - `always` takes the task out of the main graph (so out of its dependents' cache keys and out of the dependency
+ *   order, `--reverse` included), and `when` skips it, which drops it from those keys too;
+ * - `pty` and `cacheOnWarning` decide whether a run is stored in the cache, `warningPattern` what counts as a warning
+ *   and `cacheRestore` how a hit is restored.
+ */
+const NOT_CARRIED_YET: Partial<ReturnType<typeof taskSettingsOf>> = {
+    always: undefined,
+    cacheOnWarning: undefined,
+    cacheRestore: undefined,
+    pty: undefined,
+    warningPattern: undefined,
+    when: undefined,
+};
 
 /**
  * Builds the directly-requested tasks, one per selected project, and splits
@@ -89,12 +106,11 @@ export const buildInitialTasks = ({
         }
 
         return {
-            cache: visTarget.cache,
-            // Mirrors the task-runner graph builder. Without it a traced target
-            // that declares inputs is treated as declaring none, so the declared
-            // fallback never runs for the directly-run target.
-            declaresInputs: visTarget.inputs !== undefined,
-            fingerprintEnv: visTarget.fingerprintEnv,
+            // The settings of the target (scheduler limits, `declaresInputs`, ...) come from the mapping the
+            // task-runner's graph builder uses for dependency tasks, so the two kinds of task cannot disagree about a
+            // field that is added later: a new one is carried unless it is listed in `NOT_CARRIED_YET`.
+            ...taskSettingsOf(visTarget),
+            ...NOT_CARRIED_YET,
             hashMode: hashModeOverride ?? visTarget.hashMode,
             id: taskId,
             outputs: expandedOutputs,
@@ -104,11 +120,8 @@ export const buildInitialTasks = ({
                 ...(Object.keys(taskArgumentEnvVars).length > 0 ? { [TASK_ARG_ENV_KEY]: taskArgumentEnvVars } : {}),
                 ...(mergedOptions ? { visOptions: mergedOptions } : {}),
             },
-            parallelism: visTarget.parallelism,
             projectRoot: project?.root,
-            splitCompound: visTarget.splitCompound,
             target: taskTarget,
-            untrackedEnv: visTarget.untrackedEnv,
         };
     });
 
