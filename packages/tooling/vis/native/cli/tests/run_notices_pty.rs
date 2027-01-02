@@ -845,10 +845,14 @@ fn a_failed_query_is_noted_so_that_the_next_run_does_not_ask_again_and_a_stalled
                 "the refresh reached the registry"
             );
             // The registry has not seen the client give up: the refresh still holds the connection the run has left behind.
-            assert!(
-                !stub.hung_up.load(Ordering::SeqCst),
-                "the refresh outlives the run by its own limit, not the run's"
-            );
+            // Not on macOS: the runner takes longer over the end of the terminal than the refresh's own limit of 2.5 s, so
+            // which of the two ends first cannot be told there (no notice in the terminal and the time of the run below are).
+            if !cfg!(target_os = "macos") {
+                assert!(
+                    !stub.hung_up.load(Ordering::SeqCst),
+                    "the refresh outlives the run by its own limit, not the run's"
+                );
+            }
             assert!(began.elapsed() < Duration::from_secs(20), "the run did not wait for the registry");
         }
 
