@@ -1379,7 +1379,7 @@ The one reason that is *not* decided before a side effect is a terminal that can
 | 14 | **measured in slice 10, not a defect**: native shows a line in the panel sooner than Node does | nothing | see "Slice 10" |
 | 15 | **fixed in slice 10**: a task gets `SHELL` of the user database when the environment has none | as in Node | see "Slice 10" |
 | 16 | **slice 8, replaced by slice 9**: the notices after a run came 64 to 144 ms after the summary (Node started). Now the binary prints them (1 to 3 ms): what differs is that a new version found by the once-a-day refresh is announced by the next run (Node overlaps the query with the command), that a refresh runs in a detached process of the binary for up to 6 s, and that the block of a failed task still appears 70 to 150 ms after the failure (raw output until then) | the notices come at once; a new version one run later; the block a moment late | the block: none (it needs Node) |
-| 17 | **new in slice 8**: a run in a workspace with a `project.json`, a `dependsOn`, no config, a non-pnpm lockfile, or started below the root is Node's; so is any launcher install | the old view | out of scope of the live view (each is a slice of its own) |
+| 17 | **new in slice 8**: a run in a workspace with a `project.json`, a `dependsOn`, no config, a non-pnpm lockfile, or started below the root is Node's; so is any launcher install (**a `dependsOn` is native since slice 12**) | the old view | out of scope of the live view (each is a slice of its own) |
 
 **Forcing the Node CLI.** No variable exists for it, and none was invented. A terminal run is Node's when any of these holds, all of which the binary reads before it does anything: a variable of `NODE_ONLY_VARIABLES` is set (`VIS_RUNTIME=node` changes nothing for Node and is the least
 intrusive: it sends the run to Node), `CI` is set, a stream is no terminal, `TERM` is not `xterm-256color`, `NO_COLOR` or `FORCE_COLOR` is set; or the CLI is started as `node node_modules/@visulima/vis/dist/bin.js run ...`; or the install is the Node launcher
@@ -1522,6 +1522,57 @@ The twin that resizes a view narrow showed a second difference, fixed with it: *
 - **Row 5, first part: layouts the entry check declines.** The 1,876-frame grid of `app-frames.mjs.in` has fixed durations and every size from 40 to 160 columns and 10 to 40 rows: the committed sample of it (five sizes) is equal, the bar aside. A sweep of a view of hits through widths 100 to 40 by `resize` (not kept) differed from Node below 80 columns at every step, but the title of such a view carries a real duration whose width decides its wrap, so the sweep measures the duration, not the layout; the quit dialog was the one real difference it showed (fixed above).
 
 **Proof of slice 10 (x86_64 Linux, Node 24.24.0, 2027-01-01).** The full replay of every twin (90 scenarios, in chunks of ten to twelve, each in the foreground) against the captures, at `envelope`, `screen` and `style`, without `--mask-bar`: equal but for what the table names as not removed or as the harness' limit: the tail of `ctrl-c-signal-native` and `persistent-signal-native` (finding 17, ruled), the 60x20 hand-overs (the summary's width), the widths of a duration in a title (`output-keys-native` at 80x20, `streaming-widths-native` at 200x60, `waiting-output-native` at 107x30, `task-output-controls-native`), and the elapsed time of a running task in the row a popup leaves uncovered (`stdin-modes-native` step `help-then-i`, which the binary before this slice shows as well: one run in three against the same capture, and it is the same cells). The pty suites of the crate (`tty_pty`, `screen_pty`, `run_view_pty` three full runs in a row, `run_notices_pty`), the unit tests, `clippy --all-targets -D warnings` and `cargo fmt --all --check` pass. The release binary is 19,581,928 bytes before the slice and 19,768,936 after it (+187,008, +0.96%; that includes the commits of other slices on `next`).
+
+### Slice 12: tasks that wait for each other
+
+A terminal run whose tasks depend on each other (a `dependsOn` with `^target`, a target of the same project, another target, a selector, or projects that depend on each other and
+order the start) is drawn and run by the native view; slice 11 had answered such runs off a terminal and handed the terminal ones to Node. **Node was captured first**, at the three
+usual sizes (80x24, 120x40, 80x20; 120x40 where a scenario is long: `edges-*-keys-native`, `edges-chain-failed-keys-native`), with `tests/run_tui/scenarios/generate.py` ("Slice 12"): the
+scenarios, each in `tests/run_tui/captures/edges-*`, are in `tests/run_tui/README.md`. Every replay below is equal to them at `envelope`, `screen` and `style` (files, spawned tasks and survivors
+included) but for the SIGINT tail of the two `-sigint-` scenarios, which is finding 17's exception, as `ctrl-c-signal-native`.
+
+**What Node does** (measured; each is a step of a capture):
+
+| | Node |
+| - | - |
+| a task that waits | a pending row (a dot, `…`, no time) until every task it waits for has a result; it is started in the scheduler's order once a slot is free |
+| a task whose dependency failed | never spawned (the `.marks` of the harness say so); its row becomes `—` (bright black, bold) with `—` in the cache column and `0 ms`; its panel says `Skipped: upstream dependency failed (<the task that failed>)` (for the tasks that waited for a skipped task too) |
+| counters | a skipped task is counted by nobody; `N total` is every task of the run; the title says `Completed` with a failed run |
+| exit summary | `—  vis run <id>   [skipped]` (dim label), its output dumped under a grey `—` header with the failures still last; the exit status is that of the failures (1), or 0 after Ctrl-C typed as a key |
+| `q q`, Ctrl-C, SIGTERM while a task runs and others wait | the running task is stopped (exit 143: a failure), so **its dependents are skipped and nothing else starts**; the summary file says `failed 1, skipped N`, the exit summary printed at the leave has `?  [skipped]` for every row that had no result yet |
+| `R` on the failed task | only that task runs again; when it passes, **what was skipped stays skipped** (the run is `Completed` again, `✓ 2` of `4 total`) |
+| `R` on a skipped row, `F` filters | nothing happens; `F` (failed, running, passed) never shows a skipped row, all does |
+| `r` | every row is pending again, the tasks that ran are not looked up again, those that were skipped are (they never ran) |
+| keys | a task is keyed when it starts with the keys its dependencies had in this run; a dependent found in the cache after its dependency ran (or hit) is `Local` |
+| tasks a `dependsOn` pulls in that are not of the run's target | **not in the table** (`vis run test` lists the four `test` rows) but in every counter (`✓ 8`, `8 total`, `◷ 3`) |
+
+**What the native view does now.** `Sched` (`live/sched.rs`) takes the batch from `Graph::ready` (`schedule.rs`: the first tasks of the scheduler's order whose dependencies all have a result), keys each task as it starts with the dependencies'
+keys folded in (`key_with_dependencies`; a key that cannot be made makes the task run and its dependents run unkeyed, as the run that prints lines does), gives a failed task's dependents a `skipped` result in `block_dependents` (breadth first,
+only the ones still waiting, before the failed task's own result, and for a task that a leave stopped as well), and only frees a dependent when the task it waits for has a result (a hit whose outputs are restored on a thread frees it at the answer).
+`State` has `Phase::Skipped`, rows the table does not list (`Row::hidden`, after the listed ones, so that every counter is a count of rows), and the store's own running count (started minus results, never below 0: a skipped task's result takes one
+away, so `◷` can say 0 or 1 while two tasks run, as Node's does). The exit summary lists the table's rows only, says `N tasks failed:` with the store's count and names the failed rows of the table (a failed task that is not listed is counted and not named).
+`mod.rs` no longer hands a terminal run with edges to Node, passes the depths of the projects to the scheduler (`miss::prepare`) so that the deeper project starts first, gives the lookups of a run of hits their start order by time (the rows stay in task order),
+and reads the directories of the whole workspace for the vite-client question when the config builds the graph. `Plan::fresh` keys a rerun layer by layer.
+
+**Shapes.** Native: every shape of `run_edges` that `configured_keyer` builds (`^target`, a target of the same project, `{ target, dependencies }`, `{ target, projects }`, and a target no project has, for which there is nothing to wait for), projects that
+depend on each other with no task waiting (the deeper one starts first; `edges-depth-*`), peer dependencies only (`edges-peer-*`: they order nothing, no `^target` follows them) and a `dependsOn` on a target the run does not name (`edges-unreached-*`).
+Node's, decided before the screen is entered and before a file is written (the hand-over table of `run_view_pty.rs`, 30 cases, each with and without `VIS_CLI_TEST`): a graph with a cycle (a task that waits for itself), a selector that matches no project,
+a cycle between projects, a long-lived target that waits for others (the config gate says so first), and what the entry checks already declined.
+
+**Proof (x86_64 Linux, Node 24.24.0, npm 11.x first on `PATH`, 2027-01-02).** 59 scenarios, 161 scenario/size pairs, Node captured and the native binary replayed on this machine: equal at `envelope` (but the two SIGINT tails), `screen` and
+`style`. The `keys` scenarios hold the hashes: after the view's own run (misses) a plain run by Node stores entries, and the hash of every task in the view's summary names one (chain, diamond, `^build`, same project, other target, selector, depth); the `changed-*`
+scenarios hold the other direction (Node filled the cache, the view finds the late dependents: `Local`). Older twins (94 scenarios): equal to their committed captures but for the documented exceptions (finding 17's two signal tails, the width of a duration in `streaming-widths-native`
+and the help row of `stdin-modes-native`), the hand-overs that were hand-overs before (`summary-widths-cached` below 53 columns, `filter-cached` and `navigation-cached` at 60x20, `output-style-config-native`), `failure-block-native` (needs `VIS_FALLBACK_ENTRY` in the replay's environment:
+equal with it) and `task-env-native` (this machine's `PATH` has the directory of `node` twice with the native binary, once with Node: the first `PATH` entry is the directory that holds `node`; not touched by this slice). The pty suites
+(`run_view_pty` 93, `screen_pty` 22, `tty_pty` 17, `run_notices_pty` 10, `routing`, `handover_kinds`), the unit tests (1697) and `run-all-hit-parity`, `run-depends-on-parity`, `task-graph-config-parity`, `cache-hash-parity`, `summary-commands-parity`,
+`run-outputs-*` with the binary outside the package: pass, but for four tests that fail the same way with the binary before this slice (three "leaves the same home behind" of `run-miss-parity`: `mise` writes into the home of Node's run; one restore notice that wraps with this machine's temporary path).
+
+**Differences left.** (1) Not compared: macOS and Windows (the view is unix-only and every replay was Linux). (2) A hit whose entry holds outputs and is found after a dependency ran is restored on a thread as before, and the dependents wait for the restore's
+answer; a run whose plan finds outputs beside a miss is Node's (`RUN_OUTPUTS_HIT_BESIDE_MISS`), so no capture holds the two together. (3) The `?` of the rows that had no result when the view was left is as before (`[skipped]` with `?`); Node says the same.
+(4) Node's `vis run` with a flag (`--parallel`, `--no-cache`) on a terminal is still Node's (the view of a run with flags is a later slice).
+
+**Node findings** (the numbers continue section 12): 68. a failed task the table does not list (a `dependsOn` that failed) is counted and named nowhere: the exit summary says `1 task failed:` over an empty list and the task's output is not printed at all; 69. the footer's running count is
+`started - results` clamped at 0, and a skipped task's result is one of the results, so `◷` says 0 or 1 while two tasks run, after a failure that skips something; 70. the selection does not go to a failed task the table does not list, and one that is listed takes it back from where the person moved it at the next unlisted failure.
 
 ### First slice that lands with a visible pty diff
 
@@ -1743,6 +1794,9 @@ Each was seen in the captures (the scenario and step are given) unless it says "
 65. **A state file that holds `null` (or no `perTip`) threw inside `afterCommand`**, in `tips.ts`, `sponsor.ts` and `mcp-promote.ts`. Fixed in this slice (such a file is no state).
 66. **Tips come after about one in three successful runs** once the 5-minute pause is over (`upgrade-check` 5 %, `affected-command` 20 %, `graph-command` 10 % for a `run`; the chance of none is 0.95 x 0.8 x 0.9 = 68 %), so a person at a terminal sees one every few runs, and the step after a run is Node's work every time.
 67. **A closing terminal holds a process in the kernel's exiting state until its output is read** (macOS; seen with the native binary, and Node blocks in `write` instead): anything that waits for a process on a pty has to keep reading the master (the harness' `Session.reap` did not).
+68. **A failed task that the table does not list is counted and named nowhere** (slice 12, `edges-same-failed-native`, `edges-selector-failed-native`, `confirm-quit`): with `vis run test` and a failing `build` the exit summary says `1 task failed:` over an empty list, prints no line and no output for the task, and the status is 1.
+69. **The footer's running count can be wrong after a skip** (`edges-caret-failed-held-native`, `core-fails`): the store's `running` is the started tasks minus the results it received, clamped at 0, and the result of a skipped task is one of them, so `◷ 1` is shown while two tasks run (and none while one does).
+70. **The selection after a failure that is not listed** (source, `task-store.ts`: not captured): a failure the table does not list does not move the selection unless a listed row has failed, and then it moves it back to the first listed failed row, wherever the person had put it. The native store does the same (unit test `a_task_the_table_does_not_list_is_counted_and_never_shown_or_selected`).
 
 ## 13. Binary and dependency implications
 

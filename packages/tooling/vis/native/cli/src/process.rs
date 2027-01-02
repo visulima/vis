@@ -120,8 +120,8 @@ pub(crate) mod reason {
     /// name Node reads as a project and a target. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_TASK_GRAPH: &str = "a task graph of the config that the binary does not answer";
-    /// A run on a terminal of tasks that depend on each other (a `dependsOn` in the config): the view does not draw the
-    /// order Node starts them in. A parity gap.
+    /// A run on a terminal of a long-lived target whose tasks depend on others: the view draws tasks that wait for each other, but
+    /// not servers that do. A parity gap.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) const RUN_TERMINAL_DEPENDENCIES: &str = "a terminal run of tasks that depend on each other";
     /// Task ids whose start order the binary cannot decide: a locale with a collation of its own, or two ids that

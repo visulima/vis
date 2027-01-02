@@ -8,6 +8,13 @@
 //! retry** ([`Sched::retry`]) is no part of the run: one task is started again by the same command on a pty, nothing is looked up,
 //! no failure log is written, the summary is left as it is and the row ends with no duration.
 //!
+//! **Tasks that wait for each other** (`schedule.rs`): a batch is the first tasks in the scheduler's order
+//! whose dependencies all have a result (a hit, a run, or a skip), a task is keyed when it starts with the keys its dependencies had in
+//! this run folded in, and a task that fails, or was stopped, gives every task that waits for it, directly or not, a `skipped` result
+//! without spawning it (`#propagateFailure`). A retry is no part of the run: what it passes does not start what was skipped. The table
+//! lists the tasks of the target the run names; the tasks a `dependsOn` pulled in have rows after them that are counted and not listed
+//! (`row_of` and `task_of` go between a task's place in the plan and its place in the state).
+//!
 //! What a terminal run leaves differs from a static one in one thing, which is what makes it a separate scheduler: no
 //! entry is ever written. The executor turns the cache off for a task on a pty after its lookup, so a task that ran
 //! says `cacheable: false` in the summary and no self-modified inputs are looked for. The cache is still read, for the

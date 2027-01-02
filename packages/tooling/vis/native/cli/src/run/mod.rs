@@ -24,7 +24,8 @@
 //! * fewer than 1000 project directories and fewer than 1000 tasks (a bigger one is Node's before its files are read);
 //! * a pnpm workspace of script-only JS projects (`targets::script_targets`), no `vis.config` or a literal one in the
 //!   root that sets only keys that cannot change such a run (`vis_config::INERT_RUN_KEYS`; not on Windows), a `tasks` block
-//!   whose `dependsOn` is in a form this module reads (`run_edges`: the tasks then wait for each other, `schedule.rs`), default inputs, no `cache: false`, and no outputs except the plain strings a `tasks` block of that
+//!   whose `dependsOn` is in a form this module reads (`run_edges`: the tasks then wait for each other, `schedule.rs`; the view draws them
+//!   too, a task that waits for a failed one is skipped and never spawned), default inputs, no `cache: false`, and no outputs except the plain strings a `tasks` block of that
 //!   config declares (`vis_config::RunConfig::Outputs`): the outputs are part of the task key, a hit restores them
 //!   (`restore.rs`) and a task that runs stores the files they list (`miss.rs`, for the forms
 //!   `task_runner_core::outputs_form` accepts; a glob also needs a Node whose `fs.glob` the binary follows);
