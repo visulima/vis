@@ -54,8 +54,16 @@ pub(super) fn widest_line(description: &str, ids: &[&str]) -> usize {
 }
 
 /// The banner and the count (or the failed tasks) of the summary, wrapped for a terminal of `columns` as Node's renderer does.
-fn head(columns: u16, failed: &[&str], completed: usize, cached: usize, description: &str, took: &str) -> String {
-    if failed.is_empty() {
+fn head(
+    columns: u16,
+    failed: &[&str],
+    failed_count: usize,
+    completed: usize,
+    cached: usize,
+    description: &str,
+    took: &str,
+) -> String {
+    if failed_count == 0 {
         let note = if cached > 0 { format!(" ({cached} read from cache)") } else { String::new() };
         let count =
             format!("\x1b[32m\u{2713}\x1b[39m  {completed} tasks completed\x1b[2m{note}  \u{b7}  Took {took}\x1b[22m");
@@ -68,8 +76,9 @@ fn head(columns: u16, failed: &[&str], completed: usize, cached: usize, descript
         );
     }
 
+    // The count is the store's, the list is the table's rows: a task the table does not list is counted and not named.
     let mut body =
-        vec![format!("\x1b[31m{}\x1b[39m task{} failed:", failed.len(), if failed.len() == 1 { "" } else { "s" })];
+        vec![format!("\x1b[31m{failed_count}\x1b[39m task{} failed:", if failed_count == 1 { "" } else { "s" })];
 
     for id in failed {
         body.push(format!("   \x1b[31m\u{2716}\x1b[39m  {id}"));
@@ -87,11 +96,14 @@ fn head(columns: u16, failed: &[&str], completed: usize, cached: usize, descript
 pub(super) fn exit_summary(state: &State, outputs: &[String], took_ms: u64, quiet: bool, columns: u16) -> String {
     let mut out = String::from("\n");
 
-    for row in &state.rows {
+    for row in state.rows.iter().filter(|row| !row.hidden) {
         let line = match row.phase {
             Phase::Hit => format!("   \x1b[32m\u{2713}\x1b[39m  vis run {}\x1b[2m   [local cache]\x1b[22m\n", row.id),
             Phase::Success => format!("   \x1b[32m\u{2713}\x1b[39m  vis run {}\n", row.id),
             Phase::Failure => format!("   \x1b[31m\u{2716}\x1b[39m  vis run {}\n", row.id),
+            Phase::Skipped => {
+                format!("   \x1b[38;5;8m\u{2014}\x1b[39m  vis run {}\x1b[2m   [skipped]\x1b[22m\n", row.id)
+            }
             // A long-lived task that was still going was alive and well, then asked to stop.
             Phase::Pending | Phase::Running if row.persistent => {
                 format!("   \x1b[38;5;8m\u{25a0}\x1b[39m  vis run {}\x1b[2m   [stopped]\x1b[22m\n", row.id)
@@ -111,9 +123,9 @@ pub(super) fn exit_summary(state: &State, outputs: &[String], took_ms: u64, quie
     let description = &state.description;
 
     let failed_ids: Vec<&str> =
-        state.rows.iter().filter(|row| row.phase == Phase::Failure).map(|row| row.id.as_str()).collect();
+        state.rows.iter().filter(|row| row.phase == Phase::Failure && !row.hidden).map(|row| row.id.as_str()).collect();
 
-    out.push_str(&head(columns, &failed_ids, completed, cached, description, &took));
+    out.push_str(&head(columns, &failed_ids, state.failed(), completed, cached, description, &took));
 
     if quiet {
         return out;
@@ -121,12 +133,10 @@ pub(super) fn exit_summary(state: &State, outputs: &[String], took_ms: u64, quie
 
     // Successes first, then failures, so what a person came to read is nearest the prompt. A task still going has no output
     // to dump.
-    let order = state
-        .rows
-        .iter()
-        .enumerate()
+    let listed = || state.rows.iter().enumerate().filter(|(_, row)| !row.hidden);
+    let order = listed()
         .filter(|(_, row)| row.phase != Phase::Failure)
-        .chain(state.rows.iter().enumerate().filter(|(_, row)| row.phase == Phase::Failure));
+        .chain(listed().filter(|(_, row)| row.phase == Phase::Failure));
 
     for (index, row) in order {
         if !row.phase.is_finished() {
@@ -134,8 +144,11 @@ pub(super) fn exit_summary(state: &State, outputs: &[String], took_ms: u64, quie
         }
 
         let Some(lines) = indented(&outputs[index]) else { continue };
-        let colour = if row.phase == Phase::Failure { "31" } else { "32" };
-        let icon = if row.phase == Phase::Failure { "\u{2716}" } else { "\u{2713}" };
+        let (colour, icon) = match row.phase {
+            Phase::Failure => ("31", "\u{2716}"),
+            Phase::Skipped => ("38;5;8", "\u{2014}"),
+            _ => ("32", "\u{2713}"),
+        };
 
         out.push_str(&format!("\n\x1b[1m\x1b[{colour}m  {icon}  vis run {}\x1b[22m\x1b[39m\n\n{lines}", row.id));
     }
@@ -168,9 +181,9 @@ mod tests {
             .iter()
             .filter_map(|case| {
                 let text = if case.kind == "success" {
-                    head(case.width, &[], 4, 4, "target build for 4 projects", &case.took)
+                    head(case.width, &[], 0, 4, 4, "target build for 4 projects", &case.took)
                 } else {
-                    head(case.width, &["docs:build"], 3, 0, "target build for 4 projects", &case.took)
+                    head(case.width, &["docs:build"], 1, 3, 0, "target build for 4 projects", &case.took)
                 };
                 let text = text.trim_end_matches('\n');
 
@@ -280,6 +293,33 @@ mod tests {
         assert!(text.contains("\x1b[38;5;8m\u{25a0}\x1b[39m  vis run b:dev\x1b[2m   [stopped]\x1b[22m\n"), "{text:?}");
         assert!(text.contains("1 tasks completed"), "only what ended counts: {text:?}");
         assert!(!text.contains("[skipped]"));
+    }
+
+    #[test]
+    fn a_skipped_task_has_a_dash_and_its_reason_and_a_failure_the_table_does_not_list_is_counted_and_not_named() {
+        let begun = std::time::Instant::now();
+        let mut state = State::new(
+            "target build for 2 projects".to_owned(),
+            vec![Row::pending("a:build"), Row::pending("b:build"), Row::hidden("a:lint")],
+            Settings { slots: 3, auto_exit_seconds: 0 },
+            begun,
+        );
+
+        state.start_tasks(&[2], begun);
+        state.skip_task(0);
+        state.skip_task(1);
+        state.end_task(2, Phase::Failure, 1);
+
+        let reason = "Skipped: upstream dependency failed (a:lint)\n".to_owned();
+        let text = exit_summary(&state, &[reason.clone(), reason, "lint broke\n".to_owned()], 2000, false, 200);
+
+        assert_eq!(
+            text,
+            "\n   \x1b[38;5;8m\u{2014}\x1b[39m  vis run a:build\x1b[2m   [skipped]\x1b[22m\n   \x1b[38;5;8m\u{2014}\x1b[39m  vis run b:build\x1b[2m   [skipped]\x1b[22m\n\n\
+             \x1b[1m\x1b[7m VIS \x1b[22m\x1b[27m \x1b[1m\x1b[31m\u{2022}\x1b[22m\x1b[39m  Ran target build for 2 projects\n\n   \x1b[31m1\x1b[39m task failed:\n   \x1b[2m    Took 2 s\x1b[22m\n\
+             \n\x1b[1m\x1b[38;5;8m  \u{2014}  vis run a:build\x1b[22m\x1b[39m\n\n     Skipped: upstream dependency failed (a:lint)\n\
+             \n\x1b[1m\x1b[38;5;8m  \u{2014}  vis run b:build\x1b[22m\x1b[39m\n\n     Skipped: upstream dependency failed (a:lint)\n"
+        );
     }
 
     #[test]

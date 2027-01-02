@@ -282,6 +282,7 @@ fn task_row(b: &mut Builder, state: &State, index: usize, active: bool, compact:
             ("  \u{2713}  ".to_owned(), Style::new().fg(Color::Green).add_modifier(Modifier::BOLD))
         }
         Phase::Failure => ("  \u{2716}  ".to_owned(), Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)),
+        Phase::Skipped => ("  \u{2014}  ".to_owned(), Style::new().fg(GRAY).add_modifier(Modifier::BOLD)),
     };
     let mark = b.text(if active { ">" } else { " " }, plain());
     let icon_text = b.text(&icon, icon_style);
@@ -307,7 +308,7 @@ fn task_row(b: &mut Builder, state: &State, index: usize, active: bool, compact:
         let (cache, cache_style) = match row.phase {
             Phase::Pending | Phase::Running => ("\u{2026}", draw::dim()),
             Phase::Hit => ("Local", plain()),
-            Phase::Success | Phase::Failure => ("\u{2014}", draw::dim()),
+            Phase::Success | Phase::Failure | Phase::Skipped => ("\u{2014}", draw::dim()),
         };
         let (duration, duration_style) = match row.phase {
             Phase::Pending => ("\u{2026}".to_owned(), draw::dim()),

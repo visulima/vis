@@ -53,7 +53,7 @@ use crate::vis_config::LiveSettings;
 use super::miss;
 use super::preflight::{decline, Terminal};
 use super::render::describe;
-use super::{print_order_matches_node, Answer, Status};
+use super::{print_order_matches_node, Answer, Finished, Status};
 use draw::{is_too_small, render, SPLIT_MIN_COLUMNS};
 use exec::Executor;
 
@@ -112,6 +112,14 @@ pub(super) enum Outcome {
     NotStarted,
 }
 
+/// The tasks of a run of hits in the order the table lists them: the ones of the run's target first, then the ones a `dependsOn` pulled
+/// in, each group in task order.
+fn rows_of(answer: &Answer) -> Vec<&Finished> {
+    let shown = |task: &&Finished| task.key.target == answer.target;
+
+    answer.tasks.iter().filter(shown).chain(answer.tasks.iter().filter(|task| !shown(task))).collect()
+}
+
 /// What `package.json` of the root says the window title is: its `name` when that is a non-empty string, nothing when
 /// it is absent or falsy as JavaScript sees it. `None` for a name this module will not write into an escape sequence.
 fn window_title(root: &Path) -> Option<Option<String>> {
@@ -163,7 +171,10 @@ pub(super) fn plan(
     directories: &[&str],
     settings: &LiveSettings,
 ) -> Option<Plan> {
-    let ids: Vec<&str> = answer.tasks.iter().map(|task| task.key.id.as_str()).collect();
+    // The table lists the tasks of the run's target; the tasks a `dependsOn` pulled in are counted and not listed, after them.
+    let listed = rows_of(answer);
+    let ids: Vec<&str> =
+        listed.iter().filter(|task| task.key.target == answer.target).map(|task| task.key.id.as_str()).collect();
 
     if ids.is_empty() || answer.tasks.iter().any(|task| task.status != Status::Hit) {
         return decline(reason::RUN_TERMINAL_RUN);
@@ -187,20 +198,30 @@ pub(super) fn plan(
     }
 
     let title = common_checks(root, terminal, directories)?;
-    let tasks: Vec<(String, u64)> = answer.tasks.iter().map(|task| (task.key.id.clone(), task.milliseconds)).collect();
-    let mut state =
-        State::hits(describe(&answer.target, ids.len(), ids[0]), &tasks, answer.milliseconds, Instant::now());
+    let (shown, hidden): (Vec<_>, Vec<_>) = listed.iter().partition(|task| task.key.target == answer.target);
+    let took = |tasks: &[&&Finished]| -> Vec<(String, u64)> {
+        tasks.iter().map(|task| (task.key.id.clone(), task.milliseconds)).collect()
+    };
+    let mut state = State::hits_with_hidden(
+        describe(&answer.target, ids.len(), ids[0]),
+        &took(&shown.iter().collect::<Vec<_>>()),
+        &took(&hidden.iter().collect::<Vec<_>>()),
+        answer.milliseconds,
+        Instant::now(),
+    );
 
     state.settings.auto_exit_seconds = settings.auto_exit_seconds;
 
-    for (row, task) in answer.tasks.iter().enumerate() {
+    for (row, task) in listed.iter().enumerate() {
         state.set_output(row, task.terminal_output.clone());
     }
 
     // The summary's lines wrap at the width of the terminal when the view ends, which only a terminal that is on screen
     // at its size can promise: one below the minimum shows a notice and is waiting to be resized.
+    let every_id: Vec<&str> = listed.iter().map(|task| task.key.id.as_str()).collect();
+
     if !is_too_small(terminal.columns, terminal.rows)
-        && summary::widest_line(&state.description, &ids) > usize::from(terminal.columns)
+        && summary::widest_line(&state.description, &every_id) > usize::from(terminal.columns)
     {
         return decline(reason::RUN_TERMINAL_VIEW);
     }
@@ -224,17 +245,28 @@ pub(super) struct Checked {
     quiet: bool,
 }
 
+/// The tasks of a run as the table lists them: the run's `target`, the ids of its tasks, and the ids of the tasks a `dependsOn`
+/// pulled in, which the store counts and the table does not list.
+#[derive(Clone, Copy)]
+pub(super) struct Listing<'a> {
+    pub(super) target: &'a str,
+    pub(super) ids: &'a [&'a str],
+    pub(super) hidden: &'a [&'a str],
+}
+
 /// The entry checks of a run that executes the tasks with these `ids` (in the order the rows are listed), `slots` at a
-/// time: the layout Node draws must be the layout this module draws, whatever the tasks do. `None` hands the run to Node.
+/// time, and the `hidden` ones the table does not list (what a `dependsOn` pulled in): the layout Node draws must be the layout this
+/// module draws, whatever the tasks do. `None` hands the run to Node.
 pub(super) fn check_run(
     root: &Path,
     terminal: &Terminal,
-    target: &str,
-    ids: &[&str],
+    listing: &Listing<'_>,
     slots: usize,
     settings: &LiveSettings,
     directories: &[&str],
 ) -> Option<Checked> {
+    let Listing { target, ids, hidden } = *listing;
+
     if ids.is_empty() || !print_order_matches_node(ids) {
         return decline(reason::RUN_TERMINAL_VIEW);
     }
@@ -243,13 +275,14 @@ pub(super) fn check_run(
     let description = describe(target, ids.len(), ids[0]);
     let state = State::new(
         description,
-        ids.iter().map(|id| Row::pending(id)).collect(),
+        ids.iter().map(|id| Row::pending(id)).chain(hidden.iter().map(|id| Row::hidden(id))).collect(),
         Settings { slots, auto_exit_seconds: settings.auto_exit_seconds },
         Instant::now(),
     );
+    let every_id: Vec<&str> = ids.iter().chain(hidden).copied().collect();
 
     if !is_too_small(terminal.columns, terminal.rows)
-        && summary::widest_line(&state.description, ids) > usize::from(terminal.columns)
+        && summary::widest_line(&state.description, &every_id) > usize::from(terminal.columns)
     {
         return decline(reason::RUN_TERMINAL_VIEW);
     }
@@ -471,7 +504,7 @@ pub(super) fn execute(plan: Plan, answer: &Answer) -> Outcome {
         return Outcome::Broken;
     }
 
-    let outputs: Vec<String> = answer.tasks.iter().map(|task| task.terminal_output.clone()).collect();
+    let outputs: Vec<String> = rows_of(answer).iter().map(|task| task.terminal_output.clone()).collect();
 
     write_summary_text(&summary::exit_summary(&state, &outputs, took, quiet, summary_columns()));
 

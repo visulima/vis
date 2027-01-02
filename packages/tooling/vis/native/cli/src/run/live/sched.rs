@@ -13,7 +13,7 @@
 //! says `cacheable: false` in the summary and no self-modified inputs are looked for. The cache is still read, for the
 //! tasks that hit.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -21,7 +21,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use task_runner_core::concurrent::types::{ControlMessage, KillSignal};
 use task_runner_core::{
-    lookup_entry, lookup_entry_with_outputs, CacheEntry, CacheLookup, OUTPUTS_ARCHIVE_FILE, OUTPUTS_MANIFEST_FILE,
+    lookup_entry, lookup_entry_with_outputs, CacheEntry, CacheLookup, TaskKey, OUTPUTS_ARCHIVE_FILE,
+    OUTPUTS_MANIFEST_FILE,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -30,6 +31,7 @@ use super::failure_block::Renderer;
 use super::state::{Phase, State};
 use crate::run::miss::{self, Plan};
 use crate::run::output::lossy;
+use crate::run::schedule::row_order;
 use crate::run::{Finished, Status};
 
 /// How long the runner gives the others after it killed them for a failure (`KILL_GRACE` of the runner) before it sends SIGKILL.
@@ -95,6 +97,14 @@ pub(super) struct Sched {
     pub(super) outputs: Vec<String>,
     /// The rows in the order their tasks ended.
     ended: Vec<usize>,
+    /// The task has a result: it hit, ran, or never started because a task it waits for failed. What a dependent waits for.
+    done: Vec<bool>,
+    /// The task has a key of this run that its dependents can fold: not when it could not be made as the task started, or when one of
+    /// the keys it folds could not.
+    keyed: Vec<bool>,
+    /// The row of each task (the table lists the tasks of the run's target first), and the task of each row.
+    row_of: Vec<usize>,
+    task_of: Vec<usize>,
     /// A signal stopped the run: nothing more starts, and the summary is not written.
     pub(super) aborted: bool,
     /// Every task is over and the summary is written.
@@ -123,10 +133,20 @@ impl Sched {
 
     fn with(plan: Plan, first_batch: bool, ran: Vec<bool>) -> Sched {
         let count = plan.tasks.len();
+        let task_of = row_order(plan.keyer.tasks(), &plan.answer.target);
+        let mut row_of = vec![0; count];
+
+        for (row, &task) in task_of.iter().enumerate() {
+            row_of[task] = row;
+        }
 
         Sched {
             pending: plan.start_order.iter().copied().collect(),
             plan,
+            done: vec![false; count],
+            keyed: vec![true; count],
+            row_of,
+            task_of,
             running: 0,
             first_batch,
             ran,
@@ -186,19 +206,27 @@ impl Sched {
         let mut started_any = false;
 
         loop {
-            let free = self.plan.slots.saturating_sub(self.running).min(self.pending.len());
+            let free = self.plan.slots.saturating_sub(self.running);
 
             if self.aborted || free == 0 {
                 return started_any;
             }
 
-            started_any = true;
+            // The first tasks in the scheduler's order whose dependencies have all ended: a task never starts before they have.
+            let batch = self.plan.graph.ready(self.pending.iter().copied(), &self.done, free);
 
-            let batch: Vec<usize> = self.pending.drain(..free).collect();
+            if batch.is_empty() {
+                return started_any;
+            }
+
+            started_any = true;
+            self.pending.retain(|index| !batch.contains(index));
+
             let (columns, rows) = exec::terminal_size();
             let mut hits = Vec::new();
+            let listed: Vec<usize> = batch.iter().map(|&index| self.row_of[index]).collect();
 
-            state.start_tasks(&batch, now);
+            state.start_tasks(&listed, now);
 
             for index in batch {
                 // Node takes a task's start as it begins to process it, one task of the batch after the other.
@@ -250,7 +278,7 @@ impl Sched {
         let batch: Vec<usize> = self.pending.drain(..).collect();
         let (columns, rows) = exec::terminal_size();
 
-        state.start_tasks(&batch, now);
+        state.start_tasks(&batch.iter().map(|&index| self.row_of[index]).collect::<Vec<_>>(), now);
 
         for index in batch {
             self.started[index] = (SystemTime::now(), Instant::now());
@@ -274,7 +302,11 @@ impl Sched {
     /// (`#applyCachedResult`); the checks and the refusals are those of the run that prints lines (`miss.rs`): a manifest that
     /// names a path the run may not write is not restored, the hit is replayed with the tree as it is.
     fn look_up_again(&mut self, index: usize) -> Found {
-        let Ok(key) = self.plan.keyer.key(index) else { return Found::Run };
+        let Some(key) = self.key_with_dependencies(index) else {
+            self.keyed[index] = false;
+
+            return Found::Run;
+        };
         let declares_outputs = !self.plan.tasks[index].outputs.is_empty();
         let found = if declares_outputs {
             lookup_entry_with_outputs(&self.plan.cache, &key.hash)
@@ -399,9 +431,32 @@ impl Sched {
 
     /// Keys the task `index` again as it starts, without looking anything up.
     fn key_again(&mut self, index: usize) {
-        if let Ok(key) = self.plan.keyer.key(index) {
-            self.plan.answer.tasks[index].key = key;
+        match self.key_with_dependencies(index) {
+            Some(key) => self.plan.answer.tasks[index].key = key,
+            None => self.keyed[index] = false,
         }
+    }
+
+    /// The key of the task `index` as it starts: the key of each task it waits for in this run is folded into it (the key a task
+    /// had when it started, whether it hit, ran, or changed its own inputs). `None` for a key that cannot be made, or when one of the
+    /// keys it folds could not be.
+    fn key_with_dependencies(&self, index: usize) -> Option<TaskKey> {
+        let dependencies = self.plan.graph.dependencies(index);
+
+        if !dependencies.iter().all(|&dependency| self.keyed[dependency]) {
+            return None;
+        }
+
+        let hashes: HashMap<String, String> = dependencies
+            .iter()
+            .map(|&dependency| {
+                let key = &self.plan.answer.tasks[dependency].key;
+
+                (key.id.clone(), key.hash.clone())
+            })
+            .collect();
+
+        self.plan.keyer.key_with(index, &hashes).ok()
     }
 
     /// A task that hit the cache is replayed: its lookup was its run.
@@ -425,12 +480,15 @@ impl Sched {
             ));
         }
 
-        self.outputs[index] = text.clone();
-        state.set_output(index, text.clone());
+        let row = self.row_of[index];
+
+        self.outputs[row] = text.clone();
+        state.set_output(row, text.clone());
         task.terminal_output = text;
         self.running -= 1;
+        self.done[index] = true;
         self.ended.push(index);
-        state.end_task(index, Phase::Hit, milliseconds);
+        state.end_task(row, Phase::Hit, milliseconds);
     }
 
     /// What the runner thread reported since the last look. Whether something changed.
@@ -443,7 +501,7 @@ impl Sched {
             match message {
                 Message::Started { index } => {
                     self.alive[index] = true;
-                    state.writable[index] = true;
+                    state.writable[self.row_of[index]] = true;
 
                     // A stop that came before this process was there is asked again now.
                     if self.persistent.as_ref().is_some_and(|persist| persist.stop_on_start) {
@@ -454,7 +512,7 @@ impl Sched {
                 }
                 Message::Restored { index, result } => self.restored(state, executor, index, result),
                 Message::Ended { index, code, closed, output, printed } => {
-                    state.writable[index] = false;
+                    state.writable[self.row_of[index]] = false;
 
                     if self.persistent.is_some() {
                         self.finish_persistent(state, index, closed, &output);
@@ -470,13 +528,13 @@ impl Sched {
         // The text a running task handed over for the panel. Taken after the messages: a task that ended in this look is not
         // alive any more (its final text came with its end, and an older one must not replace it), and one that started and
         // printed since the last look has its text now, not a tick late.
-        for (row, alive) in self.alive.iter().enumerate() {
+        for (index, alive) in self.alive.iter().enumerate() {
             if !alive {
                 continue;
             }
 
-            if let Some(text) = executor.take_text(row) {
-                changed |= state.set_output(row, text);
+            if let Some(text) = executor.take_text(index) {
+                changed |= state.set_output(self.row_of[index], text);
             }
         }
 
@@ -492,12 +550,14 @@ impl Sched {
         let text = lossy(output);
         let phase = if closed.killed || closed.code == 0 { Phase::Success } else { Phase::Failure };
 
+        let row = self.row_of[index];
+
         self.alive[index] = false;
         self.controls[index] = None;
         self.running -= 1;
-        state.set_output(index, text.clone());
-        self.outputs[index] = text;
-        state.end_task(index, phase, milliseconds);
+        state.set_output(row, text.clone());
+        self.outputs[row] = text;
+        state.end_task(row, phase, milliseconds);
 
         let Some(persist) = self.persistent.as_mut() else { return };
 
@@ -560,23 +620,67 @@ impl Sched {
             None => text,
         };
 
-        state.set_output(index, shown.clone());
-        self.outputs[index] = shown;
+        let row = self.row_of[index];
+
+        state.set_output(row, shown.clone());
+        self.outputs[row] = shown;
         self.alive[index] = false;
         self.controls[index] = None;
         self.running -= 1;
+        self.done[index] = true;
+
+        // What waits for a task that failed never starts (`#propagateFailure`): each is skipped, before the failed task's own result.
+        if code != 0 {
+            self.block_dependents(state, index);
+        }
+
         self.ended.push(index);
 
         if code != 0 && !output.is_empty() {
             miss::write_failure_log(&self.plan.root, &self.plan.tasks[index], &self.plan.answer.tasks[index], output);
         }
 
-        state.end_task(index, if code == 0 { Phase::Success } else { Phase::Failure }, milliseconds);
+        state.end_task(row, if code == 0 { Phase::Success } else { Phase::Failure }, milliseconds);
+    }
+
+    /// What `#propagateFailure` does when the task `failed` ends in failure: the tasks that wait for it, directly or through others, are
+    /// never started. Each gets a result that says so (`Skipped: upstream dependency failed (<id>)`, no time), breadth first from the
+    /// failed task; a task that has a result or is running keeps it.
+    fn block_dependents(&mut self, state: &mut State, failed: usize) {
+        let reason = format!("Skipped: upstream dependency failed ({})", self.plan.keyer.tasks()[failed].id);
+
+        for index in self.plan.graph.blocked_by(failed) {
+            if !self.pending.contains(&index) {
+                continue;
+            }
+
+            self.pending.retain(|&waiting| waiting != index);
+
+            let now = SystemTime::now();
+            let task = &mut self.plan.answer.tasks[index];
+
+            task.status = Status::Blocked;
+            task.code = 0;
+            task.started = now;
+            task.ended = now;
+            task.milliseconds = 0;
+            task.terminal_output.clone_from(&reason);
+
+            let row = self.row_of[index];
+
+            self.done[index] = true;
+            self.ended.push(index);
+            self.outputs[row].clone_from(&reason);
+            state.set_output(row, reason.clone());
+            state.skip_task(row);
+        }
     }
 
     /// The retried task is over: its result with no times, and its text as the buffer of the retry made it (a retry that printed
     /// nothing leaves the text of the attempt before). Nothing is recorded in the run's answer, no failure log is written.
     fn finish_retry(&mut self, state: &mut State, index: usize, code: i32, output: &[u16], printed: bool) {
+        let row = self.row_of[index];
+
         self.retrying = None;
         self.alive[index] = false;
         self.controls[index] = None;
@@ -585,30 +689,31 @@ impl Sched {
         if printed {
             let text = lossy(output);
 
-            state.set_output(index, text.clone());
-            self.outputs[index] = text;
+            state.set_output(row, text.clone());
+            self.outputs[row] = text;
         }
 
-        state.end_retry(index, if code == 0 { Phase::Success } else { Phase::Failure });
+        state.end_retry(row, if code == 0 { Phase::Success } else { Phase::Failure });
     }
 
     /// `R`: the task of `row` runs again, in place (`handler.ts`: `runConcurrently` with `stdin: "pty"` and the size of the
     /// terminal, no cache, no retry budget): the same command, directory and environment as its first start.
     pub(super) fn retry(&mut self, executor: &Executor, row: usize) {
+        let index = self.task_of[row];
         let (columns, rows) = exec::terminal_size();
-        let planned = &self.plan.tasks[row];
+        let planned = &self.plan.tasks[index];
         let config = exec::command_of(
             &planned.script,
             &planned.directory,
             planned.environment.clone(),
-            &self.plan.keyer.tasks()[row].id,
+            &self.plan.keyer.tasks()[index].id,
             columns,
             rows,
         );
 
-        self.retrying = Some(row);
+        self.retrying = Some(index);
         self.running += 1;
-        self.controls[row] = Some(executor.start(row, config));
+        self.controls[index] = Some(executor.start(index, config));
         self.renderer.forget(row);
     }
 
@@ -654,7 +759,9 @@ impl Sched {
 
     /// Types `bytes` into the terminal of the task `row`, if it has a process.
     pub(super) fn write(&self, row: usize, bytes: Vec<u8>) {
-        if let (true, Some(control)) = (self.alive[row], &self.controls[row]) {
+        let index = self.task_of[row];
+
+        if let (true, Some(control)) = (self.alive[index], &self.controls[index]) {
             let _ = control.send(exec::write(bytes));
         }
     }
@@ -739,7 +846,9 @@ impl Sched {
     /// The task `row`'s terminal takes this size, if it is running (Node resizes the pty of the task whose output is
     /// selected, whenever the selection or the terminal changes).
     pub(super) fn resize(&self, row: usize, columns: u16, rows: u16) {
-        if let (true, Some(control)) = (self.alive[row], &self.controls[row]) {
+        let index = self.task_of[row];
+
+        if let (true, Some(control)) = (self.alive[index], &self.controls[index]) {
             let _ = control.send(exec::resize(columns, rows));
         }
     }

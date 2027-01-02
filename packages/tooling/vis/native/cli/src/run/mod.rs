@@ -319,7 +319,7 @@ fn size_thread_pool(on_terminal: bool) {
 
 /// The key of every task, in project order. A task is keyed once the tasks it depends on are, so the tasks of a layer of
 /// the graph are keyed side by side. `None` for a key that cannot be reproduced.
-fn keys_in_order(keyer: &TaskKeyer) -> Option<Vec<TaskKey>> {
+pub(super) fn keys_in_order(keyer: &TaskKeyer) -> Option<Vec<TaskKey>> {
     let mut hashes: HashMap<String, String> = HashMap::new();
     let mut keys: Vec<Option<TaskKey>> = vec![None; keyer.tasks().len()];
 
@@ -408,6 +408,19 @@ fn graph_ids(tasks: &[RunTask]) -> Vec<Vec<String>> {
 
 /// Gives the tasks, in project order, the lookup times in the order the lookups began: the lookups ran side by side,
 /// and the summary lists tasks by start time.
+/// Gives the tasks, in project order, the lookup times of the order the lookups ran in: `rank[graph_index]` is where each task
+/// comes in it. The rows of the view stay in project order; the summary file lists the tasks by these times.
+fn give_times_by_rank(hits: &mut [Finished], rank: &[usize]) {
+    let mut times: Vec<(SystemTime, SystemTime, u64)> =
+        hits.iter().map(|hit| (hit.started, hit.ended, hit.milliseconds)).collect();
+
+    times.sort_by_key(|time| time.0);
+
+    for hit in hits.iter_mut() {
+        (hit.started, hit.ended, hit.milliseconds) = times[rank[hit.graph_index]];
+    }
+}
+
 fn sort_times(hits: &mut [Finished]) {
     let mut times: Vec<(SystemTime, SystemTime, u64)> =
         hits.iter().map(|hit| (hit.started, hit.ended, hit.milliseconds)).collect();
@@ -720,11 +733,13 @@ fn attempt(args: &[String]) -> Option<Decision> {
 
     size_thread_pool(gates.terminal.is_some());
 
-    // The config's `dependsOn` for the target, in the shapes this module answers; a target whose tasks wait for others is a
-    // run for the static renderer alone, until the view draws them.
+    // The config's `dependsOn` for the target, in the shapes this module answers. The view draws tasks that wait for each other
+    // (a task starts after the tasks it waits for ended, one that waits for a failed task is skipped); a target made of long-lived
+    // tasks that wait for others is Node's.
     let edges = run_edges(&gates.depends_on, &target);
 
-    if edges != RunEdges::Nothing && gates.terminal.is_some() {
+    #[cfg(unix)]
+    if edges != RunEdges::Nothing && gates.terminal.is_some() && gates.persistent.contains(&target) {
         return decline(reason::RUN_TERMINAL_DEPENDENCIES);
     }
 
@@ -787,12 +802,10 @@ fn attempt(args: &[String]) -> Option<Decision> {
         if gates.terminal.is_some() {
             #[cfg(unix)]
             {
-                // The view draws tasks that depend on nothing, in the order Node starts tasks of projects that depend on nothing.
-                if !depths.as_ref().is_some_and(ProjectDepths::is_flat) {
-                    return decline(reason::RUN_MISS_DEPENDENCIES);
-                }
+                // The order Node starts the tasks in needs the depth of every project (deeper ones first, what waits for a task after it).
+                let Some(depths) = depths.as_ref() else { return decline(reason::RUN_MISS_DEPENDENCIES) };
 
-                return plan_live(&gates, &invocation, &settings, &projects, &keyer, started, clock);
+                return plan_live(&gates, &invocation, &settings, &projects, &keyer, depths, (started, clock));
             }
             #[cfg(not(unix))]
             return decline(reason::RUN_TERMINAL_RUN);
@@ -822,45 +835,51 @@ fn attempt(args: &[String]) -> Option<Decision> {
     // the workspaces whose projects depend on each other were handed over above.
     let mut batches = Vec::new();
 
+    // The view lists its rows in task order; the order of the lookups is the order of the summary file, which goes by start time.
+    let mut ranked = false;
+
     if hits.len() > 1 {
-        let Some(depths) = depths.as_ref().filter(|depths| gates.terminal.is_none() || depths.is_flat()) else {
-            return decline(reason::RUN_HIT_DEPENDENCIES);
-        };
+        let Some(depths) = depths.as_ref() else { return decline(reason::RUN_HIT_DEPENDENCIES) };
+        let depth: Vec<usize> = keyer.tasks().iter().map(|task| depths.of(&task.project)).collect();
 
-        if gates.terminal.is_none() {
-            let depth: Vec<usize> = keyer.tasks().iter().map(|task| depths.of(&task.project)).collect();
+        match depth::start_order(&ids, &depth, &graph.dependent_counts()) {
+            Some(order) => {
+                // Where each task comes in the order the lookups ran (which is also the order they started).
+                let mut position = vec![0; order.len()];
 
-            match depth::start_order(&ids, &depth, &graph.dependent_counts()) {
-                Some(order) if graph.is_flat() => {
-                    let mut rank = vec![0; order.len()];
-
-                    for (position, index) in order.into_iter().enumerate() {
-                        rank[index] = position;
+                if graph.is_flat() {
+                    for (at, index) in order.into_iter().enumerate() {
+                        position[index] = at;
                     }
-
-                    hits.sort_by_key(|hit| rank[hit.graph_index]);
-                }
-                Some(order) => {
+                } else {
                     let (sequence, listed) = graph.hit_schedule(&order, invocation.slots.unwrap_or(3));
-                    let mut position = vec![0; sequence.len()];
 
                     for (at, index) in sequence.into_iter().enumerate() {
                         position[index] = at;
                     }
 
-                    hits.sort_by_key(|hit| position[hit.graph_index]);
                     batches = listed;
                 }
-                // Where the collation is not the root one, or two ids compare equal, a run of hits has always been listed in
-                // project order (which is Node's order for tasks that depend on nothing, compared as a set); deeper
-                // projects first, or after the tasks they wait for, is an order this module cannot tell there.
-                None if !depths.is_flat() || !graph.is_flat() => return decline(reason::RUN_HIT_DEPENDENCIES),
-                None => {}
+
+                if gates.terminal.is_none() {
+                    hits.sort_by_key(|hit| position[hit.graph_index]);
+                } else {
+                    give_times_by_rank(&mut hits, &position);
+
+                    ranked = true;
+                }
             }
+            // Where the collation is not the root one, or two ids compare equal, a run of hits has always been listed in
+            // project order (which is Node's order for tasks that depend on nothing, compared as a set); deeper
+            // projects first, or after the tasks they wait for, is an order this module cannot tell there.
+            None if !depths.is_flat() || !graph.is_flat() => return decline(reason::RUN_HIT_DEPENDENCIES),
+            None => {}
         }
     }
 
-    sort_times(&mut hits);
+    if !ranked {
+        sort_times(&mut hits);
+    }
 
     if !nothing_to_sweep(&gates.cache) {
         return None;
@@ -910,7 +929,7 @@ fn attempt(args: &[String]) -> Option<Decision> {
     let rerun = if gates.terminal.is_some() {
         miss::settle_late_restores(keyer.tasks())?;
 
-        Some(miss::prepare(&gates, &keyer, None, false, &ProjectDepths::default())?)
+        Some(miss::prepare(&gates, &keyer, None, false, depths.as_ref()?)?)
     } else {
         None
     };
@@ -921,7 +940,8 @@ fn attempt(args: &[String]) -> Option<Decision> {
 
     #[cfg(unix)]
     if let (Some(terminal), Some(rerun)) = (&gates.terminal, rerun) {
-        let directories: Vec<&str> = projects.iter().map(|project| project.root.as_str()).collect();
+        let directories = project_directories(&gates.root, &projects)?;
+        let directories: Vec<&str> = directories.iter().map(String::as_str).collect();
         let plan = live::plan(&gates.root, terminal, &answer, &directories, &settings)?;
         let plan = plan.with_rerun(miss::rerun_plan(&gates, &projects, &keyer, rerun, &answer));
 
@@ -1021,6 +1041,28 @@ fn plan_run(
     miss::plan(context).map(|plan| Decision::Miss(Box::new(plan)))
 }
 
+/// The ids of the tasks the table of the view lists (the tasks of the target the run names) and of the ones it does not (what a
+/// `dependsOn` pulled in), each in task order.
+#[cfg(unix)]
+fn listed_ids<'a>(keyer: &'a TaskKeyer, target: &str) -> (Vec<&'a str>, Vec<&'a str>) {
+    let (shown, hidden): (Vec<&RunTask>, Vec<&RunTask>) = keyer.tasks().iter().partition(|task| task.target == target);
+
+    (shown.iter().map(|task| task.id.as_str()).collect(), hidden.iter().map(|task| task.id.as_str()).collect())
+}
+
+/// The directory of every project of the workspace, for the check of what Node asks before a run: the projects of a graph the
+/// config builds are not kept, so the workspace is read again. `None` for a workspace this module does not read.
+#[cfg(unix)]
+fn project_directories(root: &Path, projects: &[RunProject]) -> Option<Vec<String>> {
+    if !projects.is_empty() {
+        return Some(projects.iter().map(|project| project.root.clone()).collect());
+    }
+
+    let Targets::Native(workspace) = script_targets_below(root, MAX_TASKS) else { return None };
+
+    Some(workspace.into_iter().map(|project| project.directory).collect())
+}
+
 /// The run of the tasks of `keyer` on a terminal when they do not all hit: the live view runs the ones that miss on ptys
 /// and replays the others. Every reason to hand the run to Node is settled before the service registry or the terminal is
 /// touched: the shapes `plan_run` answers (tasks that depend on nothing), a layout the view draws as Node does, and a
@@ -1032,19 +1074,20 @@ fn plan_live(
     settings: &crate::vis_config::LiveSettings,
     projects: &[RunProject],
     keyer: &TaskKeyer,
-    started: SystemTime,
-    clock: Instant,
+    depths: &ProjectDepths,
+    (started, clock): (SystemTime, Instant),
 ) -> Option<Decision> {
     let terminal = gates.terminal.as_ref()?;
 
     miss::settle_late_restores(keyer.tasks())?;
 
-    let prepared = miss::prepare(gates, keyer, None, false, &ProjectDepths::default())?;
+    let prepared = miss::prepare(gates, keyer, None, false, depths)?;
     let tasks = classify_all(keyer, &gates.cache, false)?;
-    let ids: Vec<&str> = keyer.tasks().iter().map(|task| task.id.as_str()).collect();
-    let directories: Vec<&str> = projects.iter().map(|project| project.root.as_str()).collect();
-    let checked =
-        live::check_run(&gates.root, terminal, invocation.target, &ids, prepared.slots(), settings, &directories)?;
+    let (ids, hidden) = listed_ids(keyer, invocation.target);
+    let directories = project_directories(&gates.root, projects)?;
+    let directories: Vec<&str> = directories.iter().map(String::as_str).collect();
+    let listing = live::Listing { target: invocation.target, ids: &ids, hidden: &hidden };
+    let checked = live::check_run(&gates.root, terminal, &listing, prepared.slots(), settings, &directories)?;
     let context = miss::Context {
         gates,
         target: invocation.target,
@@ -1077,9 +1120,10 @@ fn plan_persistent(
 ) -> Option<Decision> {
     let terminal = gates.terminal.as_ref()?;
     let prepared = miss::prepare(gates, keyer, None, false, &ProjectDepths::default())?;
-    let ids: Vec<&str> = keyer.tasks().iter().map(|task| task.id.as_str()).collect();
+    let (ids, hidden) = listed_ids(keyer, target);
     let directories: Vec<&str> = projects.iter().map(|project| project.root.as_str()).collect();
-    let checked = live::check_run(&gates.root, terminal, target, &ids, prepared.slots(), settings, &directories)?;
+    let listing = live::Listing { target, ids: &ids, hidden: &hidden };
+    let checked = live::check_run(&gates.root, terminal, &listing, prepared.slots(), settings, &directories)?;
     let plan = miss::persistent_plan(miss::Context {
         gates,
         target,

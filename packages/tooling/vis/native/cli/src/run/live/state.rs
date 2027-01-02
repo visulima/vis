@@ -53,6 +53,8 @@ pub(super) enum Phase {
     Failure,
     /// Its entry was in the cache (`local-cache`): the cache column says `Local`.
     Hit,
+    /// It never started because a task it waits for failed (`skipped`): a dash, counted by nobody.
+    Skipped,
 }
 
 impl Phase {
@@ -77,6 +79,9 @@ pub(super) struct Row {
     /// The row says running and no process is behind it: what `R` leaves on a long-lived task (Node's retry finds the task in
     /// neither list it looks in and starts nothing). The run's counts do not count it as running.
     pub(super) ghost: bool,
+    /// A task of the run that the table does not list: the tasks a `dependsOn` pulls in that are not of the target the run names. The
+    /// store counts them (what ran, what failed, what is cached) and lists nothing of them.
+    pub(super) hidden: bool,
 }
 
 impl Row {
@@ -89,7 +94,13 @@ impl Row {
             elapsed_ms: 0,
             persistent: false,
             ghost: false,
+            hidden: false,
         }
+    }
+
+    /// A task the table does not list (see [`Row::hidden`]).
+    pub(super) fn hidden(id: &str) -> Row {
+        Row { hidden: true, ..Row::pending(id) }
     }
 
     /// A task that was a cache hit and took `milliseconds`.
@@ -208,7 +219,11 @@ pub(super) struct State {
     pub(super) layouts: Layouts,
     /// `target build for 4 projects`: what the title says the run is.
     pub(super) description: String,
+    /// The listed rows first, then the tasks the table does not list (see [`Row::hidden`]).
     pub(super) rows: Vec<Row>,
+    /// `running` of the store: tasks started minus results received, never below 0. It counts what the table does not list and a
+    /// skipped task's result takes one away, so it can say less than the rows that are running do.
+    running_count: usize,
     pub(super) settings: Settings,
     /// The view was left with `Ctrl-C` typed as a key: an interrupt, whose exit status is its own and not the run's.
     pub(super) interrupted: bool,
@@ -285,6 +300,7 @@ impl State {
         State {
             description,
             rows,
+            running_count: 0,
             settings,
             interrupted: false,
             started: now,
@@ -326,8 +342,24 @@ impl State {
     }
 
     /// A run of cache hits that is over: `(id, how long the lookup took)` for each task, and how long the run took.
+    #[cfg(test)]
     pub(super) fn hits(description: String, tasks: &[(String, u64)], milliseconds: u64, now: Instant) -> State {
-        let rows = tasks.iter().map(|(id, took)| Row::hit(id, *took)).collect();
+        State::hits_with_hidden(description, tasks, &[], milliseconds, now)
+    }
+
+    /// A run of cache hits that is over, with tasks the table does not list after the ones it does.
+    pub(super) fn hits_with_hidden(
+        description: String,
+        tasks: &[(String, u64)],
+        hidden: &[(String, u64)],
+        milliseconds: u64,
+        now: Instant,
+    ) -> State {
+        let rows = tasks
+            .iter()
+            .map(|(id, took)| Row::hit(id, *took))
+            .chain(hidden.iter().map(|(id, took)| Row { hidden: true, ..Row::hit(id, *took) }))
+            .collect();
         let mut state = State::new(description, rows, Settings { slots: 3, auto_exit_seconds: 0 }, now);
 
         state.done = true;
@@ -361,10 +393,10 @@ impl State {
         self.count(Phase::Failure)
     }
 
-    /// The tasks the store counts as running (`running`): a started task that has no result. A row that `R` left running on a long-lived
-    /// task is not one of them (it was never started).
+    /// The tasks the store counts as running (`running`): what was started minus the results that came, as the store adds and takes
+    /// them away (a row that `R` left running on a long-lived task was never started, a skipped task's result takes one away).
     pub(super) fn running(&self) -> usize {
-        self.rows.iter().filter(|row| row.phase == Phase::Running && !row.ghost).count()
+        self.running_count
     }
 
     /// The rows the store's tick updates (every running row, one with no process behind it too).
@@ -372,6 +404,7 @@ impl State {
         self.count(Phase::Running)
     }
 
+    /// Every task of the run, the ones the table does not list included (`totalTasks`).
     pub(super) fn total(&self) -> usize {
         self.rows.len()
     }
@@ -379,6 +412,8 @@ impl State {
     /// `startTasks`: the rows start running, with an elapsed time of 0.
     pub(super) fn start_tasks(&mut self, indices: &[usize], now: Instant) {
         self.app_render = true;
+        self.running_count += indices.len();
+
         for &index in indices {
             let row = &mut self.rows[index];
 
@@ -393,6 +428,8 @@ impl State {
     /// `endTasks` for one task: its result, and the selection goes to the first failed row when this one failed.
     pub(super) fn end_task(&mut self, index: usize, phase: Phase, duration_ms: u64) {
         self.app_render = true;
+        self.running_count = self.running_count.saturating_sub(1);
+
         let row = &mut self.rows[index];
 
         row.phase = phase;
@@ -403,10 +440,29 @@ impl State {
         if phase == Phase::Failure {
             self.note_failure(index);
 
-            if let Some(first) = self.rows.iter().position(|row| row.phase == Phase::Failure) {
+            if let Some(first) = self.first_failed() {
                 self.selected = first;
             }
         }
+    }
+
+    /// The first failed row the table lists.
+    fn first_failed(&self) -> Option<usize> {
+        self.rows.iter().position(|row| row.phase == Phase::Failure && !row.hidden)
+    }
+
+    /// `endTasks` for a task that never started because a task it waits for failed: its result is `skipped`, it took no time, and the
+    /// store takes one from its running count as it does for any result.
+    pub(super) fn skip_task(&mut self, index: usize) {
+        self.app_render = true;
+        self.running_count = self.running_count.saturating_sub(1);
+
+        let row = &mut self.rows[index];
+
+        row.phase = Phase::Skipped;
+        row.duration_ms = Some(0);
+        row.started = None;
+        self.shown_changed(index);
     }
 
     /// The store's 100 ms tick: every running row takes the time since it started. Whether anything changed.
@@ -455,7 +511,8 @@ impl State {
 
         (0..self.rows.len())
             .filter(|&index| {
-                self.status.shows(self.rows[index].phase)
+                !self.rows[index].hidden
+                    && self.status.shows(self.rows[index].phase)
                     && lower.as_ref().is_none_or(|needle| self.rows[index].id.to_lowercase().contains(needle.as_str()))
             })
             .collect()
@@ -723,7 +780,7 @@ impl State {
         self.app_render = true;
 
         for row in &mut self.rows {
-            *row = Row { persistent: row.persistent, ..Row::pending(&row.id) };
+            *row = Row { persistent: row.persistent, hidden: row.hidden, ..Row::pending(&row.id) };
         }
 
         for ((text, version), block) in self.texts.iter_mut().zip(&mut self.versions).zip(&mut self.rendered) {
@@ -736,6 +793,7 @@ impl State {
         self.started = now;
         self.done = false;
         self.end_ms = 0;
+        self.running_count = 0;
         self.quit = None;
         self.interactive = None;
 
@@ -776,6 +834,7 @@ impl State {
     /// failed row when it failed again.
     pub(super) fn end_retry(&mut self, index: usize, phase: Phase) {
         self.app_render = true;
+        self.running_count = self.running_count.saturating_sub(1);
 
         let row = &mut self.rows[index];
 
@@ -787,7 +846,7 @@ impl State {
         if phase == Phase::Failure {
             self.note_failure(index);
 
-            if let Some(first) = self.rows.iter().position(|row| row.phase == Phase::Failure) {
+            if let Some(first) = self.first_failed() {
                 self.selected = first;
             }
         }
@@ -944,6 +1003,8 @@ impl State {
                     self.rows[row].ghost = true;
                     self.mark_done(now);
                 } else {
+                    // The retry starts the task, which the store counts.
+                    self.running_count += 1;
                     self.effects.push(Effect::Retry { row });
                 }
             }
@@ -1569,6 +1630,70 @@ mod tests {
 
     fn running(ids: &[&str], settings: Settings) -> State {
         State::new("target build".to_owned(), ids.iter().map(|id| Row::pending(id)).collect(), settings, Instant::now())
+    }
+
+    #[test]
+    fn a_skipped_task_is_counted_by_nobody_and_takes_one_from_the_running_count_as_any_result_does() {
+        let mut state = running(&["app:b", "core:b", "docs:b", "utils:b"], THREE_SLOTS);
+        let begun = Instant::now();
+
+        // `core` and `utils` run; `core` fails, and what waits for it (`app`) is skipped while `utils` still runs.
+        state.start_tasks(&[1, 3], begun);
+        assert_eq!(state.running(), 2);
+
+        state.skip_task(0);
+        state.end_task(1, Phase::Failure, 5);
+
+        // The store counts what it started minus the results it got, and a skipped task's result is one of them: the count says
+        // nothing is running while `utils` is.
+        assert_eq!((state.running(), state.rows[3].phase), (0, Phase::Running));
+        assert_eq!((state.failed(), state.succeeded(), state.cached(), state.total()), (1, 0, 0, 4));
+        assert_eq!((state.rows[0].phase, state.rows[0].duration_ms), (Phase::Skipped, Some(0)));
+        assert!(state.rows[0].phase.is_finished());
+
+        // A status filter shows a skipped row only when it shows them all.
+        assert_eq!(state.visible(), [0, 1, 2, 3]);
+        state.status = Status::Failed;
+        assert_eq!(state.visible(), [1]);
+        state.status = Status::Running;
+        assert_eq!(state.visible(), [2, 3]);
+        state.status = Status::Passed;
+        assert!(state.visible().is_empty());
+    }
+
+    #[test]
+    fn a_task_the_table_does_not_list_is_counted_and_never_shown_or_selected() {
+        let mut state = State::new(
+            "target test".to_owned(),
+            vec![Row::pending("a:test"), Row::pending("b:test"), Row::hidden("a:build"), Row::hidden("b:build")],
+            THREE_SLOTS,
+            Instant::now(),
+        );
+        let begun = Instant::now();
+
+        state.start_tasks(&[2, 3], begun);
+        state.end_task(2, Phase::Success, 5);
+        state.end_task(3, Phase::Failure, 5);
+
+        // Two listed rows, four tasks in the count, and a failure that is in the count and not in the table.
+        assert_eq!(state.visible(), [0, 1]);
+        assert_eq!((state.total(), state.succeeded(), state.failed(), state.exit_code()), (4, 1, 1, 1));
+        assert_eq!(state.selected, 0, "the selection goes to a failed row of the table, and there is none");
+
+        // A failed row of the table takes it; a later failure that is not listed takes it back to that row.
+        state.start_tasks(&[1], begun);
+        state.end_task(1, Phase::Failure, 5);
+        assert_eq!(state.selected, 1);
+        state.selected = 0;
+        state.start_tasks(&[2], begun);
+        state.end_task(2, Phase::Failure, 5);
+        assert_eq!(state.selected, 1);
+
+        // `r` makes every task pending again, the unlisted ones included, and keeps them unlisted.
+        state.mark_done(begun);
+        state.request_rerun(begun);
+        assert!(state.rows.iter().all(|row| row.phase == Phase::Pending));
+        assert_eq!((state.visible(), state.running(), state.failed()), (vec![0, 1], 0, 0));
     }
 
     #[test]

@@ -142,9 +142,11 @@ impl Plan {
             .filter(|again| again.tasks().len() == self.tasks.len())
             .unwrap_or_else(|| self.keyer.clone());
         let now = SystemTime::now();
+        // A task that waits for others has the keys of the tasks it waits for folded into its own, so the keys are made layer by layer.
+        let mut keyed = super::keys_in_order(&keyer).map(|keys| keys.into_iter().map(Some).collect::<Vec<_>>());
         let tasks = (0..self.tasks.len())
             .map(|index| {
-                let key = keyer.key(index).ok().or_else(|| {
+                let key = keyed.as_mut().and_then(|keys| keys[index].take()).or_else(|| {
                     self.answer.tasks.iter().find(|task| task.graph_index == index).map(|task| task.key.clone())
                 });
 
@@ -1460,12 +1462,7 @@ pub(super) fn execute(mut plan: Plan, raw_args: &[std::ffi::OsString]) -> ! {
         // order that are ready: every task they wait for has ended.
         let free = plan.slots.saturating_sub(running);
         let batch: Vec<usize> = if free > 0 && signal_counts() == (0, 0) {
-            pending
-                .iter()
-                .copied()
-                .filter(|&index| plan.graph.dependencies(index).iter().all(|&dependency| progress.done[dependency]))
-                .take(free)
-                .collect()
+            plan.graph.ready(pending.iter().copied(), &progress.done, free)
         } else {
             Vec::new()
         };

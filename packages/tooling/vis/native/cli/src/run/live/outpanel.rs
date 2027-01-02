@@ -184,6 +184,7 @@ fn look(phase: Phase, focused: bool) -> (&'static str, Color) {
         Phase::Success | Phase::Hit => ("\u{2713}", if focused { Color::Green } else { Color::DarkGray }),
         Phase::Running => ("\u{2022}", if focused { Color::Gray } else { Color::Cyan }),
         Phase::Pending => ("\u{b7}", if focused { Color::Gray } else { Color::DarkGray }),
+        Phase::Skipped => ("\u{2014}", if focused { Color::Gray } else { Color::DarkGray }),
     }
 }
 

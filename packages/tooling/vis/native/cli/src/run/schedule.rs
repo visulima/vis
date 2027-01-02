@@ -9,6 +9,15 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use task_runner_core::RunTask;
 
+/// The tasks of a run in the order the view lists them: the tasks of the target the run names first, in task order, then the tasks a
+/// `dependsOn` pulled in, which the table does not list (the store counts them all, `rows` shows the first ones only).
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(super) fn row_order(tasks: &[RunTask], target: &str) -> Vec<usize> {
+    let shown = |index: &usize| tasks[*index].target == target;
+
+    (0..tasks.len()).filter(shown).chain((0..tasks.len()).filter(|index| !shown(index))).collect()
+}
+
 /// What the tasks of a run wait for, and what waits for them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Graph {
@@ -47,6 +56,13 @@ impl Graph {
         &self.dependencies[task]
     }
 
+    /// The first `free` tasks of `pending`, in that order, whose dependencies have all ended (`done`): what Node's scheduler starts
+    /// next (`getNextBatch`). A task never starts before its dependencies have a result.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(super) fn ready(&self, pending: impl Iterator<Item = usize>, done: &[bool], free: usize) -> Vec<usize> {
+        pending.filter(|&task| self.dependencies[task].iter().all(|&dependency| done[dependency])).take(free).collect()
+    }
+
     /// Whether no task depends on another.
     pub(super) fn is_flat(&self) -> bool {
         self.dependencies.iter().all(Vec::is_empty)
@@ -58,9 +74,9 @@ impl Graph {
         self.dependents.iter().map(Vec::len).collect()
     }
 
-    #[cfg_attr(not(unix), allow(dead_code))]
     /// The tasks a failure of `failed` keeps from starting, in the order Node marks them: its transitive dependents,
     /// breadth first, each once. The caller leaves out the ones that already have a result or are running.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(super) fn blocked_by(&self, failed: usize) -> Vec<usize> {
         let mut seen: HashSet<usize> = HashSet::from([failed]);
         let mut queue = VecDeque::from([failed]);
@@ -163,6 +179,44 @@ mod tests {
         assert_eq!(graph.blocked_by(1), [3]);
         assert!(graph.blocked_by(3).is_empty());
         assert!(graph.blocked_by(4).is_empty());
+    }
+
+    #[test]
+    fn the_rows_are_the_tasks_of_the_run_s_target_and_then_the_ones_a_dependency_pulled_in() {
+        let mut tasks = vec![task("a:build", &[]), task("a:test", &["a:build"]), task("b:build", &[]), task("b:test", &["b:build"])];
+
+        for (index, target) in ["build", "test", "build", "test"].into_iter().enumerate() {
+            tasks[index].target = target.to_owned();
+        }
+
+        assert_eq!(row_order(&tasks, "test"), [1, 3, 0, 2]);
+        assert_eq!(row_order(&tasks, "build"), [0, 2, 1, 3]);
+    }
+
+    #[test]
+    fn a_task_is_ready_only_when_every_task_it_waits_for_has_ended_and_a_slot_is_free() {
+        // a <- b <- d, a <- c <- d, and e beside them; the scheduler's order puts `d` first and `a` last.
+        let graph = graph(&[("a", &[]), ("b", &["a"]), ("c", &["a"]), ("d", &["b", "c"]), ("e", &[])]);
+        let order = [3, 1, 2, 4, 0];
+        // What still waits: the tasks that have not started, in that order.
+        let pending =
+            |started: &[usize]| order.iter().copied().filter(|task| !started.contains(task)).collect::<Vec<_>>();
+        let mut done = [false; 5];
+
+        // Nothing has ended: only what waits for nothing, in the scheduler's order, as many as there are slots.
+        assert_eq!(graph.ready(pending(&[]).into_iter(), &done, 3), [4, 0]);
+        assert_eq!(graph.ready(pending(&[]).into_iter(), &done, 1), [4]);
+
+        done[0] = true;
+        assert_eq!(graph.ready(pending(&[0]).into_iter(), &done, 3), [1, 2, 4]);
+
+        // `d` waits for both of its dependencies, not for one of them.
+        done[1] = true;
+        assert!(!graph.ready(pending(&[0, 1]).into_iter(), &done, 5).contains(&3));
+
+        done[2] = true;
+        assert_eq!(graph.ready(pending(&[0, 1, 2]).into_iter(), &done, 5), [3, 4]);
+        assert!(graph.ready(pending(&[0, 1, 2]).into_iter(), &done, 0).is_empty());
     }
 
     #[test]

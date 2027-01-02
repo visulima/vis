@@ -2833,7 +2833,6 @@ edge_scenario(
         *QUIT,
     ],
     fixable="utils:build",
-    sizes=["120x40"],
 )
 
 edge_scenario(
@@ -2849,7 +2848,6 @@ edge_scenario(
         *QUIT,
     ],
     fails="utils:build",
-    sizes=["120x40"],
 )
 
 # Leaving while tasks wait for others.
@@ -2863,8 +2861,7 @@ for shape in ("chain", "diamond"):
             {"name": "quit-dialog", "send": "q", "wait": "Exiting in"},
             {"name": "confirm-quit", "send": "q", "wait_exit": True, "timeout": 20},
         ],
-        sizes=["120x40"],
-    )
+        )
     edge_scenario(
         f"edges-{shape}-ctrl-c-native",
         f"`{shape}`: Ctrl-C as a key while the first task runs and the rest wait for it.",
@@ -2873,8 +2870,7 @@ for shape in ("chain", "diamond"):
             {"name": "running", "wait": "Running target", "quiet": 0.5},
             {"name": "ctrl-c", "send": "<C-c>", "wait_exit": True, "timeout": 20},
         ],
-        sizes=["120x40"],
-    )
+        )
     edge_scenario(
         f"edges-{shape}-sigint-native",
         f"`{shape}`: SIGINT sent to the process while the first task runs and the rest wait for it.",
@@ -2883,8 +2879,7 @@ for shape in ("chain", "diamond"):
             {"name": "running", "wait": "Running target", "quiet": 0.5},
             {"name": "sigint", "signal": "INT", "wait_exit": True, "timeout": 20},
         ],
-        sizes=["120x40"],
-    )
+        )
 
 
 # A run of hits, and runs in which one project changed after the cache was filled (its tasks and the tasks that wait for them miss,

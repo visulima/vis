@@ -752,7 +752,6 @@ const NOT_DRAWN_LIKE_NODE: &str = "a run on a terminal that the native live view
 /// What the binary says when no gate named a reason.
 const CONFIG_NOT_INERT: &str = "a vis.config with a setting that can change a cached run";
 /// What the binary says for a terminal run of tasks that wait for each other.
-const TERMINAL_DEPENDENCIES: &str = "a terminal run of tasks that depend on each other";
 const UNNAMED: &str = "a `run` the binary cannot answer from the cache";
 
 /// The hand-overs the run logged (`VIS_DECLINE_LOG`): `command<TAB>kind<TAB>reason` per line.
@@ -3340,6 +3339,7 @@ const NODE_OPTIONS: &str = "a NODE_OPTIONS setting other than the heap sizes";
 const OUTSIDE_CI_NO_CONFIG: &str = "a piped run outside CI with no vis.config: Node prints a notice";
 const MISS_DEPENDENCIES: &str =
     "a run of several tasks that misses the cache or takes a flag, in a workspace whose projects depend on each other";
+const TASK_GRAPH: &str = "a task graph of the config that the binary does not answer";
 const SCRIPT_SHELL: &str = "an npm script-shell setting the binary cannot rule out";
 const CONFIG_EVALUATED: &str = "a vis.config that Node must evaluate, or prints about";
 
@@ -3487,31 +3487,24 @@ fn every_hand_over_of_a_terminal_run_is_decided_before_the_screen_or_a_file_is_t
             vec![],
             CONFIG_NOT_INERT,
         ),
+        // A `dependsOn` the view answers (`terminal_dependencies_are_answered...`) is no hand-over; these are the task graphs it does not.
         case(
-            "dependsOn in the config",
-            true,
-            config("export default { tasks: { build: { dependsOn: [\"^build\"] } } };\n"),
-            build(),
-            vec![],
-            TERMINAL_DEPENDENCIES,
-        ),
-        case(
-            "a dependsOn on another target",
-            true,
-            config("export default { tasks: { build: { dependsOn: [\"codegen\"] } } };\n"),
-            build(),
-            vec![],
-            TERMINAL_DEPENDENCIES,
-        ),
-        case(
-            "a dependsOn with a project selector",
+            "a dependsOn with a project selector that matches no project",
             true,
             config(
                 "export default { tasks: { build: { dependsOn: [{ target: \"codegen\", projects: [\"a\"] }] } } };\n",
             ),
             build(),
             vec![],
-            TERMINAL_DEPENDENCIES,
+            TASK_GRAPH,
+        ),
+        case(
+            "a task that waits for itself",
+            true,
+            config("export default { tasks: { build: { dependsOn: [\"build\"] } } };\n"),
+            build(),
+            vec![],
+            TASK_GRAPH,
         ),
         case(
             "a preset",
@@ -3549,14 +3542,20 @@ fn every_hand_over_of_a_terminal_run_is_decided_before_the_screen_or_a_file_is_t
             CONFIG_NOT_INERT,
         ),
         // The workspace.
+        // A project that depends on another is no hand-over (the view starts the deeper project first); a cycle between projects is, for
+        // Node's start order there depends on where its walk enters it.
         case(
-            "a project that depends on another",
+            "a cycle between projects",
             false,
             Box::new(|w| {
                 write(
                     &w.root.join("packages/app/package.json"),
                     "{ \"name\": \"app\", \"version\": \"1.0.0\", \"scripts\": { \"build\": \"echo app: bundling\" }, \"dependencies\": { \"core\": \"workspace:*\" } }\n",
-                )
+                );
+                write(
+                    &w.root.join("packages/core/package.json"),
+                    "{ \"name\": \"core\", \"version\": \"1.0.0\", \"scripts\": { \"build\": \"echo core: bundling\" }, \"dependencies\": { \"app\": \"workspace:*\" } }\n",
+                );
             }),
             build(),
             vec![],
@@ -3711,4 +3710,137 @@ fn a_terminal_run_without_vis_cli_test_is_answered_when_the_binary_does_not_ask_
         assert_eq!(effects(&workspace), before);
         assert_eq!(declines(&workspace), [format!("run\tP\t{NOTICES}")]);
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Slice 12: tasks that wait for each other. The replay harness compares these runs with Node's (`edges-*` in `tests/run_tui/`); what
+// is held here is what the binary's own tests can hold without Node: a task never starts before the tasks it waits for ended, one
+// that waits for a failed task is never spawned, a dependent that is in the cache after its dependency ran is a hit, and nothing is
+// left running.
+
+/// A workspace in which `app` depends on `core` and `build` depends on `^build`: `core` goes first, `app` after it, `docs` beside them.
+fn waiting(tag: &str, core: &str, app: &str, docs: &str) -> Option<Workspace> {
+    let workspace = live_workspace(tag, [app, core, docs])?;
+
+    write(
+        &workspace.root.join("packages/app/package.json"),
+        &format!(
+            "{{ \"name\": \"app\", \"version\": \"1.0.0\", \"dependencies\": {{ \"core\": \"workspace:*\" }}, \"scripts\": {{ \"build\": {} }} }}\n",
+            serde_json::to_string(app).unwrap()
+        ),
+    );
+    write(
+        &workspace.root.join("vis.config.mjs"),
+        "export default { defaultBase: \"main\", tasks: { build: { dependsOn: [\"^build\"] } } };\n",
+    );
+
+    Some(workspace)
+}
+
+#[test]
+fn a_task_starts_after_the_task_it_waits_for_has_ended_and_not_before() {
+    let core = format!(
+        "{PID}; echo core-start >> \"$INIT_CWD/.probe/order\"; sleep 1; echo core-end >> \"$INIT_CWD/.probe/order\""
+    );
+    let app = format!("{PID}; echo app-start >> \"$INIT_CWD/.probe/order\"; echo app: done");
+    let Some(workspace) = waiting("waits", &core, &app, "echo docs: done") else { return };
+    let mut steps =
+        vec![Step::wait("Running target build"), Step::sleep(0.4), Step::snapshot("waiting"), Step::wait("Completed")];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert_eq!(probe(&workspace, "order"), "core-start\ncore-end\napp-start\n");
+
+    // While `core` runs, `app` is a pending row (a dot, no time) and is not counted as running.
+    let waiting = text(&run, "waiting");
+
+    assert!(waiting.contains("\u{b7}   app:build"), "{waiting}");
+    assert!(waiting.contains("\u{25f7} 2") || waiting.contains("\u{25f7} 1"), "{waiting}");
+    assert_eq!(survivors(&workspace, 3), Vec::<i32>::new());
+}
+
+#[test]
+fn a_task_that_waits_for_a_failed_task_is_never_spawned_and_is_skipped() {
+    let core = format!("{PID}; sleep 0.6; echo core: broke; exit 1");
+    let app = format!("{PID}; echo started >> \"$INIT_CWD/.probe/app-ran\"; echo app: done");
+    let Some(workspace) = waiting("skips", &core, &app, "echo docs: done") else { return };
+    let mut steps = vec![Step::wait("Completed"), Step::snapshot("skipped")];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert!(!workspace.root.join(".probe/app-ran").exists(), "a task after a failed dependency is never spawned");
+
+    let view = text(&run, "skipped");
+
+    assert!(view.contains("\u{2014}   app:build"), "the skipped row has a dash: {view}");
+    assert!(view.contains("\u{2717} 1") && view.contains("3 total"), "{view}");
+    assert!(run.terminal.contains("vis run app:build") && run.terminal.contains("[skipped]"), "{:?}", run.terminal);
+    assert!(run.terminal.contains("Skipped: upstream dependency failed (core:build)"), "{:?}", run.terminal);
+
+    let summary = summary_of(&workspace);
+
+    assert_eq!(summary["stats"]["skipped"], 1);
+    assert_eq!(summary["stats"]["failed"], 1);
+    assert_eq!(survivors(&workspace, 3), Vec::<i32>::new());
+}
+
+#[test]
+fn leaving_while_a_dependent_waits_stops_the_task_it_waits_for_and_starts_nothing_after_it() {
+    let core = format!("{PID}; sleep 30");
+    let app = format!("{PID}; echo started >> \"$INIT_CWD/.probe/app-ran\"; echo app: done");
+    let Some(workspace) = waiting("leaves", &core, &app, "echo docs: done") else { return };
+    let mut steps = vec![Step::wait("Running target build"), Step::sleep(0.4)];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 1, "{:?}", run.terminal);
+    assert_restored(&run);
+    assert!(!workspace.root.join(".probe/app-ran").exists(), "the dependent of a stopped task is never spawned");
+    assert_eq!(summary_of(&workspace)["stats"]["skipped"], 1);
+    assert_eq!(survivors(&workspace, 3), Vec::<i32>::new());
+}
+
+#[test]
+fn a_dependent_found_in_the_cache_after_its_dependency_ran_is_a_hit() {
+    // Both tasks are in the cache; the entry of `core` is taken away, so `core` runs and `app`, keyed once `core` has ended with the
+    // key `core` had, is found.
+    let Some(workspace) = waiting("late-hit", "echo core: done", "echo app: done", "echo docs: done") else { return };
+
+    fill(&workspace);
+
+    let core_hash = summary_of(&workspace)["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["taskId"] == "core:build")
+        .map(|task| task["hash"].as_str().unwrap().to_owned())
+        .unwrap();
+
+    std::fs::remove_dir_all(workspace.root.join("node_modules/.cache/vis").join(core_hash)).unwrap();
+
+    let mut steps = vec![Step::wait("Completed"), Step::snapshot("done")];
+
+    steps.extend(quit_steps());
+
+    let Some(run) = view(&setup(&workspace), steps) else { return };
+
+    assert_eq!(run.status, 0, "{:?}", run.terminal);
+    assert_restored(&run);
+
+    let done = text(&run, "done");
+    let row = |id: &str| done.lines().find(|line| line.contains(id)).unwrap_or_default().to_owned();
+
+    assert!(row("app:build").contains("Local"), "the dependent hit: {done}");
+    assert!(!row("core:build").contains("Local"), "the dependency ran: {done}");
+    assert!(row("docs:build").contains("Local"), "{done}");
 }
