@@ -1,0 +1,177 @@
+{
+    "name": "edges-selector-changed-utils-native",
+    "description": "`selector` with `utils` changed after the cache was filled: its tasks and the ones that wait for them run (utils:build), the others are replayed from the cache as their turn comes.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "static_config": "export default { defaultBase: \"main\", tasks: { build: { dependsOn: [{ target: \"lint\", projects: [\"core\"] }] } } };\n",
+    "installed": true,
+    "deps": {},
+    "plans": {
+        "core:lint": [
+            {
+                "mark": 1,
+                "requires": []
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "core:lint: start"
+            },
+            {
+                "wait": "core-lint"
+            },
+            {
+                "out": "core:lint: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "app:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "core:lint"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "app:build: start"
+            },
+            {
+                "wait": "app-build"
+            },
+            {
+                "out": "app:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "core:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "core:lint"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "core:build: start"
+            },
+            {
+                "wait": "core-build"
+            },
+            {
+                "out": "core:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "docs:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "core:lint"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "docs:build: start"
+            },
+            {
+                "wait": "docs-build"
+            },
+            {
+                "out": "docs:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "utils:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "core:lint"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "utils:build: start"
+            },
+            {
+                "wait": "utils-build"
+            },
+            {
+                "out": "utils:build: done"
+            },
+            {
+                "done": 1
+            }
+        ]
+    },
+    "track_files": true,
+    "track_paths": [
+        ".marks"
+    ],
+    "sizes": [
+        "80x24",
+        "120x40",
+        "80x20"
+    ],
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "after_pre": [
+        {
+            "path": "packages/utils/changed.txt",
+            "text": "utils changed\n"
+        }
+    ],
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target",
+            "quiet": 0.5
+        },
+        {
+            "name": "wave-1",
+            "release": [
+                "utils-build"
+            ],
+            "wait": "✓.*utils:build"
+        },
+        {
+            "name": "done",
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

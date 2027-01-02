@@ -1,0 +1,148 @@
+{
+    "name": "edges-diamond-cached-native",
+    "description": "`diamond` with every task in the cache (a plain run filled it first): the rows of the tasks that wait show `Local` once their turn came, the counts and the exit summary say `read from cache`.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "static_config": "export default { defaultBase: \"main\", tasks: { build: { dependsOn: [\"^build\"] } } };\n",
+    "installed": true,
+    "deps": {
+        "app": [
+            "docs",
+            "utils"
+        ],
+        "docs": [
+            "core"
+        ],
+        "utils": [
+            "core"
+        ]
+    },
+    "plans": {
+        "app:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "docs:build",
+                    "utils:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "app:build: start"
+            },
+            {
+                "wait": "app-build"
+            },
+            {
+                "out": "app:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "core:build": [
+            {
+                "mark": 1,
+                "requires": []
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "core:build: start"
+            },
+            {
+                "wait": "core-build"
+            },
+            {
+                "out": "core:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "docs:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "core:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "docs:build: start"
+            },
+            {
+                "wait": "docs-build"
+            },
+            {
+                "out": "docs:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "utils:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "core:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "utils:build: start"
+            },
+            {
+                "wait": "utils-build"
+            },
+            {
+                "out": "utils:build: done"
+            },
+            {
+                "done": 1
+            }
+        ]
+    },
+    "track_files": true,
+    "track_paths": [
+        ".marks"
+    ],
+    "sizes": [
+        "80x24",
+        "120x40",
+        "80x20"
+    ],
+    "pre": [
+        {
+            "argv": [
+                "run",
+                "build"
+            ]
+        }
+    ],
+    "steps": [
+        {
+            "name": "cached",
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

@@ -2558,3 +2558,414 @@ write(
     sizes=["120x40"],
     **NATIVE,
 )
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Slice 12: runs whose tasks wait for each other (`dependsOn`, and the edges between projects), on the terminal.
+#
+# A shape is a literal config, the projects that depend on each other, and the tasks of the run with what each waits for. Every task
+# of a plan starts with `mark` (a file in `.marks` that says it started, and whether the tasks it waits for had ended) and ends with
+# `done`, so the replay compares which tasks were spawned, and that none was spawned too early, against Node's own run.
+# ---------------------------------------------------------------------------------------------------------------
+
+PROJECTS = ["app", "core", "docs", "utils"]
+
+
+def each(target, requires=None):
+    """The task `<project>:<target>` of every project, each with the tasks `requires` maps its project to."""
+    return {f"{project}:{target}": (requires or {}).get(project, []) for project in PROJECTS}
+
+
+SHAPES = {
+    # app -> docs -> utils -> core: one task at a time, in order.
+    "chain": {
+        "deps": {"app": ["docs"], "docs": ["utils"], "utils": ["core"]},
+        "tasks_config": 'build: { dependsOn: ["^build"] }',
+        "argv": ["run", "build"],
+        "needs": each("build", {"app": ["docs:build"], "docs": ["utils:build"], "utils": ["core:build"]}),
+    },
+    # app -> docs, utils -> core: the two middle tasks start together once `core` has ended, `app` after both.
+    "diamond": {
+        "deps": {"app": ["docs", "utils"], "docs": ["core"], "utils": ["core"]},
+        "tasks_config": 'build: { dependsOn: ["^build"] }',
+        "argv": ["run", "build"],
+        "needs": each("build", {"app": ["docs:build", "utils:build"], "docs": ["core:build"], "utils": ["core:build"]}),
+    },
+    # app -> core, utils: the fixture's own edges, `^build`.
+    "caret": {
+        "deps": {"app": ["core", "utils"]},
+        "tasks_config": 'build: { dependsOn: ["^build"] }',
+        "argv": ["run", "build"],
+        "needs": each("build", {"app": ["core:build", "utils:build"]}),
+    },
+    # test -> build of the same project: eight tasks, four projects that depend on none of the others.
+    "same": {
+        "deps": {},
+        "tasks_config": 'test: { dependsOn: ["build"] }',
+        "argv": ["run", "test"],
+        "needs": {**each("build"), **each("test", {project: [f"{project}:build"] for project in PROJECTS})},
+    },
+    # build -> codegen, a target of the same project that the run does not name.
+    "other": {
+        "deps": {},
+        "tasks_config": 'build: { dependsOn: ["codegen"] }',
+        "argv": ["run", "build"],
+        "scripts": ["codegen"],
+        "needs": {**each("codegen"), **each("build", {project: [f"{project}:codegen"] for project in PROJECTS})},
+    },
+    # No task waits for another, but `app` is in a project that depends on two others: Node starts the deeper project first.
+    "depth": {
+        "deps": {"app": ["core", "utils"]},
+        "tasks_config": "",
+        "argv": ["run", "build"],
+        "needs": each("build"),
+    },
+    # The project edges are peer dependencies only: they order nothing.
+    "peer": {
+        "deps": {},
+        "peer_deps": {"app": ["core", "utils"]},
+        "tasks_config": "",
+        "argv": ["run", "build"],
+        "needs": each("build"),
+    },
+    # `test` waits for `build`, and the run names `build`: the `dependsOn` is on a target the run does not reach.
+    "unreached": {
+        "deps": {},
+        "tasks_config": 'test: { dependsOn: ["build"] }',
+        "argv": ["run", "build"],
+        "needs": each("build"),
+    },
+    # `build` waits for a target that no project has: there is nothing to wait for.
+    "missing": {
+        "deps": {},
+        "tasks_config": 'build: { dependsOn: ["codegen"] }',
+        "argv": ["run", "build"],
+        "needs": each("build"),
+    },
+    # every build waits for the lint of `core` alone: a selector.
+    "selector": {
+        "deps": {},
+        "tasks_config": 'build: { dependsOn: [{ target: "lint", projects: ["core"] }] }',
+        "argv": ["run", "build"],
+        "needs": {"core:lint": [], **each("build", {project: ["core:lint"] for project in PROJECTS})},
+    },
+}
+
+
+def gate(task_id):
+    return task_id.replace(":", "-")
+
+
+def edge_plan(task_id, needs, fails=False, fixable=False):
+    plan = [{"mark": 1, "requires": needs}, {"pid": 1}, {"out": f"{task_id}: start"}, {"wait": gate(task_id)}]
+
+    if fails:
+        plan += [{"err": f"{task_id}: error: broken"}, {"exit": 1}]
+    elif fixable:
+        plan += [{"fail_unless": "fix"}, {"out": f"{task_id}: done"}, {"done": 1}]
+    else:
+        plan += [{"out": f"{task_id}: done"}, {"done": 1}]
+
+    return plan
+
+
+def edge_scenario(name, description, shape, steps, fails=None, fixable=None, needs=None, **fields):
+    """A scenario of the shape named, its plans gated by task, the failing task (`fails`) and the fixable one (`fixable`: fails
+    until the gate `fix` is open)."""
+    spec = SHAPES[shape]
+    needs = needs or spec["needs"]
+    plans = {
+        task_id: edge_plan(task_id, needs[task_id], fails=task_id == fails, fixable=task_id == fixable)
+        for task_id in needs
+    }
+    tasks = f', tasks: {{ {spec["tasks_config"]} }}' if spec["tasks_config"] else ""
+    config = f'export default {{ defaultBase: "main"{tasks} }};\n'
+    options = {
+        "argv": spec["argv"],
+        "static_config": config,
+        "installed": True,
+        "deps": spec["deps"],
+        "plans": plans,
+        "track_files": True,
+        "track_paths": [".marks"],
+        "sizes": ["80x24", "120x40", "80x20"],
+        **({"scripts": spec["scripts"]} if "scripts" in spec else {}),
+        **({"peer_deps": spec["peer_deps"]} if "peer_deps" in spec else {}),
+    }
+
+    write(name, description, steps, **{**options, **fields})
+
+
+def layers(needs, skipped=(), hits=()):
+    """The tasks that run, in the waves they can run in: a task starts once everything it waits for has ended (a task that hits the
+    cache has ended at once)."""
+    left = [task_id for task_id in needs if task_id not in skipped and task_id not in hits]
+    done, waves = set(hits), []
+
+    while left:
+        wave = [task_id for task_id in left if all(need in done for need in needs[task_id])]
+        waves.append(wave)
+        done.update(wave)
+        left = [task_id for task_id in left if task_id not in wave]
+
+    return waves
+
+
+def blocked(needs, failed):
+    """What a failure keeps from starting: every task that waits for the failed one, directly or not."""
+    found = {failed}
+
+    while True:
+        more = {task_id for task_id, waits in needs.items() if task_id not in found and found & set(waits)}
+
+        if not more:
+            return found - {failed}
+
+        found |= more
+
+
+def release_steps(needs, fails=None, hits=(), target=None):
+    """Steps that let the tasks of each wave finish, one wave after the other, and wait for the last of it to show its result: its row
+    when the list shows it (the list has the tasks of the target the run names only), the count in the footer when it does not."""
+    skipped = blocked(needs, fails) if fails else set()
+    steps = [{"name": "running", "wait": "Running target", "quiet": 0.5}]
+    failed = 0
+
+    for index, wave in enumerate(layers(needs, skipped, hits)):
+        shown = [task_id for task_id in wave if target is None or task_id.split(":")[1] == target]
+
+        failed += 1 if fails in wave else 0
+
+        if shown:
+            last = shown[-1]
+            wait = f"{'✖' if last == fails else '✓'}.*{last}"
+            steps.append({"name": f"wave-{index + 1}", "release": [gate(task_id) for task_id in wave], "wait": wait})
+        elif fails in wave:
+            steps.append({"name": f"wave-{index + 1}", "release": [gate(task_id) for task_id in wave], "wait": f"✗ {failed}"})
+        else:
+            # Nothing of the wave is a row: the time it takes to end is waited out.
+            steps.append({"name": f"wave-{index + 1}", "release": [gate(task_id) for task_id in wave], "sleep": 0.8})
+
+    return steps
+
+
+for shape, spec in SHAPES.items():
+    edge_scenario(
+        f"edges-{shape}-native",
+        f"`{shape}` (see SHAPES in generate.py): every task runs; a task starts only after the tasks it waits for ended, the rows of the tasks that wait are pending until then.",
+        shape,
+        [*release_steps(spec["needs"], target=spec["argv"][1]), {"name": "done", "wait": "Completed"}, *QUIT],
+    )
+
+
+# What fails in each shape: a task that something waits for, and (`caret`) one of two that a task waits for.
+FAILS = {
+    "missing": "docs:build",
+    "depth": "app:build",
+    "peer": "docs:build",
+    "unreached": "docs:build",
+    "chain": "utils:build",
+    "diamond": "core:build",
+    "caret": "core:build",
+    "same": "app:build",
+    "other": "docs:codegen",
+    "selector": "core:lint",
+}
+
+for shape, spec in SHAPES.items():
+    edge_scenario(
+        f"edges-{shape}-failed-native",
+        f"`{shape}` with `{FAILS[shape]}` failing: what waits for it never starts (its row, the counts, the exit summary and the exit status say so), what does not wait for it runs to its end.",
+        shape,
+        [
+            *release_steps(spec["needs"], FAILS[shape], target=spec["argv"][1]),
+            {"name": "done", "wait": "Completed"},
+            *QUIT,
+        ],
+        fails=FAILS[shape],
+    )
+
+chain = SHAPES["chain"]
+
+edge_scenario(
+    "edges-chain-failed-keys-native",
+    "The chain with `utils:build` failing, looked at with the keys: the rows of the tasks that never started are moved to and opened (the panel of a task with no output), the status filter and the text filter with them, `R` on a row that never started, and `R` on the failed one.",
+    "chain",
+    [
+        *release_steps(chain["needs"], "utils:build"),
+        {"name": "done", "wait": "Completed"},
+        {"name": "up-to-docs", "send": "k", "quiet": 0.4},
+        {"name": "open-docs", "send": "<Enter>", "wait": "full screen", "quiet": 0.6},
+        {"name": "fullscreen-docs", "send": "<Enter>", "wait": "BACK", "quiet": 0.6},
+        {"name": "back-to-list", "send": "<Esc><Tab><Esc>", "wait": "OUTPUT", "quiet": 0.4},
+        {"name": "filter-failed", "send": "F", "quiet": 0.4},
+        {"name": "filter-running", "send": "F", "quiet": 0.4},
+        {"name": "filter-passed", "send": "F", "quiet": 0.4},
+        {"name": "filter-all", "send": "F", "quiet": 0.4},
+        {"name": "text-filter", "send": "/docs", "quiet": 0.4},
+        {"name": "text-filter-closed", "send": "<Esc>", "quiet": 0.4},
+        {"name": "pin-skipped", "send": "1", "quiet": 0.4},
+        {"name": "clear-pin", "send": "0", "quiet": 0.4},
+        {"name": "retry-skipped", "send": "R", "quiet": 0.8},
+        *QUIT,
+    ],
+    fails="utils:build",
+    sizes=["120x40"],
+)
+
+ALL_TASK_GATES = lambda needs: [gate(task_id) for task_id in needs]
+
+# Retry and rerun after a failure: `utils:build` fails until the gate `fix` is open.
+edge_scenario(
+    "edges-chain-retry-native",
+    "The chain with `utils:build` failing until it is fixed: `R` on it (held, then passing) and what becomes of the tasks that never started, then `r` (every task held at its start, then released wave by wave with the fix in).",
+    "chain",
+    [
+        *release_steps(chain["needs"], "utils:build"),
+        {"name": "done", "wait": "Completed"},
+        {"name": "retry-held", "close": ["utils-build"], "send": "R", "wait": "Running target", "quiet": 0.6},
+        {"name": "retry-passes", "release": ["fix", "utils-build"], "wait": "Completed", "quiet": 0.8},
+        {"name": "rerun-held", "close": ALL_TASK_GATES(chain["needs"]), "send": "r", "wait": "Running target", "quiet": 0.6},
+        {"name": "rerun-wave-1", "release": ["core-build"], "wait": "✓.*core:build", "quiet": 0.5},
+        {"name": "rerun-wave-2", "release": ["utils-build"], "wait": "✓.*utils:build", "quiet": 0.5},
+        {"name": "rerun-wave-3", "release": ["docs-build"], "wait": "✓.*docs:build", "quiet": 0.5},
+        {"name": "rerun-done", "release": ["app-build"], "wait": "Completed", "quiet": 0.8},
+        *QUIT,
+    ],
+    fixable="utils:build",
+    sizes=["120x40"],
+)
+
+edge_scenario(
+    "edges-chain-rerun-failing-native",
+    "The chain with `utils:build` failing, rerun with `r` while it still fails: the tasks start again from the first, the one that fails keeps the ones after it from starting, the exit summary is printed once more.",
+    "chain",
+    [
+        *release_steps(chain["needs"], "utils:build"),
+        {"name": "done", "wait": "Completed"},
+        {"name": "rerun-held", "close": ALL_TASK_GATES(chain["needs"]), "send": "r", "wait": "Running target", "quiet": 0.6},
+        {"name": "rerun-wave-1", "release": ["core-build"], "wait": "✓.*core:build", "quiet": 0.5},
+        {"name": "rerun-failed", "release": ["utils-build"], "wait": "✖.*utils:build", "quiet": 0.8},
+        *QUIT,
+    ],
+    fails="utils:build",
+    sizes=["120x40"],
+)
+
+# Leaving while tasks wait for others.
+for shape in ("chain", "diamond"):
+    edge_scenario(
+        f"edges-{shape}-quit-native",
+        f"`{shape}`: `q q` while the first task runs and the rest wait for it: what the view leaves behind, what still starts afterwards, the exit summary's rows for tasks that never started.",
+        shape,
+        [
+            {"name": "running", "wait": "Running target", "quiet": 0.5},
+            {"name": "quit-dialog", "send": "q", "wait": "Exiting in"},
+            {"name": "confirm-quit", "send": "q", "wait_exit": True, "timeout": 20},
+        ],
+        sizes=["120x40"],
+    )
+    edge_scenario(
+        f"edges-{shape}-ctrl-c-native",
+        f"`{shape}`: Ctrl-C as a key while the first task runs and the rest wait for it.",
+        shape,
+        [
+            {"name": "running", "wait": "Running target", "quiet": 0.5},
+            {"name": "ctrl-c", "send": "<C-c>", "wait_exit": True, "timeout": 20},
+        ],
+        sizes=["120x40"],
+    )
+    edge_scenario(
+        f"edges-{shape}-sigint-native",
+        f"`{shape}`: SIGINT sent to the process while the first task runs and the rest wait for it.",
+        shape,
+        [
+            {"name": "running", "wait": "Running target", "quiet": 0.5},
+            {"name": "sigint", "signal": "INT", "wait_exit": True, "timeout": 20},
+        ],
+        sizes=["120x40"],
+    )
+
+
+# A run of hits, and runs in which one project changed after the cache was filled (its tasks and the tasks that wait for them miss,
+# the others hit): the project each shape changes, and what runs because of it.
+MIXED = {"missing": ["docs"], "depth": ["core"], "peer": ["docs"], "unreached": ["docs"], "chain": ["app", "utils"], "diamond": ["docs"], "caret": ["core"], "same": ["app"], "other": ["app"], "selector": ["utils"]}
+
+for shape, spec in SHAPES.items():
+    needs = spec["needs"]
+
+    edge_scenario(
+        f"edges-{shape}-cached-native",
+        f"`{shape}` with every task in the cache (a plain run filled it first): the rows of the tasks that wait show `Local` once their turn came, the counts and the exit summary say `read from cache`.",
+        shape,
+        [{"name": "cached", "wait": "Completed"}, *QUIT],
+        pre=[{"argv": spec["argv"]}],
+    )
+
+    for project in MIXED[shape]:
+        changed = {task_id for task_id in needs if task_id.startswith(f"{project}:")}
+        runs = set(changed)
+
+        for task_id in changed:
+            runs |= {other for other in blocked(needs, task_id)}
+
+        edge_scenario(
+            f"edges-{shape}-changed-{project}-native",
+            f"`{shape}` with `{project}` changed after the cache was filled: its tasks and the ones that wait for them run ({', '.join(sorted(runs))}), the others are replayed from the cache as their turn comes.",
+            shape,
+            [
+                *release_steps(needs, None, hits=set(needs) - runs, target=spec["argv"][1]),
+                {"name": "done", "wait": "Completed"},
+                *QUIT,
+            ],
+            pre=[{"argv": spec["argv"]}],
+            after_pre=[{"path": f"packages/{project}/changed.txt", "text": f"{project} changed\n"}],
+        )
+
+# A failure while another task still runs: what the running count says once what waited for the failed task was skipped.
+edge_scenario(
+    "edges-caret-failed-held-native",
+    "`caret` with `core:build` failing while `utils:build` still runs: `app:build` is skipped at once, and the footer's running count, the selection and the row of the task that still runs are looked at before it ends.",
+    "caret",
+    [
+        {"name": "running", "wait": "Running target", "quiet": 0.5},
+        {"name": "core-fails", "release": ["core-build"], "wait": "✖.*core:build", "quiet": 0.6},
+        {"name": "utils-ends", "release": ["utils-build", "docs-build"], "wait": "Completed", "quiet": 0.6},
+        *QUIT,
+    ],
+    fails="core:build",
+)
+
+edge_scenario(
+    "edges-chain-failed-two-native",
+    "`diamond` with `docs:build` failing while `utils:build` still runs and `app:build` waits for both: the skipped task, the failed one and the one that runs on.",
+    "diamond",
+    [
+        {"name": "running", "wait": "Running target", "quiet": 0.5},
+        {"name": "core-done", "release": ["core-build"], "wait": "✓.*core:build", "quiet": 0.5},
+        {"name": "docs-fails", "release": ["docs-build"], "wait": "✖.*docs:build", "quiet": 0.6},
+        {"name": "utils-ends", "release": ["utils-build"], "wait": "Completed", "quiet": 0.6},
+        *QUIT,
+    ],
+    fails="docs:build",
+)
+
+
+# The keys of a run that executes its tasks: each task's key folds in the keys of the tasks it waits for. A run by Node after the view's
+# run stores an entry under each key it makes; the hashes the view's own run recorded must name those entries.
+for shape in ("chain", "diamond", "caret", "same", "other", "selector", "depth"):
+    spec = SHAPES[shape]
+
+    edge_scenario(
+        f"edges-{shape}-keys-native",
+        f"`{shape}`: every task runs in the view, then a plain run by Node fills the cache: the hash of each task in the summary of the first run is the name of an entry the second one stored.",
+        shape,
+        [
+            *release_steps(spec["needs"], target=spec["argv"][1]),
+            {"name": "done", "wait": "Completed"},
+            {"name": "fill", "pre": [{"argv": spec["argv"]}]},
+            *QUIT,
+        ],
+        track_keys=True,
+        sizes=["120x40"],
+    )

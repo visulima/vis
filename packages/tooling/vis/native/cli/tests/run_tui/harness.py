@@ -574,6 +574,25 @@ def prepare_workspace(root: Path, scenario: dict) -> Path:
         data = json.loads(manifest.read_text())
         data.pop("dependencies", None)
         manifest.write_text(json.dumps(data, indent=4) + "\n")
+    if scenario.get("deps"):  # {project: [projects it depends on]}: every project's `dependencies` are set to exactly this (the fixture has app -> core, utils)
+        for name in ("app", "core", "docs", "utils"):
+            manifest = workspace / "packages" / name / "package.json"
+            data = json.loads(manifest.read_text())
+            data.pop("dependencies", None)
+            if scenario["deps"].get(name):
+                data["dependencies"] = {other: "workspace:*" for other in scenario["deps"][name]}
+            manifest.write_text(json.dumps(data, indent=4) + "\n")
+    for name, peers in scenario.get("peer_deps", {}).items():  # project edges that are peer dependencies only: they order nothing, and no `^target` follows them
+        manifest = workspace / "packages" / name / "package.json"
+        data = json.loads(manifest.read_text())
+        data["peerDependencies"] = {other: "workspace:*" for other in peers}
+        manifest.write_text(json.dumps(data, indent=4) + "\n")
+    for script in scenario.get("scripts", []):  # another target in every project (`codegen`), played from `plans.json` like the others
+        for name in ("app", "core", "docs", "utils"):
+            manifest = workspace / "packages" / name / "package.json"
+            data = json.loads(manifest.read_text())
+            data.setdefault("scripts", {})[script] = f"node ../../tasks/run.mjs {name} {script}"
+            manifest.write_text(json.dumps(data, indent=4) + "\n")
     if scenario.get("dev_scripts"):  # a `dev` script in every project, for the targets a config marks persistent
         for name in ("app", "core", "docs", "utils"):
             manifest = workspace / "packages" / name / "package.json"
@@ -603,9 +622,11 @@ class FileTracker:
     hashes, ids and times that differ between two runs; `rev` counts how often it was rewritten (a new run id, a new timestamp),
     so a step that rewrites a file is told from one that leaves it alone."""
 
-    def __init__(self, workspace: Path, paths: list[str] | None = None):
+    def __init__(self, workspace: Path, paths: list[str] | None = None, keys: bool = False):
         self.workspace = workspace
         self.paths = paths or []
+        self.keys = keys
+        self.first_hashes: dict[str, str] | None = None  # the hashes the first summary holds (`track_keys`)
         self.revs: dict[str, list[str]] = {}
 
     def _rev(self, name: str, identity: str) -> int:
@@ -620,6 +641,8 @@ class FileTracker:
         if summary.exists():
             try:
                 data = json.loads(summary.read_text())
+                if self.keys and self.first_hashes is None:
+                    self.first_hashes = {task["taskId"]: task.get("hash", "") for task in data.get("tasks", [])}
                 files["last-summary.json"] = {
                     "rev": self._rev("summary", data.get("id", "")),
                     "stats": data.get("stats"),
@@ -658,6 +681,12 @@ class FileTracker:
                 if entry.is_file() and not entry.is_symlink()
             }
         cache = self.workspace / "node_modules" / ".cache" / "vis"
+        if self.keys:
+            # Whether an entry is stored under the hash each task of the first run had (a later run by Node filled the cache): the keys of
+            # the run under test are the keys Node makes, including the hashes of the tasks a task waits for that are folded into its own.
+            files["keys_in_cache"] = {
+                task_id: bool(hash_) and (cache / hash_).is_dir() for task_id, hash_ in sorted((self.first_hashes or {}).items())
+            }
         files["cache_entries"] = len([entry for entry in cache.iterdir() if entry.is_dir() and not entry.name.startswith(".")]) if cache.is_dir() else 0
         return files
 
@@ -687,6 +716,8 @@ def run_pre(vis: list[str], workspace: Path, env: dict[str, str], pre: list[dict
         gate.write_text("")
         result = subprocess.run([*vis, *entry["argv"]], cwd=workspace, env={**env, "CI": "1"}, capture_output=True, text=True, timeout=120)
         gate.unlink()
+        for leftover in (".marks", ".pids"):  # what the tasks of a run before the scenario wrote down about themselves is no part of it
+            shutil.rmtree(workspace / leftover, ignore_errors=True)
         if result.returncode != 0:
             sys.exit(f"pre-run {entry['argv']} failed ({result.returncode}):\n{result.stdout}\n{result.stderr}")
 
@@ -702,6 +733,8 @@ def run_scenario(scenario: dict, size: str, vis: list[str], pre_vis: list[str] |
         seed_notices(home, NOTICES)
         # The runs that fill the cache are not on a terminal and print no notice; they keep the variable that says so.
         run_pre(pre_vis or vis, workspace, child_env(home, scenario.get("env", {})), scenario.get("pre", []))
+        for change in scenario.get("after_pre", []):  # files that change once the cache is filled: the tasks they belong to miss
+            (workspace / change["path"]).write_text(change["text"])
         for gate in scenario.get("initial_gates", []):
             (workspace / ".gates" / gate).write_text("")
         raw: list = []
@@ -709,7 +742,7 @@ def run_scenario(scenario: dict, size: str, vis: list[str], pre_vis: list[str] |
         # A step can run `vis` outside the terminal (`pre`, as before the scenario: it fills the cache) while the view is open.
         pre_env = child_env(home, scenario.get("env", {}))
         session.pre_runner = lambda entries: run_pre(pre_vis or vis, workspace, pre_env, entries)
-        tracker = FileTracker(workspace, scenario.get("track_paths")) if scenario.get("track_files") else None
+        tracker = FileTracker(workspace, scenario.get("track_paths"), bool(scenario.get("track_keys"))) if scenario.get("track_files") else None
         steps = []
         left = None
         try:

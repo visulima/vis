@@ -1,7 +1,7 @@
 // A fake task for the run-tui capture harness. `node run.mjs <project> <target>` plays the plan
 // listed for `<project>:<target>` in `plans.json`: no clock, no randomness. The only thing a plan
 // waits for is a gate file, which the harness creates when a scenario step says so. Ops: out, err, lines, wait,
-// sleep, stdin, raw, pid, emit (`when`: only once that gate file exists, whatever OPEN_ALL says), dumpenv, fail_unless (exit non-zero unless the gate is open), listen, ignore_term, exit.
+// sleep, stdin, raw, pid, mark (a line in `.marks/<id>.start`, and whether every task named in `requires` had written `.marks/<id>.done`), done (`.marks/<id>.done`), emit (`when`: only once that gate file exists, whatever OPEN_ALL says), dumpenv, fail_unless (exit non-zero unless the gate is open), listen, ignore_term, exit.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -77,6 +77,17 @@ for (const step of plan) {
 
         mkdirSync(directory, { recursive: true });
         appendFileSync(`${directory}/${project}-${target}`, `${process.pid}\n`);
+    } else if ("mark" in step) {
+        // That this task started, and whether the tasks it waits for were over when it did: the harness tracks `.marks`, so a task that
+        // never started has no file, and a task that started too early says so.
+        const marks = here("../.marks");
+        const early = (step.requires ?? []).filter((id) => !existsSync(`${marks}/${id}.done`));
+
+        mkdirSync(marks, { recursive: true });
+        writeFileSync(`${marks}/${project}:${target}.start`, early.length === 0 ? "started\n" : `started before ${early.join(", ")}\n`);
+    } else if ("done" in step) {
+        mkdirSync(here("../.marks"), { recursive: true });
+        writeFileSync(here(`../.marks/${project}:${target}.done`), "done\n");
     } else if ("emit" in step) {
         // An output file of the task, relative to its project directory, which a cache entry can hold and restore; only once the gate
         // `when` is open (a run before it leaves an entry with no outputs).

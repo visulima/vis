@@ -1,0 +1,177 @@
+{
+    "name": "edges-diamond-keys-native",
+    "description": "`diamond`: every task runs in the view, then a plain run by Node fills the cache: the hash of each task in the summary of the first run is the name of an entry the second one stored.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "static_config": "export default { defaultBase: \"main\", tasks: { build: { dependsOn: [\"^build\"] } } };\n",
+    "installed": true,
+    "deps": {
+        "app": [
+            "docs",
+            "utils"
+        ],
+        "docs": [
+            "core"
+        ],
+        "utils": [
+            "core"
+        ]
+    },
+    "plans": {
+        "app:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "docs:build",
+                    "utils:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "app:build: start"
+            },
+            {
+                "wait": "app-build"
+            },
+            {
+                "out": "app:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "core:build": [
+            {
+                "mark": 1,
+                "requires": []
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "core:build: start"
+            },
+            {
+                "wait": "core-build"
+            },
+            {
+                "out": "core:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "docs:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "core:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "docs:build: start"
+            },
+            {
+                "wait": "docs-build"
+            },
+            {
+                "out": "docs:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "utils:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "core:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "utils:build: start"
+            },
+            {
+                "wait": "utils-build"
+            },
+            {
+                "out": "utils:build: done"
+            },
+            {
+                "done": 1
+            }
+        ]
+    },
+    "track_files": true,
+    "track_paths": [
+        ".marks"
+    ],
+    "sizes": [
+        "120x40"
+    ],
+    "track_keys": true,
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target",
+            "quiet": 0.5
+        },
+        {
+            "name": "wave-1",
+            "release": [
+                "core-build"
+            ],
+            "wait": "✓.*core:build"
+        },
+        {
+            "name": "wave-2",
+            "release": [
+                "docs-build",
+                "utils-build"
+            ],
+            "wait": "✓.*utils:build"
+        },
+        {
+            "name": "wave-3",
+            "release": [
+                "app-build"
+            ],
+            "wait": "✓.*app:build"
+        },
+        {
+            "name": "done",
+            "wait": "Completed"
+        },
+        {
+            "name": "fill",
+            "pre": [
+                {
+                    "argv": [
+                        "run",
+                        "build"
+                    ]
+                }
+            ]
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

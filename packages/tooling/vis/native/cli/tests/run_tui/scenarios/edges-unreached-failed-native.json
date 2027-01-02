@@ -1,0 +1,137 @@
+{
+    "name": "edges-unreached-failed-native",
+    "description": "`unreached` with `docs:build` failing: what waits for it never starts (its row, the counts, the exit summary and the exit status say so), what does not wait for it runs to its end.",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "static_config": "export default { defaultBase: \"main\", tasks: { test: { dependsOn: [\"build\"] } } };\n",
+    "installed": true,
+    "deps": {},
+    "plans": {
+        "app:build": [
+            {
+                "mark": 1,
+                "requires": []
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "app:build: start"
+            },
+            {
+                "wait": "app-build"
+            },
+            {
+                "out": "app:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "core:build": [
+            {
+                "mark": 1,
+                "requires": []
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "core:build: start"
+            },
+            {
+                "wait": "core-build"
+            },
+            {
+                "out": "core:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "docs:build": [
+            {
+                "mark": 1,
+                "requires": []
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "docs:build: start"
+            },
+            {
+                "wait": "docs-build"
+            },
+            {
+                "err": "docs:build: error: broken"
+            },
+            {
+                "exit": 1
+            }
+        ],
+        "utils:build": [
+            {
+                "mark": 1,
+                "requires": []
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "utils:build: start"
+            },
+            {
+                "wait": "utils-build"
+            },
+            {
+                "out": "utils:build: done"
+            },
+            {
+                "done": 1
+            }
+        ]
+    },
+    "track_files": true,
+    "track_paths": [
+        ".marks"
+    ],
+    "sizes": [
+        "80x24",
+        "120x40",
+        "80x20"
+    ],
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target",
+            "quiet": 0.5
+        },
+        {
+            "name": "wave-1",
+            "release": [
+                "app-build",
+                "core-build",
+                "docs-build",
+                "utils-build"
+            ],
+            "wait": "✓.*utils:build"
+        },
+        {
+            "name": "done",
+            "wait": "Completed"
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}

@@ -1,0 +1,220 @@
+{
+    "name": "edges-chain-retry-native",
+    "description": "The chain with `utils:build` failing until it is fixed: `R` on it (held, then passing) and what becomes of the tasks that never started, then `r` (every task held at its start, then released wave by wave with the fix in).",
+    "argv": [
+        "run",
+        "build"
+    ],
+    "static_config": "export default { defaultBase: \"main\", tasks: { build: { dependsOn: [\"^build\"] } } };\n",
+    "installed": true,
+    "deps": {
+        "app": [
+            "docs"
+        ],
+        "docs": [
+            "utils"
+        ],
+        "utils": [
+            "core"
+        ]
+    },
+    "plans": {
+        "app:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "docs:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "app:build: start"
+            },
+            {
+                "wait": "app-build"
+            },
+            {
+                "out": "app:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "core:build": [
+            {
+                "mark": 1,
+                "requires": []
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "core:build: start"
+            },
+            {
+                "wait": "core-build"
+            },
+            {
+                "out": "core:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "docs:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "utils:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "docs:build: start"
+            },
+            {
+                "wait": "docs-build"
+            },
+            {
+                "out": "docs:build: done"
+            },
+            {
+                "done": 1
+            }
+        ],
+        "utils:build": [
+            {
+                "mark": 1,
+                "requires": [
+                    "core:build"
+                ]
+            },
+            {
+                "pid": 1
+            },
+            {
+                "out": "utils:build: start"
+            },
+            {
+                "wait": "utils-build"
+            },
+            {
+                "fail_unless": "fix"
+            },
+            {
+                "out": "utils:build: done"
+            },
+            {
+                "done": 1
+            }
+        ]
+    },
+    "track_files": true,
+    "track_paths": [
+        ".marks"
+    ],
+    "sizes": [
+        "120x40"
+    ],
+    "steps": [
+        {
+            "name": "running",
+            "wait": "Running target",
+            "quiet": 0.5
+        },
+        {
+            "name": "wave-1",
+            "release": [
+                "core-build"
+            ],
+            "wait": "✓.*core:build"
+        },
+        {
+            "name": "wave-2",
+            "release": [
+                "utils-build"
+            ],
+            "wait": "✖.*utils:build"
+        },
+        {
+            "name": "done",
+            "wait": "Completed"
+        },
+        {
+            "name": "retry-held",
+            "close": [
+                "utils-build"
+            ],
+            "send": "R",
+            "wait": "Running target",
+            "quiet": 0.6
+        },
+        {
+            "name": "retry-passes",
+            "release": [
+                "fix",
+                "utils-build"
+            ],
+            "wait": "Completed",
+            "quiet": 0.8
+        },
+        {
+            "name": "rerun-held",
+            "close": [
+                "app-build",
+                "core-build",
+                "docs-build",
+                "utils-build"
+            ],
+            "send": "r",
+            "wait": "Running target",
+            "quiet": 0.6
+        },
+        {
+            "name": "rerun-wave-1",
+            "release": [
+                "core-build"
+            ],
+            "wait": "✓.*core:build",
+            "quiet": 0.5
+        },
+        {
+            "name": "rerun-wave-2",
+            "release": [
+                "utils-build"
+            ],
+            "wait": "✓.*utils:build",
+            "quiet": 0.5
+        },
+        {
+            "name": "rerun-wave-3",
+            "release": [
+                "docs-build"
+            ],
+            "wait": "✓.*docs:build",
+            "quiet": 0.5
+        },
+        {
+            "name": "rerun-done",
+            "release": [
+                "app-build"
+            ],
+            "wait": "Completed",
+            "quiet": 0.8
+        },
+        {
+            "name": "quit-dialog",
+            "send": "q",
+            "wait": "Exiting in"
+        },
+        {
+            "name": "confirm-quit",
+            "send": "q",
+            "wait_exit": true
+        }
+    ]
+}
